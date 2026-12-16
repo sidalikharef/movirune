@@ -339,3 +339,6 @@ form input {
 .page button {
   margin: 6px 0;
 }
+.provider {max-width: 48rem;overflow-wrap:anywhere}
+.provider a {color:#c4b5fd}
+.provider article {border-top:1px solid #494461}

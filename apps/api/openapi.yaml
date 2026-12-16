@@ -87,6 +87,44 @@ paths:
           application/json:
             schema: {type: object, required: [pin], properties: {pin: {type: string, pattern: '^[0-9]{4,10}$'}}}
       responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/profiles/{profile}/addons/tvmaze:
+    parameters: [{$ref: '#/components/parameters/Profile'}]
+    get:
+      responses: {200: {$ref: '#/components/responses/Installation'}, default: {$ref: '#/components/responses/Error'}}
+    put:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [enabled], additionalProperties: false, properties: {enabled: {type: boolean}}}
+      responses: {200: {$ref: '#/components/responses/Installation'}, default: {$ref: '#/components/responses/Error'}}
+    delete:
+      responses: {200: {$ref: '#/components/responses/Installation'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/profiles/{profile}/addons/tvmaze/search:
+    parameters: [{$ref: '#/components/parameters/Profile'}]
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [query], additionalProperties: false, properties: {query: {type: string, maxLength: 100, description: Maximum 100 UTF-8 bytes}}}
+      responses:
+        200:
+          description: TVmaze series metadata under CC BY-SA
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 20
+                items:
+                  type: object
+                  properties:
+                    id: {type: integer}
+                    name: {type: string}
+                    language: {type: string}
+                    premiered: {type: string}
+                    genres: {type: array, items: {type: string}}
+        default: {$ref: '#/components/responses/Error'}
   /v1/profiles/{profile}/{collection}:
     get:
       parameters:
@@ -173,6 +211,11 @@ components:
         application/json:
           schema: {type: object, required: [name,avatar], properties: {name: {type: string}, avatar: {type: string}, maxAge: {type: integer, minimum: 0, maximum: 21}, pin: {type: string, description: Omit to keep or empty to remove}}}
   responses:
+    Installation:
+      description: Profile-specific TVmaze state
+      content:
+        application/json:
+          schema: {type: object, required: [installed, enabled], properties: {installed: {type: boolean}, enabled: {type: boolean}}}
     Tokens:
       description: New opaque pair. Replace both immediately.
       content:

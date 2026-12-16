@@ -1,3 +1,4 @@
+import { Addons } from "./Addons";
 import { Account, type Identity } from "./Account";
 import { persistGuest, loadGuest, type Guest } from "./local";
 import { AccountError, type Change } from "@movirune/api-client";
@@ -6,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { demo } from "@movirune/api-client";
 import type { Title, Shelf, Source } from "@movirune/types";
 import { Brand } from "@movirune/ui";
-import { Diagnostics } from "./Diagnostics";
+import { Diagnostics, Library } from "./Diagnostics";
 import "./style.css";
 
 const icons = {
@@ -27,12 +28,7 @@ type Page = keyof typeof icons;
 type Catalogue = Awaited<ReturnType<typeof demo.catalogue>>;
 const pages = Object.keys(icons) as Page[];
 const empty = {
-  Library: "Your library is empty. Personal media imports are planned.",
   "Continue Watching": "No playback progress on this device.",
-  "Add-ons":
-    "No providers installed. Installation and permissions are still in development.",
-  Profiles:
-    "Local guest only. Accounts and separate viewing profiles are planned.",
 };
 
 function Rail({
@@ -488,11 +484,43 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
           </>
         ) : (
           <section className="page">
-            <small>Movirune · Fictional demo</small>
+            <small>
+              {[
+                "Add-ons",
+                "Library",
+                "Profiles",
+                "Settings",
+                "Diagnostics",
+                "Continue Watching",
+              ].includes(page)
+                ? "Movirune"
+                : "Movirune · Fictional demo"}
+            </small>
             <h1 tabIndex={-1} ref={heading}>
               {page}
             </h1>
-            {page === "Profiles" ? (
+            {page === "Library" ? (
+              <Library />
+            ) : page === "Add-ons" ? (
+              identity.session && store ? (
+                <Addons
+                  key={store.profile}
+                  name={identity.name}
+                  api={identity.session.api}
+                  id={store.profile}
+                />
+              ) : (
+                <>
+                  <p>
+                    Choose a viewing profile to manage optional metadata
+                    providers. Guest discovery stays offline.
+                  </p>
+                  <button onClick={() => navigate("Profiles")}>
+                    Choose profile
+                  </button>
+                </>
+              )
+            ) : page === "Profiles" ? (
               <Account identity={identity} select={switchProfile} />
             ) : page === "Diagnostics" ? (
               <Diagnostics />

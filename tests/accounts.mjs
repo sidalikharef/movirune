@@ -55,6 +55,26 @@ try {
   const reply = await registration;
   const tokens = await reply.json();
   const headers = { Authorization: "Bearer " + tokens.access };
+  const loginURL = new URL("/v1/login", reply.url()).href;
+  const other = await page.request.post(loginURL, {
+    data: { email, password, device: "Second device" },
+  });
+  assert.ok(other.ok());
+  const second = await other.json();
+  await click("Show sessions");
+  page.once("dialog", (d) => d.accept());
+  await click("Revoke session");
+  await page
+    .getByRole("button", { name: "Revoke session" })
+    .waitFor({ state: "detached" });
+  assert.equal(
+    (
+      await page.request.get(new URL("/v1/me", reply.url()).href, {
+        headers: { Authorization: "Bearer " + second.access },
+      })
+    ).status(),
+    401,
+  );
   for (const name of ["Nova", "Moon"]) {
     await page.getByLabel("Profile name").fill(name);
     if (name === "Moon") await page.getByLabel("Optional PIN").fill("1528");
@@ -87,6 +107,20 @@ try {
       })
     ).ok(),
   );
+  await click("Add-ons");
+  await click("Install and enable TVmaze");
+  await click("Disable");
+  await click("Enable");
+  await page.getByLabel("Series title").waitFor();
+  if (process.env.MOVIRUNE_LIVE_TVMAZE === "1") {
+    await page.getByLabel("Series title").fill("Dark");
+    await click("Search TVmaze");
+    await page
+      .getByRole("heading", { name: "Dark", exact: true })
+      .first()
+      .waitFor();
+    console.log("live TVmaze passed");
+  }
   await click("Continue Watching");
   await click("Sync now");
   await text("42 of 300 seconds");
@@ -114,6 +148,8 @@ try {
   await page.getByLabel("PIN for Moon").fill("1528");
   await click("Use Moon");
   await text("Syncing Moon");
+  await click("Add-ons");
+  await text("Install and enable TVmaze");
   await click("Watchlist");
   await text("Save a title from Home to see it here.");
   await click("Home");
@@ -132,6 +168,11 @@ try {
   await text("Syncing Nova");
   await click("Home");
   await text("✓ Saved");
+  await click("Add-ons");
+  page.once("dialog", (d) => d.accept());
+  await click("Uninstall");
+  await text("Install and enable TVmaze");
+  await click("Home");
   assert.equal(await page.getByText("Popular", { exact: true }).count(), 0);
   assert(
     !JSON.stringify(

@@ -22,10 +22,10 @@ Each milestone enters `develop` through review. Only the founder may authorize a
 
 1. Rust core and workspace foundations (initial implementation).
 2. Cinematic desktop discovery (offline prototype).
-3. Authorized metadata and discovery providers.
+3. TVmaze series search implemented in the browser add-on. Movie metadata, artwork and localization remain pending.
 4. Optional Go accounts and isolated profiles (initial PostgreSQL API implemented, recovery pending).
-5. Profile-scoped add-ons and secure configuration.
-6. Native playback and local personal libraries.
+5. One profile-scoped metadata connector implemented. Community imports and credential setup remain pending.
+6. External Linux mpv adapter implemented. Embedded playback and library indexing remain pending.
 7. Incremental profile sync API implemented. Full device pairing remains planned.
 8. VIDAA application and physical device verification.
 9. Mobile and additional TV platforms.

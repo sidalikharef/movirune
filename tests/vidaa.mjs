@@ -57,12 +57,21 @@ try {
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "MP4" }).waitFor();
   assert.equal(await page.locator("button:focus").innerText(), "MP4");
+  await page.evaluate(() => {
+    document.addEventListener(
+      "seeked",
+      (event) => {
+        if (
+          event.target instanceof HTMLVideoElement &&
+          event.target.currentTime > 1
+        )
+          document.body.dataset.resumed = "yes";
+      },
+      true,
+    );
+  });
   await page.keyboard.press("Enter");
-  await page.waitForFunction(
-    () => document.querySelector("video")?.currentTime > 1,
-    undefined,
-    { timeout: 950 },
-  );
+  await page.waitForFunction(() => document.body.dataset.resumed === "yes");
   console.log("TV navigation, MP4 and resume passed");
 } finally {
   await browser.close();

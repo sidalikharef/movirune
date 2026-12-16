@@ -1,12 +1,22 @@
 import React, { useState } from "react";
-import { Accounts, AccountError, type Profile } from "@movirune/api-client";
+import {
+  Accounts,
+  AccountError,
+  type Profile,
+  type DeviceSession,
+} from "@movirune/api-client";
 import { isTauri } from "@tauri-apps/api/core";
 import { ProfileStore } from "./local";
 
 const endpoint =
   import.meta.env.VITE_MOVIRUNE_API ||
   (location.hostname === "127.0.0.1" ? "http://127.0.0.1:18181" : "");
-type Session = { api: Accounts; account: string; profiles: Profile[] };
+type Session = {
+  api: Accounts;
+  account: string;
+  current: string;
+  profiles: Profile[];
+};
 export type Identity = {
   session?: Session;
   store?: ProfileStore;
@@ -20,6 +30,7 @@ export function Account({
   select: (identity: Identity) => void;
 }) {
   const { session, store } = identity;
+  const [devices, list] = useState<DeviceSession[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, say] = useState("");
   if (isTauri() || !endpoint)
@@ -65,7 +76,12 @@ export function Account({
     );
     const me = await api.me();
     select({
-      session: { api, account: me.account, profiles: await api.profiles() },
+      session: {
+        api,
+        account: me.account,
+        current: me.session,
+        profiles: await api.profiles(),
+      },
     });
   }
   return (
@@ -167,6 +183,37 @@ export function Account({
               </div>
             </form>
           ))}
+          <h2>Device sessions</h2>
+          <button
+            disabled={busy}
+            onClick={() =>
+              void perform(async () => list(await session.api.sessions()))
+            }
+          >
+            Show sessions
+          </button>
+          {devices.map((device) => (
+            <p key={device.id}>
+              {device.device} · expires{" "}
+              {new Date(device.expires_at).toLocaleString()}{" "}
+              {session.current === device.id ? (
+                " · This device"
+              ) : (
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    if (confirm("Revoke this session?"))
+                      void perform(async () => {
+                        await session.api.revoke(device.id);
+                        list(await session.api.sessions());
+                      });
+                  }}
+                >
+                  Revoke session
+                </button>
+              )}
+            </p>
+          ))}
           <h2>Create a profile</h2>
           <form
             key="new-profile"
@@ -212,6 +259,7 @@ export function Account({
                   try {
                     await session.api.logout();
                   } finally {
+                    list([]);
                     select({});
                   }
                 })
