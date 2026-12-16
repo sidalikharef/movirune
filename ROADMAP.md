@@ -14,8 +14,17 @@ Phase 0 established governance. Phase 1 covers workspace setup, playback contrac
 
 Tested means a documented result for a specific environment. Supported requires ongoing maintenance. Released requires an actual published build. No target currently has supported or released status. Historical device coverage depends on hardware and firmware.
 
-1. Integrate and test native desktop playback and packaging.
-2. Collect physical remote and codec results before expanding TV coverage.
-3. Validate add-on permissions, metadata and subtitles.
-4. Build paired self-hosting, remux and transcoding under resource limits.
-5. Review accessibility, localization, security and licensing before distribution.
+## Delivery order
+
+1. Rust core and workspace foundations (initial implementation).
+2. Cinematic desktop discovery (offline prototype).
+3. Authorized metadata and discovery providers.
+4. Optional accounts and isolated viewing profiles.
+5. Profile-scoped add-ons and secure configuration.
+6. Native playback and local personal libraries.
+7. Optional synchronization and TV device pairing.
+8. VIDAA application and physical device verification.
+9. Mobile and additional TV platforms.
+10. Self-hosted services, accessibility review and release preparation.
+
+See [engineering backlog](docs/BACKLOG.md) for acceptance criteria. Each stage gets a dedicated feature branch and review.

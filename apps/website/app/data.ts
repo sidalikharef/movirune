@@ -10,9 +10,9 @@ export const pages: Record<string, [string, string, string]> = {
     "Explore the foundation",
   ],
   features: [
-    "Playback by design",
-    "The Rust planner compares selected tracks against a device profile. A matching MP4 can go straight through. An incompatible container can require a remux while preserving both tracks.",
-    "Hardware-accelerated video playback, DASH, subtitle rendering and persistent libraries are planned. Native HLS depends on the TV browser.",
+    "Cinematic discovery",
+    "Browse fictional poster rows, search eight demo titles and explore seasons in the desktop prototype. The guest watchlist stays on your device. No streams are bundled.",
+    "A separate Rust planner evaluates device formats. Native desktop playback, hardware acceleration and a unified personal library are planned. Native HLS depends on the TV browser.",
   ],
   platforms: [
     "Platform lab",
@@ -27,7 +27,7 @@ export const pages: Record<string, [string, string, string]> = {
   roadmap: [
     "Development roadmap",
     "First we need repeatable local playback and evidence from real devices. Each milestone depends on test results.",
-    "Next come native player integration, remote compatibility, provider contracts and authenticated home streaming. Packaging follows security and accessibility review.",
+    "We plan optional accounts with multiple viewing profiles, profile-specific add-ons, cross-device sync and smart TV QR pairing. Local playback should work without an account. Optional self-hosted services come later.",
   ],
   community: [
     "Open source. Built for everyone.",
@@ -92,7 +92,7 @@ export const pages: Record<string, [string, string, string]> = {
   changelog: [
     "Development log",
     "Unreleased · The initial repository established governance, contribution rules and a security policy.",
-    "Phase 1 adds the Rust planner, local FFprobe inspection, desktop navigation, TV playback tests and shared visual identity.",
+    "Phase 1 adds the Rust planner, local FFprobe inspection, a fictional discovery demo, TV playback tests and shared visual identity.",
   ],
   releases: [
     "Release history",

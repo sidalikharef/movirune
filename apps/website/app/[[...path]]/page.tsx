@@ -186,7 +186,7 @@ export default async function Page(props: Props) {
               ].map((k) => (
                 <a className="tile" key={k} href={"/" + k + "/"}>
                   <h3>
-                    {k === "features" ? "Rust playback engine" : pages[k][0]} ↗
+                    {k === "features" ? "Cinematic discovery" : pages[k][0]} ↗
                   </h3>
                   <p>{pages[k][1]}</p>
                 </a>
