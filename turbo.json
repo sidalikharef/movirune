@@ -1,0 +1,7 @@
+{
+  "tasks": {
+    "lint": {},
+    "typecheck": {},
+    "build": {"dependsOn":["^build"],"outputs":["dist/**"]}
+  }
+}

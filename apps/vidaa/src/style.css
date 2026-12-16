@@ -1,0 +1,31 @@
+main {
+  padding: 5vh 7vw;
+  font-size: 2vw;
+  min-height: 100vh;
+  background: radial-gradient(ellipse at top right, #18414d, transparent 72%);
+}
+main > div {
+  display: flex;
+  margin-top: 4vh;
+}
+button {
+  margin-right: 2vw;
+  min-height: 64px;
+}
+button:focus {
+  outline: 5px solid white;
+  background: #76efd0;
+  color: #0a1b2c;
+}
+video {
+  width: 100%;
+  height: 42vh;
+  background: black;
+}
+p {
+  font-size: 0.92em;
+  overflow-wrap: break-word;
+}
+dl div {
+  padding: 0.3em 0;
+}
