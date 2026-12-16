@@ -1,13 +1,13 @@
 # Engineering backlog
 
-Build and test one vertical slice per branch. Keep protected main and review gates. The current demo is the only new runtime in this milestone.
+Build and test one vertical slice per branch. Keep protected main and review gates. The offline demo and optional Go API run independently.
 
 | Order | Scope | Exit evidence |
 | --- | --- | --- |
 | 1 | Workspace and Rust domain | Keep server builds independent of native libraries. Regression-test every conversion decision. |
 | 2 | Desktop shell | Offline demo implemented. Run tests/desktop.mjs after building. Next test keyboard focus restoration, reduced motion, large text, storage failure and backend outage. |
 | 3 | Metadata | Approve terms before HTTP. Exercise localized search, title/season/episode lookups, identifiers, attribution, cache expiry, offline misses, rate limits and malformed artwork. Add trailers only with rights. |
-| 4 | Accounts then profiles | Apply isolated PostgreSQL migrations. Test email verification, password reset, token replay, device revocation, deletion, export, 2FA recovery and cross-account reads and writes. Verify PIN limits and child rules on direct IDs, suggestions and artwork. |
+| 4 | Accounts then profiles | Go authentication, profile ownership and incremental sync are implemented. Plan retention and role separation. Test email verification, password reset, token replay, device revocation, deletion, export, 2FA recovery and cross-account reads and writes. Verify PIN limits and child rules on direct IDs, suggestions and artwork. |
 | 5 | Add-on centre | Validate imports before network access. Test malicious JSON, private IPs, redirects, DNS rebinding, oversized bodies, credentials in URLs, log redaction and isolation of each profile’s settings. |
 | 6 | Playback and library | Index approved roots offline. Verify duplicate handling, changes, favorites and deletion. Test actual libmpv playback on Fedora and Windows, track switching, resume and teardown. |
 | 7 | Sync and pairing | Simulate simultaneous edits, stale clients, idempotent retries, logout offline, deletion races, expired codes, brute force, unauthorized approval and double redemption. |

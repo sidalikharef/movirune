@@ -1,5 +1,7 @@
 # Provider, library and playback design
 
+The Go service reserves encrypted profile-specific storage. Provider execution and key provisioning remain disabled. Future network adapters must apply the threat model before accepting any external locator.
+
 Only the offline fixture, source-free discovery UI and existing Phase 1 planner are implemented. All network flows below are future work.
 
 ## Metadata before streams

@@ -34,7 +34,7 @@ The desktop app opens with eight fictional titles and original AI-generated artw
 
 The [compact browser preview](docs/screenshots/compact.png) shows the responsive desktop client. Mobile apps remain planned. To exercise the built client, run `pnpm exec playwright install chromium` followed by `node tests/desktop.mjs`.
 
-Optional accounts, multiple viewing profiles, profile-specific add-ons, cross-device sync and TV QR pairing are [planned](docs/architecture/accounts.md). Native desktop playback and a unified personal library will remain independent of sign-in. See the [engineering backlog](docs/BACKLOG.md).
+An optional [Go API](docs/development/api.md) implements accounts, profiles and incremental synchronization in PostgreSQL. See [contracts and limitations](docs/architecture/accounts.md). TV pairing and provider installation are planned. Native desktop playback and a unified personal library will remain independent of sign-in. See the [engineering backlog](docs/BACKLOG.md).
 
 ## Where it runs
 
