@@ -22,9 +22,17 @@ An independent open-source media player, discovery platform and streaming ecosys
 
 A movie can play on a laptop and fail on a TV because of a single audio track. Movirune aims to identify that mismatch, preserve quality where possible and give you control over where processing happens.
 
-Phase 1 includes a Rust playback planner, local FFprobe inspection, a Tauri desktop shell and an HTML5 test client. There are no public binaries, embedded native player or working provider marketplace yet.
+Phase 1 includes a Rust playback planner, local FFprobe inspection, a Tauri discovery prototype and an HTML5 test client. There are no public binaries, embedded native player or working provider marketplace yet.
 
 ![Fedora desktop prototype](docs/screenshots/fedora.png)
+
+## Explore the offline demo
+
+The desktop app opens with eight fictional titles and original AI-generated artwork. Search by language, genre or title, browse seasons, save a guest watchlist and choose home rows. Ratings and rankings are illustrative. A title can have zero sources. No external catalogue, credentials or media streams are included.
+
+The [compact browser preview](docs/screenshots/compact.png) shows the responsive desktop client. Mobile apps remain planned. To exercise the built client, run `pnpm exec playwright install chromium` followed by `node tests/desktop.mjs`.
+
+Optional accounts, multiple viewing profiles, profile-specific add-ons, cross-device sync and TV QR pairing are [planned](docs/architecture/accounts.md). Native desktop playback and a unified personal library will remain independent of sign-in. See the [engineering backlog](docs/BACKLOG.md).
 
 ## Where it runs
 

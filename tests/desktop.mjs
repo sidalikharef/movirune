@@ -1,0 +1,82 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+const browser = await chromium.launch();
+try {
+  for (const width of [1440, 390]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 880 },
+      reducedMotion: "reduce",
+    });
+    const failures = [];
+    page.setDefaultTimeout(3500);
+    page.on("pageerror", (e) => failures.push(e.message));
+    await page.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      const path =
+        "apps/desktop/dist" +
+        (url.pathname === "/" ? "/index.html" : url.pathname);
+      if (url.host !== "demo.test" || !existsSync(path)) {
+        failures.push(url.href);
+        return route.abort();
+      }
+      return route.fulfill({ path });
+    });
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const click = (name) => button(name).click();
+    const heading = (name) =>
+      page.getByRole("heading", { name, exact: true }).waitFor();
+    const fits = async () =>
+      assert(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+    await page.goto("https://demo.test/");
+    await heading("Last Orbit");
+    await page.locator(".scene").evaluate((img) => img.decode());
+    await fits();
+    if (process.env.CAPTURE)
+      await page.screenshot({ path: "/tmp/cinema-" + width + ".png" });
+    await click("+ Watchlist");
+    await click("Feature Red Signal");
+    await click("View details");
+    await heading("Red Signal");
+    await page.getByLabel("Season").selectOption("2");
+    await click("Next episode →");
+    assert.equal(
+      await button("2. Return Address").getAttribute("aria-pressed"),
+      "true",
+    );
+    await page.getByText(/No playable sources/).waitFor();
+    assert.equal(await button("Play").count(), 0);
+    await fits();
+    await click("Watchlist");
+    await page.locator(".poster").click();
+    await heading("Last Orbit");
+    await click("Toggle navigation");
+    await click("Settings");
+    await page.getByLabel("Popular").uncheck();
+    await page.reload();
+    await heading("Last Orbit");
+    assert.equal(await page.getByText("Popular", { exact: true }).count(), 0);
+    await click("✓ Saved");
+    await click("Watchlist");
+    await page.getByText(/Save a title/).waitFor();
+    await click("Search");
+    await page.getByRole("searchbox").fill("japanese");
+    await page.locator(".poster").click();
+    await heading("June Express");
+    await click("View sources");
+    await page.getByText(/No playable sources/).waitFor();
+    await fits();
+    await click("Toggle navigation");
+    await click("Diagnostics");
+    await page.getByText("Browser preview").waitFor();
+    assert.deepEqual(failures, []);
+    await page.close();
+    console.log(width, "passed");
+  }
+} finally {
+  await browser.close();
+}
