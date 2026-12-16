@@ -1,0 +1,19 @@
+name: Foundation CI
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  documentation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify community files
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in README.md LICENSE CONTRIBUTING.md SECURITY.md GOVERNANCE.md CODE_OF_CONDUCT.md ROADMAP.md CHANGELOG.md AUTHORS.md NOTICE .github/CODEOWNERS .github/PULL_REQUEST_TEMPLATE.md docs/architecture.md; do
+            test -s "$file"
+          done
