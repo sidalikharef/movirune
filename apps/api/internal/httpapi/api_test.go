@@ -45,7 +45,7 @@ func TestIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	handler := New(pool, []string{"http://localhost:5173"})
+	handler := newHandler(pool, []string{"http://localhost:5173"}, fixtureCommunity(200))
 	type obj = map[string]any
 	call := func(method, path, auth, body string, status int) obj {
 		t.Helper()
@@ -119,6 +119,37 @@ func TestIntegration(t *testing.T) {
 	call("POST", discovery, second, query, 403)
 	call("POST", discovery, access, query, 503)
 	addon := profile + "/addons/tvmaze"
+	communityPath := profile + "/community"
+	getList := `{"action":"list"}`
+	call("POST", communityPath, foreign, getList, 404)
+	call("POST", communityPath, second, getList, 403)
+	call("POST", communityPath, access, `{"action":"preview","url":"https://localhost/manifest.json"}`, 422)
+	call("POST", communityPath, access, `{"action":"preview","url":"https://catalog.example/manifest.json"}`, 200)
+	call("POST", communityPath, access, `{"action":"install","url":"https://catalog.example/manifest.json","id":"org.example"}`, 200)
+	if len(call("POST", other+"/community", access, getList, 200)["list"].([]obj)) != 0 {
+		t.Fatal("profile leak")
+	}
+	for _, action := range []string{"enable", "disable", "enable", "refresh", "remove"} {
+		call("POST", communityPath, access, `{"action":"`+action+`","id":"org.example"}`, 200)
+		status := 400
+		if action == "enable" {
+			status = 200
+		} else if action == "remove" {
+			status = 404
+		}
+		result := call("POST", communityPath, access, `{"action":"catalog","id":"org.example","type":"movie","catalog":"films"}`, status)
+		if status == 200 && len(result["list"].([]obj)[0]) != 3 {
+			t.Fatal("unexpected fields")
+		}
+		entries := call("POST", communityPath, access, getList, 200)["list"].([]obj)
+		if action == "remove" {
+			if len(entries) != 0 {
+				t.Fatal("remove")
+			}
+		} else if len(entries) != 1 || entries[0]["enabled"] != (action == "enable") {
+			t.Fatal(action)
+		}
+	}
 	call("PUT", addon, foreign, `{"enabled":true}`, 404)
 	call("PUT", addon, second, `{"enabled":true}`, 403)
 	call("PUT", addon, access, `{"enabled":true,"url":"http://localhost"}`, 400)

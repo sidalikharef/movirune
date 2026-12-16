@@ -94,7 +94,10 @@ func dialProvider(ctx context.Context, _, addr string) (net.Conn, error) {
 	if addr != "api.tvmaze.com:443" && addr != "api.themoviedb.org:443" {
 		return nil, unavailable
 	}
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", strings.TrimSuffix(addr, ":443"))
+	return dialPublic(ctx, strings.TrimSuffix(addr, ":443"))
+}
+func dialPublic(ctx context.Context, host string) (net.Conn, error) {
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", host)
 	if err != nil || len(ips) == 0 {
 		return nil, unavailable
 	}

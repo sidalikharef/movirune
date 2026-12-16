@@ -25,12 +25,13 @@ import (
 )
 
 type api struct {
-	pool   *pgxpool.Pool
-	tmdb   *catalogue
-	mu     sync.Mutex
-	window int64
-	hits   map[string]int
-	slots  chan struct{}
+	pool      *pgxpool.Pool
+	tmdb      *catalogue
+	community *community
+	mu        sync.Mutex
+	window    int64
+	hits      map[string]int
+	slots     chan struct{}
 }
 type failure struct {
 	status int
@@ -77,7 +78,10 @@ func (a *api) allow(key string, limit int) bool {
 type endpoint func(*http.Request, db.AuthenticateRow) (any, error)
 
 func New(pool *pgxpool.Pool, origins []string) http.Handler {
-	a := &api{tmdb: &catalogue{token: os.Getenv("TMDB_READ_TOKEN"), client: provider}, pool: pool, slots: make(chan struct{}, 2)}
+	return newHandler(pool, origins, newCommunity(strings.Fields(os.Getenv("COMMUNITY_MANIFESTS"))))
+}
+func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Handler {
+	a := &api{community: client, tmdb: &catalogue{token: os.Getenv("TMDB_READ_TOKEN"), client: provider}, pool: pool, slots: make(chan struct{}, 2)}
 	mux := http.NewServeMux()
 	send := func(w http.ResponseWriter, status int, value any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -152,6 +156,7 @@ func New(pool *pgxpool.Pool, origins []string) http.Handler {
 	}
 	route("POST /v1/profiles/{profile}/addons/tvmaze/search", true, a.tvmaze)
 	route("POST /v1/profiles/{profile}/discovery", true, a.discovery)
+	route("POST /v1/profiles/{profile}/community", true, a.communityAction)
 	route("GET /v1/profiles/{profile}/{collection}", true, a.list)
 	route("POST /v1/profiles/{profile}/sync", true, a.sync)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

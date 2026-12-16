@@ -40,3 +40,13 @@ POST /v1/profiles/{profile}/discovery requires a current session, profile owners
 The movie and TV namespaces use tmdb:movie:N and tmdb:tv:N. Each page deduplicates by that identifier. TVmaze remains a separate explicit search tool. No fuzzy merging across providers. Results are limited to 20 per page and 250 episodes per season. For text searches, filters apply within the retrieved page. Recently released movies use the now-playing feed. Viewing details keeps ten recent selections in component memory. Saved items sync as identifiers and resolve on demand. No playable source is inferred. No child-safe filtering guarantee.
 
 Automated tests use controlled TMDB responses. Do not run tests/accounts.mjs against a real account database or a configured TMDB token. The suite verifies the missing-token state first.
+
+## Restricted community catalogue preview
+
+The operator can set `COMMUNITY_MANIFESTS` to a space-separated list of individually reviewed public URLs of the form `https://catalog.example/manifest.json` in the API environment. No origins are approved by default. Restart the API after changes. Use only public, authorized, age-appropriate catalogues. There is no classification filter on these titles.
+
+In browser Add-ons, review the URL and install for the unlocked profile. Up to 16 installations are stored per profile. Installation fetches again, checks identity and starts disabled. Inspect the saved declarations before enabling. Refresh checks the manifest and disables it again on success. Removing a URL from the allowlist prevents future requests even for enabled entries.
+
+Only the basic movie and series catalog endpoint runs on explicit selection. It sends the declared type and catalogue ID without profile details. Responses expose at most 100 names, types and IDs. No provider images, links, HTML or scripts are loaded. The five-second HTTPS client pins a validated public IPv4 address and rejects redirects. Three shared request slots, per-account throttling and a 256 KiB decoded body limit bound resource use.
+
+Meta, stream and subtitle declarations are informational. Configuration-required manifests cannot be enabled. Credential storage, guest installation, pagination, LAN access and playback remain pending. Tests use an in-process provider fixture with real PostgreSQL.
