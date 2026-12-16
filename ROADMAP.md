@@ -1,12 +1,21 @@
 # Roadmap
 
-- Phase 0: community foundation, repository governance, contribution workflow.
-- Phase 1: Rust workspace, media probing, playback contracts and test fixtures.
-- Phase 2: Tauri desktop app, Linux and Windows builds, player integration.
-- Phase 3: VIDAA proof of concept, remote navigation, actual-device codec tests.
-- Phase 4: add-on SDK, metadata, subtitles and authorized media providers.
-- Phase 5: self-hosted streaming engine, remux/transcode, secure LAN pairing.
-- Phase 6: accessibility, localization, packaging, security and reliability.
-- Phase 7: public releases and VIDAA partner submission subject to certification.
+Phase 0 established governance. Phase 1 covers workspace setup, playback contracts, local inspection, a planner, desktop and TV prototypes, identity and a public site awaiting approval.
 
-Milestones are directional, not delivery commitments.
+| Status | Targets |
+| --- | --- |
+| Experimental | Fedora desktop shell, VIDAA OS client for Hisense TVs across feasible generations |
+| In development | Windows desktop shell |
+| Planned | Ubuntu, Debian, Arch and other Linux distributions, macOS Intel and Apple Silicon |
+| Planned | Android TV, Google TV, LG webOS, Samsung Tizen, Amazon Fire TV, Apple TV / tvOS |
+| Planned subject to feasibility | Roku, other compatible smart TVs and streaming devices |
+| Planned | Android phones and tablets, iPhone, iPad, web browsers and PWA |
+| Planned | Docker, Linux servers, home media servers and feasible NAS devices |
+
+Tested means a documented result for a specific environment. Supported requires ongoing maintenance. Released requires an actual published build. No target currently has supported or released status. Historical device coverage depends on hardware and firmware.
+
+1. Integrate and test native desktop playback and packaging.
+2. Collect physical remote and codec results before expanding TV coverage.
+3. Validate add-on permissions, metadata and subtitles.
+4. Build paired self-hosting, remux and transcoding under resource limits.
+5. Review accessibility, localization, security and licensing before distribution.

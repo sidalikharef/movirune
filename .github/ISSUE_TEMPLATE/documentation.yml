@@ -1,0 +1,9 @@
+name: Documentation
+description: Page, confusing section and proposed correction
+body:
+  - type: textarea
+    attributes:
+      label: Page, confusing section and proposed correction
+      description: Exclude private URLs and secrets. Report vulnerabilities privately through GitHub Security.
+    validations:
+      required: true
