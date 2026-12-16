@@ -1,0 +1,10 @@
+{
+  "productName": "Movirune",
+  "identifier": "org.movirune.desktop",
+  "build": {"frontendDist": "../dist", "devUrl":"http://localhost:5173", "beforeDevCommand":"pnpm dev", "beforeBuildCommand":"pnpm build"},
+  "app": {
+    "windows": [{"title":"Movirune","width":1100,"height":720}],
+    "security":{"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'"}
+  },
+  "bundle":{"active":false}
+}

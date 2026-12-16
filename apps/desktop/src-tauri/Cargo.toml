@@ -1,0 +1,15 @@
+[package]
+name = "movirune-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = "2"
+serde.workspace = true
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
