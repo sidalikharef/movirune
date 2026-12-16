@@ -93,13 +93,22 @@ Start by testing a remote, adding a planner case, translating a label or improvi
 
 ## Founder & contact
 
-**[Sid-Ali Kharef](https://sidalikharef.cc)** — Founder, Project Lead & Core Maintainer of Movirune.
-
-- Portfolio: [sidalikharef.cc](https://sidalikharef.cc)
-- GitHub: [@sidalikharef](https://github.com/sidalikharef)
-- LinkedIn: [Sid-Ali Kharef](https://www.linkedin.com/in/sid-ali-kharef-b5195419b/)
-- Business and partnerships: [sales@sidalikharef.cc](mailto:sales@sidalikharef.cc)
-- Community and support: [Movirune Discord](https://discord.gg/bcdaaJrh5)
+<table>
+<tr>
+<td width="150" align="center" valign="top">
+<a href="https://github.com/sidalikharef"><img src="https://github.com/sidalikharef.png?size=240" width="132" alt="Sid-Ali Kharef"></a>
+</td>
+<td valign="top">
+<strong><a href="https://sidalikharef.cc">Sid-Ali Kharef</a></strong><br>
+Founder, Project Lead &amp; Core Maintainer of Movirune.<br><br>
+<strong>Portfolio:</strong> <a href="https://sidalikharef.cc">sidalikharef.cc</a><br>
+<strong>GitHub:</strong> <a href="https://github.com/sidalikharef">@sidalikharef</a><br>
+<strong>LinkedIn:</strong> <a href="https://www.linkedin.com/in/sid-ali-kharef-b5195419b/">Sid-Ali Kharef</a><br>
+<strong>Contact:</strong> <a href="mailto:sidalikharef@gmail.com">sidalikharef@gmail.com</a><br>
+<strong>Community:</strong> <a href="https://discord.gg/bcdaaJrh5">Movirune Discord</a>
+</td>
+</tr>
+</table>
 
 Thanks to our [contributors](CONTRIBUTORS.md) and the Rust, FFmpeg, Tauri, Preact and Astro communities.
 
