@@ -12,7 +12,7 @@ select {
   border: none;
   min-height: 44px;
 }
-button:hover {
+button:not(.poster):hover {
   background: #393350;
 }
 button[aria-pressed="true"],
@@ -67,7 +67,7 @@ main {
   margin-left: 76px;
   padding-bottom: 5vw;
 }
-article {
+main > article {
   isolation: isolate;
   position: relative;
   padding: 7vh 5vw 20px;
@@ -78,7 +78,7 @@ article {
   justify-content: flex-end;
   background: #090812;
 }
-article:after,
+main > article:after,
 .scene {
   position: absolute;
   inset: 0;
@@ -91,12 +91,12 @@ article:after,
   object-position: 60% 32%;
   animation: fade 0.35s ease-out;
 }
-article:not(.wide) .scene {
+main > article:not(.wide) .scene {
   left: auto;
   width: 67%;
   mask-image: linear-gradient(to right, transparent, black 45%);
 }
-article:after {
+main > article:after {
   content: "";
   background:
     linear-gradient(90deg, #090812f5, rgba(9, 8, 18, 0.7) 35%, transparent 80%),
@@ -107,7 +107,7 @@ article:after {
     opacity: 0.35;
   }
 }
-article h1 {
+main > article h1 {
   font-size: clamp(46px, 6.7vw, 108px);
   text-transform: uppercase;
   font-weight: 850;
@@ -119,7 +119,7 @@ article h1 {
 h1:focus {
   outline: none;
 }
-article p {
+main > article p {
   font-size: 1.05em;
   color: #e1deea;
   max-width: min(50%, 480px);
@@ -194,18 +194,22 @@ header button {
   overflow: auto;
   gap: 18px;
   scroll-snap-type: x proximity;
-  padding: 12px 6px;
+  padding: 12px 9px;
+  scroll-padding-inline: 9px;
+  overscroll-behavior-x: contain;
   scrollbar-width: thin;
   scrollbar-color: #44395c transparent;
 }
-.poster {
+button.poster:hover {background: transparent}
+button.poster {
   display: block;
   padding: 0;
   background: none;
-  flex: 0 0 clamp(154px, 17vw, 260px);
+  flex: 0 0 auto;
   text-align: left;
   scroll-snap-align: start;
-  scroll-margin: 7px;
+  min-width: 0;
+  touch-action: manipulation;
 }
 .poster img {
   display: block;
@@ -213,12 +217,32 @@ header button {
   aspect-ratio: 0.76;
   object-fit: cover;
   border-radius: 14px;
-  margin-bottom: 10px;
-  transition: transform var(--motion);
+  margin-bottom: 14px;
+  transition: transform var(--motion) ease-out;
 }
-.poster:hover img {
-  transform: translateY(-4px);
+.rail::-webkit-scrollbar {height: 6px}
+.rail::-webkit-scrollbar-thumb {background: #554b70; border-radius: 6px}
+.poster:focus-visible {outline: none}
+.poster:focus-visible img {outline: 3px solid var(--focus); outline-offset: 3px}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .poster:hover:not(:focus-visible) img {transform: scale(1.03)}
 }
+@media (pointer: coarse) {
+  .poster:active img {outline: 2px solid var(--focus)}
+}
+.poster b, .poster span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.45;
+}
+.poster b {font-weight: 600; letter-spacing: -0.015em}
+main > article h1 {overflow-wrap: anywhere}
+aside:not(.expanded) button {justify-content: center}
+aside:not(.expanded) .brand strong {font-size: 0; gap: 0}
+.brand .mark {flex: none}
+
 .poster span {
   display: block;
   color: var(--muted);
@@ -281,21 +305,21 @@ input[type="checkbox"] {
     width: 100%;
     max-height: 78vh;
   }
-  article {
+  main > article {
     min-height: 590px;
     padding-top: 200px;
   }
-  article h1 {
+  main > article h1 {
     max-width: 100%;
   }
-  article p {
+  main > article p {
     max-width: 100%;
   }
-  article:after {
+  main > article:after {
     background: linear-gradient(transparent 10%, #0b0a13cc 40%, #0b0a13 90%);
   }
-  article .scene,
-  article:not(.wide) .scene {
+  main > article .scene,
+  main > article:not(.wide) .scene {
     width: 100%;
     height: 65%;
     object-position: 83% center;
@@ -308,9 +332,6 @@ input[type="checkbox"] {
   }
   .actions button {
     padding: 10px 12px;
-  }
-  .page .poster {
-    flex-basis: calc(50% - 10px);
   }
   .page h1 {
     font-size: 2em;
@@ -347,4 +368,24 @@ form input {
   cursor: pointer;
   color: #c4b5fd;
   overflow-wrap: anywhere;
+}
+
+/* Fit whole posters at rest, with space for focus rings at either edge. */
+.rail {
+  --cards: 5;
+}
+.rail .poster {
+  flex-basis: calc((100% + 18px) / var(--cards) - 18px);
+}
+@media (min-width: 1600px) {
+  .rail { --cards: 7 }
+}
+@media (max-width: 1100px) {
+  .rail { --cards: 4 }
+}
+@media (max-width: 850px) {
+  .rail { --cards: 3 }
+}
+@media (max-width: 560px) {
+  .rail { --cards: 2 }
 }
