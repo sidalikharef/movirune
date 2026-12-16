@@ -12,6 +12,8 @@
     "react": "^18",
     "react-dom": "^18",
     "@movirune/ui": "workspace:*",
+    "@movirune/api-client": "workspace:*",
+    "@movirune/types": "workspace:*",
     "@movirune/player": "workspace:*",
     "@tauri-apps/api": "^2"
   },
