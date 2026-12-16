@@ -91,7 +91,17 @@ Run the [TV test](docs/platforms/vidaa.md) or [website](apps/website/README.md) 
 
 Start by testing a remote, adding a planner case, translating a label or improving the install guides. Discuss significant changes, fork, create a focused branch, test and sign off commits with `git commit -s`. Start from `develop` and open your pull request against `develop`. Address CI and review feedback before maintainer integration. See the [branch workflow](docs/development/workflow.md). Read [Contributing](CONTRIBUTING.md), [Governance](GOVERNANCE.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-[Sid-Ali Kharef](https://sidalikharef.cc) is founder, project lead and core maintainer. Thanks to our [contributors](CONTRIBUTORS.md) and the Rust, FFmpeg, Tauri, React and Astro communities.
+## Founder & contact
+
+**[Sid-Ali Kharef](https://sidalikharef.cc)** — Founder, Project Lead & Core Maintainer of Movirune.
+
+- Portfolio: [sidalikharef.cc](https://sidalikharef.cc)
+- GitHub: [@sidalikharef](https://github.com/sidalikharef)
+- LinkedIn: [Sid-Ali Kharef](https://www.linkedin.com/in/sid-ali-kharef-b5195419b/)
+- Business and partnerships: [sales@sidalikharef.cc](mailto:sales@sidalikharef.cc)
+- Community and support: [Movirune Discord](https://discord.gg/bcdaaJrh5)
+
+Thanks to our [contributors](CONTRIBUTORS.md) and the Rust, FFmpeg, Tauri, Preact and Astro communities.
 
 Report vulnerabilities privately through [GitHub Security](https://github.com/sidalikharef/movirune/security/advisories/new). Follow [SECURITY.md](SECURITY.md).
 
