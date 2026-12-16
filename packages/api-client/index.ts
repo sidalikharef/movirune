@@ -17,3 +17,4 @@ export interface SourceProvider {
   sources(playableId: string): Promise<Source[]>;
 }
 export { demo } from "./demo";
+export * from "./accounts";

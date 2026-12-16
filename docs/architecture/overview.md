@@ -9,6 +9,6 @@ The mpv, server, discovery, storage, metadata, subtitles, addons and transcoder 
 
 ## Discovery boundary
 
-The desktop app uses the TypeScript MetadataProvider and SourceProvider contracts in packages/api-client. The current in-process demo resolves offline, with fixed English metadata and empty source lists. Local storage key movirune:demo:v1 contains guest fixture IDs and hidden rows only. Clearing browser storage forgets these choices. Do not automatically migrate them to an account.
+The desktop app uses the TypeScript MetadataProvider and SourceProvider contracts in packages/api-client. The current in-process demo resolves offline, with fixed English metadata and empty source lists. The client imports legacy movirune:demo:v1 IDs and hidden rows into SQLite on Tauri or IndexedDB in the browser. Only a temporary guest write journal uses localStorage. Importing a guest watchlist into a profile requires explicit confirmation.
 
 See [accounts and synchronization](accounts.md), [providers and playback](providers.md) and the [engineering backlog](../BACKLOG.md). These are design proposals unless explicitly marked implemented.

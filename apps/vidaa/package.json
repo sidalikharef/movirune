@@ -8,15 +8,16 @@
     "dev": "vite --strictPort"
   },
   "dependencies": {
-    "react": "^18",
-    "react-dom": "^18",
-    "@movirune/ui": "workspace:*",
     "@movirune/player": "workspace:*",
-    "@movirune/tv-navigation": "workspace:*"
+    "@movirune/tv-navigation": "workspace:*",
+    "@movirune/ui": "workspace:*",
+    "preact": "^10.29.8",
+    "react": "^18",
+    "react-dom": "^18"
   },
   "devDependencies": {
-    "vite": "^7",
     "@vitejs/plugin-legacy": "^7",
-    "terser": "^5"
+    "terser": "^5",
+    "vite": "^7"
   }
 }

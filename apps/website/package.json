@@ -3,20 +3,16 @@
   "private": true,
   "license": "GPL-3.0-or-later",
   "scripts": {
-    "build": "node prepare.mjs && next build --webpack",
-    "dev": "node prepare.mjs && next dev"
+    "dev": "node prepare.mjs && astro dev",
+    "build": "node prepare.mjs && astro build"
   },
   "dependencies": {
-    "next": "^16",
-    "react": "^19",
-    "react-dom": "^19",
     "@movirune/ui": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "^22",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
     "@tailwindcss/postcss": "^4",
+    "@types/node": "^22",
+    "astro": "^7.5.2",
     "tailwindcss": "^4"
   }
 }

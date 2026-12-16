@@ -324,3 +324,18 @@ header button:disabled {
   min-width: 32px;
   justify-content: center;
 }
+fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+form label {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+form input {
+  border: 1px solid #70678e;
+}
+.page button {
+  margin: 6px 0;
+}

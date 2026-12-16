@@ -25,3 +25,9 @@ POST to the same sync path with up to 32 changes and 64 KiB total. Use opaque it
 Email challenges have schema only. No email delivery, recovery endpoints, second factors, account export/deletion, device pairing or real provider access. A future TV pairing flow must use a short-lived, single-use code, a separate device proof and an authenticated confirmation. Keep passwords and reusable tokens out of QR codes. Plan expiring outbox receipts, session cleanup, backup erasure and security audit retention before production.
 
 A future same-origin browser session can use Secure HttpOnly SameSite cookies with CSRF tokens and origin enforcement. The current bearer transport has no implicit cookies. Use TLS outside isolated loopback development. Native persistent sign-in requires Secret Service, Keychain or Credential Manager and must fail closed when unavailable.
+
+## Browser prototype
+
+The desktop frontend in a browser keeps bearer credentials in memory through a single refresh operation at a time. Reload requires login. Sign out while connected to revoke the server session. Closing the tab or losing connectivity cannot revoke it. Select a profile to authorize a cached snapshot and fetch changes. The local IndexedDB key includes API origin, account and profile. The snapshot and pending edits survive logout, so use a private browser profile on shared computers. They are readable by anyone with access to that browser's storage. PIN enforcement applies at the server.
+
+The queue accepts 128 edits with one outstanding change per item and kind. It retries on profile selection, reconnect or manual sync. Resolve conflicts by confirming discard of pending edits and downloading the server state before editing again. Use one tab per profile for now. Cross-tab coordination, selective conflict resolution and cache eviction are pending. Continue Watching displays server checkpoints and can delete history. The fictional catalogue never generates playback data.

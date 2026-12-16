@@ -1,0 +1,38 @@
+---
+import {discord,repo} from "./data";
+const file = repo + "/blob/develop/";
+const links: Record<string, string> = {
+  Discussions: repo + "/discussions",
+  Issues: repo + "/issues",
+  "Good first issues":
+    repo + "/issues?q=is%3Aopen+label%3A%22good+first+issue%22",
+  "Help wanted": repo + "/issues?q=is%3Aopen+label%3A%22help+wanted%22",
+  "Features and device reports": repo + "/issues/new/choose",
+  "Code of Conduct": file + "CODE_OF_CONDUCT.md",
+  Contributing: file + "CONTRIBUTING.md",
+  Contributors: repo + "/graphs/contributors",
+  "Active pull requests": repo + "/pulls",
+  "Security reporting": "/security/",
+  "Add-on development": "/addons/",
+};
+
+---
+    <section>
+      <h2>Open source. Built for everyone.</h2>
+      <p>
+        Join development on GitHub. Review an open change, translate a screen or
+        document your setup.
+      </p>
+      <div class="flex flex-wrap gap-5">
+        {Object.entries(links).map(([label, url]) => (
+          <a href={url}>
+            {label} ↗
+          </a>
+        ))}
+        {discord ? (
+          <a href={discord}>Discord ↗</a>
+        ) : (
+          <span>Discord — Coming Soon</span>
+        )}
+      </div>
+    </section>

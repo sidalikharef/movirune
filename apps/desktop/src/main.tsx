@@ -1,3 +1,6 @@
+import { Account, type Identity } from "./Account";
+import { persistGuest, loadGuest, type Guest } from "./local";
+import { AccountError, type Change } from "@movirune/api-client";
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { demo } from "@movirune/api-client";
@@ -205,29 +208,57 @@ function Episodes({ item }: { item: Title }) {
   );
 }
 
-const storage = "movirune:demo:v1";
-function read() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(storage) ?? "{}");
-    const strings = (a: unknown): string[] =>
-      Array.isArray(a) ? a.filter((v) => typeof v === "string") : [];
-    return {
-      saved: strings(saved.saved),
-      hidden: strings(saved.hidden),
-      error: false,
-    };
-  } catch {
-    return { saved: [], hidden: [], error: true };
-  }
-}
-function Shell({ items, rows }: Catalogue) {
+function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
   const [page, go] = useState<Page>("Home");
   const [expanded, expand] = useState(false);
   const [detail, select] = useState<Title>();
   const [slide, rotate] = useState(0);
   const [query, search] = useState("");
   const [matches, results] = useState(items);
-  const [prefs, update] = useState(read);
+  const [guest, update] = useState(initial);
+  const [identity, setIdentity] = useState<Identity>({});
+  const active = useRef<Identity>({});
+  const [syncStatus, status] = useState("");
+  const [, render] = useState(0);
+  const { store } = identity;
+  const prefs = store?.view ?? guest;
+  function switchProfile(next: Identity) {
+    if (active.current.store !== next.store) active.current.store?.stop();
+    active.current = next;
+    setIdentity(next);
+    status("");
+  }
+  async function sync(change?: Omit<Change, "base" | "key">, discard = false) {
+    if (!store) return;
+    try {
+      await store.run(change, discard);
+      if (active.current.store === store) status("");
+    } catch (error) {
+      if (active.current.store !== store) return;
+      if (
+        error instanceof AccountError &&
+        [401, 403, 404].includes(error.status)
+      ) {
+        switchProfile({});
+        status("Session or profile unavailable. Returned to guest mode.");
+      } else
+        status(
+          error instanceof AccountError && error.status === 409
+            ? "Conflicting update. Review the server version before retrying."
+            : "Sync unavailable. Retry before making another change to this item.",
+        );
+    } finally {
+      if (active.current.store === store) render((n) => n + 1);
+    }
+  }
+  useEffect(() => {
+    if (!store) return;
+    const refresh = () => void sync();
+    refresh();
+    window.addEventListener("online", refresh);
+    return () => window.removeEventListener("online", refresh);
+  }, [store]);
+
   const [sources, check] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const featured = items.slice(0, 4);
@@ -243,12 +274,20 @@ function Shell({ items, rows }: Catalogue) {
         : [...values, value],
       error: false,
     };
-    try {
-      localStorage.setItem(storage, JSON.stringify(next));
-    } catch {
-      next.error = true;
+    if (store) {
+      void sync(
+        key === "saved"
+          ? { kind: "watchlist", item: value, delete: values.includes(value) }
+          : {
+              kind: "preferences",
+              item: "home",
+              preferences: { ...store.view.prefs, hidden: next.hidden },
+            },
+      );
+      return;
     }
     update(next);
+    void persistGuest(next).catch(() => update((v) => ({ ...v, error: true })));
   }
   function open(title?: Title, showSources = false) {
     select(title);
@@ -324,6 +363,29 @@ function Shell({ items, rows }: Catalogue) {
         </nav>
       </aside>
       <main>
+        {syncStatus && (
+          <section role="alert">
+            <p>{syncStatus}</p>
+            {store && (
+              <div className="actions">
+                <button onClick={() => void sync()}>Retry sync</button>
+                <button
+                  onClick={() => {
+                    if (
+                      confirm(
+                        "Discard all unsent profile changes and reload server data?",
+                      )
+                    )
+                      void sync(undefined, true);
+                  }}
+                >
+                  Use server data
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
         {prefs.error && (
           <p role="alert">
             Device storage unavailable. Changes may only last this session.
@@ -430,7 +492,9 @@ function Shell({ items, rows }: Catalogue) {
             <h1 tabIndex={-1} ref={heading}>
               {page}
             </h1>
-            {page === "Diagnostics" ? (
+            {page === "Profiles" ? (
+              <Account identity={identity} select={switchProfile} />
+            ) : page === "Diagnostics" ? (
               <Diagnostics />
             ) : page === "Settings" ? (
               <>
@@ -445,13 +509,104 @@ function Shell({ items, rows }: Catalogue) {
                     {k}
                   </label>
                 ))}
-                <p>
-                  Watchlist and row choices stay in this guest session’s device
-                  storage. No analytics or account sync.
-                </p>
+                {store ? (
+                  <>
+                    <h2>Preferences · {identity.name}</h2>
+                    <form
+                      key={store.profile + JSON.stringify(store.view.prefs)}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const d = new FormData(e.currentTarget);
+                        void sync({
+                          kind: "preferences",
+                          item: "home",
+                          preferences: {
+                            language: String(d.get("language")),
+                            audio: String(d.get("audio")),
+                            subtitles: String(d.get("subtitles")),
+                            autoplay: d.has("autoplay"),
+                            hidden: prefs.hidden,
+                          },
+                        });
+                      }}
+                    >
+                      {(["language", "audio", "subtitles"] as const).map(
+                        (key) => (
+                          <label key={key}>
+                            {key}
+                            <input
+                              required
+                              name={key}
+                              pattern={"[A-Za-z0-9._:\\-]+"}
+                              defaultValue={store.view.prefs[key]}
+                            />
+                          </label>
+                        ),
+                      )}
+                      <label>
+                        <input
+                          type="checkbox"
+                          name="autoplay"
+                          defaultChecked={store.view.prefs.autoplay}
+                        />
+                        Autoplay preference
+                      </label>
+                      <button>Save preferences</button>
+                    </form>
+                    <p>Playback preferences are stored for future players.</p>
+                    <button onClick={() => void sync()}>Sync now</button>
+                    <button
+                      onClick={async () => {
+                        if (
+                          confirm(
+                            "Copy only your guest watchlist to this profile?",
+                          )
+                        )
+                          for (const id of guest.saved)
+                            if (!store.view.saved.includes(id))
+                              await sync({ kind: "watchlist", item: id });
+                      }}
+                    >
+                      Import guest watchlist
+                    </button>
+                  </>
+                ) : (
+                  <p>
+                    Guest watchlist and row choices stay on this device. No
+                    analytics or account sync.
+                  </p>
+                )}
                 <button onClick={() => navigate("Diagnostics")}>
                   Device diagnostics
                 </button>
+              </>
+            ) : page === "Continue Watching" && store ? (
+              <>
+                <button onClick={() => void sync()}>Sync now</button>
+                {store.view.history.size === 0 && (
+                  <p>No progress in this profile.</p>
+                )}
+                {Array.from(store.view.history, ([item, progress]) => (
+                  <article key={item}>
+                    <h2>{item}</h2>
+                    <p>
+                      {progress.completed
+                        ? "Completed"
+                        : progress.position +
+                          " of " +
+                          progress.duration +
+                          " seconds"}
+                    </p>
+                    <button
+                      onClick={() => {
+                        if (confirm("Remove this entry from viewing history?"))
+                          void sync({ kind: "progress", item, delete: true });
+                      }}
+                    >
+                      Remove from history
+                    </button>
+                  </article>
+                ))}
               </>
             ) : page in empty ? (
               <p>{empty[page as keyof typeof empty]}</p>
@@ -468,7 +623,11 @@ function Shell({ items, rows }: Catalogue) {
                 )}
                 {filtered.length ? (
                   <Rail
-                    label={filtered.length + " titles"}
+                    label={
+                      filtered.length === 1
+                        ? "1 title"
+                        : filtered.length + " titles"
+                    }
                     items={filtered}
                     open={open}
                   />
@@ -488,13 +647,12 @@ function Shell({ items, rows }: Catalogue) {
   );
 }
 function App() {
-  const [data, set] = useState<Catalogue>();
+  const [data, set] = useState<Catalogue & { initial: Guest }>();
   const [failed, fail] = useState(false);
   function load() {
     fail(false);
-    demo
-      .catalogue("en")
-      .then(set)
+    Promise.all([demo.catalogue("en"), loadGuest()])
+      .then(([titles, initial]) => set({ ...titles, initial }))
       .catch(() => fail(true));
   }
   useEffect(load, []);

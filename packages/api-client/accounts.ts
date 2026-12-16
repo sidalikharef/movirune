@@ -1,0 +1,155 @@
+export type Preferences = {
+  language: string;
+  audio: string;
+  subtitles: string;
+  autoplay: boolean;
+  hidden: string[];
+};
+export type Progress = {
+  position: number;
+  duration: number;
+  completed: boolean;
+  series?: string;
+};
+export type RecordKind = "watchlist" | "preferences" | "progress";
+export type Entry = {
+  item: string;
+  kind: RecordKind;
+  value: true | Preferences | Progress | null;
+  revision: number;
+  updated: string;
+};
+export type Change = {
+  key: string;
+  base: number;
+  item: string;
+  kind: RecordKind;
+  delete?: boolean;
+  preferences?: Preferences;
+} & Partial<Progress>;
+export type Profile = {
+  id: string;
+  name: string;
+  avatar: string;
+  locked: boolean;
+  max_age: number;
+};
+type Tokens = { access: string; refresh: string };
+export class AccountError extends Error {
+  constructor(public status: number) {
+    super("Account request failed");
+  }
+}
+
+/** One browser session. Credentials are never serialized to storage. */
+export class Accounts {
+  private tokens?: Tokens;
+  private refreshing?: Promise<void>;
+  constructor(readonly origin: string) {
+    const url = new URL(origin);
+    if (
+      origin !== url.origin ||
+      !(
+        url.protocol === "https:" ||
+        (url.protocol === "http:" &&
+          ["127.0.0.1", "localhost"].includes(url.hostname))
+      )
+    )
+      throw Error("Invalid API origin");
+  }
+  private async request<T>(
+    path: string,
+    body?: unknown,
+    method = body ? "POST" : "GET",
+    retry = true,
+  ): Promise<T> {
+    const before = this.tokens;
+    const response = await fetch(this.origin + "/v1/" + path, {
+      method,
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+      headers: {
+        ...(body ? { "Content-Type": "application/json" } : {}),
+        ...(before ? { Authorization: "Bearer " + before.access } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (
+      response.status === 401 &&
+      before &&
+      retry &&
+      path !== "refresh" &&
+      !path.endsWith("/unlock")
+    ) {
+      if (this.tokens === before) {
+        this.refreshing ??= this.request<Tokens>(
+          "refresh",
+          { refresh: before.refresh },
+          "POST",
+          false,
+        )
+          .then((pair) => {
+            if (this.tokens === before) this.tokens = pair;
+          })
+          .finally(() => {
+            this.refreshing = undefined;
+          });
+        await this.refreshing;
+      }
+      if (this.tokens) return this.request(path, body, method, false);
+    }
+    if (!response.ok) throw new AccountError(response.status);
+    return response.json();
+  }
+  async signIn(action: "login" | "register", email: string, password: string) {
+    this.tokens = await this.request<Tokens>(action, {
+      email,
+      password,
+      device: "Browser",
+    });
+  }
+  async logout() {
+    try {
+      await this.request("logout", {});
+    } finally {
+      this.tokens = undefined;
+    }
+  }
+  me() {
+    return this.request<{
+      account: string;
+      session: string;
+      verified: boolean;
+      email: string;
+    }>("me");
+  }
+  profiles() {
+    return this.request<Profile[]>("profiles");
+  }
+  create(name: string, pin: string) {
+    return this.request<{ id: string }>("profiles", {
+      name,
+      pin,
+      avatar: "orbit",
+      maxAge: 18,
+    });
+  }
+  unlock(id: string, pin: string) {
+    return this.request("profiles/" + encodeURIComponent(id) + "/unlock", {
+      pin,
+    });
+  }
+  pull(id: string, after: number) {
+    return this.request<{ entries: Entry[]; more: boolean; cursor: number }>(
+      "profiles/" + encodeURIComponent(id) + "/sync?after=" + after,
+    );
+  }
+  push(id: string, changes: Change[]) {
+    return this.request<{ revisions: number[] }>(
+      "profiles/" + encodeURIComponent(id) + "/sync",
+      { changes },
+    );
+  }
+}

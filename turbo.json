@@ -3,7 +3,13 @@
     "lint": {},
     "typecheck": {},
     "build": {
-      "env": ["SITE_URL", "DISCORD_INVITE", "NEXT_TELEMETRY_DISABLED"],
+      "env": [
+        "VITE_MOVIRUNE_API",
+        "ASTRO_TELEMETRY_DISABLED",
+        "SITE_URL",
+        "DISCORD_INVITE",
+        "NEXT_TELEMETRY_DISABLED"
+      ],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/**",

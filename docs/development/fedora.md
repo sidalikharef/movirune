@@ -1,6 +1,6 @@
 # Fedora development
 
-Use stable Rust with rustfmt and Clippy, Node 22.23+ and pnpm 10.33.0.
+Use stable Rust with rustfmt and Clippy, Node 22.24+ and pnpm 10.33.0.
 Install native prerequisites with `sudo dnf install gcc gcc-c++ make pkgconf-pkg-config webkit2gtk4.1-devel gtk3-devel openssl-devel librsvg2-devel`.
 Install a trusted FFmpeg distribution with ffprobe for integration tests.
 

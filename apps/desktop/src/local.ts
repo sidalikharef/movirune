@@ -1,0 +1,208 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import type {
+  Accounts,
+  Change,
+  Entry,
+  Preferences,
+  Progress,
+} from "@movirune/api-client";
+
+export type Guest = { saved: string[]; hidden: string[]; error: boolean };
+export const defaults: Preferences = {
+  language: "en",
+  audio: "en",
+  subtitles: "off",
+  autoplay: false,
+  hidden: [],
+};
+const oldKey = "movirune:demo:v1";
+
+let db: Promise<IDBDatabase> | undefined;
+function open() {
+  return (db ??= new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open("movirune-state", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("local");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  }));
+}
+async function local(key: string, value?: string): Promise<string | null> {
+  if (isTauri()) {
+    if (key !== "guest") throw Error("Web account required");
+    return invoke("guest_state", { value: value ?? null });
+  }
+  const store = await open();
+  return new Promise((resolve, reject) => {
+    const tx = store.transaction(
+      "local",
+      value === undefined ? "readonly" : "readwrite",
+    );
+    const table = tx.objectStore("local");
+    const req = value === undefined ? table.get(key) : table.put(value, key);
+    tx.oncomplete = () =>
+      resolve(value === undefined ? (req.result ?? null) : null);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+const journal = "movirune:guest:pending";
+let writes = Promise.resolve();
+export function persistGuest(guest: Guest) {
+  const value = JSON.stringify({ saved: guest.saved, hidden: guest.hidden });
+  // Only non-secret guest IDs and shelf visibility bridge immediate reloads.
+  try {
+    localStorage.setItem(journal, value);
+  } catch {
+    /* SQLite or IndexedDB may still work */
+  }
+  writes = writes
+    .catch(() => {})
+    .then(async () => {
+      await local("guest", value);
+      if (localStorage.getItem(journal) === value)
+        localStorage.removeItem(journal);
+    });
+  return writes;
+}
+export async function loadGuest(): Promise<Guest> {
+  const empty = { saved: [], hidden: [], error: true };
+  const parse = (raw: string) => {
+    const v = JSON.parse(raw);
+    const strings = (a: unknown): string[] =>
+      Array.isArray(a)
+        ? a.filter((x) => typeof x === "string").slice(0, 512)
+        : [];
+    return { saved: strings(v.saved), hidden: strings(v.hidden), error: false };
+  };
+  try {
+    const pending = localStorage.getItem(journal);
+    if (pending) {
+      const guest = parse(pending);
+      await persistGuest(guest);
+      return guest;
+    }
+    const stored = await local("guest");
+    if (stored) return parse(stored);
+    const old = localStorage.getItem(oldKey);
+    if (!old) return { ...empty, error: false };
+    const guest = parse(old);
+    await persistGuest(guest);
+    localStorage.removeItem(oldKey);
+    return guest;
+  } catch {
+    try {
+      return {
+        ...parse(
+          localStorage.getItem(journal) ?? localStorage.getItem(oldKey) ?? "{}",
+        ),
+        error: true,
+      };
+    } catch {
+      return empty;
+    }
+  }
+}
+
+type State = {
+  cursor: number;
+  entries: Record<string, Entry>;
+  pending: Change[];
+};
+export class ProfileStore {
+  private state: State = { cursor: 0, entries: {}, pending: [] };
+  private chain = Promise.resolve();
+  private storageKey: string;
+  private stopped = false;
+  constructor(
+    private client: Accounts,
+    account: string,
+    public profile: string,
+  ) {
+    this.storageKey =
+      "profile:" + client.origin + ":" + account + ":" + profile;
+  }
+  async start() {
+    // Never display an old local snapshot before the API authorizes this session.
+    const data = await local(this.storageKey);
+    if (data) this.state = JSON.parse(data);
+    await this.download();
+  }
+  stop() {
+    this.stopped = true;
+  }
+  private save() {
+    return local(this.storageKey, JSON.stringify(this.state));
+  }
+  private async download() {
+    for (;;) {
+      if (this.stopped) throw Error("closed");
+      const page = await this.client.pull(this.profile, this.state.cursor);
+      for (const entry of page.entries)
+        this.state.entries[entry.kind + ":" + entry.item] = entry;
+      this.state.cursor = page.cursor;
+      await this.save();
+      if (!page.more) return;
+    }
+  }
+  get view() {
+    const saved = new Set<string>();
+    let prefs = defaults;
+    const history = new Map<string, Progress>();
+    for (const entry of Object.values(this.state.entries)) {
+      if (entry.kind === "watchlist" && entry.value) saved.add(entry.item);
+      if (entry.kind === "preferences" && entry.value)
+        prefs = entry.value as Preferences;
+      if (entry.kind === "progress" && entry.value)
+        history.set(entry.item, entry.value as Progress);
+    }
+    for (const m of this.state.pending) {
+      if (m.kind === "watchlist") {
+        if (m.delete) saved.delete(m.item);
+        else saved.add(m.item);
+      }
+      if (m.preferences) prefs = m.preferences;
+      if (m.kind === "progress" && m.delete) history.delete(m.item);
+    }
+    return {
+      saved: [...saved],
+      hidden: prefs.hidden ?? [],
+      prefs,
+      history,
+      error: false,
+    };
+  }
+  get queued() {
+    return this.state.pending.length;
+  }
+  run(change?: Omit<Change, "key" | "base">, discard = false) {
+    const job = this.chain.then(async () => {
+      if (this.stopped) return;
+      if (discard) {
+        this.state.pending = [];
+        await this.save();
+      }
+      if (change) {
+        if (this.queued >= 128) throw Error("queue full");
+        if (
+          this.state.pending.some(
+            (p) => p.kind === change.kind && p.item === change.item,
+          )
+        )
+          throw Error("pending change");
+        const base =
+          this.state.entries[change.kind + ":" + change.item]?.revision ?? 0;
+        this.state.pending.push({ ...change, base, key: crypto.randomUUID() });
+        await this.save();
+      }
+      while (this.queued && !this.stopped) {
+        const batch = this.state.pending.slice(0, 32);
+        await this.client.push(this.profile, batch);
+        await this.download();
+        this.state.pending.splice(0, batch.length);
+        await this.save();
+      }
+      if (!change) await this.download();
+    });
+    this.chain = job.catch(() => {});
+    return job;
+  }
+}
