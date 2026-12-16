@@ -33,13 +33,33 @@ async fn local_mp4() -> Result<bool, ()> {
     Err(())
 }
 
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn playback(action: movirune_mpv::Action) -> Result<Option<movirune_mpv::Snapshot>, ()> {
+    tauri::async_runtime::spawn_blocking(move || movirune_mpv::control(action).map_err(|_| ()))
+        .await
+        .map_err(|_| ())?
+}
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn playback() -> Result<(), ()> {
+    Err(())
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             diagnostics,
             guest::guest_state,
+            playback,
             local_mp4
         ])
-        .run(tauri::generate_context!())
-        .expect("desktop runtime failed");
+        .build(tauri::generate_context!())
+        .expect("desktop runtime failed")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(target_os = "linux")]
+                let _ = movirune_mpv::control(movirune_mpv::Action::Stop);
+            }
+        });
 }
