@@ -129,6 +129,17 @@ export class ProfileStore {
   stop() {
     this.stopped = true;
   }
+  async forget() {
+    this.stop();
+    await this.chain;
+    const database = await open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = database.transaction("local", "readwrite");
+      tx.objectStore("local").delete(this.storageKey);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+  }
   private save() {
     return local(this.storageKey, JSON.stringify(this.state));
   }

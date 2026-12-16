@@ -30,6 +30,7 @@ export function Account({
   select: (identity: Identity) => void;
 }) {
   const { session, store } = identity;
+  const active = session?.profiles.find((p) => p.id === store?.profile);
   const [devices, list] = useState<DeviceSession[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, say] = useState("");
@@ -183,6 +184,161 @@ export function Account({
               </div>
             </form>
           ))}
+          {store && active && (
+            <details key={active.id}>
+              <summary>Manage {active.name}</summary>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const data = new FormData(e.currentTarget);
+                  const name = String(data.get("display")).trim();
+                  const next = String(data.get("newPin"));
+                  const remove = data.has("clear");
+                  if (!name || (remove && next)) {
+                    say("Enter a name and choose only one PIN action.");
+                    return;
+                  }
+                  if (remove && !confirm("Remove the PIN from this profile?"))
+                    return;
+                  void perform(async () => {
+                    const pin = remove ? "" : next || undefined;
+                    await session.api.edit(active, name, pin);
+                    const profiles = session.profiles.map((p) =>
+                      p === active
+                        ? {
+                            ...p,
+                            name,
+                            locked: pin === undefined ? p.locked : !!pin,
+                          }
+                        : p,
+                    );
+                    select({ session: { ...session, profiles } });
+                    say("Profile saved. Select it again to continue.");
+                  });
+                }}
+              >
+                <label>
+                  Display name
+                  <input
+                    name="display"
+                    defaultValue={active.name}
+                    maxLength={60}
+                    required
+                  />
+                </label>
+                <label>
+                  New profile PIN
+                  <input
+                    type="password"
+                    name="newPin"
+                    autoComplete="off"
+                    inputMode="numeric"
+                    pattern="[0-9]{4,10}"
+                  />
+                </label>
+                <p>Use 4–10 digits. Leave blank to keep the current setting.</p>
+                {active.locked && (
+                  <label>
+                    <input type="checkbox" name="clear" />
+                    Remove PIN
+                  </label>
+                )}
+                <button disabled={busy}>Save profile</button>
+              </form>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  if (
+                    !confirm(
+                      "Permanently delete " +
+                        active.name +
+                        " and its watchlist, history, pending changes and add-ons?",
+                    )
+                  )
+                    return;
+                  void perform(async () => {
+                    await session.api.remove(active.id);
+                    select({
+                      session: {
+                        ...session,
+                        profiles: session.profiles.filter((p) => p !== active),
+                      },
+                    });
+                    try {
+                      await store.forget();
+                      say("Profile deleted.");
+                    } catch {
+                      say(
+                        "Profile deleted. Clear browser site data to remove its local cache.",
+                      );
+                    }
+                  });
+                }}
+              >
+                Delete profile
+              </button>
+            </details>
+          )}
+          <details key="security">
+            <summary>Account security</summary>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const form = e.currentTarget;
+                const data = new FormData(form);
+                const password = String(data.get("next"));
+                if (password !== data.get("repeat")) {
+                  say("New passwords must match.");
+                  return;
+                }
+                if (
+                  !confirm("Change your password and sign out on all devices?")
+                )
+                  return;
+                form.reset();
+                void perform(async () => {
+                  await session.api.password(
+                    String(data.get("current")),
+                    password,
+                  );
+                  list([]);
+                  select({});
+                  say("Password changed. Sign in again.");
+                });
+              }}
+            >
+              <label>
+                Current password
+                <input
+                  required
+                  type="password"
+                  name="current"
+                  autoComplete="current-password"
+                />
+              </label>
+              <label>
+                New password
+                <input
+                  required
+                  minLength={12}
+                  type="password"
+                  name="next"
+                  autoComplete="new-password"
+                />
+              </label>
+              <label>
+                Confirm password
+                <input
+                  required
+                  minLength={12}
+                  type="password"
+                  name="repeat"
+                  autoComplete="new-password"
+                />
+              </label>
+              <button disabled={busy}>Change password</button>
+            </form>
+          </details>
           <h2>Device sessions</h2>
           <button
             disabled={busy}

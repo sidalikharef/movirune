@@ -29,3 +29,9 @@ One loopback HTTP connection, 20 warmups then 200 sequential requests equally sp
 Same setup and commands as above, comparing a06c8df with the profile discovery branch. Initial desktop JS 41332 → 45113 bytes, gzip 16523 → 17728 and CSS 6649 → 6771. Chromium heap 2387676 → 2410412 bytes and navigation p95 33.4 → 33.4 ms. Website JS remains zero and TV initial gzip remains 9631 bytes. The new network client runs on demand. The Linux adapter uses the existing lockfile's libc crate (MIT or Apache-2.0) for nonblocking, no-follow opens. System mpv and Zenity are optional and launched only on request.
 
 One debug launch measured 951 → 938 ms, three-process idle CPU 1.2 → 1.6 percent of one core, RSS 380727296 → 381325312 and PSS 195952640 → 203267072 bytes. The memory target remains unmet. This idle sample excludes the external player. Measure active decoding and GPU use separately on target hardware.
+
+## Browser profile controls and rapid TV navigation
+
+Same host and scripts, comparing 3228b89 to the profile controls branch. Desktop initial JS 45113 → 48058 bytes, gzip 17728 → 18443, CSS 6771 → 6852. TV initial JS 23828 → 23910, gzip 9631 → 9647, CSS unchanged at 2553. TV nav p95 33.4 → 35.7 ms. The rapid-key regression test checks the exact focus sequence and actual MP4 resume seek.
+
+The three-process debug sample changed from 938 to 1329 ms startup, CPU 1.6 to 11.8 percent, RSS 381325312 to 380305408 and PSS 203267072 to 195016704 bytes. A repeat yielded 2532 ms, 9.2 percent CPU, RSS 388231168 and PSS 202184704. The repeat misses the startup goal. Investigate launch variability and idle CPU with longer release-mode traces before claiming any native improvement. No new client dependencies.
