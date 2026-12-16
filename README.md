@@ -14,8 +14,9 @@ An independent open-source media player, discovery platform and streaming ecosys
 ![Forks](https://img.shields.io/github/forks/sidalikharef/movirune)
 ![Contributors](https://img.shields.io/github/contributors/sidalikharef/movirune)
 ![Status](https://img.shields.io/badge/status-in_development-6750bc)
+[![Discord](https://img.shields.io/badge/Discord-Join_the_community-5865F2?logo=discord&logoColor=white)](https://discord.gg/bcdaaJrh5)
 
-[Website (launch pending)](https://movirune.sidalikharef.cc) · [Docs](docs/architecture/overview.md) · [Discussions](https://github.com/sidalikharef/movirune/discussions) · [Issues](https://github.com/sidalikharef/movirune/issues) · [Roadmap](ROADMAP.md)
+[Website (launch pending)](https://movirune.sidalikharef.cc) · [Docs](docs/architecture/overview.md) · [Discord](https://discord.gg/bcdaaJrh5) · [Discussions](https://github.com/sidalikharef/movirune/discussions) · [Issues](https://github.com/sidalikharef/movirune/issues) · [Roadmap](ROADMAP.md)
 </div>
 
 **Development branch.** The default branch is `develop`. Stable releases are reserved for [main](https://github.com/sidalikharef/movirune/tree/main). Only founder Sid-Ali Kharef may authorize a release and personally merge develop into main.
@@ -82,9 +83,13 @@ pnpm --filter @movirune/desktop tauri dev
 
 Run the [TV test](docs/platforms/vidaa.md) or [website](apps/website/README.md) separately.
 
+## Community
+
+[Join the official Movirune Discord server](https://discord.gg/bcdaaJrh5) to discuss development, follow announcements, share feedback, ask for support and connect with contributors. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Open source. Built for everyone.
 
-Start by testing a remote, adding a planner case, translating a label or improving the install guides. Discuss significant changes, fork, create a focused branch, test and sign off commits with `git commit -s`. Start from `develop` and open your pull request against `develop`. Address CI and review feedback before maintainer integration. See the [branch workflow](docs/development/workflow.md). Read [Contributing](CONTRIBUTING.md), [Governance](GOVERNANCE.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Discord is coming soon.
+Start by testing a remote, adding a planner case, translating a label or improving the install guides. Discuss significant changes, fork, create a focused branch, test and sign off commits with `git commit -s`. Start from `develop` and open your pull request against `develop`. Address CI and review feedback before maintainer integration. See the [branch workflow](docs/development/workflow.md). Read [Contributing](CONTRIBUTING.md), [Governance](GOVERNANCE.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 [Sid-Ali Kharef](https://sidalikharef.cc) is founder, project lead and core maintainer. Thanks to our [contributors](CONTRIBUTORS.md) and the Rust, FFmpeg, Tauri, React and Astro communities.
 
