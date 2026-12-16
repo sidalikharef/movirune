@@ -50,6 +50,8 @@ For configured browser profiles, Discover → Live discovery opens a separate [T
 | Hisense VIDAA | Experimental web client, MP4 tested in desktop Chromium only |
 | Other TVs, mobile, macOS, browser player and servers | Planned, see the [platform matrix](ROADMAP.md) |
 
+Browser profiles can review and install [approved public manifests](docs/architecture/providers.md#restricted-community-catalogue-preview) and browse basic movie and series catalogues. These listings do not provide playback.
+
 We plan personal libraries, cross-device discovery, subtitles, community add-ons for authorized sources and optional self-hosting. Basic local playback is intended to require no subscription. Local preferences and user-controlled network access guide the design. No mandatory analytics.
 
 ## Architecture

@@ -148,6 +148,21 @@ export class Accounts {
       "DELETE",
     );
   }
+  community<T>(
+    id: string,
+    body: {
+      action: string;
+      url?: string;
+      id?: string;
+      type?: string;
+      catalog?: string;
+    },
+  ) {
+    return this.request<T>(
+      "profiles/" + encodeURIComponent(id) + "/community",
+      body,
+    );
+  }
   private addon(id: string) {
     return "profiles/" + encodeURIComponent(id) + "/addons/tvmaze";
   }
@@ -262,3 +277,19 @@ export type MediaRecord = {
   Related: MediaRecord[] | null;
 };
 export type Results = { Items: MediaRecord[]; More: boolean };
+export interface ManifestInfo {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  types: string[];
+  resources: string[];
+  catalogs: { id: string; type: string; name: string }[] | null;
+  needsConfig: boolean;
+}
+export interface CommunityEntry {
+  manifest: ManifestInfo;
+  origin: string;
+  checked: string;
+  enabled: boolean;
+}

@@ -147,6 +147,11 @@ try {
   await click("Offline demo");
   await page.unroute("**/discovery");
   await click("Add-ons");
+  await page.getByLabel("Manifest URL").fill("https://localhost/manifest.json");
+  await click("Review manifest");
+  await text(
+    "Request failed. Check server approval, profile access and manifest availability.",
+  );
   await click("Install and enable TVmaze");
   await click("Disable");
   await click("Enable");

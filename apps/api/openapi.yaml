@@ -2,6 +2,25 @@ openapi: 3.1.0
 info: {title: Movirune optional account API, version: 0.1.0}
 security: [{bearer: []}]
 paths:
+  /v1/profiles/{profile}/community:
+    post:
+      parameters: [{$ref: '#/components/parameters/Profile'}]
+      description: Preview requires url. Install requires url and id. Other mutations require id. Catalog requires id, type and catalog.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: {type: string, enum: [list, preview, install, refresh, enable, disable, remove, catalog]}
+                id: {type: string}
+                url: {type: string, format: uri}
+                type: {type: string, enum: [movie, series]}
+                catalog: {type: string}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
   /healthz:
     get: {security: [], responses: {200: {$ref: '#/components/responses/OK'}}}
   /readyz:
