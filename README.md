@@ -36,6 +36,8 @@ The [compact browser preview](docs/screenshots/compact.png) shows the responsive
 
 An optional [Go API](docs/development/api.md) implements accounts, profiles and incremental synchronization in PostgreSQL. See [contracts and limitations](docs/architecture/accounts.md). TV pairing and provider installation are planned. Native desktop playback and a unified personal library will remain independent of sign-in. See the [engineering backlog](docs/BACKLOG.md).
 
+The [browser profile screen](docs/screenshots/account.png) supports optional sign-in and explicit guest watchlist import. Native sign-in is pending. See the [performance measurements](docs/performance.md) for bundle savings and unmet memory targets.
+
 ## Where it runs
 
 | Target | Current evidence |
@@ -60,13 +62,13 @@ flowchart LR
 ```
 
 - `crates/` contains the Rust domain, backend contract, inspection and planning code plus reserved integration boundaries.
-- `apps/` contains desktop, VIDAA, the Next.js website and a reserved web client.
-- `packages/` contains shared React UI, tokens, player hints, navigation, localization and TypeScript contracts.
+- `apps/` contains the Go API, desktop, VIDAA, the Astro website and a reserved web client.
+- `packages/` contains shared React-compatible UI rendered with Preact, tokens, player hints, navigation, localization and TypeScript contracts.
 - `assets/branding/` holds [brand resources](BRAND_GUIDELINES.md). See [playback](docs/architecture/playback.md) and the [threat model](docs/security/threat-model.md).
 
 ## Build locally
 
-Install stable Rust, Node 22.23+, pnpm 10.33.0 and the [Fedora](docs/development/fedora.md) or [Windows](docs/development/windows.md) prerequisites. Clone this repository and run from the root.
+Install stable Rust, Node 22.24+, pnpm 10.33.0 and the [Fedora](docs/development/fedora.md) or [Windows](docs/development/windows.md) prerequisites. Clone this repository and run from the root.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -84,7 +86,7 @@ Run the [TV test](docs/platforms/vidaa.md) or [website](apps/website/README.md) 
 
 Start by testing a remote, adding a planner case, translating a label or improving the install guides. Discuss significant changes, fork, create a focused branch, test and sign off commits with `git commit -s`. Start from `develop` and open your pull request against `develop`. Address CI and review feedback before maintainer integration. See the [branch workflow](docs/development/workflow.md). Read [Contributing](CONTRIBUTING.md), [Governance](GOVERNANCE.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Discord is coming soon.
 
-[Sid-Ali Kharef](https://sidalikharef.cc) is founder, project lead and core maintainer. Thanks to our [contributors](CONTRIBUTORS.md) and the Rust, FFmpeg, Tauri, React and Next.js communities.
+[Sid-Ali Kharef](https://sidalikharef.cc) is founder, project lead and core maintainer. Thanks to our [contributors](CONTRIBUTORS.md) and the Rust, FFmpeg, Tauri, React and Astro communities.
 
 Report vulnerabilities privately through [GitHub Security](https://github.com/sidalikharef/movirune/security/advisories/new). Follow [SECURITY.md](SECURITY.md).
 

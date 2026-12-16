@@ -1,3 +1,4 @@
+import { resume } from "./resume";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Brand, Details } from "@movirune/ui";
@@ -13,6 +14,9 @@ function App() {
   const selected = useRef(0);
   const video = useRef<HTMLVideoElement>(null);
   const controls = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (video.current && screen && screen !== "Diagnostics") return resume(video.current, screen);
+  }, [screen]);
   function toggle() {
     const player = video.current;
     if (!player) return;

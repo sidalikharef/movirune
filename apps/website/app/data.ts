@@ -27,7 +27,7 @@ export const pages: Record<string, [string, string, string]> = {
   roadmap: [
     "Development roadmap",
     "First we need repeatable local playback and evidence from real devices. Each milestone depends on test results.",
-    "We plan optional accounts with multiple viewing profiles, profile-specific add-ons, cross-device sync and smart TV QR pairing. Local playback should work without an account. Optional self-hosted services come later.",
+    "The development browser client offers optional accounts, multiple viewing profiles and watchlist sync. Profile-specific add-ons and smart TV QR pairing are planned. Local playback should work without an account. Optional self-hosted services come later.",
   ],
   community: [
     "Open source. Built for everyone.",
@@ -41,7 +41,7 @@ export const pages: Record<string, [string, string, string]> = {
   ],
   developers: [
     "Developer workspace",
-    "Cargo owns the Rust crates. pnpm and Turborepo connect React clients with shared TypeScript packages.",
+    "Cargo owns the Rust crates. pnpm and Turborepo connect Preact clients with shared TypeScript packages.",
     "Start with pnpm install --frozen-lockfile and pnpm build. Run cargo test --workspace and pnpm test before submitting a change.",
   ],
   docs: [

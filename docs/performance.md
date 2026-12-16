@@ -1,0 +1,25 @@
+# Lightweight client measurements
+
+Fedora 45, Intel i7-6700K, 31 GiB RAM. Single local observations comparing develop 7008ed5 with the lightweight client branch. Timings are indicative and include scheduling noise. Use the new measurement scripts in both checkouts. All sizes in bytes, before → after.
+
+| Build | Output | All JS | CSS | Initial JS gzip | Chromium JS heap |
+|---|---:|---:|---:|---:|---:|
+| Desktop | 781850 → 669166 | 154163 → 41332 | 6502 → 6649 | 51116 → 16523 | 2867980 → 2387676 |
+| TV | 368262 → 115607 | 364137 → 111482 | 2553 → 2553 | 47379 → 9631 | 2720112 → 2215368 |
+| Site | 1714535 → 206263 | 928015 → 0 | 8208 → 8350 | 134876 → 0 | 3710152 → 1964620 |
+
+Run pnpm install --frozen-lockfile, pnpm build, pnpm exec playwright install chromium and node scripts/measure.mjs. Headless Chromium loads local artifacts via interception at 1280×800. Sum gzip level 9 per loaded script. Initial raw JS was 154163 → 41332, 145594 → 23828 and 453435 → 0 respectively. The legacy TV scripts separately fell from 75520 to 34179 gzip. All fit the 200/100/50 KB desktop/TV/site targets. The largest Next homepage chunks were 245017 and 204652 bytes. React DOM production alone was 131685 bytes on disk vs 11693 for the Preact core module before hooks and compat. A compat-only trial measured 12827 desktop and 9264 TV gzip before adding account and resume functionality.
+
+Home ready (heading, hero decode when present and two frames) took 424 → 240 ms desktop, 136 → 88 ms TV, 492 → 96 ms site. CDP used heap was sampled after 500 ms. For 20 alternating transitions, p95 to two frames with destination verification took 50.2 → 33.4 ms desktop and 36 → 33.7 ms TV. The 100 ms TV goal still needs physical hardware validation.
+
+## Native launch
+
+Run cargo build --locked -p movirune-desktop --features custom-protocol then python3 scripts/measure-desktop.py with psutil, PyGObject and AT-SPI in a graphical session. XWayland and the Fedora WebKit DMABUF workaround were active. New process to accessible View details took 1572 → 951 ms against a 2 s goal. OS disk caches were not flushed. Debug executable size rose from 22017800 to 24083464. Four seconds after startup, five seconds of idle CPU summed to 34 → 1.2 percent of a core. Repeat over longer windows before attributing that difference to code.
+
+The three-process tree used 389050368 → 380727296 RSS and 222346240 → 195952640 PSS. RSS double counts shared pages. Both miss 150 MB. Profile WebKit, decoded backdrops and graphics buffers in release mode before cutting functionality. See [Home](screenshots/lightweight.png) and [Diagnostics](screenshots/diagnostics.png).
+
+## Optional API
+
+Use the [local Compose instructions](development/api.md) and a disposable database. Inspect the built image with docker image inspect and sample docker top with -eo pid,rss,comm three seconds after API restart. Run python3 scripts/api-latency.py from root with no other clients. Go 1.27.5 and PostgreSQL 17, one CPU per container. Docker reported 16634161 bytes for the API image, below 30 MB. Startup idle RSS was 11300 KiB. After registration and the workload it was 47020 KiB and later 47164 KiB, above the 40 MB target. A mixed browser authentication run reached 79912 KiB. Profile retained Go heap after Argon2id before tuning GC. Keep password cost and concurrency limits intact.
+
+One loopback HTTP connection, 20 warmups then 200 sequential requests equally split between current account, profiles, history and a progress write. Registration and profile creation excluded. Median 1.78 ms, p95 8.01 ms against 100 ms. A concurrent browser run saw 11.8 ms p95. These results do not estimate WAN, concurrent capacity or password hashing latency.

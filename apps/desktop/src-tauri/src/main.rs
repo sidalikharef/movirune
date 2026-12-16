@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod guest;
 
 #[derive(serde::Serialize)]
 struct Diagnostics {
@@ -18,7 +19,7 @@ fn diagnostics() -> Diagnostics {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![diagnostics])
+        .invoke_handler(tauri::generate_handler![diagnostics, guest::guest_state])
         .run(tauri::generate_context!())
         .expect("desktop runtime failed");
 }

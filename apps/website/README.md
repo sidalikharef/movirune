@@ -1,4 +1,4 @@
-# Static Next.js site
+# Static Astro site
 
 From root run pnpm install --frozen-lockfile and pnpm --filter @movirune/website dev. Build with pnpm build. SITE_URL and DISCORD_INVITE are public build inputs. Only set a verified HTTPS invitation. Run node apps/website/releases.mjs to inspect public release assets and verification files before editorial review.
 

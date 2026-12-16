@@ -23,3 +23,7 @@ go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 ```
 
 The local limiter uses peer IP fixed minute windows (600 API requests, 20 expensive auth operations, six PIN attempts per account), capped at 4096 counters. Do not trust arbitrary forwarding headers. The process has an eight-connection pool and eight-second handler deadlines. See [contracts](../../apps/api/openapi.yaml).
+
+## Browser acceptance
+
+For a disposable Compose project include both http://127.0.0.1:5173 and http://127.0.0.1:15173 separated by a space in CORS_ORIGINS. Run the API as above. From the repository root run pnpm build, pnpm exec playwright install chromium and node tests/accounts.mjs. This creates real test records. To try the UI run pnpm --filter @movirune/desktop dev --host 127.0.0.1 and open Profiles at http://127.0.0.1:5173. The loopback browser build defaults to port 18181. Other browser hosts require VITE_MOVIRUNE_API set to the HTTPS API origin at build time. This is public configuration. Tauri has no account access.

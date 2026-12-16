@@ -8,7 +8,7 @@ COPY docs docs
 COPY assets assets
 ARG SITE_URL=https://movirune.sidalikharef.cc
 ARG DISCORD_INVITE
-ENV NEXT_TELEMETRY_DISABLED=1
+ENV ASTRO_TELEMETRY_DISABLED=1
 RUN pnpm install --frozen-lockfile && pnpm --filter @movirune/website build
 FROM nginxinc/nginx-unprivileged:stable-alpine
 COPY --from=build /repo/apps/website/out /usr/share/nginx/html

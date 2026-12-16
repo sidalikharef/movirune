@@ -65,6 +65,7 @@ try {
     await page.getByText(/Save a title/).waitFor();
     await click("Search");
     await page.getByRole("searchbox").fill("japanese");
+    await heading("1 title");
     await page.locator(".poster").click();
     await heading("June Express");
     await click("View sources");

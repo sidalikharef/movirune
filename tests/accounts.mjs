@@ -1,0 +1,147 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+const server = createServer(async (req, res) => {
+  const path = new URL(req.url, "http://127.0.0.1").pathname;
+  if (path !== "/" && !/^\/(demo|assets)\/[\w.-]+$/.test(path)) {
+    res.writeHead(404).end();
+    return;
+  }
+  try {
+    const file = await readFile(
+      "apps/desktop/dist" + (path === "/" ? "/index.html" : path),
+    );
+    res.setHeader(
+      "Content-Type",
+      path.endsWith(".js")
+        ? "application/javascript"
+        : path.endsWith(".css")
+          ? "text/css"
+          : path.endsWith(".webp")
+            ? "image/webp"
+            : "text/html",
+    );
+    res.end(file);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((resolve) => server.listen(15173, "127.0.0.1", resolve));
+const browser = await chromium.launch();
+const email = randomBytes(12).toString("hex") + "@example.org",
+  password = randomBytes(16).toString("hex");
+try {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5500);
+  page.on("pageerror", (e) => console.error(e.message));
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const text = (name) => page.getByText(name, { exact: true }).waitFor();
+  const login = async (action) => {
+    await click("Profiles");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill(password);
+    await click(action);
+    await text("Create a profile");
+  };
+  await page.goto("http://127.0.0.1:15173");
+  await click("+ Watchlist");
+  const registration = page.waitForResponse((r) =>
+    r.url().endsWith("/v1/register"),
+  );
+  await login("Register");
+  const reply = await registration;
+  const tokens = await reply.json();
+  const headers = { Authorization: "Bearer " + tokens.access };
+  for (const name of ["Nova", "Moon"]) {
+    await page.getByLabel("Profile name").fill(name);
+    if (name === "Moon") await page.getByLabel("Optional PIN").fill("1528");
+    await click("Create profile");
+    await text("Use " + name);
+  }
+  const firstPull = page.waitForResponse((r) => r.url().includes("/sync?"));
+  await click("Use Nova");
+  await text("Syncing Nova");
+  if (process.env.CAPTURE)
+    await page.screenshot({ path: "/tmp/movi-account.png" });
+  const target = (await firstPull).url().split("?")[0];
+  assert.ok(
+    (
+      await page.request.post(target, {
+        headers,
+        data: {
+          changes: [
+            {
+              kind: "progress",
+              key: "checkpoint",
+              item: "example-episode",
+              series: "example",
+              position: 42,
+              duration: 300,
+              base: 0,
+            },
+          ],
+        },
+      })
+    ).ok(),
+  );
+  await click("Continue Watching");
+  await click("Sync now");
+  await text("42 of 300 seconds");
+  page.once("dialog", (d) => d.accept());
+  const deleted = page.waitForResponse(
+    (r) => r.url().includes("/sync?") && r.status() === 200,
+  );
+  await click("Remove from history");
+  await deleted;
+  await text("No progress in this profile.");
+  await click("Watchlist");
+  await text("Save a title from Home to see it here.");
+  await click("Settings");
+  page.once("dialog", (d) => d.accept());
+  const sync = () =>
+    page.waitForResponse(
+      (r) => r.url().includes("/sync?") && r.status() === 200,
+    );
+  await Promise.all([sync(), click("Import guest watchlist")]);
+  await click("Watchlist");
+  await page.locator(".poster").waitFor();
+  await click("Settings");
+  await Promise.all([sync(), page.getByLabel("Popular").uncheck()]);
+  await click("Profiles");
+  await page.getByLabel("PIN for Moon").fill("1528");
+  await click("Use Moon");
+  await text("Syncing Moon");
+  await click("Watchlist");
+  await text("Save a title from Home to see it here.");
+  await click("Home");
+  await text("Popular");
+  await page.context().setOffline(true);
+  await click("+ Watchlist");
+  await page.getByText(/Sync unavailable/).waitFor();
+  await Promise.all([sync(), page.context().setOffline(false)]);
+  await page.getByText(/Sync unavailable/).waitFor({ state: "hidden" });
+  await click("Profiles");
+  await click("Sign out");
+  await text("Sign in");
+  await page.reload();
+  await login("Sign in");
+  await click("Use Nova");
+  await text("Syncing Nova");
+  await click("Home");
+  await text("✓ Saved");
+  assert.equal(await page.getByText("Popular", { exact: true }).count(), 0);
+  assert(
+    !JSON.stringify(
+      await page.evaluate(() => [localStorage, sessionStorage]),
+    ).includes(password),
+  );
+  console.log(
+    "browser account creation, explicit guest import, preference sync, profile isolation, PIN unlock, offline retry and re-login passed",
+  );
+} finally {
+  await browser.close();
+  server.close();
+}
