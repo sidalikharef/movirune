@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @import "../../../packages/ui/tokens.css";
 
+* {
+  box-sizing: border-box;
+}
+
 html {
   scroll-behavior: smooth;
 }
@@ -174,6 +178,7 @@ a:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; border-r
   border: 1px solid #2d2948;
   border-radius: 18px;
   padding: 26px;
+  min-width: 0;
   transition: transform 0.2s ease, border-color 0.2s ease;
 }
 @media (prefers-reduced-motion: reduce) { .card { transition: none; } }
