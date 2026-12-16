@@ -1,3 +1,4 @@
+import { Community } from "./Community";
 import React, { useEffect, useState } from "react";
 import type { Accounts, Installation, SeriesInfo } from "@movirune/api-client";
 
@@ -111,6 +112,7 @@ export function Addons({
           </p>
         </article>
       ))}
+      <Community api={api} id={id} key={id} />
     </section>
   );
 }

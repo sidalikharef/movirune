@@ -24,7 +24,7 @@ Each milestone enters `develop` through review. Only the founder may authorize a
 2. Cinematic desktop discovery (offline prototype).
 3. TVmaze live series search and an optional TMDB adapter implemented. TMDB live verification, provider crosswalks and localization remain pending.
 4. Optional Go accounts and isolated profiles (initial PostgreSQL API implemented, recovery pending).
-5. One profile-scoped metadata connector implemented. Community imports and credential setup remain pending.
+5. Profile-scoped TVmaze search and restricted community catalogue imports implemented. Private configuration and source resolution remain pending.
 6. External Linux mpv adapter implemented. Embedded playback and library indexing remain pending.
 7. Incremental profile sync API implemented. Full device pairing remains planned.
 8. VIDAA application and physical device verification.

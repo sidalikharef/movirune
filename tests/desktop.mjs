@@ -74,6 +74,32 @@ try {
     await click("Toggle navigation");
     await click("Diagnostics");
     await page.getByText("Browser preview").waitFor();
+    if (width === 1440) {
+      // Fixture exercises the presentation only. Rust tests drive actual mpv.
+      await page.evaluate(() => {
+        window.isTauri = true;
+        let active = false,
+          paused = false;
+        window.__TAURI_INTERNALS__ = {
+          invoke: async (name, args) => {
+            if (name === "diagnostics") return { os: "linux" };
+            if (name === "local_mp4") return (active = true);
+            if (name !== "playback") throw Error("unexpected IPC");
+            if (args.action === "stop") active = false;
+            if (args.action === "pause") paused = !paused;
+            return active
+              ? { paused, position: 10, duration: 90, volume: 75, speed: 1 }
+              : null;
+          },
+        };
+      });
+      await click("Library");
+      await click("Open local MP4");
+      await click("Pause");
+      await click("Play");
+      await click("Stop");
+      await button("Open local MP4").waitFor();
+    }
     assert.deepEqual(failures, []);
     await page.close();
     console.log(width, "passed");

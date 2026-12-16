@@ -78,9 +78,13 @@ fn player(file: File) -> Command {
     c
 }
 
-/// Opens one trusted OS picker and waits for a separate player window to close.
+/// Opens a trusted picker and starts a controlled, separate player window.
 /// No caller-provided path, URL, options or shell. False means cancelled.
 pub fn choose_and_play() -> io::Result<bool> {
+    let _guard = PICKER.try_lock().map_err(|_| io::ErrorKind::WouldBlock)?;
+    if control(Action::Status)?.is_some() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
     let pick = desktop("/usr/bin/zenity")
         .args([
             "--file-selection",
@@ -101,11 +105,35 @@ pub fn choose_and_play() -> io::Result<bool> {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let file = selected(Path::new(path))?;
-    if !player(file).status()?.success() {
-        return Err(io::Error::other("player failed"));
-    }
+    let mut slot = ACTIVE.lock().map_err(|_| io::Error::other("player lock"))?;
+    let session = Player::start(player(file))?;
+    let pid = session.pid();
+    *slot = Some(session);
+    // Reap a closed window even after the user navigates away from Library.
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let Ok(mut slot) = ACTIVE.lock() else { break };
+            match slot.as_mut() {
+                Some(p) if p.pid() == pid => {
+                    if p.finished() {
+                        *slot = None;
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+    });
     Ok(true)
 }
+
+mod control;
+use control::Player;
+pub use control::{Action, Snapshot, control};
+use std::sync::Mutex;
+static ACTIVE: Mutex<Option<Player>> = Mutex::new(None);
+static PICKER: Mutex<()> = Mutex::new(());
 
 #[test]
 fn rejects_non_media() {
