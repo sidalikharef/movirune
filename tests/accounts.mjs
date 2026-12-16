@@ -179,6 +179,68 @@ try {
       await page.evaluate(() => [localStorage, sessionStorage]),
     ).includes(password),
   );
+  await click("Profiles");
+  await page.getByText("Manage Nova", { exact: true }).click();
+  await page.getByLabel("Display name").fill("Orion");
+  await page.getByLabel("New profile PIN").fill("4197");
+  await click("Save profile");
+  await text("Profile saved. Select it again to continue.");
+  await page.getByLabel("PIN for Orion").fill("4196");
+  await click("Use Orion");
+  await text("Check your credentials or PIN.");
+  await page.getByLabel("PIN for Orion").fill("4197");
+  await click("Use Orion");
+  await text("Syncing Orion");
+  await page.getByText("Manage Orion", { exact: true }).click();
+  await page.getByLabel("Remove PIN").check();
+  page.once("dialog", (d) => d.accept());
+  await click("Save profile");
+  await text("Profile saved. Select it again to continue.");
+  assert.equal(await page.getByLabel("PIN for Orion").count(), 0);
+  await click("Use Orion");
+  await text("Syncing Orion");
+  await page.getByText("Manage Orion", { exact: true }).click();
+  page.once("dialog", (d) => d.dismiss());
+  await click("Delete profile");
+  await text("Syncing Orion");
+  page.once("dialog", (d) => d.accept());
+  await click("Delete profile");
+  await text("Profile deleted.");
+  await text("Use Moon");
+  const id = new URL(target).pathname.split("/")[3];
+  assert.equal(
+    await page.evaluate(async (id) => {
+      const db = await new Promise((resolve) => {
+        const req = indexedDB.open("movirune-state");
+        req.onsuccess = () => resolve(req.result);
+      });
+      return new Promise((resolve) => {
+        const req = db.transaction("local").objectStore("local").getAllKeys();
+        req.onsuccess = () =>
+          resolve(req.result.some((k) => k.endsWith(":" + id)));
+      });
+    }, id),
+    false,
+  );
+  await page.getByText("Account security", { exact: true }).click();
+  const changed = randomBytes(16).toString("hex");
+  await page.getByLabel("Current password", { exact: true }).fill(password);
+  await page.getByLabel("New password", { exact: true }).fill(changed);
+  await page.getByLabel("Confirm password", { exact: true }).fill(changed);
+  page.once("dialog", (d) => d.accept());
+  await click("Change password");
+  await text("Password changed. Sign in again.");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await click("Sign in");
+  await text("Check your credentials or PIN.");
+  await page.getByLabel("Password", { exact: true }).fill(changed);
+  await click("Sign in");
+  await text("Use Moon");
+  assert.equal(await page.getByText("Use Orion", { exact: true }).count(), 0);
+  console.log(
+    "rename, PIN, deletion, cache removal and password change passed",
+  );
   console.log(
     "browser account creation, explicit guest import, preference sync, profile isolation, PIN unlock, offline retry and re-login passed",
   );

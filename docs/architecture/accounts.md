@@ -31,3 +31,11 @@ A future same-origin browser session can use Secure HttpOnly SameSite cookies wi
 The desktop frontend in a browser keeps bearer credentials in memory through a single refresh operation at a time. Reload requires login. Sign out while connected to revoke the server session. Closing the tab or losing connectivity cannot revoke it. Select a profile to authorize a cached snapshot and fetch changes. The local IndexedDB key includes API origin, account and profile. The snapshot and pending edits survive logout, so use a private browser profile on shared computers. They are readable by anyone with access to that browser's storage. PIN enforcement applies at the server.
 
 The queue accepts 128 edits with one outstanding change per item and kind. It retries on profile selection, reconnect or manual sync. Resolve conflicts by confirming discard of pending edits and downloading the server state before editing again. Use one tab per profile for now. Cross-tab coordination, selective conflict resolution and cache eviction are pending. Continue Watching displays server checkpoints and can delete history. The fictional catalogue never generates playback data.
+
+## Profile and password management
+
+In the browser, Profiles → Manage opens only for the selected profile. Saving a display name preserves the existing avatar and age value. Leaving the PIN empty keeps the existing PIN. Removing it requires an explicit checkbox and confirmation. Changing it invalidates prior grants. Select the profile again after saving.
+
+Deletion requires confirmation and removes the authorized profile and its dependent server records. The current tab stops its sync queue, waits for outstanding work and deletes that profile's local snapshot, including unsent edits. Guest data and other profiles stay in place. Other devices and browser tabs may retain old caches. A failed local cleanup displays a warning. Profile deletion does not delete the account.
+
+Account security checks the current password, requires matching new entries and confirms global sign-out. Successful changes revoke all sessions and clear the browser's in-memory credentials. An expired access token during this operation requires signing in again. No password reset by email is available.

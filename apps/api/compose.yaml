@@ -4,7 +4,7 @@ x-log: &log
   options: {max-size: "5m", max-file: "2"}
 services:
   db:
-    image: postgres:17-alpine
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
     environment:
       POSTGRES_USER: movirune
       POSTGRES_DB: movirune
@@ -19,7 +19,10 @@ services:
     mem_limit: 384m
     cpus: 1
   api:
-    build: .
+    build:
+      context: .
+      args:
+        GO_BUILDER: ${GO_BUILDER:-golang:1.27.5-alpine}
     environment:
       DATABASE_URL: postgres://movirune@db/movirune?sslmode=disable
       PGPASSWORD: ${POSTGRES_PASSWORD}
