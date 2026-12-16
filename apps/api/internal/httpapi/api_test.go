@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sidalikharef/movirune/apps/api/internal/db"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"strings"
 	"testing"
@@ -111,6 +112,18 @@ func TestIntegration(t *testing.T) {
 	call("POST", profile+"/unlock", access, `{"pin":"9999"}`, 401)
 	call("POST", profile+"/unlock", access, `{"pin":"7458"}`, 200)
 	call("GET", profile+"/sync", second, "", 403)
+	addon := profile + "/addons/tvmaze"
+	call("PUT", addon, foreign, `{"enabled":true}`, 404)
+	call("PUT", addon, second, `{"enabled":true}`, 403)
+	call("PUT", addon, access, `{"enabled":true,"url":"http://localhost"}`, 400)
+	call("POST", addon+"/search", access, `{"query":"example"}`, 403)
+	call("PUT", addon, access, `{"enabled":true}`, 200)
+	if call("GET", addon, access, "", 200)["enabled"] != true || call("GET", other+"/addons/tvmaze", access, "", 200)["installed"] != false {
+		t.Fatal("installation isolation")
+	}
+	call("PUT", addon, access, `{"enabled":false}`, 200)
+	call("POST", addon+"/search", access, `{"query":"example"}`, 403)
+	call("DELETE", addon, access, "", 200)
 	call("PUT", profile, foreign, `{"name":"X","avatar":"x"}`, 404)
 	call("DELETE", profile, foreign, "", 404)
 	call("GET", profile+"/history", foreign, "", 404)
@@ -198,4 +211,28 @@ func TestIntegration(t *testing.T) {
 	call("POST", "/v1/login", "", body, 401)
 	call("POST", "/v1/logout", foreign, "", 200)
 	call("GET", "/v1/me", foreign, "", 401)
+}
+
+func TestTVMaze(t *testing.T) {
+	for _, ip := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.3", "::ffff:127.0.0.1", "::1", "192.0.2.1", "168.63.129.16"} {
+		if public(netip.MustParseAddr(ip)) {
+			t.Fatal(ip)
+		}
+	}
+	for _, b := range []string{"null", "[{}]", strings.Repeat(" ", 262145) + "[]"} {
+		if _, err := parseShows(strings.NewReader(b)); err == nil {
+			t.Fatal("unsafe payload")
+		}
+	}
+	rows, err := parseShows(strings.NewReader(`[{"show":{"name":"Example","id":7,"url":"http://localhost","summary":"<script>"}}]`))
+	if err != nil || len(rows) != 1 || rows[0].Name != "Example" {
+		t.Fatal("provider decode")
+	}
+	if os.Getenv("MOVIRUNE_LIVE_TVMAZE") == "1" {
+		rows, err = searchShows(context.Background(), "Dark")
+		if err != nil || len(rows) == 0 {
+			t.Fatal("live series lookup", err)
+		}
+		t.Log(rows[0].Name, rows[0].ID)
+	}
 }

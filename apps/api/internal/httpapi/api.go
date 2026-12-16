@@ -145,6 +145,10 @@ func New(pool *pgxpool.Pool, origins []string) http.Handler {
 	route("PUT /v1/profiles/{profile}", true, a.profile)
 	route("DELETE /v1/profiles/{profile}", true, a.profile)
 	route("POST /v1/profiles/{profile}/unlock", true, a.unlock)
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		route(method+" /v1/profiles/{profile}/addons/tvmaze", true, a.tvmaze)
+	}
+	route("POST /v1/profiles/{profile}/addons/tvmaze/search", true, a.tvmaze)
 	route("GET /v1/profiles/{profile}/{collection}", true, a.list)
 	route("POST /v1/profiles/{profile}/sync", true, a.sync)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

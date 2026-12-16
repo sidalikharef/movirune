@@ -1,3 +1,4 @@
+import { Addons } from "./Addons";
 import { Account, type Identity } from "./Account";
 import { persistGuest, loadGuest, type Guest } from "./local";
 import { AccountError, type Change } from "@movirune/api-client";
@@ -29,10 +30,6 @@ const pages = Object.keys(icons) as Page[];
 const empty = {
   Library: "Your library is empty. Personal media imports are planned.",
   "Continue Watching": "No playback progress on this device.",
-  "Add-ons":
-    "No providers installed. Installation and permissions are still in development.",
-  Profiles:
-    "Local guest only. Accounts and separate viewing profiles are planned.",
 };
 
 function Rail({
@@ -492,7 +489,26 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
             <h1 tabIndex={-1} ref={heading}>
               {page}
             </h1>
-            {page === "Profiles" ? (
+            {page === "Add-ons" ? (
+              identity.session && store ? (
+                <Addons
+                  key={store.profile}
+                  name={identity.name}
+                  api={identity.session.api}
+                  id={store.profile}
+                />
+              ) : (
+                <>
+                  <p>
+                    Choose a viewing profile to manage optional metadata
+                    providers. Guest discovery stays offline.
+                  </p>
+                  <button onClick={() => navigate("Profiles")}>
+                    Choose profile
+                  </button>
+                </>
+              )
+            ) : page === "Profiles" ? (
               <Account identity={identity} select={switchProfile} />
             ) : page === "Diagnostics" ? (
               <Diagnostics />

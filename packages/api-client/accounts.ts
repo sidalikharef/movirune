@@ -34,6 +34,15 @@ export type Profile = {
   locked: boolean;
   max_age: number;
 };
+export type DeviceSession = { id: string; device: string; expires_at: string };
+export type Installation = { installed: boolean; enabled: boolean };
+export type SeriesInfo = {
+  id: number;
+  name: string;
+  language: string;
+  premiered: string;
+  genres: string[];
+};
 type Tokens = { access: string; refresh: string };
 export class AccountError extends Error {
   constructor(public status: number) {
@@ -124,6 +133,30 @@ export class Accounts {
       verified: boolean;
       email: string;
     }>("me");
+  }
+  sessions() {
+    return this.request<DeviceSession[]>("sessions");
+  }
+  revoke(id: string) {
+    return this.request(
+      "sessions/" + encodeURIComponent(id),
+      undefined,
+      "DELETE",
+    );
+  }
+  private addon(id: string) {
+    return "profiles/" + encodeURIComponent(id) + "/addons/tvmaze";
+  }
+  installation(id: string) {
+    return this.request<Installation>(this.addon(id));
+  }
+  configure(id: string, enabled: boolean | null) {
+    return enabled === null
+      ? this.request<Installation>(this.addon(id), undefined, "DELETE")
+      : this.request<Installation>(this.addon(id), { enabled }, "PUT");
+  }
+  findSeries(id: string, query: string) {
+    return this.request<SeriesInfo[]>(this.addon(id) + "/search", { query });
   }
   profiles() {
     return this.request<Profile[]>("profiles");
