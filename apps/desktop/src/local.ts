@@ -107,6 +107,21 @@ type State = {
   entries: Record<string, Entry>;
   pending: Change[];
 };
+function accountPrefix(api: Accounts, account: string) {
+  return "profile:" + api.origin + ":" + account + ":";
+}
+export async function purgeAccount(api: Accounts, account: string) {
+  const prefix = accountPrefix(api, account);
+  const database = await open();
+  await new Promise<void>((resolve, reject) => {
+    const tx = database.transaction("local", "readwrite");
+    tx.objectStore("local").delete(
+      IDBKeyRange.bound(prefix, prefix + "\uffff"),
+    );
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+}
 export class ProfileStore {
   private state: State = { cursor: 0, entries: {}, pending: [] };
   private chain = Promise.resolve();
@@ -117,8 +132,7 @@ export class ProfileStore {
     account: string,
     public profile: string,
   ) {
-    this.storageKey =
-      "profile:" + client.origin + ":" + account + ":" + profile;
+    this.storageKey = accountPrefix(client, account) + profile;
   }
   async start() {
     // Never display an old local snapshot before the API authorizes this session.
@@ -141,6 +155,7 @@ export class ProfileStore {
     });
   }
   private save() {
+    if (this.stopped) return;
     return local(this.storageKey, JSON.stringify(this.state));
   }
   private async download() {
