@@ -18,3 +18,5 @@ See [development workflow](docs/development/workflow.md) for branch naming, stac
 - Record before and after JS, CSS, gzip, cold startup, idle CPU and full process-tree memory for runtime or framework changes. Include device, workload, exact commands and missed targets. Preserve low-end TV navigation, legacy fallbacks, keyboard access and reduced motion.
 - Prefer standard libraries. Justify dependencies with measured value, maintenance cost, license and vulnerability review. Keep lockfiles and generated sqlc bindings reproducible. Run Go formatting, vet, tests, race checks with isolated PostgreSQL and govulncheck for API changes.
 - Keep Go/PostgreSQL optional, Rust responsible for media and guest data local by default. Never relay video through the account service, silently upload guest state, persist bearer credentials in web storage or enable unreviewed remote providers.
+
+Keep the poster button and its caption transparent in every interaction state. Run node tests/posters.mjs against production output after changing card, rail or shared button styles. Keep live provider data separate from demo fixtures. Never put provider credentials in Vite inputs.

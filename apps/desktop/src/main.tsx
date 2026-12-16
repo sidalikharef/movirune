@@ -80,7 +80,7 @@ function Rail({
       <div ref={rail} className="rail">
         {items.map((t) => (
           <button className="poster" key={t.id} onClick={() => open(t)}>
-            <img loading="lazy" src={t.poster} alt="" />
+            <img loading="lazy" decoding="async" src={t.poster} alt="" />
             <b>{t.title}</b>
             <span>
               {t.year} · {t.kind}
