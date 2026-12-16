@@ -1703,6 +1703,7 @@ dependencies = [
 name = "movirune-desktop"
 version = "0.1.0"
 dependencies = [
+ "movirune-mpv",
  "rusqlite",
  "serde",
  "tauri",
@@ -1731,6 +1732,9 @@ version = "0.1.0"
 [[package]]
 name = "movirune-mpv"
 version = "0.1.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "movirune-player"

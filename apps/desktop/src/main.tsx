@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { demo } from "@movirune/api-client";
 import type { Title, Shelf, Source } from "@movirune/types";
 import { Brand } from "@movirune/ui";
-import { Diagnostics } from "./Diagnostics";
+import { Diagnostics, Library } from "./Diagnostics";
 import "./style.css";
 
 const icons = {
@@ -28,7 +28,6 @@ type Page = keyof typeof icons;
 type Catalogue = Awaited<ReturnType<typeof demo.catalogue>>;
 const pages = Object.keys(icons) as Page[];
 const empty = {
-  Library: "Your library is empty. Personal media imports are planned.",
   "Continue Watching": "No playback progress on this device.",
 };
 
@@ -489,7 +488,9 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
             <h1 tabIndex={-1} ref={heading}>
               {page}
             </h1>
-            {page === "Add-ons" ? (
+            {page === "Library" ? (
+              <Library />
+            ) : page === "Add-ons" ? (
               identity.session && store ? (
                 <Addons
                   key={store.profile}
