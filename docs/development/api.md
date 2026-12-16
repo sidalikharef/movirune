@@ -35,3 +35,7 @@ For manual acceptance use a disposable account. Under Profiles select a profile 
 ## CI dependencies
 
 Local Compose keeps the usual Docker Hub defaults. Validation selects the Docker Official Images mirror on public ECR for PostgreSQL and the Go builder. When updating a pin, compare the OCI index digests from docker buildx imagetools inspect on docker.io/library and public.ecr.aws/docker/library for the identical version tag. Update both CI references and local version defaults together. Verify the Linux cargo-deny archive against the SHA-256 digest published on the EmbarkStudios GitHub release before updating its pinned workflow command. The same advisory and license checks remain required.
+
+## Browser discovery
+
+After reviewing [provider requirements](../architecture/providers.md), set TMDB_READ_TOKEN only in the private apps/api/.env file to an authorized TMDB API read access token. Recreate the local API container to apply the configuration. Never pass the token to Vite. Sign in, select a profile, open Discover and choose Live discovery. Credits and shelf settings controls the visible rows. The live setting lasts for the active profile session. Offline demo restores the fictional catalogue. Without the token the UI explains configuration and links to Add-ons for TVmaze.

@@ -1,8 +1,7 @@
-import { Addons } from "./Addons";
-import { Account, type Identity } from "./Account";
+import type { Identity } from "./Account";
 import { persistGuest, loadGuest, type Guest } from "./local";
 import { AccountError, type Change } from "@movirune/api-client";
-import React, { useEffect, useState, useRef } from "react";
+import React, { lazy, Suspense, useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { demo } from "@movirune/api-client";
 import type { Title, Shelf, Source } from "@movirune/types";
@@ -10,6 +9,13 @@ import { Brand } from "@movirune/ui";
 import { Diagnostics, Library } from "./Diagnostics";
 import "./style.css";
 
+const Account = lazy(() =>
+  import("./Account").then((m) => ({ default: m.Account })),
+);
+const Addons = lazy(() =>
+  import("./Addons").then((m) => ({ default: m.Addons })),
+);
+const Discovery = lazy(() => import("./Discovery"));
 const icons = {
   Home: "M3 10L12 3l9 7v11h-6v-7H9v7H3z",
   Discover: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 8l-3 6-5 2 3-6z",
@@ -214,12 +220,18 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
   const [guest, update] = useState(initial);
   const [identity, setIdentity] = useState<Identity>({});
   const active = useRef<Identity>({});
+  const [savedTitle, chooseSaved] = useState<string>();
+  const [live, setLive] = useState(false);
   const [syncStatus, status] = useState("");
   const [, render] = useState(0);
   const { store } = identity;
   const prefs = store?.view ?? guest;
   function switchProfile(next: Identity) {
-    if (active.current.store !== next.store) active.current.store?.stop();
+    if (active.current.store !== next.store) {
+      active.current.store?.stop();
+      chooseSaved(undefined);
+      setLive(false);
+    }
     active.current = next;
     setIdentity(next);
     status("");
@@ -294,6 +306,7 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
     );
   }
   function navigate(next: Page) {
+    chooseSaved(undefined);
     go(next);
     expand(false);
     open();
@@ -359,317 +372,378 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
         </nav>
       </aside>
       <main>
-        {syncStatus && (
-          <section role="alert">
-            <p>{syncStatus}</p>
-            {store && (
-              <div className="actions">
-                <button onClick={() => void sync()}>Retry sync</button>
-                <button
-                  onClick={() => {
-                    if (
-                      confirm(
-                        "Discard all unsent profile changes and reload server data?",
-                      )
-                    )
-                      void sync(undefined, true);
-                  }}
-                >
-                  Use server data
-                </button>
-              </div>
-            )}
-          </section>
-        )}
-
-        {prefs.error && (
-          <p role="alert">
-            Device storage unavailable. Changes may only last this session.
-          </p>
-        )}
-        {detail || page === "Home" ? (
-          <>
-            <article className={item.id === "demo-0" ? "wide" : ""}>
-              <img key={item.id} className="scene" src={item.backdrop} alt="" />
-              {detail && (
-                <button className="back" onClick={() => open()}>
-                  ← Back to {page}
-                </button>
-              )}
-              <small>Movirune · Fictional demo</small>
-              <h1 tabIndex={-1} ref={heading}>
-                {item.title}
-              </h1>
-              <div className="meta">
-                <b>★ {item.year > 2026 ? "Unrated" : item.rating}</b> ·{" "}
-                {item.year} · {item.classification} · {item.minutes} min
-                {item.kind === "series" ? " / episode" : ""} · {item.language}
-              </div>
-              <div>{item.genres.join("  /  ")}</div>
-              <p>{item.overview}</p>
-              {detail && item.director && (
-                <p>
-                  Director · {item.director}
-                  <br />
-                  Cast · {item.cast?.join(", ")}
-                </p>
-              )}
-              <div className="actions">
-                {!detail && (
-                  <button className="primary" onClick={() => open(item)}>
-                    View details
-                  </button>
-                )}
-                <button
-                  onClick={() => {
-                    if (detail)
-                      document.getElementById("sources")?.scrollIntoView();
-                    else open(item, true);
-                  }}
-                >
-                  View sources
-                </button>
-                <button
-                  aria-pressed={saved}
-                  onClick={() => toggle("saved", item.id)}
-                >
-                  {saved ? "✓ Saved" : "+ Watchlist"}
-                </button>
-              </div>
-              {!detail && (
-                <div className="dots">
-                  {featured.map((t, i) => (
-                    <button
-                      key={t.id}
-                      aria-label={"Feature " + t.title}
-                      aria-pressed={i === slide}
-                      onClick={() => rotate(i)}
-                    />
-                  ))}
-                </div>
-              )}
-            </article>
-            {detail ? (
-              <>
-                <div id="sources">
-                  <Episodes key={item.id} item={item} />
-                </div>
-                <Rail
-                  label="More to explore"
-                  items={items.filter((x) => x.id !== item.id)}
-                  open={open}
-                />
-              </>
-            ) : (
-              <>
-                {shelves
-                  .filter((k) => !prefs.hidden.includes(k))
-                  .map((k) => (
-                    <Rail
-                      key={k}
-                      label={k}
-                      items={rows[k].map((id) =>
-                        items.find((x) => x.id === id)!,
-                      )}
-                      open={open}
-                    />
-                  ))}
-                {shelves.every((k) => prefs.hidden.includes(k)) && (
-                  <button onClick={() => navigate("Settings")}>
-                    Choose home rows
-                  </button>
-                )}
-              </>
-            )}
-          </>
-        ) : (
-          <section className="page">
-            <small>
-              {[
-                "Add-ons",
-                "Library",
-                "Profiles",
-                "Settings",
-                "Diagnostics",
-                "Continue Watching",
-              ].includes(page)
-                ? "Movirune"
-                : "Movirune · Fictional demo"}
-            </small>
-            <h1 tabIndex={-1} ref={heading}>
-              {page}
-            </h1>
-            {page === "Library" ? (
-              <Library />
-            ) : page === "Add-ons" ? (
-              identity.session && store ? (
-                <Addons
-                  key={store.profile}
-                  name={identity.name}
-                  api={identity.session.api}
-                  id={store.profile}
-                />
-              ) : (
-                <>
-                  <p>
-                    Choose a viewing profile to manage optional metadata
-                    providers. Guest discovery stays offline.
-                  </p>
-                  <button onClick={() => navigate("Profiles")}>
-                    Choose profile
-                  </button>
-                </>
-              )
-            ) : page === "Profiles" ? (
-              <Account identity={identity} select={switchProfile} />
-            ) : page === "Diagnostics" ? (
-              <Diagnostics />
-            ) : page === "Settings" ? (
-              <>
-                <h2>Home rows</h2>
-                {shelves.map((k) => (
-                  <label key={k}>
-                    <input
-                      type="checkbox"
-                      checked={!prefs.hidden.includes(k)}
-                      onChange={() => toggle("hidden", k)}
-                    />{" "}
-                    {k}
-                  </label>
-                ))}
-                {store ? (
-                  <>
-                    <h2>Preferences · {identity.name}</h2>
-                    <form
-                      key={store.profile + JSON.stringify(store.view.prefs)}
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const d = new FormData(e.currentTarget);
-                        void sync({
-                          kind: "preferences",
-                          item: "home",
-                          preferences: {
-                            language: String(d.get("language")),
-                            audio: String(d.get("audio")),
-                            subtitles: String(d.get("subtitles")),
-                            autoplay: d.has("autoplay"),
-                            hidden: prefs.hidden,
-                          },
-                        });
-                      }}
-                    >
-                      {(["language", "audio", "subtitles"] as const).map(
-                        (key) => (
-                          <label key={key}>
-                            {key}
-                            <input
-                              required
-                              name={key}
-                              pattern={"[A-Za-z0-9._:\\-]+"}
-                              defaultValue={store.view.prefs[key]}
-                            />
-                          </label>
-                        ),
-                      )}
-                      <label>
-                        <input
-                          type="checkbox"
-                          name="autoplay"
-                          defaultChecked={store.view.prefs.autoplay}
-                        />
-                        Autoplay preference
-                      </label>
-                      <button>Save preferences</button>
-                    </form>
-                    <p>Playback preferences are stored for future players.</p>
-                    <button onClick={() => void sync()}>Sync now</button>
-                    <button
-                      onClick={async () => {
-                        if (
-                          confirm(
-                            "Copy only your guest watchlist to this profile?",
-                          )
+        <Suspense fallback={<p role="status">Loading…</p>}>
+          {syncStatus && (
+            <section role="alert">
+              <p>{syncStatus}</p>
+              {store && (
+                <div className="actions">
+                  <button onClick={() => void sync()}>Retry sync</button>
+                  <button
+                    onClick={() => {
+                      if (
+                        confirm(
+                          "Discard all unsent profile changes and reload server data?",
                         )
-                          for (const id of guest.saved)
-                            if (!store.view.saved.includes(id))
-                              await sync({ kind: "watchlist", item: id });
-                      }}
-                    >
-                      Import guest watchlist
-                    </button>
-                  </>
-                ) : (
+                      )
+                        void sync(undefined, true);
+                    }}
+                  >
+                    Use server data
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
+          {prefs.error && (
+            <p role="alert">
+              Device storage unavailable. Changes may only last this session.
+            </p>
+          )}
+          {live &&
+          store &&
+          identity.session &&
+          !detail &&
+          (page === "Home" || page === "Discover") ? (
+            <Suspense fallback={<p role="status">Loading discovery…</p>}>
+              <Discovery
+                key={store.profile + page}
+                initialTitle={savedTitle}
+                api={identity.session.api}
+                profile={store.profile}
+                hidden={prefs.hidden}
+                saved={prefs.saved}
+                toggle={toggle}
+                demo={() => {
+                  chooseSaved(undefined);
+                  setLive(false);
+                }}
+                addons={() => navigate("Add-ons")}
+              />
+            </Suspense>
+          ) : detail || page === "Home" ? (
+            <>
+              <article className={item.id === "demo-0" ? "wide" : ""}>
+                <img
+                  key={item.id}
+                  className="scene"
+                  src={item.backdrop}
+                  alt=""
+                />
+                {detail && (
+                  <button className="back" onClick={() => open()}>
+                    ← Back to {page}
+                  </button>
+                )}
+                <small>Movirune · Fictional demo</small>
+                <h1 tabIndex={-1} ref={heading}>
+                  {item.title}
+                </h1>
+                <div className="meta">
+                  <b>★ {item.year > 2026 ? "Unrated" : item.rating}</b> ·{" "}
+                  {item.year} · {item.classification} · {item.minutes} min
+                  {item.kind === "series" ? " / episode" : ""} · {item.language}
+                </div>
+                <div>{item.genres.join("  /  ")}</div>
+                <p>{item.overview}</p>
+                {detail && item.director && (
                   <p>
-                    Guest watchlist and row choices stay on this device. No
-                    analytics or account sync.
+                    Director · {item.director}
+                    <br />
+                    Cast · {item.cast?.join(", ")}
                   </p>
                 )}
-                <button onClick={() => navigate("Diagnostics")}>
-                  Device diagnostics
-                </button>
-              </>
-            ) : page === "Continue Watching" && store ? (
-              <>
-                <button onClick={() => void sync()}>Sync now</button>
-                {store.view.history.size === 0 && (
-                  <p>No progress in this profile.</p>
-                )}
-                {Array.from(store.view.history, ([item, progress]) => (
-                  <article key={item}>
-                    <h2>{item}</h2>
-                    <p>
-                      {progress.completed
-                        ? "Completed"
-                        : progress.position +
-                          " of " +
-                          progress.duration +
-                          " seconds"}
-                    </p>
-                    <button
-                      onClick={() => {
-                        if (confirm("Remove this entry from viewing history?"))
-                          void sync({ kind: "progress", item, delete: true });
-                      }}
-                    >
-                      Remove from history
+                <div className="actions">
+                  {!detail && (
+                    <button className="primary" onClick={() => open(item)}>
+                      View details
                     </button>
-                  </article>
-                ))}
-              </>
-            ) : page in empty ? (
-              <p>{empty[page as keyof typeof empty]}</p>
-            ) : (
-              <>
-                {page === "Search" && (
-                  <input
-                    type="search"
-                    aria-label="Search demo"
-                    placeholder="Title, genre or language"
-                    value={query}
-                    onChange={(e) => search(e.target.value)}
-                  />
+                  )}
+                  <button
+                    onClick={() => {
+                      if (detail)
+                        document.getElementById("sources")?.scrollIntoView();
+                      else open(item, true);
+                    }}
+                  >
+                    View sources
+                  </button>
+                  <button
+                    aria-pressed={saved}
+                    onClick={() => toggle("saved", item.id)}
+                  >
+                    {saved ? "✓ Saved" : "+ Watchlist"}
+                  </button>
+                </div>
+                {!detail && (
+                  <div className="dots">
+                    {featured.map((t, i) => (
+                      <button
+                        key={t.id}
+                        aria-label={"Feature " + t.title}
+                        aria-pressed={i === slide}
+                        onClick={() => rotate(i)}
+                      />
+                    ))}
+                  </div>
                 )}
-                {filtered.length ? (
+              </article>
+              {detail ? (
+                <>
+                  <div id="sources">
+                    <Episodes key={item.id} item={item} />
+                  </div>
                   <Rail
-                    label={
-                      filtered.length === 1
-                        ? "1 title"
-                        : filtered.length + " titles"
-                    }
-                    items={filtered}
+                    label="More to explore"
+                    items={items.filter((x) => x.id !== item.id)}
                     open={open}
                   />
-                ) : (
-                  <p>
-                    {page === "Watchlist"
-                      ? "Save a title from Home to see it here."
-                      : "No matching titles."}
-                  </p>
+                </>
+              ) : (
+                <>
+                  {shelves
+                    .filter((k) => !prefs.hidden.includes(k))
+                    .map((k) => (
+                      <Rail
+                        key={k}
+                        label={k}
+                        items={rows[k].map((id) =>
+                          items.find((x) => x.id === id)!,
+                        )}
+                        open={open}
+                      />
+                    ))}
+                  {shelves.every((k) => prefs.hidden.includes(k)) && (
+                    <button onClick={() => navigate("Settings")}>
+                      Choose home rows
+                    </button>
+                  )}
+                </>
+              )}
+            </>
+          ) : (
+            <section className="page">
+              <small>
+                {[
+                  "Add-ons",
+                  "Library",
+                  "Profiles",
+                  "Settings",
+                  "Diagnostics",
+                  "Continue Watching",
+                ].includes(page)
+                  ? "Movirune"
+                  : "Movirune · Fictional demo"}
+              </small>
+              <h1 tabIndex={-1} ref={heading}>
+                {page}
+              </h1>
+              {page === "Discover" && store && (
+                <button onClick={() => setLive(true)}>Live discovery</button>
+              )}
+              {page === "Watchlist" &&
+                prefs.saved.some((id) =>
+                  /^tmdb:(tv|movie):[0-9]+$/.test(id),
+                ) && (
+                  <section>
+                    <h2>Live watchlist</h2>
+                    {prefs.saved
+                      .filter((id) => /^tmdb:(tv|movie):[0-9]+$/.test(id))
+                      .map((id) => (
+                        <p key={id}>
+                          <button
+                            onClick={() => {
+                              navigate("Discover");
+                              chooseSaved(id);
+                              setLive(true);
+                            }}
+                          >
+                            View {id}
+                          </button>{" "}
+                          <button onClick={() => toggle("saved", id)}>
+                            Remove
+                          </button>
+                        </p>
+                      ))}
+                  </section>
                 )}
-              </>
-            )}
-          </section>
-        )}
+              {page === "Library" ? (
+                <Library />
+              ) : page === "Add-ons" ? (
+                identity.session && store ? (
+                  <Addons
+                    key={store.profile}
+                    name={identity.name}
+                    api={identity.session.api}
+                    id={store.profile}
+                  />
+                ) : (
+                  <>
+                    <p>
+                      Choose a viewing profile to manage optional metadata
+                      providers. Guest discovery stays offline.
+                    </p>
+                    <button onClick={() => navigate("Profiles")}>
+                      Choose profile
+                    </button>
+                  </>
+                )
+              ) : page === "Profiles" ? (
+                <Account identity={identity} select={switchProfile} />
+              ) : page === "Diagnostics" ? (
+                <Diagnostics />
+              ) : page === "Settings" ? (
+                <>
+                  <h2>Home rows</h2>
+                  {shelves.map((k) => (
+                    <label key={k}>
+                      <input
+                        type="checkbox"
+                        checked={!prefs.hidden.includes(k)}
+                        onChange={() => toggle("hidden", k)}
+                      />{" "}
+                      {k}
+                    </label>
+                  ))}
+                  {store ? (
+                    <>
+                      <h2>Preferences · {identity.name}</h2>
+                      <form
+                        key={store.profile + JSON.stringify(store.view.prefs)}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const d = new FormData(e.currentTarget);
+                          void sync({
+                            kind: "preferences",
+                            item: "home",
+                            preferences: {
+                              language: String(d.get("language")),
+                              audio: String(d.get("audio")),
+                              subtitles: String(d.get("subtitles")),
+                              autoplay: d.has("autoplay"),
+                              hidden: prefs.hidden,
+                            },
+                          });
+                        }}
+                      >
+                        {(["language", "audio", "subtitles"] as const).map(
+                          (key) => (
+                            <label key={key}>
+                              {key}
+                              <input
+                                required
+                                name={key}
+                                pattern={"[A-Za-z0-9._:\\-]+"}
+                                defaultValue={store.view.prefs[key]}
+                              />
+                            </label>
+                          ),
+                        )}
+                        <label>
+                          <input
+                            type="checkbox"
+                            name="autoplay"
+                            defaultChecked={store.view.prefs.autoplay}
+                          />
+                          Autoplay preference
+                        </label>
+                        <button>Save preferences</button>
+                      </form>
+                      <p>Playback preferences are stored for future players.</p>
+                      <button onClick={() => void sync()}>Sync now</button>
+                      <button
+                        onClick={async () => {
+                          if (
+                            confirm(
+                              "Copy only your guest watchlist to this profile?",
+                            )
+                          )
+                            for (const id of guest.saved)
+                              if (!store.view.saved.includes(id))
+                                await sync({ kind: "watchlist", item: id });
+                        }}
+                      >
+                        Import guest watchlist
+                      </button>
+                    </>
+                  ) : (
+                    <p>
+                      Guest watchlist and row choices stay on this device. No
+                      analytics or account sync.
+                    </p>
+                  )}
+                  <button onClick={() => navigate("Diagnostics")}>
+                    Device diagnostics
+                  </button>
+                </>
+              ) : page === "Continue Watching" && store ? (
+                <>
+                  <button onClick={() => void sync()}>Sync now</button>
+                  {store.view.history.size === 0 && (
+                    <p>No progress in this profile.</p>
+                  )}
+                  {Array.from(store.view.history, ([item, progress]) => (
+                    <article key={item}>
+                      <h2>{item}</h2>
+                      <p>
+                        {progress.completed
+                          ? "Completed"
+                          : progress.position +
+                            " of " +
+                            progress.duration +
+                            " seconds"}
+                      </p>
+                      <button
+                        onClick={() => {
+                          if (
+                            confirm("Remove this entry from viewing history?")
+                          )
+                            void sync({ kind: "progress", item, delete: true });
+                        }}
+                      >
+                        Remove from history
+                      </button>
+                    </article>
+                  ))}
+                </>
+              ) : page in empty ? (
+                <p>{empty[page as keyof typeof empty]}</p>
+              ) : (
+                <>
+                  {page === "Search" && (
+                    <input
+                      type="search"
+                      aria-label="Search demo"
+                      placeholder="Title, genre or language"
+                      value={query}
+                      onChange={(e) => search(e.target.value)}
+                    />
+                  )}
+                  {filtered.length ? (
+                    <Rail
+                      label={
+                        filtered.length === 1
+                          ? "1 title"
+                          : filtered.length + " titles"
+                      }
+                      items={filtered}
+                      open={open}
+                    />
+                  ) : (
+                    <p>
+                      {page === "Watchlist"
+                        ? prefs.saved.length
+                          ? "No saved demo titles."
+                          : "Save a title from Home to see it here."
+                        : "No matching titles."}
+                    </p>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+        </Suspense>
       </main>
     </>
   );

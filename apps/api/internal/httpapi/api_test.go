@@ -29,6 +29,7 @@ func TestLimits(t *testing.T) {
 	}
 }
 func TestIntegration(t *testing.T) {
+	t.Setenv("TMDB_READ_TOKEN", "")
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("set TEST_DATABASE_URL to a disposable database")
@@ -112,6 +113,11 @@ func TestIntegration(t *testing.T) {
 	call("POST", profile+"/unlock", access, `{"pin":"9999"}`, 401)
 	call("POST", profile+"/unlock", access, `{"pin":"7458"}`, 200)
 	call("GET", profile+"/sync", second, "", 403)
+	discovery := profile + "/discovery"
+	query := `{"kind":"movie","feed":"popular","page":1}`
+	call("POST", discovery, foreign, query, 404)
+	call("POST", discovery, second, query, 403)
+	call("POST", discovery, access, query, 503)
 	addon := profile + "/addons/tvmaze"
 	call("PUT", addon, foreign, `{"enabled":true}`, 404)
 	call("PUT", addon, second, `{"enabled":true}`, 403)
