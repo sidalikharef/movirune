@@ -1,0 +1,49 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, repo } from "../data";
+---
+<BaseLayout
+  title="Contributing"
+  description="How to contribute to Movirune: pick a focused issue, fork, work on a feature branch, test locally, and open a pull request against develop with DCO sign-off."
+  pathname="/contributing/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Contributing</span>
+        <h2 class="section-title">Make your first change</h2>
+        <p class="section-sub">Movirune welcomes contributions from developers, designers, translators, testers and media enthusiasts.</p>
+      </div>
+      <ol style="margin-bottom:26px;">
+        <li><strong>Pick a focused issue.</strong> Start with a <a href={repo + "/issues?q=is%3Aopen+label%3A%22good+first+issue%22"} target="_blank" rel="noopener">good first issue ↗</a> or discuss your approach first.</li>
+        <li><strong>Fork and branch.</strong> Work on a feature branch created from <code>develop</code>.</li>
+        <li><strong>Test locally.</strong> Run <code>pnpm install --frozen-lockfile</code> and <code>pnpm build</code>, plus the relevant test suites before submitting.</li>
+        <li><strong>Open a pull request.</strong> Target <code>develop</code>. Include commands, results and screenshots. Translation proposals should include locale and context.</li>
+        <li><strong>Sign off.</strong> Use <code>git commit -s</code> for DCO sign-off and disclose substantial AI assistance.</li>
+      </ol>
+      <div class="grid-2">
+        <div class="card">
+          <h3 style="margin:0 0 10px;">Good places to start</h3>
+          <ul style="margin:0;">
+            <li>Testing a remote or adding a planner case</li>
+            <li>Translating a screen or label</li>
+            <li>Improving setup guides</li>
+            <li>Documentation fixes</li>
+            <li>Compatibility reports (model, firmware, format, steps — no serial numbers or credentials)</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3 style="margin:0 0 10px;">Useful links</h3>
+          <ul style="margin:0;">
+            <li><a href={repo + "/contribute"} target="_blank" rel="noopener">Contributing guide ↗</a></li>
+            <li><a href={repo + "/issues"} target="_blank" rel="noopener">Issues ↗</a></li>
+            <li><a href={repo + "/discussions"} target="_blank" rel="noopener">Discussions ↗</a></li>
+            <li><a href={repo + "/pulls"} target="_blank" rel="noopener">Pull requests ↗</a></li>
+            <li><a href="/community/">Community ↗</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

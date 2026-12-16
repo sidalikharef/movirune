@@ -2,128 +2,510 @@ export const repo = "https://github.com/sidalikharef/movirune";
 export const site = new URL(
   process.env.SITE_URL || "https://movirune.sidalikharef.cc",
 );
-export const discord = process.env.DISCORD_INVITE;
-export const pages: Record<string, [string, string, string]> = {
-  "": [
-    "Your media. Every screen.",
-    "An open-source media player built around Rust, personal libraries and the freedom to choose where you watch.",
-    "Explore the foundation",
+export const discord = process.env.DISCORD_INVITE || "https://discord.gg/bcdaaJrh5";
+
+export const founder = {
+  name: "Sid-Ali Kharef",
+  title: "Founder, Project Lead & Core Maintainer",
+  portfolio: "https://sidalikharef.cc",
+  github: "https://github.com/sidalikharef",
+  linkedin: "https://www.linkedin.com/in/sid-ali-kharef-b5195419b/",
+  email: "sidalikharef@gmail.com",
+  discord: "https://discord.gg/bcdaaJrh5",
+  avatar: "https://github.com/sidalikharef.png?size=240",
+  bio: `Movirune began with a simple problem: a media file that plays on a computer
+  may fail on the living room TV. I started this project to build an independent,
+  lightweight, open-source media ecosystem where playback decisions stay on your
+  devices, not in a service. Movirune is developed in the open, under the GPL
+  license, with no mandatory accounts, no bundled catalogs, and no tracking.`,
+};
+
+export const nav = [
+  { href: "/", label: "Home" },
+  { href: "/features/", label: "Features" },
+  { href: "/platforms/", label: "Platforms" },
+  { href: "/roadmap/", label: "Roadmap" },
+  { href: "/open-source/", label: "Open Source" },
+  { href: "/community/", label: "Community" },
+  { href: repo, label: "GitHub", external: true },
+  { href: discord, label: "Join Discord", external: true },
+];
+
+export const footerProduct = [
+  { href: "/features/", label: "Features" },
+  { href: "/platforms/", label: "Platforms" },
+  { href: "/roadmap/", label: "Roadmap" },
+  { href: "/docs/", label: "Documentation" },
+  { href: "/downloads/", label: "Downloads" },
+  { href: "/faq/", label: "FAQ" },
+];
+export const footerDeveloper = [
+  { href: "/open-source/", label: "Open Source" },
+  { href: "/contributing/", label: "Contributing" },
+  { href: repo, label: "GitHub", external: true },
+  { href: repo + "/issues", label: "Issues", external: true },
+  { href: repo + "/discussions", label: "Discussions", external: true },
+];
+export const footerCommunity = [
+  { href: discord, label: "Discord", external: true },
+  { href: founder.portfolio, label: "Founder website", external: true },
+  { href: "/contact/", label: "Contact" },
+];
+export const footerLegal = [
+  { href: "/privacy/", label: "Privacy" },
+  { href: "/terms/", label: "Terms" },
+  { href: "/license/", label: "License" },
+  { href: "/security/", label: "Security reporting" },
+];
+
+export const hero = {
+  kicker: "Phase 1 · In active development",
+  headline: "Your media. Every screen.",
+  sub:
+    "A lightweight, open-source media experience built for the screens you already own.",
+  primary: { label: "Explore Movirune", href: "/features/" },
+  secondary: { label: "View on GitHub", href: repo },
+  tertiary: { label: "Join the Community", href: discord },
+  statusLabel: "In active development",
+  statusNote: "Public testing builds are coming later. No binaries are published yet.",
+};
+
+export type Status = "implemented" | "experimental" | "in-development" | "planned";
+
+export const statusLabel: Record<string, string> = {
+  implemented: "Implemented",
+  experimental: "Experimental",
+  "in-development": "In development",
+  planned: "Planned",
+};
+
+export interface ProductItem {
+  title: string;
+  image: string;
+  alt: string;
+  status: Status;
+  note: string;
+}
+
+export const product: ProductItem[] = [
+  {
+    title: "Cinematic discovery",
+    image: "/images/discovery.webp",
+    alt: "Movirune desktop discovery shelf showing movie posters",
+    status: "implemented",
+    note: "Offline desktop prototype with searchable poster rows and season browsing.",
+  },
+  {
+    title: "Movie and television details",
+    image: "/images/details.webp",
+    alt: "Movirune title details page",
+    status: "implemented",
+    note: "Movie and series detail views with metadata and season listings.",
+  },
+  {
+    title: "Personal watchlists",
+    image: "/images/watchlist.webp",
+    alt: "Movirune guest watchlist screen",
+    status: "implemented",
+    note: "Device-local watchlist that stays under your control, no account required.",
+  },
+  {
+    title: "Viewing profiles",
+    image: "/images/profiles.webp",
+    alt: "Movirune profiles and account screen",
+    status: "implemented",
+    note: "Independent viewing profiles with device session management.",
+  },
+  {
+    title: "Metadata discovery",
+    image: "/images/metadata.webp",
+    alt: "Movirune metadata discovery interface",
+    status: "experimental",
+    note: "TVmaze series search and TMDB browsing available through the account server.",
+  },
+  {
+    title: "Add-on management",
+    image: "/images/addons.webp",
+    alt: "Movirune community add-ons screen",
+    status: "experimental",
+    note: "Restricted community catalogue imports from approved manifests.",
+  },
+  {
+    title: "Playback controls",
+    image: "/images/playback.webp",
+    alt: "Movirune playback controls and diagnostics",
+    status: "implemented",
+    note: "Local MP4 playback launched through a separate system mpv window on Linux.",
+  },
+];
+
+export interface FeatureItem {
+  title: string;
+  description: string;
+  status: Status;
+}
+
+export const features: FeatureItem[] = [
+  {
+    title: "Lightweight by design",
+    description:
+      "Minimal JavaScript bundles, static delivery and a native Rust core keep the client small and fast.",
+    status: "implemented",
+  },
+  {
+    title: "Native playback architecture",
+    description:
+      "A Rust playback planner with FFprobe inspection and system mpv integration for direct local playback.",
+    status: "experimental",
+  },
+  {
+    title: "Personal media discovery",
+    description:
+      "Browse, search and organize your own media with device-local watchlists and profiles.",
+    status: "implemented",
+  },
+  {
+    title: "Optional accounts",
+    description:
+      "Sign-in is optional. Basic local playback works without an account; profiles and sync require one.",
+    status: "in-development",
+  },
+  {
+    title: "Independent viewing profiles",
+    description:
+      "Separate profiles per viewer with isolated watchlists, history and device sessions.",
+    status: "implemented",
+  },
+  {
+    title: "Local-first experience",
+    description:
+      "Preferences, watchlists and playback state live on your device by default.",
+    status: "implemented",
+  },
+  {
+    title: "Cross-device synchronization",
+    description:
+      "Incremental profile sync through the Go account service; full device pairing remains planned.",
+    status: "in-development",
+  },
+  {
+    title: "Extensible community add-ons",
+    description:
+      "Community manifests for metadata and sources, gated by approval and permission prompts.",
+    status: "experimental",
+  },
+  {
+    title: "Privacy-conscious architecture",
+    description:
+      "No mandatory analytics, no tracking cookies and local browser capability checks.",
+    status: "implemented",
+  },
+  {
+    title: "Self-hosting options",
+    description:
+      "Planned self-hosted streaming and media server components for home infrastructure.",
+    status: "planned",
+  },
+  {
+    title: "Smart TV accessibility",
+    description:
+      "TV-first navigation and focus management, starting with the Hisense VIDAA client.",
+    status: "experimental",
+  },
+];
+
+export interface PlatformItem {
+  name: string;
+  status: Status;
+  icon: string;
+  note?: string;
+}
+
+export const platforms: PlatformItem[] = [
+  {
+    name: "Linux (Fedora)",
+    status: "experimental",
+    icon: "🐧",
+    note: "Experimental Tauri shell launched on Fedora 45.",
+  },
+  {
+    name: "Windows",
+    status: "in-development",
+    icon: "🪟",
+    note: "Windows desktop shell in development; interactive testing pending.",
+  },
+  {
+    name: "macOS",
+    status: "planned",
+    icon: "🍎",
+    note: "Intel and Apple Silicon validation planned.",
+  },
+  {
+    name: "Hisense VIDAA",
+    status: "experimental",
+    icon: "📺",
+    note: "Important TV target. Experimental web client; physical device validation pending.",
+  },
+  {
+    name: "Android TV",
+    status: "planned",
+    icon: "📺",
+    note: "Remote testing pending.",
+  },
+  {
+    name: "Google TV",
+    status: "planned",
+    icon: "📺",
+    note: "Remote testing pending.",
+  },
+  {
+    name: "Samsung Tizen",
+    status: "planned",
+    icon: "📺",
+    note: "Browser and packaging checks planned.",
+  },
+  {
+    name: "LG webOS",
+    status: "planned",
+    icon: "📺",
+    note: "Browser and packaging checks planned.",
+  },
+  {
+    name: "Amazon Fire TV",
+    status: "planned",
+    icon: "📺",
+    note: "Planned; not yet tested on device.",
+  },
+  {
+    name: "Android",
+    status: "planned",
+    icon: "📱",
+    note: "Phones and tablets planned.",
+  },
+  {
+    name: "iOS and iPadOS",
+    status: "planned",
+    icon: "📱",
+    note: "iPhone and iPad planned.",
+  },
+  {
+    name: "Apple TV",
+    status: "planned",
+    icon: "📺",
+    note: "tvOS planned.",
+  },
+  {
+    name: "Web",
+    status: "planned",
+    icon: "🌐",
+    note: "Browser client and PWA planned.",
+  },
+  {
+    name: "Roku",
+    status: "planned",
+    icon: "📺",
+    note: "Exploratory platform; subject to feasibility.",
+  },
+];
+
+export interface RoadmapItem {
+  title: string;
+  status: string;
+  description: string;
+}
+
+export const roadmap: RoadmapItem[] = [
+  {
+    title: "Rust core and workspace foundations",
+    status: "Completed",
+    description: "Initial Rust workspace, playback contracts, local FFprobe inspection and a playback planner.",
+  },
+  {
+    title: "Cinematic desktop discovery",
+    status: "Completed",
+    description: "Offline prototype with poster shelves, demo titles, season browsing and a guest watchlist.",
+  },
+  {
+    title: "TVmaze live series search and TMDB adapter",
+    status: "Completed",
+    description: "Optional TMDB adapter implemented; live verification, provider crosswalks and localization remain pending.",
+  },
+  {
+    title: "Optional Go accounts and isolated profiles",
+    status: "Completed",
+    description: "Initial PostgreSQL accounts and profiles API implemented; account recovery pending.",
+  },
+  {
+    title: "Profile-scoped search and restricted community catalogue",
+    status: "Completed",
+    description: "Profile-scoped TVmaze search and restricted community catalogue imports implemented.",
+  },
+  {
+    title: "External Linux mpv adapter",
+    status: "Completed",
+    description: "External mpv adapter implemented; embedded playback and library indexing remain pending.",
+  },
+  {
+    title: "Incremental profile sync API",
+    status: "Completed",
+    description: "Incremental sync API implemented; full device pairing remains planned.",
+  },
+  {
+    title: "VIDAA application and physical device verification",
+    status: "In progress",
+    description: "VIDAA client for Hisense TVs; physical device validation is pending.",
+  },
+  {
+    title: "Mobile and additional TV platforms",
+    status: "Planned",
+    description: "Android, iOS, Android TV, Google TV, Samsung Tizen, LG webOS, Amazon Fire TV and Apple TV.",
+  },
+  {
+    title: "Self-hosted services, accessibility review and release preparation",
+    status: "Planned",
+    description: "Docker and home server options, accessibility review and release preparation.",
+  },
+];
+
+export const performance = {
+  title: "Engineering measurements",
+  intro:
+    "The figures below are single local observations from the project's measurement scripts on a Fedora 45 host (Intel i7-6700K, 31 GiB RAM). They are indicative and include scheduling noise, not guaranteed cold starts.",
+  rows: [
+    {
+      label: "Desktop initial JavaScript (gzip)",
+      value: "≈ 16.73 KB",
+      note: "Measured with the latest lightweight client build; warm-cache reference.",
+    },
+    {
+      label: "TV initial JavaScript (gzip)",
+      value: "≈ 9.65 KB",
+      note: "TV client bundle measured independently of the desktop shell.",
+    },
+    {
+      label: "Static website JavaScript",
+      value: "0 bytes",
+      note: "This site ships zero client-side JavaScript by default.",
+    },
+    {
+      label: "Release startup (warm cache)",
+      value: "≈ 865 ms",
+      note: "New process to accessible view in a warm-cache observation on Fedora.",
+    },
   ],
-  features: [
-    "Cinematic discovery",
-    "Browse fictional poster rows, search eight demo titles and explore seasons in the desktop prototype. The guest watchlist stays on your device. No streams are bundled.",
-    "A separate Rust planner evaluates device formats. The Linux prototype opens local MP4 files in system mpv. Embedded playback and library indexing are planned. Native HLS depends on the TV browser.",
+  conditions: [
+    "Headless Chromium loads local artifacts at 1280×800.",
+    "Sizes are gzip level 9 per loaded script; initial raw JS figures differ.",
+    "CDP heap sampled after 500 ms; navigation p95 measured over repeated transitions.",
+    "Native launch measured with a graphical session; XWayland and the Fedora WebKit DMABUF workaround active.",
+    "OS disk caches were not flushed; results are individual launches, not guarantees.",
   ],
-  platforms: [
-    "Platform lab",
-    "The Fedora media player prototype runs in Tauri. The Windows media player shares that shell. A macOS media player needs separate Intel and Apple Silicon validation.",
-    "The VIDAA media player is a Hisense streaming application experiment. Android TV and Google TV need remote tests. LG webOS and Samsung Tizen require separate browser and packaging checks.",
-  ],
-  download: [
-    "Download center",
-    "There are no public binaries. Build from source to explore the current clients, or follow GitHub Releases.",
-    "Before installing future builds, check the platform and architecture. Compare the published digest and verify signatures with a trusted maintainer key when available.",
-  ],
-  roadmap: [
-    "Development roadmap",
-    "First we need repeatable local playback and evidence from real devices. Each milestone depends on test results.",
-    "The development browser client offers optional accounts, multiple viewing profiles and watchlist sync. Profiles can enable TVmaze series search. Smart TV QR pairing is planned. Local playback should work without an account. Optional self-hosted services come later.",
-  ],
-  community: [
-    "Open source. Built for everyone.",
-    "Share a device result, help a newcomer or bring a translation to the project.",
-    "Include model, firmware, playback format and steps in compatibility reports. Remove serial numbers, credentials and personal URLs.",
-  ],
-  contribute: [
-    "Make your first change",
-    "Pick a focused issue, discuss your approach and fork the repository. Work on a feature branch and test locally.",
-    "Use git commit -s for DCO sign-off. Include commands, results and screenshots in the pull request. Translation proposals should include locale and context. Documentation fixes can start with the setup guides.",
-  ],
-  developers: [
-    "Developer workspace",
-    "Cargo owns the Rust crates. pnpm and Turborepo connect Preact clients with shared TypeScript packages.",
-    "Start with pnpm install --frozen-lockfile and pnpm build. Run cargo test --workspace and pnpm test before submitting a change.",
-  ],
-  docs: [
-    "Documentation",
-    "Start with your operating system, then follow a source from inspection to playback planning.",
-    "The threat model defines requirements for future network access. TV testing uses only authorized sample files served by the operator.",
-  ],
-  addons: [
-    "Community media add-ons",
-    "An early TypeScript manifest contract describes catalog, metadata, stream and subtitle resources.",
-    "The browser prototype has one built-in TVmaze connector. No community store or arbitrary manifest installation exists. Help design schema validation, permission prompts and provider isolation before connecting sources.",
-  ],
-  "self-hosting": [
-    "A server at home",
-    "A self-hosted streaming server could adapt personal media for a TV that cannot decode the original file.",
-    "The planned FFmpeg streaming engine will need pairing, restricted file access and job limits. No media server image is published.",
-  ],
-  about: [
-    "Independent by choice",
-    "Movirune began with a simple problem. A file that plays on a computer may fail on the living room TV.",
-    "We want an open-source streaming application with native performance and no mandatory subscription for basic local playback.",
-  ],
-  contact: [
-    "Get in touch",
-    "Use GitHub Issues for reproducible problems and Discussions for technical questions.",
-    "For security concerns, use GitHub private vulnerability reporting. Keep private media links out of public reports.",
-  ],
-  security: [
-    "Report privately",
-    "Use GitHub private vulnerability reporting for suspected vulnerabilities. Never post exploit details in a public issue.",
-    "Include affected versions, impact and minimal reproduction steps using your own systems. The security policy describes private fallback contact.",
-  ],
-  privacy: [
-    "Privacy and control",
-    "These clients have no mandatory analytics. Browser capability checks run locally. The website sets no tracking cookies.",
-    "Optional series searches send your query through the account server to TVmaze. Web requests expose network information to hosting providers. External services such as GitHub apply their own policies when you follow links. Avoid including personal data in reports.",
-  ],
-  terms: [
-    "Authorized media only",
-    "Use Movirune only with files and services you have permission to access. The project supplies no subscriptions, channels or movie catalog.",
-    "Third-party services have their own terms. Platform names identify development targets and imply no endorsement, certification or affiliation.",
-  ],
-  license: [
-    "GPL-3.0-or-later",
-    "You can study, modify and redistribute Movirune under GNU GPL version 3 or any later version.",
-    "Review the full license for source-distribution obligations and warranty terms. Third-party components retain their own notices.",
-  ],
-  changelog: [
-    "Development log",
-    "Unreleased · The initial repository established governance, contribution rules and a security policy.",
-    "Phase 1 adds the Rust planner, local FFprobe inspection, a fictional discovery demo, TV playback tests and shared visual identity.",
-  ],
-  releases: [
-    "Release history",
-    "No production release has been published. Development snapshots may change without migration support.",
-    "Future release notes should identify verified platforms, known limitations, checksums and signature instructions.",
-  ],
-  brand: [
-    "Brand resources",
-    "The folded M frames a play symbol. Its violet stroke carries across launchers, TV screens and documentation.",
-    "Use the original vector artwork and preserve its spacing. The preview below shows both background treatments.",
+  memoryNote:
+    "The desktop memory target (150 MB process tree) remains unmet in the latest release observations. Image decoding and graphics buffer retention are still over budget.",
+};
+
+export const architecture = {
+  title: "How Movirune is built",
+  intro:
+    "Movirune prioritizes a lightweight architecture so the player stays fast on modest hardware and inexpensive to run on TVs. The stack below explains the production path; detailed engineering documentation is available in the repository.",
+  layers: [
+    {
+      name: "Rust native media engine",
+      role: "Playback planning, media inspection and native logic.",
+      detail: "FFprobe-powered inspection and a Rust planner that decides direct play, remux, convert or reject per device.",
+    },
+    {
+      name: "Tauri desktop shell",
+      role: "Cross-platform desktop container for the Preact interface.",
+      detail: "Fedora and Windows desktop shells share the Tauri runtime; macOS validation is planned.",
+    },
+    {
+      name: "Preact application interfaces",
+      role: "Desktop, TV and browser user interfaces.",
+      detail: "Component UI rendered with Preact, shared TypeScript packages and design tokens.",
+    },
+    {
+      name: "Go account and synchronization services",
+      role: "Optional accounts, profiles and incremental sync.",
+      detail: "PostgreSQL-backed API; accounts are optional and local playback works without signing in.",
+    },
+    {
+      name: "PostgreSQL persistence",
+      role: "Account, profile and sync data storage.",
+      detail: "Used by the optional Go account service; not required for local media playback.",
+    },
+    {
+      name: "Astro website",
+      role: "This static marketing site.",
+      detail: "Zero client-side JavaScript by default, statically generated and hosted on a home server.",
+    },
+    {
+      name: "Local-first storage",
+      role: "Device-local preferences, watchlists and playback state.",
+      detail: "Data stays on your device by default; sync is opt-in through an account.",
+    },
+    {
+      name: "FFmpeg and mpv integrations",
+      role: "Media transcoding and playback backends.",
+      detail: "FFmpeg for planned streaming/remux work; system mpv for local Linux playback on request.",
+    },
   ],
 };
-export const platforms = [
-  ["In development", "Windows installer", "Fedora RPM", "Hisense VIDAA"],
-  [
-    "Planned",
-    "Debian and Ubuntu DEB",
-    "Arch and other Linux distributions",
-    "Linux AppImage",
-    "macOS Intel and Apple Silicon",
-    "Android phones and tablets",
-    "iOS (iPhone and iPad)",
-    "Android TV",
-    "Google TV",
-    "LG webOS",
-    "Samsung Tizen",
-    "Amazon Fire TV",
-    "Apple TV / tvOS",
-    "Web browsers and PWA",
-    "Docker server",
-    "Linux and home media servers",
-    "NAS and Roku (feasibility pending)",
+
+export const openSource = {
+  title: "Open source by design",
+  intro:
+    "Movirune is developed in the open. Anyone can inspect, modify and redistribute the code under the project's license.",
+  license: "GPL-3.0-or-later",
+  links: [
+    { label: "GitHub repository", url: repo },
+    { label: "Contributing guide", url: repo + "/contribute" },
+    { label: "Discussions", url: repo + "/discussions" },
+    { label: "Issues", url: repo + "/issues" },
+    { label: "Good first issues", url: repo + "/issues?q=is%3Aopen+label%3A%22good+first+issue%22" },
+    { label: "Security policy", url: repo + "/security/policy" },
   ],
+};
+
+export const community = {
+  title: "Join the community",
+  invite: discord,
+  intro:
+    "Movirune is built by developers, designers, translators, testers and media enthusiasts. Join the official Discord to discuss development, follow announcements and get support.",
+  roles: [
+    "Rust developers",
+    "Go developers",
+    "TypeScript developers",
+    "UI/UX designers",
+    "Smart TV testers",
+    "Translators",
+    "Technical writers",
+  ],
+};
+
+export const faq = [
+  {
+    q: "Can I install Movirune today?",
+    a: "No public binaries are published yet. Developers can build the desktop shell from source; public testing builds are coming later.",
+  },
+  {
+    q: "Is Movirune a Stremio alternative?",
+    a: "That is a long-term goal. Movirune is independent and has no bundled catalog or working provider runtime.",
+  },
+  {
+    q: "Will I need a subscription?",
+    a: "Basic local playback is intended to remain free. Bring media you have permission to use.",
+  },
+  {
+    q: "Which platforms are supported?",
+    a: "No platform currently has supported or released status. Fedora and VIDAA are experimental; Windows is in development; the remaining targets are planned. See the Platforms page.",
+  },
+  {
+    q: "Is my data tracked?",
+    a: "No. There is no mandatory analytics, no tracking cookies and no external marketing scripts on this site.",
+  },
+  {
+    q: "How do I contribute?",
+    a: "Pick a focused issue, fork the repository, work on a feature branch, test locally and open a pull request against `develop` with a DCO sign-off (`git commit -s`).",
+  },
 ];

@@ -1,0 +1,26 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, repo } from "../data";
+---
+<BaseLayout
+  title="Self-Hosting"
+  description="Movirune self-hosting options: planned Docker, Linux servers, home media servers and feasible NAS devices."
+  pathname="/self-hosting/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Self-hosting</span>
+        <h2 class="section-title">A server at home</h2>
+        <p class="section-sub">A self-hosted streaming server could adapt personal media for a TV that cannot decode the original file.</p>
+      </div>
+      <ul>
+        <li><strong>Planned:</strong> Docker, Linux servers, home media servers and feasible NAS devices.</li>
+        <li><strong>Planned FFmpeg streaming engine</strong> will need pairing, restricted file access and job limits.</li>
+        <li><strong>No media server image is published yet.</strong></li>
+        <li><strong>Basic local playback</strong> is intended to require no subscription and no server.</li>
+      </ul>
+    </div>
+  </section>
+</BaseLayout>

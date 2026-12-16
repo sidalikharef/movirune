@@ -1,0 +1,279 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, hero, product, features, platforms, performance, architecture, roadmap, openSource, community, founder, discord, repo, statusLabel } from "../data";
+---
+<BaseLayout
+  title="Home"
+  description={hero.sub}
+  pathname="/"
+  image="/og.png"
+>
+  <!-- Hero -->
+  <section class="hero section" style="border-top:none;">
+    <div class="container">
+      <div class="hero-grid">
+        <div class="hero-content">
+          <span class="hero-kicker">{hero.kicker}</span>
+          <h1 class="hero-title">{hero.headline}</h1>
+          <p class="hero-sub">{hero.sub}</p>
+          <div class="hero-ctas">
+            <a class="button primary" href={hero.primary.href}>{hero.primary.label}</a>
+            <a class="button" href={hero.secondary.href}>{hero.secondary.label}</a>
+            <a class="button" href={hero.tertiary.href}>{hero.tertiary.label}</a>
+          </div>
+          <div class="hero-status">
+            <span class="dot" aria-hidden="true"></span>
+            <span><strong>{hero.statusLabel}.</strong> {hero.statusNote}</span>
+          </div>
+        </div>
+        <div class="hero-figure">
+          <figure role="img" aria-label="Movirune desktop interface showcase" class="cinematic-frame">
+            <img
+              src="/images/discovery.webp"
+              width="1150"
+              height="807"
+              alt="Movirune desktop application showing cinematic poster discovery shelves"
+              loading="eager"
+              decoding="async"
+            />
+          </figure>
+          <p class="small" style="text-align:center;margin-top:10px;color:#8a869c;">Genuine application capture — Fedora desktop prototype</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Product experience -->
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Product experience</span>
+        <h2 class="section-title">The interface, captured as it runs</h2>
+        <p class="section-sub">Every image below is a genuine capture of the Movirune application. Badges distinguish functionality that is implemented from features still planned.</p>
+      </div>
+      <div class="product-list">
+        {product.map((item, i) => {
+          const rowCls = i % 2 === 1 ? "product-item reverse" : "product-item";
+          const badgeCls = "status-badge " + item.status;
+          return (
+            <div class={rowCls}>
+              <div class="image-wrap cinematic-frame">
+                <img
+                  src={item.image}
+                  width={item.image.endsWith("watchlist.webp") ? 390 : 1280}
+                  height={item.image.endsWith("watchlist.webp") ? 880 : 720}
+                  alt={item.alt}
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <div class="meta">
+                <h3>{item.title}</h3>
+                <p>{item.note}</p>
+                <div class="status-line">
+                  <span class={badgeCls}>{statusLabel[item.status]}</span>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  </section>
+
+  <!-- Features -->
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Engineering objectives</span>
+        <h2 class="section-title">Features, honestly labeled</h2>
+        <p class="section-sub">Each feature is marked with its real status: implemented, experimental, in development or planned. Nothing here is overstated.</p>
+      </div>
+      <div class="feature-grid">
+        {features.map((item) => {
+          const badgeCls = "status-badge " + item.status;
+          return (
+            <div class="feature-card">
+              <div class="status-line" style="margin-bottom:10px;">
+                <span class={badgeCls}>{statusLabel[item.status]}</span>
+              </div>
+              <h3>{item.title}</h3>
+              <p>{item.description}</p>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  </section>
+
+  <!-- Platform ecosystem -->
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Platform ecosystem</span>
+        <h2 class="section-title">Where Movirune runs</h2>
+        <p class="section-sub">Compatibility targets derived from the public roadmap. Physical device validation is pending for TV platforms; no store badges are shown because no public build is published yet.</p>
+      </div>
+      <div class="platform-grid">
+        {platforms.map((item) => {
+          const cardCls = item.name === "Hisense VIDAA" ? "platform-card vidaa" : "platform-card";
+          const badgeCls = "status-badge " + item.status;
+          return (
+            <div class={cardCls}>
+              <span class="platform-badge">{item.icon}</span>
+              <div>
+                <div class="platform-name">{item.name}</div>
+                <span class={badgeCls} style="margin-top:6px;float:none;">
+                  {statusLabel[item.status]}
+                </span>
+              </div>
+              <p class="platform-note">{item.note}</p>
+            </div>
+          );
+        })}
+      </div>
+      <p class="small" style="margin-top:14px;">Statuses follow the repository roadmap. "Tested" means a documented result for a specific environment; "released" requires a published build. No target currently has released or supported status.</p>
+    </div>
+  </section>
+
+  <!-- Performance -->
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Engineering measurements</span>
+        <h2 class="section-title">Lightweight by measurement</h2>
+        <p class="section-sub">Genuine figures from the project's measurement scripts. Benchmark conditions are listed below so the numbers can be interpreted correctly.</p>
+      </div>
+      <div class="table-wrap">
+        <table class="perf-table">
+          <thead>
+            <tr><th>Metric</th><th>Value</th><th>Condition</th></tr>
+          </thead>
+          <tbody>
+            {performance.rows.map((row) => (
+              <tr>
+                <td>{row.label}</td>
+                <td><span class="perf-value">{row.value}</span></td>
+                <td>{row.note}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div class="condition-list" style="margin-top:22px;">
+        {performance.conditions.map((c) => <p>{c}</p>)}
+      </div>
+      <p class="small" style="margin-top:18px;"><strong>Memory target.</strong> {performance.memoryNote}</p>
+    </div>
+  </section>
+
+  <!-- Architecture -->
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Architecture</span>
+        <h2 class="section-title">How Movirune is built</h2>
+        <p class="section-sub">{architecture.intro} See the repository's engineering documentation for the full technical picture.</p>
+      </div>
+      <div class="arch-grid">
+        {architecture.layers.map((layer) => (
+          <div class="arch-card">
+            <span class="role">{layer.role}</span>
+            <h3>{layer.name}</h3>
+            <p>{layer.detail}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- Roadmap -->
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Development timeline</span>
+        <h2 class="section-title">Roadmap</h2>
+        <p class="section-sub">Derived from the public repository roadmap. No invented percentages or release dates.</p>
+      </div>
+      <ul class="timeline">
+        {roadmap.map((item) => {
+          const statusCls = "status " + item.status.toLowerCase().replace(" ", "-");
+          return (
+            <li>
+              <span class={statusCls}>{item.status}</span>
+              <h3>{item.title}</h3>
+              <p>{item.description}</p>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  </section>
+
+  <!-- Open source -->
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Open source</span>
+        <h2 class="section-title">Open source by design</h2>
+        <p class="section-sub">{openSource.intro}</p>
+      </div>
+      <div class="open-source-grid">
+        {openSource.links.map((link) => (
+          <a href={link.url} target="_blank" rel="noopener">{link.label}</a>
+        ))}
+      </div>
+      <p class="small" style="margin-top:14px;"><strong>License:</strong> {openSource.license}. Third-party components retain their respective licenses.</p>
+    </div>
+  </section>
+
+  <!-- Community -->
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Community</span>
+        <h2 class="section-title">Join the Movirune community</h2>
+        <p class="section-sub">{community.intro}</p>
+      </div>
+      <div class="hero-ctas" style="justify-content:center;">
+        <a class="button primary" href={community.invite}>Join Discord ↗</a>
+      </div>
+      <p class="small" style="margin-top:16px;text-align:center;">Invitation: {community.invite}</p>
+      <ul class="community-roles">
+        {community.roles.map((role) => <li>{role}</li>)}
+      </ul>
+    </div>
+  </section>
+
+  <!-- Founder -->
+  <section class="section">
+    <div class="container">
+      <div class="founder-wrap">
+        <div>
+          <img
+            src={founder.avatar}
+            width="240"
+            height="240"
+            alt={founder.name}
+            class="founder-avatar"
+            loading="lazy"
+            decoding="async"
+          />
+        </div>
+        <div class="founder-card">
+          <span class="section-label">Founder</span>
+          <h2>{founder.name}</h2>
+          <div class="role">{founder.title}</div>
+          <p>{founder.bio}</p>
+          <div class="founder-links">
+            <a href={founder.portfolio} target="_blank" rel="noopener">Portfolio &rarr;</a>
+            <a href={founder.github} target="_blank" rel="noopener">GitHub &rarr;</a>
+            <a href={founder.linkedin} target="_blank" rel="noopener">LinkedIn &rarr;</a>
+            <a href={"mailto:" + founder.email}>Email &rarr;</a>
+            <a href={founder.discord} target="_blank" rel="noopener">Discord &rarr;</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

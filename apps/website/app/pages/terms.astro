@@ -1,0 +1,28 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, repo } from "../data";
+---
+<BaseLayout
+  title="Terms"
+  description="Movirune terms of use: authorized media only, no bundled catalog or subscriptions, platform names imply no endorsement."
+  pathname="/terms/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Terms</span>
+        <h2 class="section-title">Authorized media only</h2>
+        <p class="section-sub">Use Movirune only with files and services you have permission to access.</p>
+      </div>
+      <ul>
+        <li><strong>No bundled content.</strong> The project supplies no subscriptions, channels, movie catalog or unauthorized streams.</li>
+        <li><strong>Your responsibility.</strong> Use only media you are authorized to access.</li>
+        <li><strong>Third-party services.</strong> Connected services have their own terms.</li>
+        <li><strong>Platform names.</strong> Platform names identify development targets and imply no endorsement, certification or affiliation with device manufacturers or services such as Stremio.</li>
+        <li><strong>No warranty.</strong> Software is provided under the GPL-3.0-or-later license; review the license for warranty terms.</li>
+      </ul>
+      <p class="small" style="margin-top:18px;">Read the full license: <a href="/license/">GPL-3.0-or-later ↗</a>.</p>
+    </div>
+  </section>
+</BaseLayout>

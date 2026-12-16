@@ -1,0 +1,27 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, repo } from "../data";
+---
+<BaseLayout
+  title="Community Media Add-ons"
+  description="Movirune community add-ons: an early TypeScript manifest contract for catalog, metadata, stream and subtitle resources."
+  pathname="/addons/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Add-ons</span>
+        <h2 class="section-title">Community media add-ons</h2>
+        <p class="section-sub">An early TypeScript manifest contract describes catalog, metadata, stream and subtitle resources.</p>
+      </div>
+      <ul>
+        <li><strong>One built-in connector.</strong> The browser prototype has a TVmaze connector.</li>
+        <li><strong>No community store.</strong> No arbitrary manifest installation exists yet.</li>
+        <li><strong>Restricted catalogue.</strong> Approved public manifests can be reviewed and installed by browser profiles; listings do not provide playback.</li>
+        <li><strong>Help wanted.</strong> Schema validation, permission prompts and provider isolation before connecting sources.</li>
+      </ul>
+      <p class="small" style="margin-top:18px;">Read more: <a href={repo + "/blob/develop/docs/architecture/providers.md"} target="_blank" rel="noopener">Provider architecture ↗</a>.</p>
+    </div>
+  </section>
+</BaseLayout>

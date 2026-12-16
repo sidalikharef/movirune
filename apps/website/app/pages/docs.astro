@@ -1,0 +1,40 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, repo } from "../data";
+const guides = [
+  { path: "architecture/overview", label: "Architecture overview" },
+  { path: "architecture/playback", label: "Playback architecture" },
+  { path: "development/fedora", label: "Fedora development setup" },
+  { path: "development/windows", label: "Windows development setup" },
+  { path: "platforms/vidaa", label: "VIDAA platform testing" },
+  { path: "security/threat-model", label: "Threat model" },
+];
+---
+<BaseLayout
+  title="Documentation"
+  description="Movirune technical documentation: architecture, playback, development setup, VIDAA platform testing and threat model."
+  pathname="/docs/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Documentation</span>
+        <h2 class="section-title">Documentation</h2>
+        <p class="section-sub">Technical guides from the repository, served as static pages.</p>
+      </div>
+      <div class="grid-2">
+        {guides.map((g) => (
+          <a class="card" href={"/guides/" + g.path + ".md"} style="text-decoration:none;color:inherit;">
+            <h3 style="margin:0 0 8px;">{g.label}</h3>
+            <p style="margin:0;color:var(--muted);font-size:0.95rem;">Read the {g.label.toLowerCase()} guide</p>
+          </a>
+        ))}
+        <a class="card" href={repo + "/tree/develop/docs"} target="_blank" rel="noopener" style="text-decoration:none;color:inherit;">
+          <h3 style="margin:0 0 8px;">Full docs folder</h3>
+          <p style="margin:0;color:var(--muted);font-size:0.95rem;">Browse all repository documentation on GitHub</p>
+        </a>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

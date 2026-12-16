@@ -1,0 +1,39 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, community, repo, founder } from "../data";
+---
+<BaseLayout
+  title="Community"
+  description="Join the official Movirune Discord community. Opportunities for Rust, Go and TypeScript developers, UI/UX designers, Smart TV testers, translators and technical writers."
+  pathname="/community/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Community</span>
+        <h2 class="section-title">Join the Movirune community</h2>
+        <p class="section-sub">{community.intro}</p>
+      </div>
+      <div class="hero-ctas" style="justify-content:center;">
+        <a class="button primary" href={community.invite}>Join Discord ↗</a>
+      </div>
+      <p class="small" style="margin-top:16px;text-align:center;">Official invitation: {community.invite}</p>
+      <h3 style="margin:26px 0 10px;">Ways to participate</h3>
+      <p style="margin-bottom:14px;">We welcome:</p>
+      <ul class="community-roles">
+        {community.roles.map((role) => <li>{role}</li>)}
+      </ul>
+      <div class="grid-2" style="margin-top:26px;">
+        <div class="card">
+          <h3 style="margin:0 0 10px;">Discord</h3>
+          <p style="margin:0;">Discuss development, follow announcements, share feedback, ask for support and connect with contributors.</p>
+        </div>
+        <div class="card">
+          <h3 style="margin:0 0 10px;">GitHub</h3>
+          <p style="margin:0;">Issues, discussions, pull requests and good first issues are all on <a href={repo} target="_blank" rel="noopener">GitHub ↗</a>.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

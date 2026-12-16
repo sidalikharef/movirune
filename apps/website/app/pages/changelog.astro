@@ -1,0 +1,25 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, repo } from "../data";
+---
+<BaseLayout
+  title="Development Log"
+  description="Movirune development log and release history."
+  pathname="/changelog/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Changelog</span>
+        <h2 class="section-title">Development log</h2>
+        <p class="section-sub">Unreleased. No production release has been published.</p>
+      </div>
+      <ul>
+        <li><strong>Initial repository:</strong> established governance, contribution rules and a security policy.</li>
+        <li><strong>Phase 1:</strong> Rust playback planner, local FFprobe inspection, fictional discovery demo, TV playback tests and shared visual identity.</li>
+      </ul>
+      <p class="small" style="margin-top:16px;">Future release notes should identify verified platforms, known limitations, checksums and signature instructions. See <a href={repo + "/blob/develop/CHANGELOG.md"} target="_blank" rel="noopener">CHANGELOG.md ↗</a>.</p>
+    </div>
+  </section>
+</BaseLayout>

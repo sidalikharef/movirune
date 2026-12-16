@@ -1,0 +1,33 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, roadmap, repo } from "../data";
+---
+<BaseLayout
+  title="Roadmap"
+  description="Movirune public development roadmap: completed, current and upcoming milestones, with no invented percentages or release dates."
+  pathname="/roadmap/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Roadmap</span>
+        <h2 class="section-title">Development timeline</h2>
+        <p class="section-sub">Derived from the public repository roadmap. Each milestone enters develop through review. No invented percentage completion or release dates.</p>
+      </div>
+      <ul class="timeline">
+        {roadmap.map((item) => {
+          const statusCls = "status " + item.status.toLowerCase().replace(" ", "-");
+          return (
+            <li>
+              <span class={statusCls}>{item.status}</span>
+              <h3>{item.title}</h3>
+              <p>{item.description}</p>
+            </li>
+          );
+        })}
+      </ul>
+      <p class="small" style="margin-top:18px;">Read the full roadmap and acceptance criteria in the repository: <a href={repo + "/blob/develop/ROADMAP.md"} target="_blank" rel="noopener">ROADMAP.md ↗</a>.</p>
+    </div>
+  </section>
+</BaseLayout>

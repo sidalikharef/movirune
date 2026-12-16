@@ -1,0 +1,36 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, repo } from "../data";
+---
+<BaseLayout
+  title="Brand Resources"
+  description="Movirune brand resources: logo usage, color palette and downloadable assets."
+  pathname="/brand/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Brand</span>
+        <h2 class="section-title">Brand resources</h2>
+        <p class="section-sub">The folded M frames a play symbol. Its violet stroke carries across launchers, TV screens and documentation.</p>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h3 style="margin:0 0 10px;">Logo lockups</h3>
+          <p style="margin:0;">Use assets/branding/movirune.svg as the original horizontal master. Keep one quarter of the symbol width clear on every side. Minimum widths: 16 px for the mark, 140 px for a wordmark.</p>
+        </div>
+        <div class="card">
+          <h3 style="margin:0 0 10px;">Colors</h3>
+          <p style="margin:0;">Violet #8B5CF6 and indigo #6366F1 identify the mark. Use #F5F3FF on #0C0C18 or #1B1932.</p>
+        </div>
+      </div>
+      <div class="samples" style="margin-top:26px;border-radius:14px;overflow:hidden;border:1px solid #2d2948;background:#0a0914;" role="img" aria-label="Dark and light versions of the Movirune logo">
+        <img src="/light.png" alt="Light Movirune logo" loading="lazy" decoding="async" style="width:50%;height:auto;display:block;float:left;" />
+        <img src="/dark.png" alt="Dark Movirune logo" loading="lazy" decoding="async" style="width:50%;height:auto;display:block;float:right;" />
+        <div style="clear:both;"></div>
+      </div>
+      <p class="small" style="margin-top:14px;"><a href={repo + "/blob/develop/BRAND_GUIDELINES.md"} target="_blank" rel="noopener">Full brand guidelines ↗</a> · <a href="/monogram.svg" download>Download SVG monogram</a></p>
+    </div>
+  </section>
+</BaseLayout>

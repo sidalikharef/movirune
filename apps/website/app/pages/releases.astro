@@ -1,0 +1,22 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, repo } from "../data";
+---
+<BaseLayout
+  title="Release History"
+  description="Movirune release history: no production release published yet."
+  pathname="/releases/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Releases</span>
+        <h2 class="section-title">Release history</h2>
+        <p class="section-sub">No production release has been published. Development snapshots may change without migration support.</p>
+      </div>
+      <p>When releases are published, notes will identify verified platforms, known limitations, checksums and signature instructions.</p>
+      <p class="small" style="margin-top:18px;"><a href={repo + "/releases"} target="_blank" rel="noopener">GitHub Releases ↗</a></p>
+    </div>
+  </section>
+</BaseLayout>
