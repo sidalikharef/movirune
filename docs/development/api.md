@@ -31,3 +31,7 @@ For a disposable Compose project include both http://127.0.0.1:5173 and http://1
 In Profiles choose Show sessions to list or revoke other sessions. With a selected profile open Add-ons, install TVmaze and submit a series title. Verify another profile starts without the connector. Disable or uninstall it to prevent new requests. Search terms are shared with TVmaze only when submitted. Run MOVIRUNE_LIVE_TVMAZE=1 node tests/accounts.mjs against the disposable project for a live lookup. Ordinary CI keeps the external lookup disabled.
 
 For manual acceptance use a disposable account. Under Profiles select a profile and expand Manage. Rename it, set a PIN, reject a wrong PIN, then unlock it. Try removing the PIN, cancel a deletion and verify the profile remains. Confirm deletion only for disposable test data. Under Account security change a test password and confirm other sessions lose access. Verify signing in with the new password.
+
+## CI dependencies
+
+Local Compose keeps the usual Docker Hub defaults. Validation selects the Docker Official Images mirror on public ECR for PostgreSQL and the Go builder. When updating a pin, compare the OCI index digests from docker buildx imagetools inspect on docker.io/library and public.ecr.aws/docker/library for the identical version tag. Update both CI references and local version defaults together. Verify the Linux cargo-deny archive against the SHA-256 digest published on the EmbarkStudios GitHub release before updating its pinned workflow command. The same advisory and license checks remain required.
