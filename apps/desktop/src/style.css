@@ -3,7 +3,7 @@
   min-height: 100vh;
 }
 aside {
-  background: #0e1723;
+  background: #131125;
   padding: 36px 20px;
   min-width: 235px;
   border-right: 1px solid #1b2735;
@@ -21,8 +21,8 @@ nav button {
   color: #b6c5d5;
 }
 [aria-current] {
-  background: #173333;
-  color: #76efd0;
+  background: var(--surface);
+  color: var(--focus);
 }
 main {
   padding: 5vh 5vw;
@@ -42,7 +42,7 @@ h2 {
   margin: 15px 0 36px;
 }
 article button {
-  background: #76efd0;
+  background: var(--focus);
   color: #092021;
   font-weight: 600;
   font-size: 15px;

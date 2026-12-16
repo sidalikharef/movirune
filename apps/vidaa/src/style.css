@@ -2,7 +2,7 @@ main {
   padding: 5vh 7vw;
   font-size: 2vw;
   min-height: 100vh;
-  background: radial-gradient(ellipse at top right, #18414d, transparent 72%);
+  background: radial-gradient(ellipse at top right, #372458, transparent 72%);
 }
 main > div {
   display: flex;
@@ -14,7 +14,7 @@ button {
 }
 button:focus {
   outline: 5px solid white;
-  background: #76efd0;
+  background: var(--focus);
   color: #0a1b2c;
 }
 video {

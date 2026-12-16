@@ -77,9 +77,9 @@ function App() {
             <article>
               <small>Welcome to Movirune</small>
               <h2>
-                Meet your
+                Your media.
                 <br />
-                media player.
+                Every screen.
               </h2>
               <button onClick={() => show("Diagnostics")}>
                 Check device support →

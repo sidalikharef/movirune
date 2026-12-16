@@ -1,10 +1,12 @@
+@import "./tokens.css";
+.mark{width:38px;height:38px;background:url(./mark.svg) center/contain}
 * {
   box-sizing: border-box;
 }
 body {
   margin: 0;
-  background: #090f18;
-  color: #f2f6fa;
+  background: var(--bg);
+  color: var(--ink);
   font:
     17px/1.5 system-ui,
     sans-serif;
@@ -32,7 +34,7 @@ button:hover {
   background: #223444;
 }
 button:focus-visible {
-  outline: 3px solid #76efd0;
+  outline: 3px solid var(--focus);
   outline-offset: 4px;
 }
 h1 {
@@ -57,7 +59,7 @@ dd {
   overflow-wrap: anywhere;
 }
 small {
-  color: #76efd0;
+  color: var(--focus);
   letter-spacing: 0.16em;
   font-size: 0.75em;
   font-weight: 700;
