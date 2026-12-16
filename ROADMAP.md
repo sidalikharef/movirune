@@ -14,6 +14,10 @@ Phase 0 established governance. Phase 1 covers workspace setup, playback contrac
 
 Tested means a documented result for a specific environment. Supported requires ongoing maintenance. Released requires an actual published build. No target currently has supported or released status. Historical device coverage depends on hardware and firmware.
 
+## Integration
+
+Each milestone enters `develop` through review. Only the founder may authorize and personally merge a stable promotion from `develop` into `main`. See the [development workflow](docs/development/workflow.md).
+
 ## Delivery order
 
 1. Rust core and workspace foundations (initial implementation).

@@ -1,0 +1,14 @@
+# Movirune automation rules
+
+These instructions apply to Codex and all automated development agents, including sessions authenticated as the founder.
+
+- Inspect the current branch, tracking state and working tree before changes. Preserve unrelated local work and never discard another contributor’s changes.
+- Start implementation from updated `develop` or an explicitly approved feature branch. Use a focused topic branch. Target `develop` for every ordinary pull request.
+- Never push directly to `main`. Never merge a pull request into `main`, approve a release, or make a release decision on behalf of Sid-Ali Kharef. Do not open a release PR unless the founder explicitly requests it.
+- Never bypass protections or force-push shared branches. Wait for required CI and reviews. Report blocked approvals. Never impersonate a reviewer.
+- Never change production infrastructure without explicit founder approval. Keep deployment and publishing separate from validation.
+- Follow CONTRIBUTING.md and GOVERNANCE.md. Preserve GPL-3.0-or-later, contributor attribution and DCO sign-offs. Use Conventional Commits with `git commit -s` and disclose substantial AI assistance.
+- Keep secrets, tokens, private logs and unauthorized media out of Git. Preserve the security boundaries in SECURITY.md and docs/security/threat-model.md, including provider isolation, restricted subprocesses and desktop IPC. Keep platform dependencies out of portable core code.
+- Test affected behavior. State exactly which checks ran and their outcomes. Never report unexecuted checks as passing or present prototypes and planned features as shipped.
+
+See [development workflow](docs/development/workflow.md) for branch naming, stacked PRs and validation.

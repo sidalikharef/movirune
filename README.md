@@ -8,7 +8,7 @@
 
 An independent open-source media player, discovery platform and streaming ecosystem powered by Rust.
 
-[![Foundation CI](https://github.com/sidalikharef/movirune/actions/workflows/foundation.yml/badge.svg)](https://github.com/sidalikharef/movirune/actions/workflows/foundation.yml)
+[![Foundation CI](https://github.com/sidalikharef/movirune/actions/workflows/foundation.yml/badge.svg?branch=develop)](https://github.com/sidalikharef/movirune/actions/workflows/foundation.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-6846bd)](LICENSE)
 ![Stars](https://img.shields.io/github/stars/sidalikharef/movirune)
 ![Forks](https://img.shields.io/github/forks/sidalikharef/movirune)
@@ -17,6 +17,8 @@ An independent open-source media player, discovery platform and streaming ecosys
 
 [Website (launch pending)](https://movirune.sidalikharef.cc) · [Docs](docs/architecture/overview.md) · [Discussions](https://github.com/sidalikharef/movirune/discussions) · [Issues](https://github.com/sidalikharef/movirune/issues) · [Roadmap](ROADMAP.md)
 </div>
+
+**Development branch.** The default branch is `develop`. Stable releases are reserved for [main](https://github.com/sidalikharef/movirune/tree/main). Only founder Sid-Ali Kharef may authorize a release and personally merge develop into main.
 
 ## Stream freely. Watch anywhere.
 
@@ -80,7 +82,7 @@ Run the [TV test](docs/platforms/vidaa.md) or [website](apps/website/README.md) 
 
 ## Open source. Built for everyone.
 
-Start by testing a remote, adding a planner case, translating a label or improving the install guides. Discuss significant changes, fork, create a focused branch, test and sign off commits with `git commit -s`. Open a pull request against main. Read [Contributing](CONTRIBUTING.md), [Governance](GOVERNANCE.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Discord is coming soon.
+Start by testing a remote, adding a planner case, translating a label or improving the install guides. Discuss significant changes, fork, create a focused branch, test and sign off commits with `git commit -s`. Start from `develop` and open your pull request against `develop`. Address CI and review feedback before maintainer integration. See the [branch workflow](docs/development/workflow.md). Read [Contributing](CONTRIBUTING.md), [Governance](GOVERNANCE.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Discord is coming soon.
 
 [Sid-Ali Kharef](https://sidalikharef.cc) is founder, project lead and core maintainer. Thanks to our [contributors](CONTRIBUTORS.md) and the Rust, FFmpeg, Tauri, React and Next.js communities.
 

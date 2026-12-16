@@ -1,6 +1,6 @@
 # Security policy
 
-No released versions are currently supported. Supported release branches will be listed here when releases begin.
+The default `develop` branch contains pre-release work. Only founder-approved releases from `main` can enter stable support. No released versions are currently supported. Supported release branches will be listed here when releases begin.
 
 Use GitHub private vulnerability reporting under the repository Security tab. If unavailable, contact the maintainer privately through https://sidalikharef.cc. Never open a public issue containing exploit details, credentials or private data.
 
