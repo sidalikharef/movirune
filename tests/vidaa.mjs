@@ -37,6 +37,13 @@ try {
   });
   await page.goto("http://vidaa.test/");
   await page.locator("button:focus").waitFor();
+  await page.evaluate(() => {
+    window.focusLog = [];
+    document.addEventListener("focusin", (event) => {
+      if (event.target instanceof HTMLButtonElement)
+        window.focusLog.push(event.target.textContent);
+    });
+  });
   for (const key of [
     "ArrowRight",
     "ArrowRight",
@@ -52,6 +59,17 @@ try {
   await page.waitForFunction(
     () => document.querySelector("video")?.currentTime > 1.3,
   );
+  assert.deepEqual(await page.evaluate(() => window.focusLog), [
+    "HLS",
+    "Diagnostics",
+    "Back",
+    "Diagnostics",
+    "HLS",
+    "Play / Pause",
+    "HLS",
+    "MP4",
+    "Play / Pause",
+  ]);
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelector("video").paused);
   await page.keyboard.press("Escape");

@@ -1,5 +1,5 @@
 import { resume } from "./resume";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Brand, Details } from "@movirune/ui";
 import { capabilities, samples } from "@movirune/player";
@@ -15,7 +15,8 @@ function App() {
   const video = useRef<HTMLVideoElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (video.current && screen && screen !== "Diagnostics") return resume(video.current, screen);
+    if (video.current && screen && screen !== "Diagnostics")
+      return resume(video.current, screen);
   }, [screen]);
   function toggle() {
     const player = video.current;
@@ -31,7 +32,8 @@ function App() {
           setStatus("Playback failed. Check the test file and codec support.");
       });
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Bind before paint so rapid remote events cannot use the previous screen.
     const buttons = controls.current!.getElementsByTagName("button");
     buttons[screen ? 0 : selected.current].focus();
     function handle(event: KeyboardEvent) {
