@@ -8,10 +8,10 @@ services:
     environment:
       POSTGRES_USER: movirune
       POSTGRES_DB: movirune
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes: ["data:/var/lib/postgresql/data"]
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "movirune"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "movirune"]
       interval: 3s
       timeout: 3s
       retries: 15
@@ -21,7 +21,8 @@ services:
   api:
     build: .
     environment:
-      DATABASE_URL: postgres://movirune:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db/movirune?sslmode=disable
+      DATABASE_URL: postgres://movirune@db/movirune?sslmode=disable
+      PGPASSWORD: ${POSTGRES_PASSWORD}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:5173}
       GOMEMLIMIT: 128MiB
     depends_on:
