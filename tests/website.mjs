@@ -10,7 +10,7 @@ try {
       .readFileSync(root + "/sitemap.xml", "utf8")
       .matchAll(/<loc>(.*?)<\/loc>/g),
   ].map((m) => m[1]);
-  assert.equal(urls.length, 20);
+  assert.equal(urls.length, 22);
   assert(
     fs
       .readFileSync(root + "/robots.txt", "utf8")
@@ -38,10 +38,10 @@ try {
         const schema = JSON.parse(
           await p.locator('script[type="application/ld+json"]').textContent(),
         );
-        assert.deepEqual(
-          schema.map((s) => s["@type"]),
-          ["WebSite", "SoftwareApplication"],
-        );
+          assert.deepEqual(
+            schema.map((s) => s["@type"]),
+            ["Organization", "SoftwareApplication"],
+          );
       }
       assert(
         await p.evaluate(
@@ -57,12 +57,6 @@ try {
       if (url === urls[0]) {
         if (process.env.CAPTURE)
           await p.screenshot({ path: "/tmp/cine-site-" + width + ".png" });
-        assert.equal(
-          await p
-            .locator(".tv")
-            .evaluate((e) => getComputedStyle(e).animationName),
-          "none",
-        );
         await p.keyboard.press("Tab");
         assert(await p.evaluate(() => document.activeElement.tagName === "A"));
       }

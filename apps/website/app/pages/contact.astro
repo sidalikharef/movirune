@@ -1,0 +1,41 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, founder, repo, discord } from "../data";
+---
+<BaseLayout
+  title="Contact"
+  description="Get in touch with Movirune: GitHub Issues, Discussions, Discord, email and founder contact."
+  pathname="/contact/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Contact</span>
+        <h1 class="section-title">Get in touch</h1>
+        <p class="section-sub">Use the right channel for the kind of request.</p>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h3 style="margin:0 0 10px;">Bugs and technical questions</h3>
+          <p style="margin:0 0 10px;">Reproducible problems belong in <a href={repo + "/issues"} target="_blank" rel="noopener">GitHub Issues ↗</a>. Technical questions belong in <a href={repo + "/discussions"} target="_blank" rel="noopener">Discussions ↗</a>.</p>
+          <p style="margin:0;"><strong>Security:</strong> use <a href={repo + "/security/advisories/new"} target="_blank" rel="noopener">GitHub private vulnerability reporting ↗</a>. Never post exploit details publicly.</p>
+        </div>
+        <div class="card">
+          <h3 style="margin:0 0 10px;">Community and general</h3>
+          <p style="margin:0 0 10px;">Join the <a href={discord} target="_blank" rel="noopener">Movirune Discord ↗</a> to discuss development and get support.</p>
+          <p style="margin:0;">Founder: <a href={founder.portfolio} target="_blank" rel="noopener">{founder.portfolio}</a></p>
+        </div>
+      </div>
+      <div class="card" style="margin-top:26px;">
+        <h3 style="margin:0 0 10px;">Founder contact</h3>
+        <ul style="margin:0;color:var(--muted);font-size:0.97rem;">
+          <li><strong>Portfolio:</strong> <a href={founder.portfolio} target="_blank" rel="noopener">{founder.portfolio}</a></li>
+          <li><strong>GitHub:</strong> <a href={founder.github} target="_blank" rel="noopener">{founder.github}</a></li>
+          <li><strong>LinkedIn:</strong> <a href={founder.linkedin} target="_blank" rel="noopener">{founder.linkedin}</a></li>
+          <li><strong>Email:</strong> <a href={"mailto:"+founder.email}>{founder.email}</a></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

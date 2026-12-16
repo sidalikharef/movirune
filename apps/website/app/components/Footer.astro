@@ -1,0 +1,193 @@
+---
+import { footerProduct, footerDeveloper, footerCommunity, footerLegal, founder, repo, discord } from "../data";
+interface Props {
+  pathname?: string;
+}
+const { pathname = "/" } = Astro.props;
+const active = (href: string) => {
+  if (href.startsWith("http")) return false;
+  const h = href.endsWith("/") ? href : href + "/";
+  const p = pathname.endsWith("/") ? pathname : pathname + "/";
+  return p === h || (h !== "/" && p.startsWith(h));
+};
+---
+<footer class="site-footer" role="contentinfo">
+  <div class="footer-inner">
+    <div class="footer-brand">
+      <a class="footer-logo" href="/" aria-label="Movirune home">
+        <img src="/monogram.svg" alt="" width="30" height="30" />
+        <span class="wordmark">movirune</span>
+      </a>
+      <p class="footer-slogan">Your media. Every screen.</p>
+      <p class="footer-status">Independent open-source media player · Phase 1 · In active development</p>
+      <div class="footer-social">
+        <a href={repo} target="_blank" rel="noopener" aria-label="GitHub">GitHub ↗</a>
+        <a href={discord} target="_blank" rel="noopener" aria-label="Discord">Discord ↗</a>
+      </div>
+    </div>
+
+    <div class="footer-columns">
+      <div class="footer-col">
+        <h3 class="footer-heading">Product</h3>
+        <ul class="footer-links">
+          {footerProduct.map((item) => (
+            <li>
+              <a href={item.href} class={active(item.href) ? "is-active" : undefined} {...(item.external ? { target: "_blank", rel: "noopener" } : {})}>
+                {item.label} {item.external ? "↗" : ""}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h3 class="footer-heading">Developer resources</h3>
+        <ul class="footer-links">
+          {footerDeveloper.map((item) => (
+            <li>
+              <a href={item.href} class={active(item.href) ? "is-active" : undefined} {...(item.external ? { target: "_blank", rel: "noopener" } : {})}>
+                {item.label} {item.external ? "↗" : ""}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h3 class="footer-heading">Community & company</h3>
+        <ul class="footer-links">
+          {footerCommunity.map((item) => (
+            <li>
+              <a href={item.href} class={active(item.href) ? "is-active" : undefined} {...(item.external ? { target: "_blank", rel: "noopener" } : {})}>
+                {item.label} {item.external ? "↗" : ""}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h3 class="footer-heading">Legal</h3>
+        <ul class="footer-links">
+          {footerLegal.map((item) => (
+            <li>
+              <a href={item.href} class={active(item.href) ? "is-active" : undefined} {...(item.external ? { target: "_blank", rel: "noopener" } : {})}>
+                {item.label} {item.external ? "↗" : ""}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+
+    <div class="footer-legal">
+      <p class="footer-copy">
+        &copy; {new Date().getFullYear()} Sid-Ali Kharef and the Movirune contributors.
+        Movirune is licensed under <a href="/license/">GPL-3.0-or-later</a>. Third-party
+        components retain their respective licenses. Not affiliated with Stremio or device
+        manufacturers; no store certification or endorsement is implied.
+      </p>
+    </div>
+  </div>
+</footer>
+
+<style>
+  .site-footer {
+    border-top: 1px solid #34314a;
+    background: #0a0914;
+  }
+  .footer-inner {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 56px 24px 32px;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 34px;
+  }
+  .footer-brand {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .footer-logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+    color: #fff;
+    font-weight: 750;
+    font-size: 20px;
+    letter-spacing: -0.02em;
+  }
+  .footer-logo img { display: block; border-radius: 6px; }
+  .footer-slogan {
+    margin: 0;
+    color: #8b5cf6;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .footer-status {
+    margin: 0;
+    color: #8a869c;
+    font-size: 13px;
+  }
+  .footer-social {
+    display: flex;
+    gap: 14px;
+    margin-top: 10px;
+  }
+  .footer-social a {
+    color: #c3bfd9;
+    text-decoration: none;
+    font-size: 14px;
+  }
+  .footer-social a:hover { color: #fff; text-decoration: underline; }
+
+  .footer-columns {
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  }
+  .footer-heading {
+    margin: 0 0 14px;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #c3bfd9;
+  }
+  .footer-links {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .footer-links a {
+    color: #9a95ab;
+    text-decoration: none;
+    font-size: 14px;
+  }
+  .footer-links a:hover { color: #fff; text-decoration: underline; }
+  .footer-links .is-active { color: #fff; }
+
+  .footer-legal {
+    border-top: 1px solid #34314a;
+    margin-top: 10px;
+    padding-top: 20px;
+  }
+  .footer-copy {
+    margin: 0;
+    color: #7a768d;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .footer-copy a {
+    color: #c3bfd9;
+    text-decoration-line: underline;
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 2px;
+  }
+  .footer-copy a:hover { text-decoration: underline; }
+
+  @media (min-width: 768px) {
+    .footer-inner { grid-template-columns: 260px repeat(3, 1fr); padding: 60px 24px 40px; }
+  }
+</style>

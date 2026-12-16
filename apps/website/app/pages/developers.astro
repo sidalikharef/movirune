@@ -1,0 +1,28 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, repo } from "../data";
+---
+<BaseLayout
+  title="Developer Workspace"
+  description="Movirune developer workspace: Rust crates, pnpm and Turborepo connecting Preact clients with shared TypeScript packages."
+  pathname="/developers/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Documentation</span>
+        <h1 class="section-title">Developer workspace</h1>
+        <p class="section-sub">Cargo owns the Rust crates. pnpm and Turborepo connect Preact clients with shared TypeScript packages.</p>
+      </div>
+      <pre style="background:#0a0914;border:1px solid #2d2948;border-radius:10px;padding:16px;font-size:12.5px;overflow-x:auto;">pnpm install --frozen-lockfile
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+cargo fmt --all -- --check
+cargo check --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+pnpm --filter @movirune/desktop tauri dev</pre>
+      <p class="small" style="margin-top:16px;">Run the website separately: <code>pnpm --filter @movirune/website dev</code>.</p>
+    </div>
+  </section>
+</BaseLayout>

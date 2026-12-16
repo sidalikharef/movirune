@@ -1,0 +1,44 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, founder, repo, discord } from "../data";
+---
+<BaseLayout
+  title="About"
+  description="The story behind Movirune: an independent, lightweight, open-source media ecosystem built by founder Sid-Ali Kharef."
+  pathname="/about/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">About</span>
+        <h1 class="section-title">About Movirune</h1>
+        <p class="section-sub">Movirune began with a simple problem: a media file that plays on a computer may fail on the living room TV.</p>
+      </div>
+      <div class="grid-2">
+        <div>
+          <h3>Our vision</h3>
+          <p>An independent, lightweight, open-source media player and streaming ecosystem targeting desktop, Smart TVs, mobile and web. Playback decisions stay on your devices — not in a service. No mandatory accounts, no bundled catalogs, no tracking.</p>
+          <h3 style="margin-top:22px;">Why lightweight</h3>
+          <p>Small JavaScript bundles, a native Rust core and static delivery mean the player runs well on modest hardware and inexpensive TV hardware, and stays cheap to operate.</p>
+        </div>
+        <div>
+          <h3>What exists today</h3>
+          <p>A Rust playback planner, local FFprobe inspection, a Tauri desktop prototype, an offline discovery client, optional Go accounts with PostgreSQL, profiles and restricted community add-on imports. No public binaries are published yet.</p>
+          <h3 style="margin-top:22px;">What is not here</h3>
+          <p>No embedded native player, no working provider marketplace, no Stremio catalog, no released mobile or TV apps, and no physical device validation beyond prototypes.</p>
+        </div>
+      </div>
+      <div class="card" style="margin-top:30px;">
+        <h3 style="margin:0 0 10px;">Founder</h3>
+        <p style="margin:0 0 12px;"><strong>{founder.name}</strong> — {founder.title}</p>
+        <p style="margin:0;">{founder.bio.split('. ').slice(0,2).join('. ')}.</p>
+        <p style="margin-top:12px;">
+          <a href={founder.portfolio} target="_blank" rel="noopener">Portfolio ↗</a> ·
+          <a href={founder.github} target="_blank" rel="noopener">GitHub ↗</a> ·
+          <a href={discord} target="_blank" rel="noopener">Discord ↗</a>
+        </p>
+      </div>
+    </div>
+  </section>
+</BaseLayout>
