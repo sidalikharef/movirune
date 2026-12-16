@@ -26,6 +26,7 @@ services:
     environment:
       DATABASE_URL: postgres://movirune@db/movirune?sslmode=disable
       PGPASSWORD: ${POSTGRES_PASSWORD}
+      TMDB_READ_TOKEN: ${TMDB_READ_TOKEN:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:5173}
       GOMEMLIMIT: 128MiB
     depends_on:

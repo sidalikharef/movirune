@@ -71,6 +71,7 @@ export class Accounts {
     body?: unknown,
     method = body ? "POST" : "GET",
     retry = true,
+    signal?: AbortSignal,
   ): Promise<T> {
     const before = this.tokens;
     const response = await fetch(this.origin + "/v1/" + path, {
@@ -78,7 +79,9 @@ export class Accounts {
       credentials: "omit",
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(10000),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(10000)])
+        : AbortSignal.timeout(10000),
       headers: {
         ...(body ? { "Content-Type": "application/json" } : {}),
         ...(before ? { Authorization: "Bearer " + before.access } : {}),
@@ -108,7 +111,7 @@ export class Accounts {
           });
         await this.refreshing;
       }
-      if (this.tokens) return this.request(path, body, method, false);
+      if (this.tokens) return this.request(path, body, method, false, signal);
     }
     if (!response.ok) throw new AccountError(response.status);
     return response.json();
@@ -177,6 +180,15 @@ export class Accounts {
       "DELETE",
     );
   }
+  discovery(id: string, request: Browse, signal: AbortSignal) {
+    return this.request<Results>(
+      "profiles/" + encodeURIComponent(id) + "/discovery",
+      request,
+      "POST",
+      true,
+      signal,
+    );
+  }
   profiles() {
     return this.request<Profile[]>("profiles");
   }
@@ -205,3 +217,48 @@ export class Accounts {
     );
   }
 }
+
+export type Browse = {
+  kind: "tv" | "movie";
+  feed:
+    | "popular"
+    | "trending"
+    | "recent"
+    | "upcoming"
+    | "filter"
+    | "search"
+    | "details";
+  page: number;
+  id?: number;
+  season?: number;
+  query?: string;
+  genre?: number;
+  year?: number;
+  language?: string;
+};
+export type Chapter = {
+  Name: string;
+  Overview: string;
+  Season: number;
+  Number: number;
+  ID: number;
+  Runtime: number;
+};
+export type MediaRecord = {
+  id: string;
+  Name: string;
+  Date: string;
+  Language: string;
+  Overview: string;
+  Rating: number | null;
+  Runtime: number;
+  Poster: string;
+  Backdrop: string;
+  Genres: string[] | null;
+  Cast: string[] | null;
+  Crew: string[] | null;
+  Seasons: Chapter[] | null;
+  Episodes: Chapter[] | null;
+  Related: MediaRecord[] | null;
+};
+export type Results = { Items: MediaRecord[]; More: boolean };

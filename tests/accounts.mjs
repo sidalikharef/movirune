@@ -107,6 +107,45 @@ try {
       })
     ).ok(),
   );
+  await click("Discover");
+  await click("Live discovery");
+  await page.getByText(/TMDB is not configured/).waitFor();
+  assert.equal(await page.getByText("Last Orbit", { exact: true }).count(), 0);
+  await page.route("**/discovery", async (route) => {
+    const req = route.request();
+    if (req.method() !== "POST") return route.continue();
+    const q = req.postDataJSON();
+    const record = {
+      id: "tmdb:tv:8",
+      Name: "Fixture series",
+      Date: "2020-05-03",
+      Language: "en",
+      Rating: 8,
+      Runtime: 45,
+      Overview: "Automated test only",
+      Genres: ["Drama"],
+      Cast: ["Fixture actor"],
+      Crew: null,
+      Seasons: [{ Name: "Season 1", Season: 1 }],
+      Episodes:
+        q.season === 1 ? [{ Name: "First episode", Number: 1, ID: 81 }] : null,
+    };
+    await route.fulfill({
+      json: { Items: [record], More: false },
+      headers: { "Access-Control-Allow-Origin": "http://127.0.0.1:15173" },
+    });
+  });
+  await click("Retry");
+  await page
+    .getByRole("heading", { name: "Fixture series", exact: true })
+    .waitFor();
+  await click("View details");
+  await click("Season 1");
+  await page.getByText("1 · First episode").click();
+  await click("View sources");
+  await page.getByText(/No authorized playable sources/).waitFor();
+  await click("Offline demo");
+  await page.unroute("**/discovery");
   await click("Add-ons");
   await click("Install and enable TVmaze");
   await click("Disable");

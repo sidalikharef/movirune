@@ -1,0 +1,55 @@
+.live {
+  padding-top: 3vh;
+}
+.live input {
+  max-width: min(100%, 16rem);
+}
+.live input[type="number"],
+.live input[name="language"] {
+  width: 11rem;
+}
+.live .live-hero {
+  position: relative;
+  isolation: isolate;
+  min-height: 48vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 4vh 5vw;
+  margin-bottom: 20px;
+  overflow-wrap: anywhere;
+}
+.live-hero:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(90deg, #0b0a13f0, transparent),
+    linear-gradient(transparent, #0b0a13);
+}
+.live-hero h1 {
+  font-size: clamp(2rem, 5vw, 5rem);
+}
+.live-hero p {
+  color: inherit;
+  max-width: 60ch;
+}
+.live-shelf {
+  min-height: 280px;
+}
+.live summary {
+  padding: 12px 0;
+  cursor: pointer;
+}
+.live .no-art {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 0.76;
+  background: var(--surface);
+  border-radius: 14px;
+  margin-bottom: 14px;
+}
+.live .poster:focus-visible .no-art {
+  outline: 3px solid var(--focus);
+}

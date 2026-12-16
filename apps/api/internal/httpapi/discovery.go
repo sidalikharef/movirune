@@ -1,0 +1,315 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/sidalikharef/movirune/apps/api/internal/db"
+)
+
+type catalogue struct {
+	token  string
+	client *http.Client
+	mu     sync.Mutex
+	cache  map[string]cachedPage
+}
+type cachedPage struct {
+	expires time.Time
+	page    resultPage
+}
+type lookup struct {
+	Kind, Feed, Query, Language string
+	Page, Genre, Year, ID       int
+	Season                      *int
+}
+
+var lang = regexp.MustCompile("^[a-z]{2}$")
+var imagePath = regexp.MustCompile(`^/[A-Za-z0-9_-]{1,100}\.(jpg|png)$`)
+
+func (q lookup) path() (string, error) {
+	if (q.Kind != "movie" && q.Kind != "tv") || q.Page < 1 || q.Page > 500 || q.Genre < 0 || q.Genre > 99999 || q.Year != 0 && (q.Year < 1870 || q.Year > 2200) || q.Language != "" && !lang.MatchString(q.Language) || len(q.Query) > 120 || q.ID < 0 || q.ID > 2147483647 {
+		return "", bad
+	}
+	values := url.Values{"page": {strconv.Itoa(q.Page)}}
+	path := ""
+	switch q.Feed {
+	case "popular":
+		path = q.Kind + "/popular"
+	case "trending":
+		path = "trending/" + q.Kind + "/week"
+	case "recent", "upcoming":
+		if q.Kind != "movie" {
+			return "", bad
+		}
+		path = "movie/upcoming"
+		if q.Feed == "recent" {
+			path = "movie/now_playing"
+		}
+	case "filter":
+		path = "discover/" + q.Kind
+		if q.Genre != 0 {
+			values.Set("with_genres", strconv.Itoa(q.Genre))
+		}
+		if q.Language != "" {
+			values.Set("with_original_language", q.Language)
+		}
+		if q.Year != 0 {
+			key := "primary_release_year"
+			if q.Kind == "tv" {
+				key = "first_air_date_year"
+			}
+			values.Set(key, strconv.Itoa(q.Year))
+		}
+	case "search":
+		if strings.TrimSpace(q.Query) == "" {
+			return "", bad
+		}
+		path = "search/" + q.Kind
+		values.Set("query", q.Query)
+	case "details":
+		if q.ID == 0 {
+			return "", bad
+		}
+		path = q.Kind + "/" + strconv.Itoa(q.ID)
+		values = url.Values{"append_to_response": {"credits,recommendations"}}
+		if q.Season != nil {
+			if q.Kind != "tv" || *q.Season < 0 || *q.Season > 999 {
+				return "", bad
+			}
+			path += "/season/" + strconv.Itoa(*q.Season)
+			values = nil
+		}
+	default:
+		return "", bad
+	}
+	return path + "?" + values.Encode(), nil
+}
+
+type person struct{ Name, Character, Job string }
+type part struct {
+	ID, Runtime    int
+	Name, Overview string
+	Number         int `json:"episode_number"`
+	Season         int `json:"season_number"`
+}
+type rawTitle struct {
+	ID, Runtime           int
+	Name, Title, Overview string
+	Adult                 bool
+	GenreIDs              []int   `json:"genre_ids"`
+	Release               string  `json:"release_date"`
+	First                 string  `json:"first_air_date"`
+	Language              string  `json:"original_language"`
+	Poster                string  `json:"poster_path"`
+	Backdrop              string  `json:"backdrop_path"`
+	Rating                float64 `json:"vote_average"`
+	Votes                 int     `json:"vote_count"`
+	Times                 []int   `json:"episode_run_time"`
+	Genres                []struct{ Name string }
+	Seasons, Episodes     []part
+	Credits               struct{ Cast, Crew []person }
+	Recommendations       struct{ Results []rawTitle }
+}
+type media struct {
+	ID                                               string `json:"id"`
+	Name, Date, Language, Overview, Poster, Backdrop string
+	Runtime                                          int
+	Rating                                           *float64
+	Genres, Cast, Crew                               []string
+	Seasons, Episodes                                []part
+	Related                                          []media
+}
+type resultPage struct {
+	Items []media
+	More  bool
+}
+
+func clean(s string, n int) string {
+	if len(s) > n {
+		return ""
+	}
+	return strings.TrimSpace(s)
+}
+func normalize(t rawTitle, kind string, detail bool) (media, bool) {
+	name, date := t.Title, t.Release
+	if kind == "tv" {
+		name, date = t.Name, t.First
+	}
+	if t.Adult || t.ID <= 0 || t.ID > 2147483647 || clean(name, 256) == "" {
+		return media{}, false
+	}
+	m := media{ID: "tmdb:" + kind + ":" + strconv.Itoa(t.ID), Name: name, Date: clean(date, 10), Language: clean(t.Language, 8), Overview: clean(t.Overview, 5000), Runtime: t.Runtime}
+	if t.Votes > 0 && t.Rating >= 0 && t.Rating <= 10 {
+		m.Rating = &t.Rating
+	}
+	if m.Runtime == 0 && len(t.Times) > 0 {
+		m.Runtime = t.Times[0]
+	}
+	if imagePath.MatchString(t.Poster) {
+		m.Poster = t.Poster
+	}
+	if imagePath.MatchString(t.Backdrop) {
+		m.Backdrop = t.Backdrop
+	}
+	if !detail {
+		return m, true
+	}
+	for _, g := range t.Genres {
+		if len(m.Genres) < 12 {
+			m.Genres = append(m.Genres, clean(g.Name, 80))
+		}
+	}
+	for _, p := range t.Credits.Cast {
+		if len(m.Cast) < 10 {
+			m.Cast = append(m.Cast, clean(p.Name, 128))
+		}
+	}
+	for _, p := range t.Credits.Crew {
+		if len(m.Crew) < 8 {
+			m.Crew = append(m.Crew, clean(p.Name, 128)+" · "+clean(p.Job, 80))
+		}
+	}
+	for _, s := range t.Seasons {
+		if s.Season >= 0 && s.Season <= 999 && len(m.Seasons) < 100 {
+			m.Seasons = append(m.Seasons, part{Name: clean(s.Name, 256), Season: s.Season})
+		}
+	}
+	m.Related = normalizeList(t.Recommendations.Results, kind)
+	return m, true
+}
+func normalizeList(rows []rawTitle, kind string) []media {
+	items := []media{}
+	seen := map[string]bool{}
+	for _, t := range rows {
+		if m, ok := normalize(t, kind, false); ok && !seen[m.ID] {
+			items = append(items, m)
+			seen[m.ID] = true
+		}
+		if len(items) == 20 {
+			break
+		}
+	}
+	return items
+}
+func (a *api) discovery(r *http.Request, u db.AuthenticateRow) (any, error) {
+	var q lookup
+	if decode(r, &q) != nil {
+		return nil, bad
+	}
+	path, err := q.path()
+	if err != nil {
+		return nil, err
+	}
+	ctx := r.Context()
+	if err = pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error { return authorize(ctx, tx, u, r.PathValue("profile")) }); err != nil {
+		return nil, err
+	}
+	c := a.tmdb
+	if c.token == "" {
+		return nil, failure{503, "metadata_unconfigured"}
+	}
+	if !a.allow("tmdb:"+u.Account, 60) || !a.allow("tmdb", 180) {
+		return nil, busy
+	}
+	return c.fetch(ctx, path, q)
+}
+func (c *catalogue) fetch(ctx context.Context, path string, q lookup) (resultPage, error) {
+	var empty resultPage
+	// Never retain searches or caller-specific inputs in the process cache.
+	cache := q.Feed != "search"
+	if cache {
+		c.mu.Lock()
+		entry, ok := c.cache[path]
+		c.mu.Unlock()
+		if ok && time.Now().Before(entry.expires) {
+			return entry.page, nil
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.themoviedb.org/3/"+path, nil)
+	if err != nil {
+		return empty, unavailable
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	res, err := c.client.Do(req)
+	if err != nil {
+		return empty, unavailable
+	}
+	defer res.Body.Close()
+	if res.StatusCode == 429 {
+		return empty, busy
+	}
+	if res.StatusCode != 200 {
+		return empty, unavailable
+	}
+	const limit = 1 << 20
+	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil || len(b) > limit {
+		return empty, unavailable
+	}
+	page := resultPage{Items: []media{}}
+	if q.Feed == "details" {
+		var t rawTitle
+		if json.Unmarshal(b, &t) != nil {
+			return empty, unavailable
+		}
+		if q.Season != nil {
+			if len(t.Episodes) > 250 || t.Episodes == nil {
+				return empty, unavailable
+			}
+			m := media{ID: "tmdb:tv:" + strconv.Itoa(q.ID)}
+			for _, e := range t.Episodes {
+				if e.Season != *q.Season || e.Number < 0 || e.ID <= 0 {
+					return empty, unavailable
+				}
+				e.Name = clean(e.Name, 256)
+				e.Overview = clean(e.Overview, 2048)
+				m.Episodes = append(m.Episodes, e)
+			}
+			page.Items = append(page.Items, m)
+		} else {
+			m, ok := normalize(t, q.Kind, true)
+			if !ok || t.ID != q.ID {
+				return empty, unavailable
+			}
+			page.Items = append(page.Items, m)
+		}
+	} else {
+		var raw struct {
+			Results []rawTitle
+			Pages   int `json:"total_pages"`
+		}
+		if json.Unmarshal(b, &raw) != nil || raw.Results == nil {
+			return empty, unavailable
+		}
+		if q.Feed == "search" {
+			raw.Results = slices.DeleteFunc(raw.Results, func(t rawTitle) bool {
+				date := t.Release
+				if q.Kind == "tv" {
+					date = t.First
+				}
+				return q.Year > 0 && !strings.HasPrefix(date, strconv.Itoa(q.Year)+"-") || q.Genre > 0 && !slices.Contains(t.GenreIDs, q.Genre) || q.Language != "" && t.Language != q.Language
+			})
+		}
+		page.Items = normalizeList(raw.Results, q.Kind)
+		page.More = q.Page < min(raw.Pages, 500)
+	}
+	if cache && q.Season == nil {
+		c.mu.Lock()
+		if c.cache == nil || len(c.cache) >= 24 {
+			c.cache = make(map[string]cachedPage)
+		}
+		c.cache[path] = cachedPage{time.Now().Add(3 * time.Minute), page}
+		c.mu.Unlock()
+	}
+	return page, nil
+}

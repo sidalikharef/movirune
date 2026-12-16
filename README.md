@@ -39,6 +39,8 @@ An optional [Go API](docs/development/api.md) implements accounts, profiles and 
 
 The [browser profile screen](docs/screenshots/account.png) supports optional sign-in and explicit guest watchlist import. Native sign-in is pending. See the [performance measurements](docs/performance.md) for bundle savings and unmet memory targets.
 
+For configured browser profiles, Discover → Live discovery opens a separate [TMDB catalogue](docs/development/api.md). Movie and TV browsing, search, details and seasons have fixture coverage. Live TMDB access requires a server-side read token. The [poster interaction screenshot](docs/screenshots/poster-hover.png) shows the offline demo.
+
 ## Where it runs
 
 | Target | Current evidence |

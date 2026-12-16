@@ -87,6 +87,38 @@ paths:
           application/json:
             schema: {type: object, required: [pin], properties: {pin: {type: string, pattern: '^[0-9]{4,10}$'}}}
       responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/profiles/{profile}/discovery:
+    post:
+      parameters: [{$ref: '#/components/parameters/Profile'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind,feed,page]
+              properties:
+                kind: {type: string, enum: [movie,tv]}
+                feed: {type: string, enum: [popular,trending,recent,upcoming,search,filter,details]}
+                page: {type: integer, minimum: 1, maximum: 500}
+                genre: {type: integer}
+                language: {type: string, pattern: '^[a-z]{2}$'}
+                year: {type: integer}
+                query: {type: string, maxLength: 120}
+                id: {type: integer}
+                season: {type: integer}
+      responses:
+        200:
+          description: Normalized metadata only
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  More: {type: boolean}
+                  Items: {type: array, maxItems: 20, items: {type: object, required: [id]}}
+        503: {description: TMDB token missing}
+        default: {$ref: '#/components/responses/Error'}
   /v1/profiles/{profile}/addons/tvmaze:
     parameters: [{$ref: '#/components/parameters/Profile'}]
     get:

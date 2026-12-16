@@ -91,10 +91,10 @@ func public(ip netip.Addr) bool {
 var unavailable = failure{502, "provider_unavailable"}
 
 func dialProvider(ctx context.Context, _, addr string) (net.Conn, error) {
-	if addr != "api.tvmaze.com:443" {
+	if addr != "api.tvmaze.com:443" && addr != "api.themoviedb.org:443" {
 		return nil, unavailable
 	}
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", "api.tvmaze.com")
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", strings.TrimSuffix(addr, ":443"))
 	if err != nil || len(ips) == 0 {
 		return nil, unavailable
 	}
