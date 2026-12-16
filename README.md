@@ -41,6 +41,16 @@ The [browser profile screen](docs/screenshots/account.png) supports optional sig
 
 For configured browser profiles, Discover → Live discovery opens a separate [TMDB catalogue](docs/development/api.md). Movie and TV browsing, search, details and seasons have fixture coverage. Live TMDB access requires a server-side read token. The [poster interaction screenshot](docs/screenshots/poster-hover.png) shows the offline demo.
 
+## Screenshots
+
+| Desktop (Fedora prototype) | Compact preview |
+| --- | --- |
+| ![Fedora desktop prototype](docs/screenshots/fedora.png) | ![Compact preview](docs/screenshots/compact.png) |
+
+| Poster interaction | Account / profiles |
+| --- | --- |
+| ![Poster interaction](docs/screenshots/poster-hover.png) | ![Account and profiles](docs/screenshots/account.png) |
+
 ## Where it runs
 
 | Target | Current evidence |
