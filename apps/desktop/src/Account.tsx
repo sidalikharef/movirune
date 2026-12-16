@@ -6,7 +6,7 @@ import {
   type DeviceSession,
 } from "@movirune/api-client";
 import { isTauri } from "@tauri-apps/api/core";
-import { ProfileStore } from "./local";
+import { ProfileStore, purgeAccount } from "./local";
 
 const endpoint =
   import.meta.env.VITE_MOVIRUNE_API ||
@@ -62,6 +62,19 @@ export function Account({
       );
     } finally {
       setBusy(false);
+    }
+  }
+  async function clearSession(current: Session, message: string) {
+    store?.stop();
+    list([]);
+    select({});
+    try {
+      await purgeAccount(current.api, current.account);
+      say(message);
+    } catch {
+      say(
+        "Local cleanup failed. Clear this site's data before sharing the device.",
+      );
     }
   }
   async function authenticate(
@@ -292,7 +305,9 @@ export function Account({
                   return;
                 }
                 if (
-                  !confirm("Change your password and sign out on all devices?")
+                  !confirm(
+                    "Change your password and sign out on all devices? This removes cached profiles and unsent edits for this account in this browser.",
+                  )
                 )
                   return;
                 form.reset();
@@ -301,9 +316,10 @@ export function Account({
                     String(data.get("current")),
                     password,
                   );
-                  list([]);
-                  select({});
-                  say("Password changed. Sign in again.");
+                  await clearSession(
+                    session,
+                    "Password changed. Sign in again.",
+                  );
                 });
               }}
             >
@@ -412,12 +428,20 @@ export function Account({
             <button
               onClick={() =>
                 void perform(async () => {
+                  if (
+                    !confirm(
+                      "Sign out and clear cached profiles and unsent edits for this account in this browser?",
+                    )
+                  )
+                    return;
+                  let message = "Signed out.";
                   try {
                     await session.api.logout();
-                  } finally {
-                    list([]);
-                    select({});
+                  } catch {
+                    message =
+                      "Signed out locally. Server revocation could not be confirmed.";
                   }
+                  await clearSession(session, message);
                 })
               }
             >

@@ -204,7 +204,35 @@ try {
   await Promise.all([sync(), page.context().setOffline(false)]);
   await page.getByText(/Sync unavailable/).waitFor({ state: "hidden" });
   await click("Profiles");
+  const keys = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve, reject) => {
+          const req = indexedDB.open("movirune-state");
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => {
+            const db = req.result;
+            const tx = db.transaction("local", "readwrite");
+            const table = tx.objectStore("local");
+            const all = table.getAllKeys();
+            tx.oncomplete = () => {
+              db.close();
+              resolve(all.result);
+            };
+            tx.onabort = () => reject(tx.error);
+          };
+        }),
+    );
+  const before = await keys();
+  assert(before.includes("guest"));
+  assert(before.filter((k) => k.startsWith("profile:")).length >= 2);
+  page.once("dialog", (d) => d.dismiss());
   await click("Sign out");
+  assert.deepEqual(await keys(), before);
+  page.once("dialog", (d) => d.accept());
+  await click("Sign out");
+  await text("Signed out.");
+  assert.deepEqual(await keys(), ["guest"]);
   await text("Sign in");
   await page.reload();
   await login("Sign in");
@@ -274,6 +302,7 @@ try {
   page.once("dialog", (d) => d.accept());
   await click("Change password");
   await text("Password changed. Sign in again.");
+  assert.deepEqual(await keys(), ["guest"]);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await click("Sign in");
