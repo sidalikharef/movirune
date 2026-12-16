@@ -12,7 +12,7 @@ export const pages: Record<string, [string, string, string]> = {
   features: [
     "Cinematic discovery",
     "Browse fictional poster rows, search eight demo titles and explore seasons in the desktop prototype. The guest watchlist stays on your device. No streams are bundled.",
-    "A separate Rust planner evaluates device formats. Native desktop playback, hardware acceleration and a unified personal library are planned. Native HLS depends on the TV browser.",
+    "A separate Rust planner evaluates device formats. The Linux prototype opens local MP4 files in system mpv. Embedded playback and library indexing are planned. Native HLS depends on the TV browser.",
   ],
   platforms: [
     "Platform lab",
@@ -27,7 +27,7 @@ export const pages: Record<string, [string, string, string]> = {
   roadmap: [
     "Development roadmap",
     "First we need repeatable local playback and evidence from real devices. Each milestone depends on test results.",
-    "The development browser client offers optional accounts, multiple viewing profiles and watchlist sync. Profile-specific add-ons and smart TV QR pairing are planned. Local playback should work without an account. Optional self-hosted services come later.",
+    "The development browser client offers optional accounts, multiple viewing profiles and watchlist sync. Profiles can enable TVmaze series search. Smart TV QR pairing is planned. Local playback should work without an account. Optional self-hosted services come later.",
   ],
   community: [
     "Open source. Built for everyone.",
@@ -52,7 +52,7 @@ export const pages: Record<string, [string, string, string]> = {
   addons: [
     "Community media add-ons",
     "An early TypeScript manifest contract describes catalog, metadata, stream and subtitle resources.",
-    "No add-on store or installation runtime exists. Help design schema validation, permission prompts and provider isolation before connecting sources.",
+    "The browser prototype has one built-in TVmaze connector. No community store or arbitrary manifest installation exists. Help design schema validation, permission prompts and provider isolation before connecting sources.",
   ],
   "self-hosting": [
     "A server at home",
@@ -77,7 +77,7 @@ export const pages: Record<string, [string, string, string]> = {
   privacy: [
     "Privacy and control",
     "These clients have no mandatory analytics. Browser capability checks run locally. The website sets no tracking cookies.",
-    "Web requests expose network information to hosting providers. External services such as GitHub apply their own policies when you follow links. Avoid including personal data in reports.",
+    "Optional series searches send your query through the account server to TVmaze. Web requests expose network information to hosting providers. External services such as GitHub apply their own policies when you follow links. Avoid including personal data in reports.",
   ],
   terms: [
     "Authorized media only",

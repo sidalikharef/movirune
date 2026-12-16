@@ -484,7 +484,18 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
           </>
         ) : (
           <section className="page">
-            <small>Movirune · Fictional demo</small>
+            <small>
+              {[
+                "Add-ons",
+                "Library",
+                "Profiles",
+                "Settings",
+                "Diagnostics",
+                "Continue Watching",
+              ].includes(page)
+                ? "Movirune"
+                : "Movirune · Fictional demo"}
+            </small>
             <h1 tabIndex={-1} ref={heading}>
               {page}
             </h1>

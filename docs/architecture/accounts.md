@@ -8,7 +8,7 @@ Registration creates an unverified account and a device session. Argon2id uses 3
 
 Send opaque access tokens as Authorization Bearer headers. They expire after ten minutes. Session lifetime is 30 days. Refresh atomically replaces both tokens. Only SHA-256 digests are stored. Previously spent refresh tokens revoke the entire associated session on replay. Serialize refresh per device. A lost refresh response requires a new login. Session listing and revocation are account-scoped. Logs contain request IDs, route patterns and latency, never headers, bodies or query strings.
 
-Profiles belong to accounts. PIN unlock grants a single session 30 minutes on one profile. Updates and deletion check ownership and grants. Changing the PIN invalidates all grants. Name, avatar key and age ceiling are stored. Age is preference data, not enforced child filtering. No personal media associations are exposed. Add-on vault storage uses AES-256-GCM with externally supplied versioned keys and account/profile/add-on binding. No key provisioning, provider execution or public vault API is enabled.
+Profiles belong to accounts. PIN unlock grants a single session 30 minutes on one profile. Updates and deletion check ownership and grants. Changing the PIN invalidates all grants. Name, avatar key and age ceiling are stored. Age is preference data, not enforced child filtering. No personal media associations are exposed. Add-on vault storage uses AES-256-GCM with externally supplied versioned keys and account/profile/add-on binding. No key provisioning, third-party code execution or public vault API is enabled. The built-in TVmaze connector has separate non-secret installation state.
 
 ## Conflict protocol
 
@@ -22,7 +22,7 @@ POST to the same sync path with up to 32 changes and 64 KiB total. Use opaque it
 
 ## Pending boundaries
 
-Email challenges have schema only. No email delivery, recovery endpoints, second factors, account export/deletion, device pairing or real provider access. A future TV pairing flow must use a short-lived, single-use code, a separate device proof and an authenticated confirmation. Keep passwords and reusable tokens out of QR codes. Plan expiring outbox receipts, session cleanup, backup erasure and security audit retention before production.
+Email challenges have schema only. No email delivery, recovery endpoints, second factors, account export/deletion, device pairing or provider credential provisioning. A future TV pairing flow must use a short-lived, single-use code, a separate device proof and an authenticated confirmation. Keep passwords and reusable tokens out of QR codes. Plan expiring outbox receipts, session cleanup, backup erasure and security audit retention before production.
 
 A future same-origin browser session can use Secure HttpOnly SameSite cookies with CSRF tokens and origin enforcement. The current bearer transport has no implicit cookies. Use TLS outside isolated loopback development. Native persistent sign-in requires Secret Service, Keychain or Credential Manager and must fail closed when unavailable.
 

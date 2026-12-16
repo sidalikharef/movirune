@@ -1,8 +1,10 @@
 # Provider, library and playback design
 
-The Go service reserves encrypted profile-specific storage. Provider execution and key provisioning remain disabled. Future network adapters must apply the threat model before accepting any external locator.
+The browser prototype supports opt-in [TVmaze](https://www.tvmaze.com/api) series search. Series data is attributed to TVmaze under CC BY-SA. No artwork, HTML, URLs, credentials or video are returned by the connector. General manifest execution and vault provisioning remain disabled.
 
-Only the offline fixture, source-free discovery UI and existing Phase 1 planner are implemented. All network flows below are future work.
+GET, PUT and DELETE under /v1/profiles/{profile}/addons/tvmaze read, set and remove a PostgreSQL installation. Every operation checks the account and profile PIN grant. POST to the search subpath sends a submitted query only when enabled. Add-on state is fetched on entry and requires connectivity. Disable blocks new searches. Already started requests can finish.
+
+The API uses one fixed HTTPS destination, validates all IPv4 answers and dials a checked address with TLS hostname validation. No IPv6, redirects, environmental proxy, arbitrary URLs or nested requests. Limits are two connections, 18 searches per fixed minute per process, five seconds, 256 KiB and 20 results. Apply independent network egress controls before hosting. Results have no age filter. The following general architecture remains planned.
 
 ## Metadata before streams
 

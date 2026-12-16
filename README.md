@@ -34,7 +34,7 @@ The desktop app opens with eight fictional titles and original AI-generated artw
 
 The [compact browser preview](docs/screenshots/compact.png) shows the responsive desktop client. Mobile apps remain planned. To exercise the built client, run `pnpm exec playwright install chromium` followed by `node tests/desktop.mjs`.
 
-An optional [Go API](docs/development/api.md) implements accounts, profiles and incremental synchronization in PostgreSQL. See [contracts and limitations](docs/architecture/accounts.md). TV pairing and provider installation are planned. Native desktop playback and a unified personal library will remain independent of sign-in. See the [engineering backlog](docs/BACKLOG.md).
+An optional [Go API](docs/development/api.md) implements accounts, profiles and incremental synchronization in PostgreSQL. See [contracts and limitations](docs/architecture/accounts.md). In the browser, choose Profiles to review device sessions and Add-ons to enable [TVmaze](https://www.tvmaze.com/api) series search per profile. Search terms go to TVmaze through the API. Results are metadata only under CC BY-SA. In the Linux desktop app, use Library to open an authorized MP4 in a separate system mpv window without signing in. See the [engineering backlog](docs/BACKLOG.md).
 
 The [browser profile screen](docs/screenshots/account.png) supports optional sign-in and explicit guest watchlist import. Native sign-in is pending. See the [performance measurements](docs/performance.md) for bundle savings and unmet memory targets.
 
