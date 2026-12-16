@@ -90,6 +90,7 @@ export class Accounts {
       before &&
       retry &&
       path !== "refresh" &&
+      path !== "password" &&
       !path.endsWith("/unlock")
     ) {
       if (this.tokens === before) {
@@ -157,6 +158,24 @@ export class Accounts {
   }
   findSeries(id: string, query: string) {
     return this.request<SeriesInfo[]>(this.addon(id) + "/search", { query });
+  }
+  async password(current: string, password: string) {
+    await this.request("password", { current, password }, "PUT");
+    this.tokens = undefined;
+  }
+  edit(profile: Profile, name: string, pin?: string) {
+    return this.request(
+      "profiles/" + encodeURIComponent(profile.id),
+      { name, avatar: profile.avatar, maxAge: profile.max_age, pin },
+      "PUT",
+    );
+  }
+  remove(id: string) {
+    return this.request(
+      "profiles/" + encodeURIComponent(id),
+      undefined,
+      "DELETE",
+    );
   }
   profiles() {
     return this.request<Profile[]>("profiles");

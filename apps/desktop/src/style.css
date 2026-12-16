@@ -342,3 +342,9 @@ form input {
 .provider {max-width: 48rem;overflow-wrap:anywhere}
 .provider a {color:#c4b5fd}
 .provider article {border-top:1px solid #494461}
+.page summary {
+  padding: 14px 0;
+  cursor: pointer;
+  color: #c4b5fd;
+  overflow-wrap: anywhere;
+}
