@@ -1,0 +1,22 @@
+{
+  "name": "@movirune/desktop",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite --strictPort",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "react": "^18",
+    "react-dom": "^18",
+    "@movirune/ui": "workspace:*",
+    "@movirune/player": "workspace:*",
+    "@tauri-apps/api": "^2"
+  },
+  "devDependencies": {
+    "vite": "^7",
+    "@tauri-apps/cli": "^2"
+  }
+}

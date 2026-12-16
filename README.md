@@ -1,24 +1,83 @@
-# Movirune
+<div align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="assets/branding/dark.png">
+<img src="assets/branding/light.png" width="390" alt="Movirune">
+</picture>
 
-**Stream freely. Watch anywhere.**
+# Your media. Every screen.
 
-Movirune is an independent, open-source media player and streaming ecosystem in planning and early development. It aims to deliver reliable playback on VIDAA smart TVs, Windows, Linux (including Fedora), and the web. No working application or marketplace approval is claimed yet.
+An independent open-source media player, discovery platform and streaming ecosystem powered by Rust.
 
-## Vision
+[![Foundation CI](https://github.com/sidalikharef/movirune/actions/workflows/foundation.yml/badge.svg)](https://github.com/sidalikharef/movirune/actions/workflows/foundation.yml)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-6846bd)](LICENSE)
+![Stars](https://img.shields.io/github/stars/sidalikharef/movirune)
+![Forks](https://img.shields.io/github/forks/sidalikharef/movirune)
+![Contributors](https://img.shields.io/github/contributors/sidalikharef/movirune)
+![Status](https://img.shields.io/badge/status-in_development-6750bc)
 
-- Rust media engine with direct play, remuxing and optional transcoding.
-- Native desktop clients and remote-friendly TV interface.
-- Extensible add-ons for authorized media sources, metadata and subtitles.
-- Local-first preferences, optional self-hosting and privacy by default.
+[Website (launch pending)](https://movirune.sidalikharef.cc) · [Docs](docs/architecture/overview.md) · [Discussions](https://github.com/sidalikharef/movirune/discussions) · [Issues](https://github.com/sidalikharef/movirune/issues) · [Roadmap](ROADMAP.md)
+</div>
 
-## Project status
+## Stream freely. Watch anywhere.
 
-Phase 0: repository and community foundation. See [ROADMAP.md](ROADMAP.md) and [architecture](docs/architecture.md). No binaries are available yet.
+A movie can play on a laptop and fail on a TV because of a single audio track. Movirune aims to identify that mismatch, preserve quality where possible and give you control over where processing happens.
 
-## Contribute
+Phase 1 includes a Rust playback planner, local FFprobe inspection, a Tauri desktop shell and an HTML5 test client. There are no public binaries, embedded native player or working provider marketplace yet.
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [GOVERNANCE.md](GOVERNANCE.md). Open an issue or discussion before substantial changes. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+![Fedora desktop prototype](docs/screenshots/fedora.png)
+
+## Where it runs
+
+| Target | Current evidence |
+| --- | --- |
+| Fedora Linux | Experimental shell launched on Fedora 45 with a WebKit workaround |
+| Windows | In development, interactive testing pending |
+| Hisense VIDAA | Experimental web client, MP4 tested in desktop Chromium only |
+| Other TVs, mobile, macOS, browser player and servers | Planned, see the [platform matrix](ROADMAP.md) |
+
+We plan personal libraries, cross-device discovery, subtitles, community add-ons for authorized sources and optional self-hosting. Basic local playback is intended to require no subscription. Local preferences and user-controlled network access guide the design. No mandatory analytics.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  File[Authorized file] --> Probe[FFprobe] --> Tracks[Media descriptor]
+  Tracks --> Selection[Selected tracks]
+  Selection --> Planner[Rust planner]
+  Profile[Device profile] --> Planner
+  Planner --> Plan[Direct, remux, convert or reject]
+  Plan -. future .-> Backend[Native or HTML5 backend]
+```
+
+- `crates/` contains the Rust domain, backend contract, inspection and planning code plus reserved integration boundaries.
+- `apps/` contains desktop, VIDAA, the Next.js website and a reserved web client.
+- `packages/` contains shared React UI, tokens, player hints, navigation, localization and TypeScript contracts.
+- `assets/branding/` holds [brand resources](BRAND_GUIDELINES.md). See [playback](docs/architecture/playback.md) and the [threat model](docs/security/threat-model.md).
+
+## Build locally
+
+Install stable Rust, Node 22.23+, pnpm 10.33.0 and the [Fedora](docs/development/fedora.md) or [Windows](docs/development/windows.md) prerequisites. Clone this repository and run from the root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+cargo fmt --all -- --check
+cargo check --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+pnpm --filter @movirune/desktop tauri dev
+```
+
+Run the [TV test](docs/platforms/vidaa.md) or [website](apps/website/README.md) separately.
+
+## Open source. Built for everyone.
+
+Start by testing a remote, adding a planner case, translating a label or improving the install guides. Discuss significant changes, fork, create a focused branch, test and sign off commits with `git commit -s`. Open a pull request against main. Read [Contributing](CONTRIBUTING.md), [Governance](GOVERNANCE.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Discord is coming soon.
+
+[Sid-Ali Kharef](https://sidalikharef.cc) is founder, project lead and core maintainer. Thanks to our [contributors](CONTRIBUTORS.md) and the Rust, FFmpeg, Tauri, React and Next.js communities.
+
+Report vulnerabilities privately through [GitHub Security](https://github.com/sidalikharef/movirune/security/advisories/new). Follow [SECURITY.md](SECURITY.md).
 
 ## License and content
 
-Movirune is licensed under GPL-3.0-or-later; see [LICENSE](LICENSE). Contributions are accepted under the same terms. Third-party components retain their respective licenses. Movirune does not supply movies, television channels or subscriptions, and is intended for media users are authorized to access. Movirune is not affiliated with VIDAA or Stremio.
+[GPL-3.0-or-later](LICENSE). Third-party components retain their respective licenses. See [NOTICE](NOTICE) and dependency lockfiles. Use only media you are authorized to access. Movirune supplies no unauthorized streams, subscriptions or copyrighted catalogs. No affiliation with Stremio or device manufacturers, certification or store approval is implied.

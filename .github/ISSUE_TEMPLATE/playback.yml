@@ -1,0 +1,9 @@
+name: Playback failure
+description: Container, tracks, engine, expected result and redacted reproduction steps
+body:
+  - type: textarea
+    attributes:
+      label: Container, tracks, engine, expected result and redacted reproduction steps
+      description: Exclude private URLs and secrets. Report vulnerabilities privately through GitHub Security.
+    validations:
+      required: true

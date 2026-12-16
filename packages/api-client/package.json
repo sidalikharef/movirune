@@ -1,0 +1,10 @@
+{
+  "name": "@movirune/api-client",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "dependencies": {
+    "@movirune/types": "workspace:*"
+  },
+  "exports": "./index.ts"
+}

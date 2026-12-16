@@ -1,0 +1,67 @@
+@import "./tokens.css";
+.mark{width:38px;height:38px;background:url(./mark.svg) center/contain}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font:
+    17px/1.5 system-ui,
+    sans-serif;
+}
+strong,
+button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+strong {
+  font-size: 1.4em;
+  letter-spacing: -0.04em;
+}
+button {
+  background: #182431;
+  border: 0;
+  color: inherit;
+  border-radius: 10px;
+  padding: 0.8em 1.2em;
+  font: inherit;
+  cursor: pointer;
+}
+button:hover {
+  background: #223444;
+}
+button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 4px;
+}
+h1 {
+  font-size: 2.6em;
+  letter-spacing: -0.05em;
+  margin: 0.4em 0;
+  line-height: 1.1;
+}
+p,
+dt {
+  color: #b6c5d5;
+}
+dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1em;
+  padding: 0.65em 0;
+  border-bottom: 1px solid #253342;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+small {
+  color: var(--focus);
+  letter-spacing: 0.16em;
+  font-size: 0.75em;
+  font-weight: 700;
+  text-transform: uppercase;
+}
