@@ -1,8 +1,10 @@
 name: Validation
 on:
   push:
-    branches: [main]
+    branches: [develop, main]
+    tags: ['v*.*.*']
   pull_request:
+    branches: [develop, main]
 permissions:
   contents: read
 env:

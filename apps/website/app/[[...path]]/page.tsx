@@ -30,7 +30,7 @@ export async function generateMetadata(props: Props) {
     },
   };
 }
-const file = repo + "/blob/main/";
+const file = repo + "/blob/develop/";
 const links: Record<string, string> = {
   Discussions: repo + "/discussions",
   Issues: repo + "/issues",

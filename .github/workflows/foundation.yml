@@ -1,8 +1,10 @@
 name: Foundation CI
 on:
   push:
-    branches: [main, master]
+    branches: [develop, main]
+    tags: ['v*.*.*']
   pull_request:
+    branches: [develop, main]
 permissions:
   contents: read
 jobs:
@@ -10,10 +12,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the upstream develop branch for stable releases
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          test "$SOURCE_REPOSITORY" = "$GITHUB_REPOSITORY"
+          test "$GITHUB_HEAD_REF" = develop
       - name: Verify community files
         shell: bash
         run: |
           set -euo pipefail
-          for file in README.md LICENSE CONTRIBUTING.md SECURITY.md GOVERNANCE.md CODE_OF_CONDUCT.md ROADMAP.md CHANGELOG.md AUTHORS.md NOTICE .github/CODEOWNERS .github/PULL_REQUEST_TEMPLATE.md docs/architecture.md; do
+          for file in AGENTS.md docs/development/workflow.md README.md LICENSE CONTRIBUTING.md SECURITY.md GOVERNANCE.md CODE_OF_CONDUCT.md ROADMAP.md CHANGELOG.md AUTHORS.md NOTICE .github/CODEOWNERS .github/PULL_REQUEST_TEMPLATE.md docs/architecture.md; do
             test -s "$file"
           done
