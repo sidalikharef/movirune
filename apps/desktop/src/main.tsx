@@ -6,7 +6,12 @@ import { createRoot } from "react-dom/client";
 import { demo } from "@movirune/api-client";
 import type { Title, Shelf, Source } from "@movirune/types";
 import { Brand } from "@movirune/ui";
-import { Diagnostics, Library } from "./Diagnostics";
+const Library = lazy(() =>
+  import("./Diagnostics").then((m) => ({ default: m.Library })),
+);
+const Diagnostics = lazy(() =>
+  import("./Diagnostics").then((m) => ({ default: m.Diagnostics })),
+);
 import "./style.css";
 
 const Account = lazy(() =>
