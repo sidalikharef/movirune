@@ -7,3 +7,8 @@ dist/
 *.log
 .turbo/
 /apps/desktop/src-tauri/gen/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+/apps/website/public/guides/

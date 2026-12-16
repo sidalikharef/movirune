@@ -2,6 +2,16 @@
   "tasks": {
     "lint": {},
     "typecheck": {},
-    "build": {"dependsOn":["^build"],"outputs":["dist/**"]}
+    "build": {
+      "env": ["SITE_URL", "DISCORD_INVITE", "NEXT_TELEMETRY_DISABLED"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/**",
+        "$TURBO_ROOT$/docs/**/*.md",
+        "$TURBO_ROOT$/assets/branding/**"
+      ],
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**", "out/**"]
+    }
   }
 }
