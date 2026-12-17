@@ -30,9 +30,12 @@
   --error: #9f1239;
   --warning: #854d0e;
 }
+:focus:not(:focus-visible) {
+  outline: none;
+}
 :focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 5px;
+  outline: 2px solid color-mix(in srgb, var(--focus) 72%, transparent);
+  outline-offset: 3px;
 }
 @media (prefers-reduced-motion: reduce) {
   * {

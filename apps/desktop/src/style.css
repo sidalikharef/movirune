@@ -9,16 +9,29 @@ select {
   color: inherit;
   background: #252333;
   border-radius: 12px;
-  border: none;
+  border: 1px solid #ffffff10;
   min-height: 44px;
 }
 button:not(.poster):hover {
-  background: #393350;
+  background: #2d2940;
 }
 button[aria-pressed="true"],
 button[aria-current] {
-  background: #302354;
-  color: #dacaff;
+  background: #2c2448;
+  color: #ddd2ff;
+  border-color: #8b7ab833;
+}
+input,
+select {
+  padding: 0 14px;
+}
+select {
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, #b8b1ca 50%), linear-gradient(135deg, #b8b1ca 50%, transparent 50%);
+  background-position: calc(100% - 18px) calc(50% - 2px), calc(100% - 12px) calc(50% - 2px);
+  background-size: 6px 6px, 6px 6px;
+  background-repeat: no-repeat;
+  padding-right: 38px;
 }
 aside {
   background: #0f0e19fa;
@@ -117,6 +130,12 @@ main > article h1 {
   margin: 0.24em 0;
 }
 h1:focus {
+  outline: none;
+}
+button:focus:not(:focus-visible),
+input:focus:not(:focus-visible),
+select:focus:not(:focus-visible),
+summary:focus:not(:focus-visible) {
   outline: none;
 }
 main > article p {
@@ -223,12 +242,16 @@ button.poster {
 .rail::-webkit-scrollbar {height: 6px}
 .rail::-webkit-scrollbar-thumb {background: #554b70; border-radius: 6px}
 .poster:focus-visible {outline: none}
-.poster:focus-visible img {outline: 3px solid var(--focus); outline-offset: 3px}
+.poster:focus-visible img {
+  outline: 2px solid color-mix(in srgb, var(--primary) 70%, white);
+  outline-offset: 4px;
+  box-shadow: 0 0 0 6px #8b5cf61f;
+}
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .poster:hover:not(:focus-visible) img {transform: scale(1.03)}
+  .poster:hover img {transform: scale(1.03)}
 }
 @media (pointer: coarse) {
-  .poster:active img {outline: 2px solid var(--focus)}
+  .poster:active img {transform: scale(0.99)}
 }
 .poster b, .poster span {
   display: block;
@@ -355,7 +378,12 @@ form label {
   margin-bottom: 12px;
 }
 form input {
-  border: 1px solid #70678e;
+  border: 1px solid #5f567a;
+  background: #1e1c2a;
+}
+form input:focus-visible,
+form select:focus-visible {
+  border-color: #8b7ab8;
 }
 .page button {
   margin: 6px 0;
@@ -366,8 +394,9 @@ form input {
 .page summary {
   padding: 14px 0;
   cursor: pointer;
-  color: #c4b5fd;
+  color: #d5ccff;
   overflow-wrap: anywhere;
+  border-radius: 8px;
 }
 
 /* Fit whole posters at rest, with space for focus rings at either edge. */

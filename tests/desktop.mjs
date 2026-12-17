@@ -42,7 +42,7 @@ try {
     await click("Feature Red Signal");
     await click("View details");
     await heading("Red Signal");
-    await page.getByLabel("Season").selectOption("2");
+    await page.getByRole("radio", { name: "Season 2", exact: true }).click();
     await click("Next episode →");
     assert.equal(
       await button("2. Return Address").getAttribute("aria-pressed"),
