@@ -7,7 +7,18 @@ import type {
   Progress,
 } from "@movirune/api-client";
 
-export type Guest = { saved: string[]; hidden: string[]; error: boolean };
+export type LocalProgress = {
+  name: string;
+  position: number;
+  duration: number;
+  completed: boolean;
+};
+export type Guest = {
+  saved: string[];
+  hidden: string[];
+  progress: Record<string, LocalProgress>;
+  error: boolean;
+};
 export const defaults: Preferences = {
   language: "en",
   audio: "en",
@@ -73,9 +84,32 @@ async function local(key: string, value?: string): Promise<string | null> {
 }
 const journal = "movirune:guest:pending";
 let writes = Promise.resolve();
+function normalizeGuest(value: unknown): Guest {
+  const v = (value ?? {}) as Partial<Guest>;
+  const strings = (a: unknown): string[] =>
+    Array.isArray(a)
+      ? a.filter((x): x is string => typeof x === "string").slice(0, 512)
+      : [];
+  const progress: Record<string, LocalProgress> = {};
+  if (v.progress && typeof v.progress === "object") {
+    for (const [key, raw] of Object.entries(v.progress as Record<string, unknown>).slice(0, 512)) {
+      const p = (raw ?? {}) as Partial<LocalProgress>;
+      if (typeof p.name !== "string" || typeof p.position !== "number" || typeof p.duration !== "number") continue;
+      if (p.position < 0 || p.duration <= 0 || p.position > p.duration || p.duration > 31536000) continue;
+      progress[key] = {
+        name: p.name.slice(0, 180),
+        position: Math.floor(p.position),
+        duration: Math.floor(p.duration),
+        completed: !!p.completed || p.position >= p.duration,
+      };
+    }
+  }
+  return { saved: strings(v.saved), hidden: strings(v.hidden), progress, error: false };
+}
 export function persistGuest(guest: Guest) {
-  const value = JSON.stringify({ saved: guest.saved, hidden: guest.hidden });
-  // Only non-secret guest IDs and shelf visibility bridge immediate reloads.
+  const clean = normalizeGuest(guest);
+  const value = JSON.stringify(clean);
+  // Only non-secret guest IDs, shelf visibility and local playback checkpoints bridge immediate reloads.
   try {
     localStorage.setItem(journal, value);
   } catch {
@@ -91,35 +125,27 @@ export function persistGuest(guest: Guest) {
   return writes;
 }
 export async function loadGuest(): Promise<Guest> {
-  const empty = { saved: [], hidden: [], error: true };
-  const parse = (raw: string) => {
-    const v = JSON.parse(raw);
-    const strings = (a: unknown): string[] =>
-      Array.isArray(a)
-        ? a.filter((x) => typeof x === "string").slice(0, 512)
-        : [];
-    return { saved: strings(v.saved), hidden: strings(v.hidden), error: false };
-  };
+  const empty: Guest = { saved: [], hidden: [], progress: {}, error: true };
   try {
     const pending = localStorage.getItem(journal);
     if (pending) {
-      const guest = parse(pending);
+      const guest = normalizeGuest(JSON.parse(pending));
       await persistGuest(guest);
       return guest;
     }
     const stored = await local("guest");
-    if (stored) return parse(stored);
+    if (stored) return normalizeGuest(JSON.parse(stored));
     const old = localStorage.getItem(oldKey);
     if (!old) return { ...empty, error: false };
-    const guest = parse(old);
+    const guest = normalizeGuest(JSON.parse(old));
     await persistGuest(guest);
     localStorage.removeItem(oldKey);
     return guest;
   } catch {
     try {
       return {
-        ...parse(
-          localStorage.getItem(journal) ?? localStorage.getItem(oldKey) ?? "{}",
+        ...normalizeGuest(
+          JSON.parse(localStorage.getItem(journal) ?? localStorage.getItem(oldKey) ?? "{}"),
         ),
         error: true,
       };

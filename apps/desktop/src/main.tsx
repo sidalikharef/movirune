@@ -295,8 +295,9 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
       );
       return;
     }
-    update(next);
-    void persistGuest(next).catch(() => update((v) => ({ ...v, error: true })));
+    const guestNext = { ...guest, ...next, progress: guest.progress, error: false };
+    update(guestNext);
+    void persistGuest(guestNext).catch(() => update((v) => ({ ...v, error: true })));
   }
   function open(title?: Title, showSources = false) {
     select(title);
@@ -576,7 +577,15 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                   </section>
                 )}
               {page === "Library" ? (
-                <Library />
+                <Library
+                  onProgress={(id, progress) => {
+                    const next = { ...guest, progress: { ...guest.progress } };
+                    if (!progress) delete next.progress[id];
+                    else next.progress[id] = progress;
+                    update(next);
+                    void persistGuest(next).catch(() => update((v) => ({ ...v, error: true })));
+                  }}
+                />
               ) : page === "Add-ons" ? (
                 identity.session && store ? (
                   <Addons
@@ -683,6 +692,20 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                   <button onClick={() => navigate("Diagnostics")}>
                     Device diagnostics
                   </button>
+                </>
+              ) : page === "Continue Watching" && !store ? (
+                <>
+                  {Object.keys(guest.progress).length === 0 ? (
+                    <p>No local playback progress on this device.</p>
+                  ) : (
+                    Object.entries(guest.progress).map(([id, progress]) => (
+                      <article key={id}>
+                        <h2>{progress.name}</h2>
+                        <p>{progress.completed ? "Completed" : progress.position + " of " + progress.duration + " seconds"}</p>
+                        <button onClick={() => navigate("Library")}>Open in Library</button>
+                      </article>
+                    ))
+                  )}
                 </>
               ) : page === "Continue Watching" && store ? (
                 <>

@@ -10,11 +10,12 @@ use std::{
 };
 
 fn selected(path: &Path) -> io::Result<File> {
-    if !path.is_absolute()
-        || !path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
-    {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !path.is_absolute() || !matches!(ext.as_str(), "mp4" | "m4v" | "mkv" | "webm") {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let mut file = OpenOptions::new()
@@ -26,7 +27,12 @@ fn selected(path: &Path) -> io::Result<File> {
     }
     let mut head = [0; 12];
     file.read_exact(&mut head)?;
-    if &head[4..8] != b"ftyp" {
+    let ok = match ext.as_str() {
+        "mp4" | "m4v" => &head[4..8] == b"ftyp",
+        "mkv" | "webm" => &head[0..4] == b"\x1aE\xdf\xa3",
+        _ => false,
+    };
+    if !ok {
         return Err(io::ErrorKind::InvalidData.into());
     }
     file.rewind()?;
@@ -73,15 +79,25 @@ fn base_player() -> Command {
     ]);
     c
 }
-fn player(file: File) -> Command {
+fn player(file: File, start: u32, ext: &str) -> io::Result<Command> {
+    let resume = resume_arg(start)?;
     let mut c = base_player();
-    c.stdin(file).args([
-        "--demuxer=lavf",
-        "--demuxer-lavf-format=mov",
-        "--demuxer-lavf-o=enable_drefs=0",
-        "/proc/self/fd/0",
-    ]);
-    c
+    c.arg(resume);
+    match ext {
+        "mp4" | "m4v" => {
+            c.stdin(file).args([
+                "--demuxer=lavf",
+                "--demuxer-lavf-format=mov",
+                "--demuxer-lavf-o=enable_drefs=0",
+                "/proc/self/fd/0",
+            ]);
+        }
+        "mkv" | "webm" => {
+            c.stdin(file).args(["--demuxer=lavf", "/proc/self/fd/0"]);
+        }
+        _ => return Err(io::ErrorKind::InvalidInput.into()),
+    }
+    Ok(c)
 }
 fn safe_stream(raw: &str) -> io::Result<String> {
     let lower = raw.to_ascii_lowercase();
@@ -214,23 +230,23 @@ pub fn play_url(url: &str, start: u32) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Opens a trusted picker and starts a controlled, separate player window.
-/// No caller-provided path, URL, options or shell. False means cancelled.
-pub fn choose_and_play() -> io::Result<bool> {
-    let _guard = PICKER.try_lock().map_err(|_| io::ErrorKind::WouldBlock)?;
-    if control(Action::Status)?.is_some() {
-        return Err(io::ErrorKind::AlreadyExists.into());
-    }
+pub struct LocalPick {
+    pub id: String,
+    pub name: String,
+    pub path: std::path::PathBuf,
+}
+
+pub fn choose_local() -> io::Result<Option<LocalPick>> {
     let pick = desktop("/usr/bin/zenity")
         .args([
             "--file-selection",
-            "--title=Open authorized MP4",
-            "--file-filter=MP4 | *.mp4 *.MP4",
+            "--title=Open local video",
+            "--file-filter=Video | *.mp4 *.MP4 *.m4v *.M4V *.mkv *.MKV *.webm *.WEBM",
         ])
         .stdin(Stdio::null())
         .output()?;
     if pick.status.code() == Some(1) {
-        return Ok(false);
+        return Ok(None);
     }
     if !pick.status.success() {
         return Err(io::Error::other("picker failed"));
@@ -241,11 +257,40 @@ pub fn choose_and_play() -> io::Result<bool> {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let file = selected(Path::new(path))?;
+    drop(file);
+    let canon = Path::new(path).canonicalize()?;
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    canon.hash(&mut h);
+    let name = canon
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("Local video")
+        .to_string();
+    let id = format!("local:{:016x}", h.finish());
+    Ok(Some(LocalPick {
+        id,
+        name,
+        path: canon,
+    }))
+}
+
+pub fn play_path(path: &Path, start: u32) -> io::Result<bool> {
+    let _guard = PICKER.try_lock().map_err(|_| io::ErrorKind::WouldBlock)?;
+    if control(Action::Status)?.is_some() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let file = selected(path)?;
     let mut slot = ACTIVE.lock().map_err(|_| io::Error::other("player lock"))?;
-    let session = Player::start(player(file))?;
+    let session = Player::start(player(file, start, &ext)?)?;
     let pid = session.pid();
     *slot = Some(session);
-    // Reap a closed window even after the user navigates away from Library.
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
@@ -262,6 +307,15 @@ pub fn choose_and_play() -> io::Result<bool> {
         }
     });
     Ok(true)
+}
+
+/// Opens a trusted picker and starts a controlled, separate player window.
+/// No caller-provided path, URL, options or shell. False means cancelled.
+pub fn choose_and_play() -> io::Result<bool> {
+    let Some(choice) = choose_local()? else {
+        return Ok(false);
+    };
+    play_path(&choice.path, 0)
 }
 
 mod control;
@@ -312,7 +366,8 @@ fn validates_resume_position() {
 fn native_mp4() {
     let path = std::env::var_os("MOVIRUNE_TEST_MP4").unwrap();
     let file = selected(Path::new(&path)).unwrap();
-    let status = player(file)
+    let status = player(file, 0, "mp4")
+        .unwrap()
         .args(["--vo=null", "--no-audio", "--frames=3"])
         .status()
         .unwrap();

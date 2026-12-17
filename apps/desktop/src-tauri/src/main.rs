@@ -35,6 +35,42 @@ async fn local_mp4() -> Result<bool, ()> {
 
 #[cfg(target_os = "linux")]
 #[tauri::command]
+async fn choose_local_file(app: tauri::AppHandle) -> Result<Option<guest::LocalEntry>, ()> {
+    let pick =
+        tauri::async_runtime::spawn_blocking(|| movirune_mpv::choose_local().map_err(|_| ()))
+            .await
+            .map_err(|_| ())??;
+    let Some(pick) = pick else {
+        return Ok(None);
+    };
+    let entry = guest::register_local(&app, &pick.id, &pick.path.to_string_lossy(), &pick.name)
+        .map_err(|_| ())?;
+    Ok(Some(entry))
+}
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn choose_local_file(_app: tauri::AppHandle) -> Result<Option<guest::LocalEntry>, ()> {
+    Err(())
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn play_local(app: tauri::AppHandle, id: String, start: Option<u32>) -> Result<bool, ()> {
+    let path = guest::local_path(&app, &id).map_err(|_| ())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        movirune_mpv::play_path(std::path::Path::new(&path), start.unwrap_or(0)).map_err(|_| ())
+    })
+    .await
+    .map_err(|_| ())?
+}
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn play_local(_app: tauri::AppHandle, _id: String, _start: Option<u32>) -> Result<bool, ()> {
+    Err(())
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
 async fn playback(action: movirune_mpv::Action) -> Result<Option<movirune_mpv::Snapshot>, ()> {
     tauri::async_runtime::spawn_blocking(move || movirune_mpv::control(action).map_err(|_| ()))
         .await
@@ -66,8 +102,20 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             diagnostics,
             guest::guest_state,
+            guest::local_folder_pick,
+            guest::local_scan,
+            guest::local_scan_cancel,
+            guest::local_scan_status,
+            guest::local_media_progress,
+            guest::local_media_list,
+            guest::local_media_delete,
+            guest::local_media_set_watched,
+            guest::local_folders,
+            guest::local_folder_remove,
             playback,
             local_mp4,
+            choose_local_file,
+            play_local,
             play_stream
         ])
         .build(tauri::generate_context!())

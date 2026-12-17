@@ -80,11 +80,19 @@ try {
         window.isTauri = true;
         let active = false,
           paused = false;
+        const local = { id: "local:test", name: "test.mp4", position: 0, duration: 0, completed: false };
         window.__TAURI_INTERNALS__ = {
           invoke: async (name, args) => {
             if (name === "diagnostics") return { os: "linux" };
+            if (name === "choose_local_file") return local;
+            if (name === "play_local") { active = true; return true; }
+            if (name === "local_media_progress") return null;
+            if (name === "local_media_list") return [local];
+            if (name === "local_media_delete") return null;
+            if (name === "local_folders") return [];
+            if (name === "local_scan_status") return { running: false, scanned: 0, indexed: 0, missing: 0, cancelled: false, message: "" };
             if (name === "local_mp4") return (active = true);
-            if (name !== "playback") throw Error("unexpected IPC");
+            if (name !== "playback") throw Error("unexpected IPC " + name);
             if (args.action === "stop") active = false;
             if (args.action === "pause") paused = !paused;
             return active
