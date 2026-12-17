@@ -106,6 +106,34 @@ paths:
           application/json:
             schema: {type: object, required: [pin], properties: {pin: {type: string, pattern: '^[0-9]{4,10}$'}}}
       responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/profiles/{profile}/providers:
+    parameters: [{$ref: '#/components/parameters/Profile'}]
+    get:
+      responses:
+        200:
+          description: Built-in and profile provider state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  categories: {type: array, items: {type: object, properties: {id: {type: string}, label: {type: string}}}}
+                  providers: {type: array, items: {type: object, properties: {id: {type: string}, name: {type: string}, enabled: {type: boolean}, installed: {type: boolean}, removed: {type: boolean}, source: {type: string}, category: {type: string}}}}
+        default: {$ref: '#/components/responses/Error'}}
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider]
+              additionalProperties: false
+              properties:
+                provider: {type: string}
+                enabled: {type: boolean}
+                removed: {type: boolean}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
   /v1/profiles/{profile}/discovery:
     post:
       parameters: [{$ref: '#/components/parameters/Profile'}]

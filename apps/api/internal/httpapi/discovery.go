@@ -272,7 +272,20 @@ func (a *api) discovery(r *http.Request, u db.AuthenticateRow) (any, error) {
 		return nil, err
 	}
 	ctx := r.Context()
-	if err = pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error { return authorize(ctx, tx, u, r.PathValue("profile")) }); err != nil {
+	if err = pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
+		if err := authorize(ctx, tx, u, r.PathValue("profile")); err != nil {
+			return err
+		}
+		if err := ensureBuiltinProviders(ctx, tx, r.PathValue("profile")); err != nil {
+			return err
+		}
+		var enabled bool
+		err := tx.QueryRow(ctx, "SELECT enabled AND NOT removed FROM profile_providers WHERE profile_id=$1 AND provider='tmdb'", r.PathValue("profile")).Scan(&enabled)
+		if err == nil && !enabled {
+			return failure{403, "provider_disabled"}
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	c := a.tmdb

@@ -41,13 +41,22 @@ func (a *api) tvmaze(r *http.Request, u db.AuthenticateRow) (any, error) {
 		if err := authorize(ctx, tx, u, id); err != nil {
 			return err
 		}
+		if err := ensureBuiltinProviders(ctx, tx, id); err != nil {
+			return err
+		}
 		switch r.Method {
 		case "PUT":
 			state = installation{true, *input.Enabled}
-			_, err := tx.Exec(ctx, "INSERT INTO discovery_addons VALUES($1,'tvmaze',$2) ON CONFLICT(profile_id,addon) DO UPDATE SET enabled=excluded.enabled", id, state.Enabled)
+			if _, err := tx.Exec(ctx, "INSERT INTO discovery_addons VALUES($1,'tvmaze',$2) ON CONFLICT(profile_id,addon) DO UPDATE SET enabled=excluded.enabled", id, state.Enabled); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, "UPDATE profile_providers SET enabled=$2,removed=false,updated_at=now() WHERE profile_id=$1 AND provider='tvmaze'", id, state.Enabled)
 			return err
 		case "DELETE":
-			_, err := tx.Exec(ctx, "DELETE FROM discovery_addons WHERE profile_id=$1 AND addon='tvmaze'", id)
+			if _, err := tx.Exec(ctx, "DELETE FROM discovery_addons WHERE profile_id=$1 AND addon='tvmaze'", id); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, "UPDATE profile_providers SET enabled=false,removed=true,updated_at=now() WHERE profile_id=$1 AND provider='tvmaze'", id)
 			return err
 		default:
 			err := tx.QueryRow(ctx, "SELECT enabled FROM discovery_addons WHERE profile_id=$1 AND addon='tvmaze'", id).Scan(&state.Enabled)
