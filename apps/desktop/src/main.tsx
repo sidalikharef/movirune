@@ -172,25 +172,19 @@ function Episodes({ item }: { item: Title }) {
       {episode && (
         <section>
           <h2>Episodes</h2>
-          <select
-            aria-label="Season"
-            value={episode.season}
-            onChange={(e) =>
-              pick(
-                item.episodes.findIndex(
-                  (x) => x.season === Number(e.target.value),
-                ),
-              )
-            }
-          >
-            {Array.from(new Set(item.episodes.map((x) => x.season))).map(
-              (n) => (
-                <option key={n} value={n}>
-                  Season {n}
-                </option>
-              ),
-            )}
-          </select>
+          <div className="season-picker actions" role="radiogroup" aria-label="Season">
+            {Array.from(new Set(item.episodes.map((x) => x.season))).map((n) => (
+              <button
+                key={n}
+                role="radio"
+                aria-checked={episode.season === n}
+                aria-pressed={episode.season === n}
+                onClick={() => pick(item.episodes.findIndex((x) => x.season === n))}
+              >
+                Season {n}
+              </button>
+            ))}
+          </div>
           <div className="actions">
             {item.episodes.map(
               (x, i) =>
