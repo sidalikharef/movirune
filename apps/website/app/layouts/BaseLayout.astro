@@ -116,6 +116,7 @@ const schema = JSON.stringify([
           btn.setAttribute('aria-pressed', 'false');
           btn.querySelector('.motion-toggle-label').textContent = 'Motion reduced';
           btn.querySelector('.motion-toggle-icon').textContent = '—';
+          btn.setAttribute('aria-label', 'Motion reduced');
           btn.disabled = true;
           return;
         }
@@ -124,7 +125,7 @@ const schema = JSON.stringify([
           btn.setAttribute('aria-pressed', paused ? 'false' : 'true');
           btn.querySelector('.motion-toggle-label').textContent = paused ? 'Play motion' : 'Pause motion';
           btn.querySelector('.motion-toggle-icon').textContent = paused ? '▶' : '❚❚';
-          btn.setAttribute('aria-label', paused ? 'Play background motion' : 'Pause background motion');
+          btn.setAttribute('aria-label', paused ? 'Play motion' : 'Pause motion');
         }
         var paused = false;
         try { paused = localStorage.getItem('movirune-motion') === 'paused'; } catch (e) {}
