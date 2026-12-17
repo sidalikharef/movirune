@@ -153,7 +153,7 @@ try {
     "Request failed. Check server approval, profile access and manifest availability.",
   );
   await click("Install and enable TVmaze");
-  const tvmaze = page.locator("fieldset").filter({ has: page.getByLabel("Series title") });
+  const tvmaze = page.locator("section.provider > fieldset").nth(1);
   await tvmaze.getByRole("button", { name: "Disable", exact: true }).click();
   await tvmaze.getByRole("button", { name: "Enable", exact: true }).click();
   await page.getByLabel("Series title").waitFor();
