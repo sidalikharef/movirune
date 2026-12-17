@@ -1,4 +1,4 @@
-//! Linux external mpv adapter for explicitly selected local MP4 files.
+//! Linux mpv adapter for authorized local media.
 #![cfg(target_os = "linux")]
 
 use std::{
@@ -93,92 +93,15 @@ fn player(file: File, start: u32, ext: &str) -> io::Result<Command> {
             ]);
         }
         "mkv" | "webm" => {
-            c.stdin(file).args(["--demuxer=lavf", "/proc/self/fd/0"]);
+            c.stdin(file).args([
+                "--demuxer=lavf",
+                "--demuxer-lavf-format=matroska",
+                "/proc/self/fd/0",
+            ]);
         }
         _ => return Err(io::ErrorKind::InvalidInput.into()),
     }
     Ok(c)
-}
-fn safe_stream(raw: &str) -> io::Result<String> {
-    let lower = raw.to_ascii_lowercase();
-    if !lower.starts_with("https://")
-        || raw.contains(['\n', '\r', '\0', ' '])
-        || raw.contains('@')
-        || raw.contains('#')
-    {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let rest = &raw[8..];
-    let hostport = rest.split('/').next().unwrap_or("");
-    let host = hostport
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .trim_end_matches('.');
-    let port = hostport.split(':').nth(1);
-    if host.is_empty()
-        || host.eq_ignore_ascii_case("localhost")
-        || host.ends_with(".local")
-        || host.ends_with(".internal")
-    {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        let ok = match ip {
-            std::net::IpAddr::V4(v4) => {
-                !(v4.is_private()
-                    || v4.is_loopback()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_multicast()
-                    || (v4.octets()[0] == 100 && (64..=127).contains(&v4.octets()[1]))
-                    || v4.octets()[0] == 0)
-            }
-            std::net::IpAddr::V6(_) => false,
-        };
-        if !ok {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-    } else {
-        let ok = host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
-            && host.contains('.')
-            && host.parse::<f64>().is_err();
-        if !ok {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        use std::net::ToSocketAddrs;
-        let addrs = (host, 443u16)
-            .to_socket_addrs()
-            .map_err(|_| io::ErrorKind::InvalidInput)?;
-        let mut any = false;
-        for addr in addrs {
-            any = true;
-            match addr.ip() {
-                std::net::IpAddr::V4(v4) => {
-                    if v4.is_private()
-                        || v4.is_loopback()
-                        || v4.is_link_local()
-                        || v4.is_unspecified()
-                        || v4.is_multicast()
-                        || (v4.octets()[0] == 100 && (64..=127).contains(&v4.octets()[1]))
-                        || v4.octets()[0] == 0
-                    {
-                        return Err(io::ErrorKind::InvalidInput.into());
-                    }
-                }
-                std::net::IpAddr::V6(_) => return Err(io::ErrorKind::InvalidInput.into()),
-            }
-        }
-        if !any {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-    }
-    if !(port.is_none() || port == Some("443")) {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    Ok(raw.to_string())
 }
 fn resume_arg(start: u32) -> io::Result<String> {
     if start > 31536000 {
@@ -186,48 +109,10 @@ fn resume_arg(start: u32) -> io::Result<String> {
     }
     Ok(format!("--start={start}"))
 }
-fn stream_player(url: &str, start: u32) -> io::Result<Command> {
-    let url = safe_stream(url)?;
-    let resume = resume_arg(start)?;
-    let mut c = base_player();
-    c.args([
-        "--network-timeout=10",
-        "--http-max-redirects=0",
-        "--load-unsafe-playlists=no",
-        "--demuxer-max-bytes=67108864",
-        "--demuxer-max-back-bytes=33554432",
-    ]);
-    c.arg(resume);
-    c.arg("--");
-    c.arg(url);
-    Ok(c)
-}
-/// Starts a controlled player for an explicit HTTPS media URL. No shell/options.
-pub fn play_url(url: &str, start: u32) -> io::Result<bool> {
-    let _guard = PICKER.try_lock().map_err(|_| io::ErrorKind::WouldBlock)?;
-    if control(Action::Status)?.is_some() {
-        return Err(io::ErrorKind::AlreadyExists.into());
-    }
-    let mut slot = ACTIVE.lock().map_err(|_| io::Error::other("player lock"))?;
-    let session = Player::start(stream_player(url, start)?)?;
-    let pid = session.pid();
-    *slot = Some(session);
-    std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            let Ok(mut slot) = ACTIVE.lock() else { break };
-            match slot.as_mut() {
-                Some(p) if p.pid() == pid => {
-                    if p.finished() {
-                        *slot = None;
-                        break;
-                    }
-                }
-                _ => break,
-            }
-        }
-    });
-    Ok(true)
+/// A URL check cannot bind mpv's later connections or nested requests.
+/// Refuse remote input before DNS or process creation.
+pub fn play_url(_: &str, _: u32) -> io::Result<bool> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 pub struct LocalPick {
@@ -277,6 +162,20 @@ pub fn choose_local() -> io::Result<Option<LocalPick>> {
 }
 
 pub fn play_path(path: &Path, start: u32) -> io::Result<bool> {
+    play_on(path, start, Output::External)
+}
+/// Native destination. The webview never supplies a window handle.
+#[derive(Default)]
+pub enum Output {
+    #[default]
+    External,
+    X11 {
+        xid: libc::c_ulong,
+        lease: std::sync::Arc<()>,
+    },
+}
+/// Open the indexed file on a platform-owned surface or in an external window.
+pub fn play_on(path: &Path, start: u32, output: Output) -> io::Result<bool> {
     let _guard = PICKER.try_lock().map_err(|_| io::ErrorKind::WouldBlock)?;
     if control(Action::Status)?.is_some() {
         return Err(io::ErrorKind::AlreadyExists.into());
@@ -288,7 +187,16 @@ pub fn play_path(path: &Path, start: u32) -> io::Result<bool> {
         .to_ascii_lowercase();
     let file = selected(path)?;
     let mut slot = ACTIVE.lock().map_err(|_| io::Error::other("player lock"))?;
-    let session = Player::start(player(file, start, &ext)?)?;
+    let mut cmd = player(file, start, &ext)?;
+    if let Output::X11 { xid, .. } = &output {
+        cmd.arg(format!("--wid={xid}")).args([
+            "--vo=x11",
+            "--no-input-default-bindings",
+            "--no-osc",
+        ]);
+    }
+    let mut session = Player::start(cmd)?;
+    session.output = output;
     let pid = session.pid();
     *slot = Some(session);
     std::thread::spawn(move || {
@@ -341,6 +249,7 @@ fn rejects_non_media() {
 fn rejects_unsafe_streams() {
     for url in [
         "http://example.com/v.mp4",
+        "https://example.org/playlist.m3u8",
         "https://localhost/v.mp4",
         "https://127.0.0.1/v.mp4",
         "https://169.254.169.254/v.mp4",
@@ -350,7 +259,7 @@ fn rejects_unsafe_streams() {
         "https://example.com/v.mp4#frag",
         "file:///etc/passwd",
     ] {
-        assert!(safe_stream(url).is_err(), "{url}");
+        assert!(play_url(url, 0).is_err(), "{url}");
     }
 }
 

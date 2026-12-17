@@ -1703,6 +1703,8 @@ dependencies = [
 name = "movirune-desktop"
 version = "0.1.0"
 dependencies = [
+ "gdkx11",
+ "gtk",
  "movirune-mpv",
  "rusqlite",
  "serde",

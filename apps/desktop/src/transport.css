@@ -1,0 +1,122 @@
+.page section.transport {
+  max-width: 68rem;
+  margin: auto;
+  color: #f5f3ff;
+}
+.transport h2 {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.transport small {
+  color: #c4badf;
+}
+.transport > input[type="range"] {
+  width: 100%;
+  accent-color: #ab91ff;
+}
+.transport .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.transport button {
+  border-radius: 0.65rem;
+  background: #ffffff0d;
+  padding: 0.55rem 0.85rem;
+}
+.transport button[aria-pressed="true"] {
+  color: #ded3ff;
+  background: #382f53;
+}
+.transport summary {
+  cursor: pointer;
+  padding-block: 0.6rem;
+}
+.transport details {
+  border-top: 1px solid #ffffff18;
+  margin-top: 0.5rem;
+}
+.transport button:focus-visible,
+.transport summary:focus-visible {
+  outline: 2px solid #cbbcff;
+  outline-offset: 2px;
+}
+.page section.transport {
+  position: fixed;
+  margin: 0;
+  inset: 0;
+  z-index: 50;
+  padding: 18px clamp(18px, 4vw, 66px);
+  max-width: none;
+  overflow: auto;
+  background: linear-gradient(165deg, #17152b, #090910 65%);
+}
+.transport h2 {
+  font-size: 20px;
+  max-width: 60%;
+  letter-spacing: -0.02em;
+}
+.transport small {
+  position: absolute;
+  right: 4vw;
+  top: 22px;
+  font-size: 13px;
+}
+.transport > p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.transport > input[type="range"] {
+  padding: 0;
+  margin: 0;
+  min-height: 26px;
+  height: 26px;
+}
+.transport .actions {
+  margin: 4px 0;
+  display: inline-flex;
+  vertical-align: middle;
+}
+.transport .actions button {
+  min-height: 39px;
+  font-size: 14px;
+}
+.transport .actions button:first-child {
+  background: #f5f3ff;
+  color: #15132b;
+  min-width: 72px;
+}
+.transport label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: 16px;
+  font-size: 14px;
+}
+.transport label input {
+  accent-color: #cbbcff;
+  max-width: 140px;
+  padding: 0;
+}
+.transport .menus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
+  margin-top: 8px;
+  border-top: 1px solid #ffffff1a;
+}
+.transport .menus details {
+  margin: 0;
+  border: 0;
+  font-size: 14px;
+  color: #ded8f1;
+}
+.transport .menus details[open] {
+  flex-basis: 100%;
+}
+.transport button:hover {
+  background: #ffffff20;
+}

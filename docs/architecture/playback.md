@@ -4,23 +4,24 @@ Select one video and optional audio track from a descriptor. Supply the exact al
 
 These decisions describe required work only. Check decoder and encoder availability separately. FFprobe reports format families, so MOV and WebM aliases need finer detection before real playback. Profile, level, HDR, bandwidth, channel count, subtitle burn-in and DRM are outside this planner. Pipe input is non-seekable.
 
-## External Linux player
+## Linux local playback
 
-Library invokes a no-argument Rust command. One blocking task at a time opens /usr/bin/zenity and passes an open regular file to /usr/bin/mpv via stdin and /proc/self/fd/0. The command rejects final symlinks, non-MP4 names and missing ftyp headers. This coarse check does not establish codec safety. Use trusted personal files and patched software. Avoid network mounts. The adapter disables scripts, user configuration, secondary references and automatic track discovery, forces the MOV demuxer and discards process output. No shell, remote URL or IPC-provided path is accepted.
+Library looks up an opaque ID in the native SQLite index. Rust opens a regular MP4, M4V, MKV or WebM, checks the header and passes the open file to system mpv through a descriptor. The coarse signature check does not establish file safety. Use patched software and trusted personal files. No scripts, config, file auto-discovery, secondary references or arbitrary webview options are enabled.
 
-The lazy Library view controls the separate Linux window using [mpv JSON IPC](https://mpv.io/manual/stable/#json-ipc). A private Unix socket pair passes one endpoint as descriptor 1 with terminal output disabled. No listening socket exists. Rust owns the process and accepts only typed playback actions. Seek is limited to one year, volume to 0–100 and speed to 0.25–3. Responses have a 16 KiB line budget, event count cap and socket timeouts. Initial startup allows five seconds, subsequent requests two. Stop and normal application exit kill and wait for the child. A background check reaps it after independent closure. The picker itself can outlive the application.
+On GTK X11, Tauri's [native container](https://docs.rs/tauri/latest/tauri/webview/struct.WebviewWindow.html#method.default_vbox) hosts a dedicated drawing area above WebKit. Rust alone obtains its native XID and passes it to [mpv --wid](https://mpv.io/manual/stable/#options-wid). The process owns a lease on that surface. Stop and normal application exit kill and reap the process. Independent window closure is checked every second. A GTK timer removes the area after the lease expires. The UI can request a separate window. Native Wayland has no XID and uses that fallback. On Fedora with XWayland use `GDK_BACKEND=x11 target/release/movirune-desktop` to exercise embedding. The GTK and GDK X11 crates are existing MIT-licensed Tauri dependencies pinned by Cargo.lock. This change adds no new resolved packages.
 
-The Library polls only while visible and active. It shows position, duration, buffering, format and acceleration information, with transport, audio and subtitle cycling controls. Use mpv shortcuts inside its window. No media paths are sent to the frontend or account service.
+The controller uses a private socket pair with bounded timeouts and 128 KiB lines. Track IDs, delay ranges, volume, speed and seek are typed. External filenames and raw track objects stay outside the webview. Only selected properties cross IPC. The Library samples progress while mounted and checkpoints every ten seconds and on pause, seek or stop. Forced exits can lose the last interval. Guest history remains local. Audio and subtitle selections currently last for the player session.
 
-Remote discovery playback can start an approved HTTPS stream in the external Linux player with a validated resume offset (`--start`). While that session is active, the desktop polls player status and checkpoints position/duration to profile progress sync; Continue Watching can reopen the same TMDB item and resume from the last checkpoint. Local Library files still have no stable account identity, and external subtitles and a process sandbox remain pending.
-
-## Embedding boundary
-
-The Fedora workstation runs Wayland with libmpv client API 2.5.0 installed. An X11 window ID strategy would require a dedicated X11 child window and would not cover native Wayland. The WebKit page does not own a native rendering surface. Integrating the libmpv render API needs a native graphics context, frame callbacks, scaling and teardown coordinated with Tauri. Windows needs separate HWND, focus, DPI and graphics lifecycle tests. No platform has verified embedding.
-
-Headless generated MP4 tests exercise real mpv and the socket controls. A separate Fedora 640×360 H.264 25 fps probe reported vulkan-copy with null output. This does not identify the decoding GPU or validate visible video and audio. Reproduce with a trusted clip.
+To generate an offline fixture with two audio tracks and embedded subtitles, run:
 
 ```sh
-mpv --no-config --vo=null --ao=null --hwdec=auto-safe --frames=3 --term-playing-msg='hwdec=${hwdec-current} decoder=${video-codec} frame=${width}x${height} fps=${container-fps}' "$MOVIRUNE_TEST_MP4"
-cargo test -p movirune-mpv native_mp4 -- --ignored
+fixture=$(mktemp -d)
+bash scripts/native-fixture.sh "$fixture"
+MOVIRUNE_TEST_TRACKS="$fixture/tracks.mkv" cargo test -p movirune-mpv native_tracks -- --ignored
 ```
+
+## Security and portability limits
+
+The Fedora mpv 0.41 binary rejects the earlier http-max-redirects flag. Initial DNS validation cannot constrain a second lookup, a redirect or HLS child resources. Native URL launches therefore fail before DNS, command-line construction or process startup. Browser discovery is independent. Restore native remote playback only with destination enforcement for every request. Avoid passing signed URLs on command lines. Local playlists, LAN sources and provider subtitles remain out of scope.
+
+GTK controls occupy a separate strip. The native surface is outside the DOM. A Wayland port needs a graphics context and synchronization with libmpv rendering, scaling and teardown. Windows needs a separate HWND host, WebView2 focus and DPI tests, plus reviewed native binaries. No Windows media backend is shipped. The native picker can outlive an abnormal application exit. A sandbox and crash recovery are still pending.

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod guest;
+#[cfg(target_os = "linux")]
+mod surface;
 
 #[derive(serde::Serialize)]
 struct Diagnostics {
@@ -55,10 +57,22 @@ fn choose_local_file(_app: tauri::AppHandle) -> Result<Option<guest::LocalEntry>
 
 #[cfg(target_os = "linux")]
 #[tauri::command]
-async fn play_local(app: tauri::AppHandle, id: String, start: Option<u32>) -> Result<bool, ()> {
+async fn play_local(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+    start: Option<u32>,
+    external: Option<bool>,
+) -> Result<bool, ()> {
     let path = guest::local_path(&app, &id).map_err(|_| ())?;
     tauri::async_runtime::spawn_blocking(move || {
-        movirune_mpv::play_path(std::path::Path::new(&path), start.unwrap_or(0)).map_err(|_| ())
+        let output = if external.unwrap_or(false) {
+            movirune_mpv::Output::External
+        } else {
+            surface::output(window)
+        };
+        movirune_mpv::play_on(std::path::Path::new(&path), start.unwrap_or(0), output)
+            .map_err(|_| ())
     })
     .await
     .map_err(|_| ())?
@@ -71,10 +85,21 @@ fn play_local(_app: tauri::AppHandle, _id: String, _start: Option<u32>) -> Resul
 
 #[cfg(target_os = "linux")]
 #[tauri::command]
-async fn playback(action: movirune_mpv::Action) -> Result<Option<movirune_mpv::Snapshot>, ()> {
-    tauri::async_runtime::spawn_blocking(move || movirune_mpv::control(action).map_err(|_| ()))
-        .await
-        .map_err(|_| ())?
+async fn playback(
+    window: tauri::WebviewWindow,
+    action: movirune_mpv::Action,
+) -> Result<Option<movirune_mpv::Snapshot>, ()> {
+    let toggle = matches!(action, movirune_mpv::Action::Fullscreen);
+    let state =
+        tauri::async_runtime::spawn_blocking(move || movirune_mpv::control(action).map_err(|_| ()))
+            .await
+            .map_err(|_| ())??;
+    if toggle && state.as_ref().is_some_and(|s| s.embedded) {
+        window
+            .set_fullscreen(!window.is_fullscreen().map_err(|_| ())?)
+            .map_err(|_| ())?;
+    }
+    Ok(state)
 }
 #[cfg(not(target_os = "linux"))]
 #[tauri::command]
