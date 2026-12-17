@@ -267,13 +267,13 @@ fn scan_folder(conn: &Connection, folder_id: &str, root: &std::path::Path) -> Re
                         )
                         .optional()
                         .map_err(|_| ())?;
-                    if let Some((_, existing_path)) = existing_fp.as_ref() {
-                        if existing_path != &canon_s && std::path::Path::new(existing_path).exists()
-                        {
-                            let mut st = scan_state().lock().map_err(|_| ())?;
-                            st.scanned += 1;
-                            continue;
-                        }
+                    if let Some((_, existing_path)) = existing_fp.as_ref()
+                        && existing_path != &canon_s
+                        && std::path::Path::new(existing_path).exists()
+                    {
+                        let mut st = scan_state().lock().map_err(|_| ())?;
+                        st.scanned += 1;
+                        continue;
                     }
                     let id = existing_fp
                         .map(|e| e.0)
