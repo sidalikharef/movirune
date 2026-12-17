@@ -384,8 +384,8 @@ export const performance = {
     },
     {
       label: "Static website JavaScript",
-      value: "0 bytes",
-      note: "This site ships zero client-side JavaScript by default.",
+      value: "No external JS bundles",
+      note: "Small inline scripts for navigation and reduced-motion-aware motion only; no framework runtime.",
     },
     {
       label: "Release startup (warm cache)",

@@ -1,278 +1,356 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
-import { site, hero, product, features, platforms, performance, architecture, roadmap, openSource, community, founder, discord, repo, statusLabel } from "../data";
+import { site, hero, discord, repo, founder } from "../data";
+
+const postersRowA = [
+  { src: "/images/cinema/p1-signal.svg", alt: "Original sci-fi cinematic artwork" },
+  { src: "/images/cinema/p2-orbit.svg", alt: "Original space drama cinematic artwork" },
+  { src: "/images/cinema/p3-neon-drift.svg", alt: "Original action cinematic artwork" },
+  { src: "/images/cinema/p4-ember-city.svg", alt: "Original drama cinematic artwork" },
+  { src: "/images/cinema/p5-deep-blue.svg", alt: "Original mystery cinematic artwork" },
+  { src: "/images/cinema/p6-verdant.svg", alt: "Original fantasy cinematic artwork" },
+];
+const postersRowB = [
+  { src: "/images/cinema/p7-ronin.svg", alt: "Original anime action artwork" },
+  { src: "/images/cinema/p8-sakura.svg", alt: "Original anime drama artwork" },
+  { src: "/images/cinema/p9-voyage.svg", alt: "Original adventure cinematic artwork" },
+  { src: "/images/cinema/p10-midnight.svg", alt: "Original crime cinematic artwork" },
+  { src: "/images/cinema/p11-dune.svg", alt: "Original epic cinematic artwork" },
+  { src: "/images/cinema/p12-aurora.svg", alt: "Original science fiction cinematic artwork" },
+];
+const rowA = [...postersRowA, ...postersRowA];
+const rowB = [...postersRowB, ...postersRowB];
+
+const purpose = [
+  { title: "Freedom", text: "Choose how your media experience works, without being locked into a closed ecosystem." },
+  { title: "Accessibility", text: "Bring a consistent experience to the screens people already own, including underserved TVs." },
+  { title: "Personalization", text: "Shape discovery, organization and playback around your habits, not around a platform's agenda." },
+  { title: "Device independence", text: "Move from desktop to television to mobile with the same independent product vision." },
+];
+
+const categories = [
+  {
+    kicker: "Movies",
+    title: "Big-screen stories, on your terms.",
+    text: "From science fiction to drama, Movirune is designed for the feeling of settling in with a film — with your library, your sources and your screen.",
+    image: "/images/cinema/back-movies.svg",
+    alt: "Cinematic movie-themed abstract artwork",
+  },
+  {
+    kicker: "Television series",
+    title: "Follow every chapter.",
+    text: "Series deserve an experience built for continuity — seasons, episodes and next moments, organized around the way you actually watch.",
+    image: "/images/cinema/back-series.svg",
+    alt: "Cinematic television-themed abstract artwork",
+    reverse: true,
+  },
+  {
+    kicker: "Anime",
+    title: "A home for every world.",
+    text: "Anime is part of the culture people love, not an afterthought. Movirune's vision includes anime alongside movies and series in one personal experience.",
+    image: "/images/cinema/back-anime.svg",
+    alt: "Anime-inspired cinematic abstract artwork",
+  },
+  {
+    kicker: "Personal media",
+    title: "Your library, brought to life.",
+    text: "Movirune is built around media you have permission to use — local files and sources you control, presented with care.",
+    image: "/images/cinema/back-library.svg",
+    alt: "Personal media library cinematic abstract artwork",
+    reverse: true,
+  },
+];
+
+const principles = [
+  { title: "Lightweight by design", text: "Fast, considered, and respectful of the hardware you already own." },
+  { title: "Open source & community driven", text: "Built in the open, shaped by the people who use it and care about it." },
+  { title: "Cross-platform ambition", text: "One vision, carried across desktop, TV, mobile and web over time." },
+  { title: "User-controlled sources", text: "You decide where your media comes from. Movirune stays independent." },
+  { title: "Privacy-conscious", text: "No mandatory tracking. Your viewing life is not the product." },
+  { title: "Optional accounts", text: "Use Movirune locally without being forced into an account." },
+  { title: "Extensible by nature", text: "A foundation designed to grow through community add-ons and integrations." },
+  { title: "Local-first experience", text: "Basic local playback should work close to you, even before cloud services." },
+];
+
+const goals = [
+  { title: "Consistent across devices", text: "Bring the same media experience to the screens people move between every day." },
+  { title: "Accessible on underserved TVs", text: "Make media playback possible on Smart TV platforms that are often left behind." },
+  { title: "Respectful of resources", text: "Reduce unnecessary resource consumption with a lightweight, efficient approach." },
+  { title: "Control in your hands", text: "Give users real control over their media experience, sources and data." },
+  { title: "A community ecosystem", text: "Build an extensible ecosystem where independent creators can contribute." },
+  { title: "Independent open-source future", text: "Grow through open collaboration, not lock-in or mandatory subscriptions." },
+];
+
+const screens = [
+  { name: "Television", note: "The living-room experience, designed for distance and comfort.", status: "In development" },
+  { name: "Desktop", note: "A focused space for discovery, organization and playback.", status: "In development" },
+  { name: "Tablet", note: "A personal screen for relaxed browsing and watching.", status: "Planned" },
+  { name: "Mobile", note: "Your media companion, wherever you are.", status: "Planned" },
+];
 ---
 <BaseLayout
   title="Home"
-  description={hero.sub}
+  description="Movirune is an independent, open-source media experience for movies, series and anime — built around freedom, privacy and every screen you own."
   pathname="/"
   image="/og.png"
 >
-  <!-- Hero -->
-  <section class="hero section" style="border-top:none;">
-    <div class="container">
-      <div class="hero-grid">
-        <div class="hero-content">
-          <span class="hero-kicker">{hero.kicker}</span>
-          <h1 class="hero-title">{hero.headline}</h1>
-          <p class="hero-sub">{hero.sub}</p>
-          <div class="hero-ctas">
-            <a class="button primary" href={hero.primary.href}>{hero.primary.label}</a>
-            <a class="button" href={hero.secondary.href}>{hero.secondary.label}</a>
-            <a class="button" href={hero.tertiary.href}>{hero.tertiary.label}</a>
-          </div>
-          <div class="hero-status">
-            <span class="dot" aria-hidden="true"></span>
-            <span><strong>{hero.statusLabel}.</strong> {hero.statusNote}</span>
+  <!-- HERO -->
+  <section class="cine-hero" aria-label="Movirune cinematic introduction">
+    <div class="cine-hero-bg" aria-hidden="true">
+      <div class="poster-wall">
+        <div class="poster-row" data-direction="left">
+          <div class="poster-track">
+            {rowA.map((p) => <div class="poster"><img src={p.src} alt="" loading="eager" decoding="async" width="210" height="280" /></div>)}
           </div>
         </div>
-        <div class="hero-figure">
-          <figure role="img" aria-label="Movirune desktop interface showcase" class="cinematic-frame">
-            <img
-              src="/images/discovery.webp"
-              width="1150"
-              height="807"
-              alt="Movirune desktop application showing cinematic poster discovery shelves"
-              loading="eager"
-              decoding="async"
-            />
-          </figure>
-          <p class="small" style="text-align:center;margin-top:10px;color:#8a869c;">Genuine application capture — Fedora desktop prototype</p>
+        <div class="poster-row" data-direction="right">
+          <div class="poster-track">
+            {rowB.map((p) => <div class="poster"><img src={p.src} alt="" loading="eager" decoding="async" width="210" height="280" /></div>)}
+          </div>
+        </div>
+        <div class="poster-row" data-direction="left" data-slow="true">
+          <div class="poster-track">
+            {rowB.map((p) => <div class="poster"><img src={p.src} alt="" loading="lazy" decoding="async" width="210" height="280" /></div>)}
+          </div>
         </div>
       </div>
+      <div class="cine-hero-scrim"></div>
+      <div class="cine-hero-glow"></div>
+    </div>
+
+    <div class="container cine-hero-inner">
+      <p class="cine-eyebrow" data-reveal>
+        <span class="cine-dot" aria-hidden="true"></span>
+        Independent open-source project · In active development
+      </p>
+      <h1 class="cine-title" data-reveal>
+        <span class="cine-title-line">Your media.</span>
+        <span class="cine-title-line cine-title-accent">Every screen.</span>
+      </h1>
+      <p class="cine-lead" data-reveal>
+        Movies. Series. Anime. One independent media experience built around you.
+      </p>
+      <div class="hero-ctas cine-ctas" data-reveal>
+        <a class="button primary" href="#vision">Discover Movirune</a>
+        <a class="button" href={discord} target="_blank" rel="noopener">Join the Community</a>
+      </div>
+      <div class="cine-hero-meta" data-reveal>
+        <span>Open source</span>
+        <span aria-hidden="true" class="meta-sep"></span>
+        <span>Local-first</span>
+        <span aria-hidden="true" class="meta-sep"></span>
+        <span>No mandatory subscription</span>
+      </div>
+    </div>
+
+    <div class="cine-hero-bottom container">
+      <p class="cine-scroll-hint" aria-hidden="true"><span class="scroll-line"></span>Scroll to explore</p>
+      <button class="motion-toggle" type="button" data-motion-toggle aria-pressed="true" aria-label="Pause background motion" hidden>
+        <span class="motion-toggle-icon" aria-hidden="true">❚❚</span>
+        <span class="motion-toggle-label">Pause motion</span>
+      </button>
     </div>
   </section>
 
-  <!-- Product experience -->
-  <section class="section">
-    <div class="container">
-      <div class="page-head">
-        <span class="section-label">Product experience</span>
-        <h2 class="section-title">The interface, captured as it runs</h2>
-        <p class="section-sub">Every image below is a genuine capture of the Movirune application. Badges distinguish functionality that is implemented from features still planned.</p>
+  <!-- VISION / WHAT IS MOVIRUNE -->
+  <section class="section cine-section cine-intro" id="vision">
+    <div class="container cine-intro-grid">
+      <div class="cine-intro-copy" data-reveal>
+        <span class="section-label">What is Movirune</span>
+        <h2 class="cine-heading">A media experience built around <span class="text-accent">you</span>.</h2>
+        <p class="cine-body">Movirune is an independent, open-source media platform for discovering, organizing and enjoying movies, series and anime across the screens you already own.</p>
+        <p class="cine-body">It is not another locked-down service. It is a player built on a simple belief: your media experience should belong to you.</p>
       </div>
-      <div class="product-list">
-        {product.map((item, i) => {
-          const rowCls = i % 2 === 1 ? "product-item reverse" : "product-item";
-          const badgeCls = "status-badge " + item.status;
-          return (
-            <div class={rowCls}>
-              <div class="image-wrap cinematic-frame">
-                <img
-                  src={item.image}
-                  width={item.image.endsWith("watchlist.webp") ? 390 : 1280}
-                  height={item.image.endsWith("watchlist.webp") ? 880 : 720}
-                  alt={item.alt}
-                  loading="lazy"
-                  decoding="async"
-                />
-              </div>
-              <div class="meta">
-                <h3>{item.title}</h3>
-                <p>{item.note}</p>
-                <div class="status-line">
-                  <span class={badgeCls}>{statusLabel[item.status]}</span>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  </section>
-
-  <!-- Features -->
-  <section class="section">
-    <div class="container">
-      <div class="page-head">
-        <span class="section-label">Engineering objectives</span>
-        <h2 class="section-title">Features, honestly labeled</h2>
-        <p class="section-sub">Each feature is marked with its real status: implemented, experimental, in development or planned. Nothing here is overstated.</p>
-      </div>
-      <div class="feature-grid">
-        {features.map((item) => {
-          const badgeCls = "status-badge " + item.status;
-          return (
-            <div class="feature-card">
-              <div class="status-line" style="margin-bottom:10px;">
-                <span class={badgeCls}>{statusLabel[item.status]}</span>
-              </div>
-              <h3>{item.title}</h3>
-              <p>{item.description}</p>
-            </div>
-          );
-        })}
+      <div class="cine-intro-aside" data-reveal data-delay="2">
+        <figure class="cine-poster-feature">
+          <img src="/images/cinema/p2-orbit.svg" alt="Original cinematic space artwork representing the Movirune vision" loading="lazy" decoding="async" width="420" height="560" />
+        </figure>
       </div>
     </div>
   </section>
 
-  <!-- Platform ecosystem -->
-  <section class="section">
+  <!-- PURPOSE -->
+  <section class="section cine-section cine-purpose">
     <div class="container">
-      <div class="page-head">
-        <span class="section-label">Platform ecosystem</span>
-        <h2 class="section-title">Where Movirune runs</h2>
-        <p class="section-sub">Compatibility targets derived from the public roadmap. Physical device validation is pending for TV platforms; no store badges are shown because no public build is published yet.</p>
+      <div class="cine-center-head" data-reveal>
+        <span class="section-label">Our purpose</span>
+        <h2 class="cine-heading cine-heading-xl">Entertainment should have<br /><span class="text-accent">no boundaries.</span></h2>
+        <p class="cine-body cine-body-center">Movirune exists to give people more freedom over how they discover, organize and enjoy their media — without locking them into one device, one service or one way of watching.</p>
       </div>
-      <div class="platform-grid">
-        {platforms.map((item) => {
-          const cardCls = item.name === "Hisense VIDAA" ? "platform-card vidaa" : "platform-card";
-          const badgeCls = "status-badge " + item.status;
-          return (
-            <div class={cardCls}>
-              <span class="platform-badge">{item.icon}</span>
-              <div>
-                <div class="platform-name">{item.name}</div>
-                <span class={badgeCls} style="margin-top:6px;float:none;">
-                  {statusLabel[item.status]}
-                </span>
-              </div>
-              <p class="platform-note">{item.note}</p>
-            </div>
-          );
-        })}
-      </div>
-      <p class="small" style="margin-top:14px;">Statuses follow the repository roadmap. "Tested" means a documented result for a specific environment; "released" requires a published build. No target currently has released or supported status.</p>
-    </div>
-  </section>
-
-  <!-- Performance -->
-  <section class="section">
-    <div class="container">
-      <div class="page-head">
-        <span class="section-label">Engineering measurements</span>
-        <h2 class="section-title">Lightweight by measurement</h2>
-        <p class="section-sub">Genuine figures from the project's measurement scripts. Benchmark conditions are listed below so the numbers can be interpreted correctly.</p>
-      </div>
-      <div class="table-wrap">
-        <table class="perf-table">
-          <thead>
-            <tr><th>Metric</th><th>Value</th><th>Condition</th></tr>
-          </thead>
-          <tbody>
-            {performance.rows.map((row) => (
-              <tr>
-                <td>{row.label}</td>
-                <td><span class="perf-value">{row.value}</span></td>
-                <td>{row.note}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div class="condition-list" style="margin-top:22px;">
-        {performance.conditions.map((c) => <p>{c}</p>)}
-      </div>
-      <p class="small" style="margin-top:18px;"><strong>Memory target.</strong> {performance.memoryNote}</p>
-    </div>
-  </section>
-
-  <!-- Architecture -->
-  <section class="section">
-    <div class="container">
-      <div class="page-head">
-        <span class="section-label">Architecture</span>
-        <h2 class="section-title">How Movirune is built</h2>
-        <p class="section-sub">{architecture.intro} See the repository's engineering documentation for the full technical picture.</p>
-      </div>
-      <div class="arch-grid">
-        {architecture.layers.map((layer) => (
-          <div class="arch-card">
-            <span class="role">{layer.role}</span>
-            <h3>{layer.name}</h3>
-            <p>{layer.detail}</p>
+      <div class="purpose-grid stagger">
+        {purpose.map((item) => (
+          <div class="purpose-item" data-reveal>
+            <h3>{item.title}</h3>
+            <p>{item.text}</p>
           </div>
         ))}
       </div>
     </div>
   </section>
 
-  <!-- Roadmap -->
-  <section class="section">
-    <div class="container">
-      <div class="page-head">
-        <span class="section-label">Development timeline</span>
-        <h2 class="section-title">Roadmap</h2>
-        <p class="section-sub">Derived from the public repository roadmap. No invented percentages or release dates.</p>
+  <!-- CATEGORIES -->
+  <section class="cine-categories" aria-label="Entertainment categories">
+    <div class="container cine-section-pad">
+      <div class="cine-center-head" data-reveal>
+        <span class="section-label">Made for the stories you love</span>
+        <h2 class="cine-heading">Movies. Series. Anime. <span class="text-accent">Yours.</span></h2>
+        <p class="cine-body cine-body-center">One personal experience for the worlds you watch and the library you own. Movirune does not provide a licensed content catalog or streaming subscription — it gives you a beautiful way to enjoy media you have access to.</p>
       </div>
-      <ul class="timeline">
-        {roadmap.map((item) => {
-          const statusCls = "status " + item.status.toLowerCase().replace(" ", "-");
-          return (
-            <li>
-              <span class={statusCls}>{item.status}</span>
-              <h3>{item.title}</h3>
-              <p>{item.description}</p>
-            </li>
-          );
-        })}
-      </ul>
     </div>
+    {categories.map((cat) => (
+      <article class:list={["category-band", { reverse: cat.reverse }]}>
+        <div class="category-media" aria-hidden="true">
+          <img src={cat.image} alt="" loading="lazy" decoding="async" width="1600" height="900" />
+          <div class="category-media-scrim"></div>
+        </div>
+        <div class="container category-content">
+          <div class="category-copy" data-reveal>
+            <p class="category-kicker">{cat.kicker}</p>
+            <h3 class="category-title">{cat.title}</h3>
+            <p class="category-text">{cat.text}</p>
+          </div>
+        </div>
+      </article>
+    ))}
   </section>
 
-  <!-- Open source -->
-  <section class="section">
+  <!-- WHAT MAKES IT DIFFERENT -->
+  <section class="section cine-section">
     <div class="container">
-      <div class="page-head">
-        <span class="section-label">Open source</span>
-        <h2 class="section-title">Open source by design</h2>
-        <p class="section-sub">{openSource.intro}</p>
-      </div>
-      <div class="open-source-grid">
-        {openSource.links.map((link) => (
-          <a href={link.url} target="_blank" rel="noopener">{link.label}</a>
-        ))}
-      </div>
-      <p class="small" style="margin-top:14px;"><strong>License:</strong> {openSource.license}. Third-party components retain their respective licenses.</p>
-    </div>
-  </section>
-
-  <!-- Community -->
-  <section class="section">
-    <div class="container">
-      <div class="page-head">
-        <span class="section-label">Community</span>
-        <h2 class="section-title">Join the Movirune community</h2>
-        <p class="section-sub">{community.intro}</p>
-      </div>
-      <div class="hero-ctas" style="justify-content:center;">
-        <a class="button primary" href={community.invite}>Join Discord ↗</a>
-      </div>
-      <p class="small" style="margin-top:16px;text-align:center;">Invitation: {community.invite}</p>
-      <ul class="community-roles">
-        {community.roles.map((role) => <li>{role}</li>)}
-      </ul>
-    </div>
-  </section>
-
-  <!-- Founder -->
-  <section class="section">
-    <div class="container">
-      <div class="founder-wrap">
+      <div class="cine-split-head" data-reveal>
         <div>
-          <img
-            src={founder.avatar}
-            width="240"
-            height="240"
-            alt={founder.name}
-            class="founder-avatar"
-            loading="lazy"
-            decoding="async"
-          />
+          <span class="section-label">What makes Movirune different</span>
+          <h2 class="cine-heading">Built on principles,<br />not lock-in.</h2>
         </div>
-        <div class="founder-card">
-          <span class="section-label">Founder</span>
-          <h2>{founder.name}</h2>
-          <div class="role">{founder.title}</div>
-          <p>{founder.bio}</p>
-          <div class="founder-links">
-            <a href={founder.portfolio} target="_blank" rel="noopener">Portfolio &rarr;</a>
-            <a href={founder.github} target="_blank" rel="noopener">GitHub &rarr;</a>
-            <a href={founder.linkedin} target="_blank" rel="noopener">LinkedIn &rarr;</a>
-            <a href={"mailto:" + founder.email}>Email &rarr;</a>
-            <a href={founder.discord} target="_blank" rel="noopener">Discord &rarr;</a>
+        <p class="cine-body">An independent media experience designed for people who want freedom, privacy and control — without giving up beauty or simplicity.</p>
+      </div>
+      <div class="principles-grid stagger">
+        {principles.map((item) => (
+          <div class="principle" data-reveal>
+            <span class="principle-mark" aria-hidden="true"></span>
+            <h3>{item.title}</h3>
+            <p>{item.text}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- EVERY SCREEN -->
+  <section class="section cine-section cine-screens">
+    <div class="container cine-screens-grid">
+      <div class="cine-screens-visual" data-reveal>
+        <div class="screens-composition" aria-hidden="true">
+          <div class="screen-frame screen-tv">
+            <div class="screen-ui">
+              <div class="screen-ui-bar"></div>
+              <div class="screen-ui-hero"></div>
+              <div class="screen-ui-row">
+                <span></span><span></span><span></span><span></span>
+              </div>
+            </div>
+            <span class="screen-label">Television</span>
+          </div>
+          <div class="screen-frame screen-desktop">
+            <div class="screen-ui">
+              <div class="screen-ui-bar"></div>
+              <div class="screen-ui-hero"></div>
+              <div class="screen-ui-row">
+                <span></span><span></span><span></span>
+              </div>
+            </div>
+            <span class="screen-label">Desktop</span>
+          </div>
+          <div class="screen-frame screen-mobile">
+            <div class="screen-ui">
+              <div class="screen-ui-hero"></div>
+              <div class="screen-ui-row vertical"><span></span><span></span></div>
+            </div>
+            <span class="screen-label">Mobile</span>
           </div>
         </div>
+      </div>
+      <div class="cine-screens-copy" data-reveal data-delay="2">
+        <span class="section-label">Every screen</span>
+        <h2 class="cine-heading">One vision.<br /><span class="text-accent">Every room.</span></h2>
+        <p class="cine-body">From the living room television to the desktop, tablet and phone — Movirune is being shaped to feel at home wherever you watch.</p>
+        <ul class="screen-list">
+          {screens.map((s) => (
+            <li>
+              <span class="screen-list-name">{s.name}</span>
+              <span class="screen-list-note">{s.note}</span>
+              <span class:list={["screen-list-status", s.status === "Planned" ? "planned" : "progress"]}>{s.status}</span>
+            </li>
+          ))}
+        </ul>
+        <p class="small" style="margin-top:18px;max-width:52ch;">Platform details and current validation status are listed on the <a href="/platforms/" class="inline-link">Platforms page</a>.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- GOALS -->
+  <section class="section cine-section cine-goals">
+    <div class="container">
+      <div class="cine-center-head" data-reveal>
+        <span class="section-label">Our long-term goals</span>
+        <h2 class="cine-heading">Building the future,<br /><span class="text-accent">one step at a time.</span></h2>
+        <p class="cine-body cine-body-center">These are the ambitions guiding Movirune. They are goals we are working toward — not promises already delivered.</p>
+      </div>
+      <div class="goals-grid stagger">
+        {goals.map((item, i) => (
+          <div class="goal" data-reveal>
+            <span class="goal-num">0{i + 1}</span>
+            <h3>{item.title}</h3>
+            <p>{item.text}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- COMMUNITY / INDEPENDENCE -->
+  <section class="section cine-section cine-community">
+    <div class="container cine-community-inner">
+      <div class="cine-community-copy" data-reveal>
+        <span class="section-label">Independent & open source</span>
+        <h2 class="cine-heading">Built by people who<br /><span class="text-accent">care about media.</span></h2>
+        <p class="cine-body">Movirune is a growing independent project. No corporation behind the curtain, no mandatory subscription, no locked ecosystem — just an open effort to build a better media experience.</p>
+        <div class="hero-ctas" style="margin-top:28px;">
+          <a class="button primary" href={discord} target="_blank" rel="noopener">Join Discord</a>
+          <a class="button" href={repo} target="_blank" rel="noopener">View on GitHub</a>
+        </div>
+      </div>
+      <div class="cine-founder" data-reveal data-delay="2">
+        <div class="cine-founder-card">
+          <img src={founder.avatar} width="72" height="72" alt={founder.name} class="cine-founder-avatar" loading="lazy" decoding="async" />
+          <div>
+            <p class="cine-founder-name">{founder.name}</p>
+            <p class="cine-founder-role">Founder, Project Lead &amp; Core Maintainer</p>
+            <div class="cine-founder-links">
+              <a href={founder.portfolio} target="_blank" rel="noopener">Portfolio</a>
+              <span aria-hidden="true">·</span>
+              <a href={"mailto:" + founder.email}>Contact</a>
+            </div>
+          </div>
+        </div>
+        <p class="cine-founder-note">Built in the open, with the community.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- CLOSING -->
+  <section class="cine-closing">
+    <div class="cine-closing-bg" aria-hidden="true">
+      <img src="/images/cinema/back-movies.svg" alt="" loading="lazy" decoding="async" width="1600" height="900" />
+      <div class="cine-closing-scrim"></div>
+    </div>
+    <div class="container cine-closing-inner" data-reveal>
+      <span class="section-label">Movirune</span>
+      <h2 class="cine-heading cine-heading-xl">The screen is yours.</h2>
+      <p class="cine-body cine-body-center">An independent media experience for movies, series and anime — built with care, in the open.</p>
+      <div class="hero-ctas" style="justify-content:center;margin-top:28px;">
+        <a class="button primary" href={discord} target="_blank" rel="noopener">Join the Community</a>
+        <a class="button" href={repo} target="_blank" rel="noopener">Follow on GitHub</a>
       </div>
     </div>
   </section>
