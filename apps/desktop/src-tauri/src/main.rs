@@ -48,14 +48,16 @@ fn playback() -> Result<(), ()> {
 
 #[cfg(target_os = "linux")]
 #[tauri::command]
-async fn play_stream(url: String) -> Result<bool, ()> {
-    tauri::async_runtime::spawn_blocking(move || movirune_mpv::play_url(&url).map_err(|_| ()))
-        .await
-        .map_err(|_| ())?
+async fn play_stream(url: String, start: Option<u32>) -> Result<bool, ()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        movirune_mpv::play_url(&url, start.unwrap_or(0)).map_err(|_| ())
+    })
+    .await
+    .map_err(|_| ())?
 }
 #[cfg(not(target_os = "linux"))]
 #[tauri::command]
-fn play_stream(_url: String) -> Result<bool, ()> {
+fn play_stream(_url: String, _start: Option<u32>) -> Result<bool, ()> {
     Err(())
 }
 

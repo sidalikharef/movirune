@@ -17,6 +17,33 @@ export const defaults: Preferences = {
 };
 const oldKey = "movirune:demo:v1";
 
+export function resumeSeconds(value?: Progress): number {
+  if (
+    !value ||
+    value.completed ||
+    value.duration <= 0 ||
+    value.position <= 0 ||
+    value.position >= value.duration
+  )
+    return 0;
+  return Math.min(31536000, Math.floor(value.position));
+}
+export function checkpointDue(
+  last: number,
+  position: number,
+  duration: number,
+): boolean {
+  if (
+    !Number.isFinite(position) ||
+    !Number.isFinite(duration) ||
+    duration <= 0 ||
+    position < 0 ||
+    position > duration
+  )
+    return false;
+  return position >= duration || position - last >= 15;
+}
+
 let db: Promise<IDBDatabase> | undefined;
 function open() {
   return (db ??= new Promise<IDBDatabase>((resolve, reject) => {

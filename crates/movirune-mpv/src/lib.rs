@@ -164,8 +164,15 @@ fn safe_stream(raw: &str) -> io::Result<String> {
     }
     Ok(raw.to_string())
 }
-fn stream_player(url: &str) -> io::Result<Command> {
+fn resume_arg(start: u32) -> io::Result<String> {
+    if start > 31536000 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(format!("--start={start}"))
+}
+fn stream_player(url: &str, start: u32) -> io::Result<Command> {
     let url = safe_stream(url)?;
+    let resume = resume_arg(start)?;
     let mut c = base_player();
     c.args([
         "--network-timeout=10",
@@ -174,18 +181,19 @@ fn stream_player(url: &str) -> io::Result<Command> {
         "--demuxer-max-bytes=67108864",
         "--demuxer-max-back-bytes=33554432",
     ]);
+    c.arg(resume);
     c.arg("--");
     c.arg(url);
     Ok(c)
 }
 /// Starts a controlled player for an explicit HTTPS media URL. No shell/options.
-pub fn play_url(url: &str) -> io::Result<bool> {
+pub fn play_url(url: &str, start: u32) -> io::Result<bool> {
     let _guard = PICKER.try_lock().map_err(|_| io::ErrorKind::WouldBlock)?;
     if control(Action::Status)?.is_some() {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
     let mut slot = ACTIVE.lock().map_err(|_| io::Error::other("player lock"))?;
-    let session = Player::start(stream_player(url)?)?;
+    let session = Player::start(stream_player(url, start)?)?;
     let pid = session.pid();
     *slot = Some(session);
     std::thread::spawn(move || {
@@ -290,6 +298,13 @@ fn rejects_unsafe_streams() {
     ] {
         assert!(safe_stream(url).is_err(), "{url}");
     }
+}
+
+#[test]
+fn validates_resume_position() {
+    assert_eq!(resume_arg(0).unwrap(), "--start=0");
+    assert_eq!(resume_arg(42).unwrap(), "--start=42");
+    assert!(resume_arg(31536001).is_err());
 }
 
 #[test]

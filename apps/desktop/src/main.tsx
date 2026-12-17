@@ -226,6 +226,7 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
   const [identity, setIdentity] = useState<Identity>({});
   const active = useRef<Identity>({});
   const [savedTitle, chooseSaved] = useState<string>();
+  const [resume, chooseResume] = useState<{ id: string; name: string }>();
   const [live, setLive] = useState(false);
   const [syncStatus, status] = useState("");
   const [, render] = useState(0);
@@ -235,6 +236,7 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
     if (active.current.store !== next.store) {
       active.current.store?.stop();
       chooseSaved(undefined);
+      chooseResume(undefined);
       setLive(false);
     }
     active.current = next;
@@ -312,6 +314,7 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
   }
   function navigate(next: Page) {
     chooseSaved(undefined);
+    chooseResume(undefined);
     go(next);
     expand(false);
     open();
@@ -414,14 +417,20 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
             <Suspense fallback={<p role="status">Loading discovery…</p>}>
               <Discovery
                 key={store.profile + page}
-                initialTitle={savedTitle}
+                initialTitle={resume ? undefined : savedTitle}
                 api={identity.session.api}
                 profile={store.profile}
                 hidden={prefs.hidden}
                 saved={prefs.saved}
+                history={store.view.history}
+                checkpoint={(item, progress) =>
+                  void sync({ kind: "progress", item, ...progress })
+                }
+                resume={resume}
                 toggle={toggle}
                 demo={() => {
                   chooseSaved(undefined);
+                  chooseResume(undefined);
                   setLive(false);
                 }}
                 addons={() => navigate("Add-ons")}
@@ -689,7 +698,7 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                   )}
                   {Array.from(store.view.history, ([item, progress]) => (
                     <article key={item}>
-                      <h2>{item}</h2>
+                      <h2>{items.find((x) => x.id === item)?.title ?? item}</h2>
                       <p>
                         {progress.completed
                           ? "Completed"
@@ -698,6 +707,23 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                             progress.duration +
                             " seconds"}
                       </p>
+                      {/^(tmdb:movie:|tmdb:tv:)[0-9]+$/.test(item) && (
+                        <button
+                          onClick={() => {
+                            chooseSaved(undefined);
+                            go("Discover");
+                            expand(false);
+                            open();
+                            chooseResume({
+                              id: item,
+                              name: items.find((x) => x.id === item)?.title ?? item,
+                            });
+                            setLive(true);
+                          }}
+                        >
+                          Resume
+                        </button>
+                      )}
                       <button
                         onClick={() => {
                           if (
