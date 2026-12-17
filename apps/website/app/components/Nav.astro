@@ -107,14 +107,18 @@ const active = (href: string) => {
     top: 0;
     z-index: 40;
     border-bottom: 1px solid #34314a;
-    background: #0c0c18;
+    background: #0c0c18e6;
+    backdrop-filter: blur(14px);
+    box-shadow: 0 1px 0 #ffffff08, 0 10px 30px #0003;
   }
   .nav-inner {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 64px;
+    height: 68px;
     padding: 0 24px;
+    max-width: 1360px;
+    margin: 0 auto;
   }
   .logo {
     display: flex;
@@ -124,18 +128,22 @@ const active = (href: string) => {
     color: #fff;
     font-weight: 750;
     font-size: 20px;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.03em;
+    transition: opacity 0.2s ease;
   }
+  @media (prefers-reduced-motion: reduce) { .logo { transition: none; } }
+  .logo:hover { opacity: 0.85; }
   .logo img {
     display: block;
-    border-radius: 6px;
+    border-radius: 8px;
+    box-shadow: 0 0 24px #8b5cf644;
   }
   .wordmark {
     color: #fff;
   }
   .nav-list {
     display: flex;
-    gap: 26px;
+    gap: 28px;
     list-style: none;
     margin: 0;
     padding: 0;
@@ -144,17 +152,18 @@ const active = (href: string) => {
   .nav-link {
     color: #c3bfd9;
     text-decoration: none;
-    font-size: 15px;
+    font-size: 14.5px;
     font-weight: 500;
-    padding: 6px 0;
+    padding: 8px 0;
     border-bottom: 2px solid transparent;
-    transition: color 0.2s ease;
+    transition: color 0.2s ease, border-color 0.2s ease;
   }
   @media (prefers-reduced-motion: reduce) {
     .nav-link { transition: none; }
   }
   .nav-link:hover, .nav-link:focus-visible {
     color: #fff;
+    border-bottom-color: #5a528f;
   }
   .nav-link.is-active {
     color: #fff;
@@ -202,8 +211,8 @@ const active = (href: string) => {
     position: fixed;
     inset: 0;
     z-index: 50;
-    transform: translatex(100%);
-    background: #0c0c18;
+    transform: translateX(100%);
+    background: linear-gradient(180deg, #100d22 0%, #0c0c18 100%);
     border-right: 1px solid #34314a;
     transition: transform 0.28s ease;
     display: none;
@@ -213,7 +222,7 @@ const active = (href: string) => {
   }
   .mobile-panel[data-open="true"] {
     display: block;
-    transform: translatex(0);
+    transform: translateX(0);
   }
   .mobile-inner {
     height: 100%;

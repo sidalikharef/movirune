@@ -80,5 +80,31 @@ const schema = JSON.stringify([
       <slot />
     </main>
     <Footer pathname={pathname} />
+    <script is:inline>
+      (function () {
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        if (!("IntersectionObserver" in window)) return;
+        var els = document.querySelectorAll("[data-reveal]");
+        if (!els.length) return;
+        document.documentElement.classList.add("js-reveal");
+        var vh = window.innerHeight || 800;
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (e) {
+            if (e.isIntersecting) {
+              e.target.classList.add("is-visible");
+              io.unobserve(e.target);
+            }
+          });
+        }, { threshold: 0.12, rootMargin: "0px 0px -40px 0px" });
+        for (var i = 0; i < els.length; i++) {
+          var r = els[i].getBoundingClientRect();
+          if (r.top < vh && r.bottom > 0) {
+            els[i].classList.add("is-visible");
+          } else {
+            io.observe(els[i]);
+          }
+        }
+      })();
+    </script>
   </body>
 </html>

@@ -91,15 +91,24 @@ const active = (href: string) => {
 <style>
   .site-footer {
     border-top: 1px solid #34314a;
-    background: #0a0914;
+    background: linear-gradient(180deg, #0d0b1a 0%, #080712 100%);
+    position: relative;
+  }
+  .site-footer::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 10%; right: 10%;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, #8b5cf655, transparent);
+    pointer-events: none;
   }
   .footer-inner {
     max-width: 1320px;
     margin: 0 auto;
-    padding: 56px 24px 32px;
+    padding: 64px 24px 36px;
     display: grid;
     grid-template-columns: 1fr;
-    gap: 34px;
+    gap: 38px;
   }
   .footer-brand {
     display: flex;
@@ -119,7 +128,7 @@ const active = (href: string) => {
   .footer-logo img { display: block; border-radius: 6px; }
   .footer-slogan {
     margin: 0;
-    color: #8b5cf6;
+    color: #c4b5fd;
     font-size: 15px;
     font-weight: 700;
     letter-spacing: -0.01em;
