@@ -17,3 +17,5 @@ custom-protocol = ["tauri/custom-protocol"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 movirune-mpv = { path = "../../../crates/movirune-mpv" }
+gtk = "0.19"
+gdkx11 = "0.19"

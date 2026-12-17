@@ -22,6 +22,10 @@ pub enum Action {
     Speed(f32),
     Audio,
     Subtitle,
+    AudioTrack(u32),
+    SubtitleTrack(u32),
+    SubtitleDelay(i32),
+    AudioDelay(i32),
 }
 impl Action {
     fn command(self) -> io::Result<Value> {
@@ -31,6 +35,15 @@ impl Action {
             Self::Fullscreen => json!(["cycle", "fullscreen"]),
             Self::Audio => json!(["cycle", "audio"]),
             Self::Subtitle => json!(["cycle", "sub"]),
+            Self::AudioTrack(v) if (1..=65535).contains(&v) => json!(["set_property", "aid", v]),
+            Self::SubtitleTrack(0) => json!(["set_property", "sid", "no"]),
+            Self::SubtitleTrack(v) if v <= 65535 => json!(["set_property", "sid", v]),
+            Self::SubtitleDelay(ms) if ms.unsigned_abs() <= 60000 => {
+                json!(["set_property", "sub-delay", ms as f64 / 1000.])
+            }
+            Self::AudioDelay(ms) if ms.unsigned_abs() <= 10000 => {
+                json!(["set_property", "audio-delay", ms as f64 / 1000.])
+            }
             Self::Volume(v) if v <= 100 => json!(["set_property", "volume", v]),
             Self::Speed(v) if (0.25..=3.0).contains(&v) => json!(["set_property", "speed", v]),
             Self::Seek(v) if v <= 31536000 => json!(["seek", v, "absolute"]),
@@ -38,9 +51,65 @@ impl Action {
         })
     }
 }
-/// Numeric and short diagnostic properties only. No file or track titles.
+#[derive(Serialize)]
+struct Track {
+    id: u64,
+    kind: String,
+    language: String,
+    title: String,
+    codec: String,
+    channels: Option<u64>,
+    layout: String,
+    selected: bool,
+    default: bool,
+}
+fn label(s: &Value) -> String {
+    s.as_str()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect()
+}
+fn tracks(list: Value) -> Vec<Track> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            let kind = t["type"].as_str()?;
+            let id = t["id"].as_u64()?;
+            if !matches!(kind, "audio" | "sub") || !(1..=65535).contains(&id) {
+                return None;
+            }
+            let title = label(&t["title"]);
+            Some(Track {
+                id,
+                kind: kind.to_owned(),
+                title: if title.contains(['/', '\\']) || t["external"] == true {
+                    String::new()
+                } else {
+                    title
+                },
+                language: label(&t["lang"]),
+                codec: label(&t["codec"]),
+                channels: t["demux-channel-count"].as_u64(),
+                layout: label(&t["demux-channels"]),
+                selected: t["selected"] == true,
+                default: t["default"] == true,
+            })
+        })
+        .take(64)
+        .collect()
+}
+/// Selected properties only. Never forward raw track objects or file names.
 #[derive(Serialize, Default)]
 pub struct Snapshot {
+    pub embedded: bool,
+    tracks: Vec<Track>,
+    subtitle_delay: Option<f64>,
+    audio_delay: Option<f64>,
+    buffered: Option<f64>,
+    ao: String,
     paused: bool,
     muted: bool,
     buffering: bool,
@@ -57,6 +126,7 @@ pub struct Snapshot {
     dropped: Option<u64>,
 }
 pub(super) struct Player {
+    pub(super) output: super::Output,
     child: Child,
     socket: BufReader<UnixStream>,
     seq: u64,
@@ -86,6 +156,7 @@ impl Player {
             .spawn()?;
         Ok(Self {
             child,
+            output: super::Output::External,
             socket: BufReader::new(parent),
             seq: 0,
             deadline: Instant::now(),
@@ -114,7 +185,7 @@ impl Player {
             let mut line = Vec::new();
             self.socket
                 .by_ref()
-                .take(16384)
+                .take(131072)
                 .read_until(b'\n', &mut line)?;
             if !line.ends_with(b"\n") {
                 return Err(io::ErrorKind::UnexpectedEof.into());
@@ -133,16 +204,15 @@ impl Player {
         Err(io::ErrorKind::InvalidData.into())
     }
     fn snapshot(&mut self) -> io::Result<Snapshot> {
+        let embedded = matches!(self.output, super::Output::X11 { .. });
         let mut get = |name: &str| self.request(json!(["get_property", name]));
-        let label = |s: Value| {
-            s.as_str()
-                .unwrap_or_default()
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(64)
-                .collect()
-        };
         Ok(Snapshot {
+            embedded,
+            tracks: tracks(get("track-list")?),
+            subtitle_delay: get("sub-delay")?.as_f64(),
+            audio_delay: get("audio-delay")?.as_f64(),
+            buffered: get("demuxer-cache-time")?.as_f64(),
+            ao: label(&get("current-ao")?),
             paused: get("pause")? == true,
             muted: get("mute")? == true,
             buffering: get("paused-for-cache")? == true,
@@ -150,9 +220,9 @@ impl Player {
             duration: get("duration")?.as_f64(),
             volume: get("volume")?.as_f64(),
             speed: get("speed")?.as_f64(),
-            hw: label(get("hwdec-current")?),
-            video: label(get("video-format")?),
-            audio: label(get("audio-codec-name")?),
+            hw: label(&get("hwdec-current")?),
+            video: label(&get("video-format")?),
+            audio: label(&get("audio-codec-name")?),
             width: get("width")?.as_u64(),
             height: get("height")?.as_u64(),
             fps: get("container-fps")?.as_f64(),
@@ -179,6 +249,9 @@ pub fn control(action: Action) -> io::Result<Option<Snapshot>> {
         };
     }
     player.deadline = Instant::now() + Duration::from_secs(if player.seq == 0 { 5 } else { 2 });
+    if matches!(action, Action::Fullscreen) && matches!(player.output, super::Output::X11 { .. }) {
+        return player.snapshot().map(Some);
+    }
     if !matches!(action, Action::Status) {
         player.request(action.command()?)?;
     }
@@ -186,6 +259,9 @@ pub fn control(action: Action) -> io::Result<Option<Snapshot>> {
 }
 #[test]
 fn command_limits() {
+    assert!(Action::AudioTrack(0).command().is_err());
+    assert!(Action::AudioDelay(i32::MIN).command().is_err());
+    assert!(Action::SubtitleDelay(60001).command().is_err());
     assert!(Action::Volume(101).command().is_err());
     assert!(Action::Speed(f32::NAN).command().is_err());
     assert!(Action::Seek(u32::MAX).command().is_err());
@@ -223,4 +299,53 @@ fn native_mp4_controls() {
     assert!(!control(Action::Pause).unwrap().unwrap().paused);
     assert!(control(Action::Stop).unwrap().is_none());
     assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+}
+
+#[test]
+#[ignore = "requires generated Matroska fixture"]
+fn native_tracks() {
+    let file = std::env::var_os("MOVIRUNE_TEST_TRACKS").unwrap();
+    let mut cmd = super::player(
+        super::selected(std::path::Path::new(&file)).unwrap(),
+        3,
+        "mkv",
+    )
+    .unwrap();
+    cmd.args(["--pause", "--vo=null", "--ao=null", "--hwdec=no"]);
+    let mut p = Player::start(cmd).unwrap();
+    p.deadline = Instant::now() + Duration::from_secs(12);
+    for _ in 0..100 {
+        let s = p.snapshot().unwrap();
+        if s.position.is_some() && s.tracks.len() == 3 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let state = p.snapshot().unwrap();
+    assert!(state.position.is_some_and(|v| v >= 2.9));
+    assert_eq!(state.tracks.len(), 3);
+    for (action, kind, lang) in [
+        (Action::AudioTrack(2), "audio", "fra"),
+        (Action::SubtitleTrack(1), "sub", "spa"),
+        (Action::AudioTrack(1), "audio", "eng"),
+    ] {
+        p.request(action.command().unwrap()).unwrap();
+        assert!(
+            p.snapshot()
+                .unwrap()
+                .tracks
+                .iter()
+                .any(|t| t.kind == kind && t.language == lang && t.selected)
+        );
+    }
+    p.request(Action::SubtitleTrack(0).command().unwrap())
+        .unwrap();
+    p.request(Action::SubtitleDelay(-500).command().unwrap())
+        .unwrap();
+    p.request(Action::AudioDelay(250).command().unwrap())
+        .unwrap();
+    let state = p.snapshot().unwrap();
+    assert!(!state.tracks.iter().any(|t| t.kind == "sub" && t.selected));
+    assert_eq!(state.subtitle_delay, Some(-0.5));
+    assert_eq!(state.audio_delay, Some(0.25));
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Details } from "@movirune/ui";
 import { capabilities } from "@movirune/player";
@@ -24,12 +24,31 @@ export function Diagnostics() {
       <Details
         values={{ ...system, ...capabilities(document.createElement("video")) }}
       />
-      <p>WebView codec hints only. Embedded playback is pending.</p>
+      <p>WebView codec hints only. Linux Library reports the active mpv backend.</p>
     </>
   );
 }
 
+import "./transport.css";
+type Track = {
+  id: number;
+  kind: "audio" | "sub";
+  title: string;
+  language: string;
+  codec: string;
+  channels: number | null;
+  layout: string;
+  default: boolean;
+  selected: boolean;
+};
 type Playback = {
+  embedded: boolean;
+  tracks?: Track[];
+  subtitle_delay: number | null;
+  audio_delay: number | null;
+  buffered: number | null;
+  ao: string;
+
   paused: boolean;
   muted: boolean;
   buffering: boolean;
@@ -46,6 +65,10 @@ type Playback = {
   dropped: number | null;
 };
 type Control =
+  | { audioTrack: number }
+  | { subtitleTrack: number }
+  | { audioDelay: number }
+  | { subtitleDelay: number }
   | "status"
   | "pause"
   | "mute"
@@ -85,20 +108,37 @@ function clock(seconds: number | null) {
 export function Library({
   onProgress,
 }: {
-  onProgress?: (id: string, entry: { name: string; position: number; duration: number; completed: boolean } | null) => void;
+  onProgress?: (
+    id: string,
+    entry: {
+      name: string;
+      position: number;
+      duration: number;
+      completed: boolean;
+    } | null,
+  ) => void;
 }) {
   const [linux, available] = useState(false);
   const [busy, playing] = useState(false);
   const [status, say] = useState("");
   const [items, setItems] = useState<LocalEntry[]>([]);
   const [query, setQuery] = useState("");
-  const [folders, setFolders] = useState<{id:string;name:string}[]>([]);
+  const [folders, setFolders] = useState<{ id: string; name: string }[]>([]);
   const [scan, setScan] = useState<ScanState>();
   const [state, set] = useState<Playback | null>(null);
   const [seeking, seek] = useState<number>();
   const [checking, check] = useState(false);
   const [polling, poll] = useState(true);
   const [failed, fail] = useState(false);
+  const lastSave = useRef<{
+    id: string;
+    at: number;
+    position: number;
+    paused: boolean;
+  }>();
+  const [external, preferExternal] = useState(
+    () => localStorage.getItem("movirune:external") === "yes",
+  );
   const [current, setCurrent] = useState<string>();
 
   useEffect(() => {
@@ -113,7 +153,7 @@ export function Library({
     try {
       const [list, dirs, scanState] = await Promise.all([
         invoke<LocalEntry[]>("local_media_list", { query: nextQuery }),
-        invoke<{id:string;name:string}[]>("local_folders"),
+        invoke<{ id: string; name: string }[]>("local_folders"),
         invoke<ScanState>("local_scan_status"),
       ]);
       setItems(list);
@@ -136,26 +176,60 @@ export function Library({
     return () => clearInterval(t);
   }, [scan?.running, query]);
 
-  async function command(action: Control) {
+  async function command(action: Control, media = current) {
     check(true);
     try {
       const next = await invoke<Playback | null>("playback", { action });
+      if (next && !state)
+        requestAnimationFrame(() =>
+          document.querySelector<HTMLElement>(".transport")?.focus(),
+        );
       set(next);
       fail(false);
       poll(!!next);
-      if (current && next && next.duration && next.position !== null) {
+      const sample = next ?? state;
+      if (media && sample?.duration && sample.position !== null) {
         const progress = {
-          position: Math.floor(next.position),
-          duration: Math.floor(next.duration),
-          completed: Math.floor(next.position) >= Math.floor(next.duration),
+          position: Math.min(
+            Math.floor(sample.duration),
+            Math.floor(sample.position),
+          ),
+          duration: Math.floor(sample.duration),
+          completed:
+            sample.position >=
+            sample.duration - Math.min(2, sample.duration * 0.02),
         };
-        void invoke("local_media_progress", { id: current, ...progress }).catch(
-          () => {},
-        );
-        const name = items.find((i) => i.id === current)?.name ?? "Local video";
-        onProgress?.(current, { name, ...progress });
-        if (progress.completed || progress.position % 15 === 0)
-          void refresh();
+        const last = lastSave.current;
+        const now = Date.now();
+        if (
+          !last ||
+          last.id !== media ||
+          !next ||
+          (typeof action === "object" && "seek" in action) ||
+          last.paused !== sample.paused ||
+          (last.position !== progress.position &&
+            (now - last.at >= 10000 || progress.completed))
+        ) {
+          lastSave.current = {
+            id: media,
+            position: progress.position,
+            paused: sample.paused,
+            at: now,
+          };
+          void invoke("local_media_progress", { id: media, ...progress }).catch(
+            () => {
+              lastSave.current = undefined;
+              say("Local progress could not be saved.");
+            },
+          );
+          const name = items.find((i) => i.id === media)?.name ?? "Local video";
+          onProgress?.(media, { name, ...progress });
+          if (progress.completed || action === "stop") void refresh();
+        }
+      }
+      if (!next) {
+        setCurrent(undefined);
+        seek(undefined);
       }
       say(!next && action !== "status" ? "Player closed." : "");
     } catch {
@@ -173,6 +247,45 @@ export function Library({
     return () => clearTimeout(timer);
   }, [linux, polling, busy, checking, state, current]);
 
+  useEffect(() => {
+    if (!state) return;
+    function shortcut(e: KeyboardEvent) {
+      if (
+        !state ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        e.defaultPrevented ||
+        (e.target instanceof Element &&
+          e.target.closest(
+            "input,textarea,select,button,a,[contenteditable=true]",
+          ))
+      )
+        return;
+      const position = state.position ?? 0;
+      const actions: Record<string, Control> = {
+        " ": "pause",
+        k: "pause",
+        f: "fullscreen",
+        m: "mute",
+        escape: "stop",
+        arrowleft: { seek: Math.max(0, Math.floor(position - 10)) },
+        arrowright: {
+          seek: Math.floor(Math.min(position + 10, state.duration ?? position)),
+        },
+        arrowup: { volume: Math.min(100, Math.round(state.volume ?? 0) + 5) },
+        arrowdown: { volume: Math.max(0, Math.round(state.volume ?? 0) - 5) },
+      };
+      const action = actions[e.key.toLowerCase()];
+      if (action) {
+        e.preventDefault();
+        if (!checking && !e.repeat) void command(action);
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [state, checking, current]);
+
   async function play(entry: LocalEntry) {
     if (entry.missing) {
       say("File is missing. Refresh the folder or remove it.");
@@ -181,10 +294,10 @@ export function Library({
     playing(true);
     try {
       const start = entry.completed ? 0 : entry.position;
-      await invoke<boolean>("play_local", { id: entry.id, start });
+      await invoke<boolean>("play_local", { id: entry.id, start, external });
       setCurrent(entry.id);
       say("Starting local playback…");
-      await command("status");
+      await command("status", entry.id);
     } catch {
       say("Unable to play this local file.");
     } finally {
@@ -212,7 +325,9 @@ export function Library({
 
   async function addFolder() {
     try {
-      const picked = await invoke<{id:string;name:string} | null>("local_folder_pick");
+      const picked = await invoke<{ id: string; name: string } | null>(
+        "local_folder_pick",
+      );
       if (picked) {
         say("Scanning folder…");
         await refresh();
@@ -264,85 +379,118 @@ export function Library({
 
   return (
     <>
-      <h2>Local playback</h2>
-      <p>
-        Local files stay on this device. Paths are kept in native storage and
-        never shown in the web view.
-      </p>
-      {!linux ? (
-        <p>Requires the Linux desktop app.</p>
-      ) : (
+      {!state && (
         <>
-          <div className="actions">
-            <button disabled={busy || checking} onClick={() => void pickFile()}>
-              Open local MP4
-            </button>
-            <button disabled={busy} onClick={() => void addFolder()}>
-              Add folder
-            </button>
-            <button disabled={busy || !!scan?.running} onClick={() => void scanNow()}>
-              Refresh folders
-            </button>
-            {scan?.running && (
-              <button onClick={() => void cancelScan()}>Cancel scan</button>
-            )}
-          </div>
-          {scan && (
-            <p role="status">
-              {scan.message}
-              {scan.running || scan.scanned
-                ? ` · ${scan.indexed} indexed · ${scan.scanned} scanned`
-                : ""}
-              {scan.missing ? ` · ${scan.missing} missing` : ""}
-            </p>
-          )}
-          <label>
-            Search local library
-            <input
-              aria-label="Search local library"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="File name"
-            />
-          </label>
-          {folders.length > 0 && (
-            <details>
-              <summary>Indexed folders</summary>
-              {folders.map((folder) => (
-                <div key={folder.id} className="actions">
-                  <span>{folder.name}</span>
-                  <button onClick={() => void removeFolder(folder.id)}>Remove folder</button>
-                </div>
-              ))}
-            </details>
-          )}
-          {items.length > 0 && (
-            <section>
-              <h2>Local files</h2>
-              {items.map((entry) => (
-                <article key={entry.id}>
-                  <b>{entry.name}</b>
-                  <p>
-                    {entry.missing
-                      ? "Missing file"
-                      : entry.completed
-                        ? "Completed"
-                        : entry.duration
-                          ? `${entry.position} of ${entry.duration} seconds`
-                          : "Not started"}
-                  </p>
-                  <div className="actions">
-                    <button disabled={busy || !!entry.missing} onClick={() => void play(entry)}>
-                      {entry.position > 0 && !entry.completed ? "Resume" : "Play file"}
-                    </button>
-                    <button onClick={() => void toggleWatched(entry)}>
-                      {entry.completed ? "Mark unwatched" : "Mark watched"}
-                    </button>
-                    <button onClick={() => void remove(entry.id)}>Remove</button>
-                  </div>
-                </article>
-              ))}
-            </section>
+          <h2>Local playback</h2>
+          <p>
+            Local files stay on this device. Paths are kept in native storage
+            and never shown in the web view.
+          </p>
+          {!linux ? (
+            <p>Requires the Linux desktop app.</p>
+          ) : (
+            <>
+              <div className="actions">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={external}
+                    onChange={(e) => {
+                      preferExternal(e.currentTarget.checked);
+                      localStorage.setItem(
+                        "movirune:external",
+                        e.currentTarget.checked ? "yes" : "no",
+                      );
+                    }}
+                  />{" "}
+                  Separate player window
+                </label>
+                <button
+                  disabled={busy || checking}
+                  onClick={() => void pickFile()}
+                >
+                  Open local MP4
+                </button>
+                <button disabled={busy} onClick={() => void addFolder()}>
+                  Add folder
+                </button>
+                <button
+                  disabled={busy || !!scan?.running}
+                  onClick={() => void scanNow()}
+                >
+                  Refresh folders
+                </button>
+                {scan?.running && (
+                  <button onClick={() => void cancelScan()}>Cancel scan</button>
+                )}
+              </div>
+              {scan && (
+                <p role="status">
+                  {scan.message}
+                  {scan.running || scan.scanned
+                    ? ` · ${scan.indexed} indexed · ${scan.scanned} scanned`
+                    : ""}
+                  {scan.missing ? ` · ${scan.missing} missing` : ""}
+                </p>
+              )}
+              <label>
+                Search local library
+                <input
+                  aria-label="Search local library"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="File name"
+                />
+              </label>
+              {folders.length > 0 && (
+                <details>
+                  <summary>Indexed folders</summary>
+                  {folders.map((folder) => (
+                    <div key={folder.id} className="actions">
+                      <span>{folder.name}</span>
+                      <button onClick={() => void removeFolder(folder.id)}>
+                        Remove folder
+                      </button>
+                    </div>
+                  ))}
+                </details>
+              )}
+              {items.length > 0 && (
+                <section>
+                  <h2>Local files</h2>
+                  {items.map((entry) => (
+                    <article key={entry.id}>
+                      <b>{entry.name}</b>
+                      <p>
+                        {entry.missing
+                          ? "Missing file"
+                          : entry.completed
+                            ? "Completed"
+                            : entry.duration
+                              ? `${entry.position} of ${entry.duration} seconds`
+                              : "Not started"}
+                      </p>
+                      <div className="actions">
+                        <button
+                          disabled={busy || !!entry.missing}
+                          onClick={() => void play(entry)}
+                        >
+                          {entry.position > 0 && !entry.completed
+                            ? "Resume"
+                            : "Play file"}
+                        </button>
+                        <button onClick={() => void toggleWatched(entry)}>
+                          {entry.completed ? "Mark unwatched" : "Mark watched"}
+                        </button>
+                        <button onClick={() => void remove(entry.id)}>
+                          Remove
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </section>
+              )}
+            </>
           )}
         </>
       )}
@@ -352,9 +500,17 @@ export function Library({
           <button onClick={() => void command("stop")}>Stop</button>
         </div>
       ) : state ? (
-        <section aria-label="Local player">
+        <section className="transport" aria-label="Local player" tabIndex={-1}>
+          <h2>{items.find((i) => i.id === current)?.name ?? "Local video"}</h2>
+          <small>
+            {state.embedded ? "Movirune · X11" : "mpv · Separate window"}
+          </small>
           <p>
-            {state.buffering ? "Buffering" : state.paused ? "Paused" : "Playing"}{" "}
+            {state.buffering
+              ? "Buffering"
+              : state.paused
+                ? "Paused"
+                : "Playing"}{" "}
             · {clock(seeking ?? state.position)} / {clock(state.duration)}
           </p>
           {state.duration !== null && (
@@ -382,9 +538,25 @@ export function Library({
             <button onClick={() => void command("mute")}>
               {state.muted ? "Unmute" : "Mute"}
             </button>
-            <button onClick={() => void command("audio")}>Cycle audio</button>
-            <button onClick={() => void command("subtitle")}>
-              Cycle subtitles
+            <button
+              onClick={() =>
+                void command({
+                  seek: Math.max(0, Math.floor(state.position ?? 0) - 10),
+                })
+              }
+            >
+              −10 s
+            </button>
+            <button
+              onClick={() =>
+                void command({
+                  seek: Math.floor(
+                    Math.min((state.position ?? 0) + 10, state.duration ?? 0),
+                  ),
+                })
+              }
+            >
+              +10 s
             </button>
           </div>
           <label>
@@ -397,34 +569,105 @@ export function Library({
               onChange={(e) => void command({ volume: +e.currentTarget.value })}
             />
           </label>
-          <label>
-            Speed{" "}
-            <select
-              value={state.speed ?? 1}
-              onChange={(e) => void command({ speed: +e.currentTarget.value })}
-            >
-              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => (
-                <option key={v} value={v}>
-                  {v}×
-                </option>
+          <div className="menus">
+            <details>
+              <summary>Speed · {state.speed}×</summary>
+              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((speed) => (
+                <button
+                  key={speed}
+                  aria-pressed={speed === state.speed}
+                  onClick={() => void command({ speed })}
+                >
+                  {speed}×
+                </button>
               ))}
-            </select>
-          </label>
-          <details>
-            <summary>mpv diagnostics</summary>
-            <Details
-              values={{
-                Video: state.video || "Unknown",
-                Audio: state.audio || "Unknown",
-                Acceleration: state.hw || "Unknown",
-                Resolution: state.width
-                  ? state.width + " × " + state.height
-                  : "Unknown",
-                FPS: String(state.fps ?? "Unknown"),
-                "Dropped frames": String(state.dropped ?? "Unknown"),
-              }}
-            />
-          </details>
+            </details>
+            {(["audio", "sub"] as const).map((kind) => {
+              const rows = state.tracks?.filter((t) => t.kind === kind) ?? [];
+              if (!rows.length) return null;
+              const audio = kind === "audio";
+              const delay = Math.round(
+                1000 *
+                  ((audio ? state.audio_delay : state.subtitle_delay) ?? 0),
+              );
+              return (
+                <details key={kind}>
+                  <summary>
+                    {audio ? "Audio" : "Subtitles"} · {rows.length}
+                  </summary>
+                  {!audio && (
+                    <button
+                      aria-pressed={!rows.some((t) => t.selected)}
+                      onClick={() => void command({ subtitleTrack: 0 })}
+                    >
+                      Off
+                    </button>
+                  )}
+                  {rows.map((t) => (
+                    <button
+                      key={t.id}
+                      aria-pressed={t.selected}
+                      onClick={() =>
+                        void command(
+                          audio
+                            ? { audioTrack: t.id }
+                            : { subtitleTrack: t.id },
+                        )
+                      }
+                    >
+                      {[
+                        t.language || "Track " + t.id,
+                        t.title,
+                        t.codec,
+                        t.layout ||
+                          (t.channels ? t.channels + " channels" : ""),
+                        t.default ? "Default" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </button>
+                  ))}
+                  <p>
+                    Delay {delay} ms{" "}
+                    {[-100, 100].map((delta) => (
+                      <button
+                        key={delta}
+                        disabled={
+                          Math.abs(delay + delta) > (audio ? 10000 : 60000)
+                        }
+                        onClick={() =>
+                          void command(
+                            audio
+                              ? { audioDelay: delay + delta }
+                              : { subtitleDelay: delay + delta },
+                          )
+                        }
+                      >
+                        {delta > 0 ? "+100" : "−100"} ms
+                      </button>
+                    ))}
+                  </p>
+                </details>
+              );
+            })}
+            <details>
+              <summary>mpv diagnostics</summary>
+              <Details
+                values={{
+                  "Audio output": state.ao || "Unknown",
+                  "Buffered to": clock(state.buffered ?? null),
+                  Video: state.video || "Unknown",
+                  Audio: state.audio || "Unknown",
+                  Acceleration: state.hw || "Unknown",
+                  Resolution: state.width
+                    ? state.width + " × " + state.height
+                    : "Unknown",
+                  FPS: String(state.fps ?? "Unknown"),
+                  "Dropped frames": String(state.dropped ?? "Unknown"),
+                }}
+              />
+            </details>
+          </div>
         </section>
       ) : null}
       <p role="status">{status}</p>

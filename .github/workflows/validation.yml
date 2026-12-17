@@ -63,6 +63,8 @@ jobs:
           export MOVIRUNE_TEST_MP4="$RUNNER_TEMP/movirune.mp4"
           ffmpeg -nostdin -v error -f lavfi -i color=c=indigo:size=640x360:duration=5 -c:v libx264 -pix_fmt yuv420p "$MOVIRUNE_TEST_MP4"
           cargo test -p movirune-mpv native_mp4 -- --ignored
+          bash scripts/native-fixture.sh "$RUNNER_TEMP/native"
+          MOVIRUNE_TEST_TRACKS="$RUNNER_TEMP/native/tracks.mkv" cargo test -p movirune-mpv native_tracks -- --ignored
           cargo test -p movirune-media local_mp4 -- --ignored
           node tests/vidaa.mjs
       - run: cargo build --locked -p movirune-desktop --features custom-protocol
