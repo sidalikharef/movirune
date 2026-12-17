@@ -195,7 +195,12 @@ fn command_limits() {
 #[ignore = "requires system mpv and a generated MP4"]
 fn native_mp4_controls() {
     let path = std::env::var_os("MOVIRUNE_TEST_MP4").unwrap();
-    let mut cmd = super::player(super::selected(std::path::Path::new(&path)).unwrap());
+    let mut cmd = super::player(
+        super::selected(std::path::Path::new(&path)).unwrap(),
+        0,
+        "mp4",
+    )
+    .unwrap();
     cmd.args(["--pause", "--vo=null", "--ao=null"]);
     let p = Player::start(cmd).unwrap();
     let pid = p.child.id();
