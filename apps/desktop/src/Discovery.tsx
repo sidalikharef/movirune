@@ -395,7 +395,7 @@ export default function Discovery({
               {chosen ? (
                 <>
                   {hero.Cast?.length ? (
-                    <div className="people"><h2>Cast</h2><div className="cast-rail">{hero.Cast.map((c: any) => { const name = typeof c === "string" ? c : c.Name; const role = typeof c === "string" ? "Cast" : c.Role; return <div className="person" key={name}><div className="avatar">{(name||"?").slice(0,1)}</div><b>{name}</b><span>{role || "Cast"}</span></div>; })}</div></div>
+                    <div className="people"><h2>Cast</h2><div className="cast-rail">{hero.Cast.map((c) => { const person = typeof c === "string" ? { Name: c, Role: "" } : c; const name = person.Name; const role = person.Role; return <div className="person" key={name}><div className="avatar">{(name||"?").slice(0,1)}</div><b>{name}</b><span>{role || "Cast"}</span></div>; })}</div></div>
                   ) : null}
                   {hero.Crew?.length ? <p className="crew">Crew · {hero.Crew.join(", ")}</p> : null}
                   {hero.Trailers?.length ? (
