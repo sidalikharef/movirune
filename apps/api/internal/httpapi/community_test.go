@@ -38,4 +38,9 @@ func TestCommunityBoundary(t *testing.T) {
 			t.Fatal("unsafe declaration")
 		}
 	}
+	for _, bad := range []string{"http://example.com/v.mp4", "https://localhost/v.mp4", "https://127.0.0.1/v.mp4", "https://169.254.169.254/v.mp4", "https://10.0.0.1/v.mp4", "https://192.168.1.2/v.mp4", "https://user@example.com/v.mp4", "https://example.com:8080/v.mp4", "ftp://example.com/v.mp4", "https://example.internal/v.mp4"} {
+		if safeMediaURL(bad) {
+			t.Fatal("unsafe media url")
+		}
+	}
 }

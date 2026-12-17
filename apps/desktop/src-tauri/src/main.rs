@@ -46,13 +46,27 @@ fn playback() -> Result<(), ()> {
     Err(())
 }
 
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn play_stream(url: String) -> Result<bool, ()> {
+    tauri::async_runtime::spawn_blocking(move || movirune_mpv::play_url(&url).map_err(|_| ()))
+        .await
+        .map_err(|_| ())?
+}
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn play_stream(_url: String) -> Result<bool, ()> {
+    Err(())
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             diagnostics,
             guest::guest_state,
             playback,
-            local_mp4
+            local_mp4,
+            play_stream
         ])
         .build(tauri::generate_context!())
         .expect("desktop runtime failed")
