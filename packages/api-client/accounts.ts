@@ -177,6 +177,12 @@ export class Accounts {
   findSeries(id: string, query: string) {
     return this.request<SeriesInfo[]>(this.addon(id) + "/search", { query });
   }
+  providerRegistry(id: string) {
+    return this.request<ProviderRegistry>("profiles/" + encodeURIComponent(id) + "/providers");
+  }
+  setProvider(id: string, provider: string, value: { enabled?: boolean; removed?: boolean }) {
+    return this.request("profiles/" + encodeURIComponent(id) + "/providers", { provider, ...value });
+  }
   async password(current: string, password: string) {
     await this.request("password", { current, password }, "PUT");
     this.tokens = undefined;
@@ -312,3 +318,22 @@ export type ResolvedSource = {
   kind: "https" | "info";
   detail?: string;
 };
+
+export type ProviderState = {
+  id: string;
+  name: string;
+  kind: string;
+  category: string;
+  description: string;
+  version: number;
+  builtin: boolean;
+  categories?: string[];
+  enabled: boolean;
+  installed: boolean;
+  removed: boolean;
+  source: string;
+};
+
+export type ProviderCategory = { id: string; label: string };
+export type ProviderRegistry = { providers: ProviderState[]; categories: ProviderCategory[] };
+

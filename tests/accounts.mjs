@@ -153,8 +153,9 @@ try {
     "Request failed. Check server approval, profile access and manifest availability.",
   );
   await click("Install and enable TVmaze");
-  await click("Disable");
-  await click("Enable");
+  const tvmaze = page.locator("section.provider > fieldset").nth(1);
+  await tvmaze.getByRole("button", { name: "Disable", exact: true }).click();
+  await tvmaze.getByRole("button", { name: "Enable", exact: true }).click();
   await page.getByLabel("Series title").waitFor();
   if (process.env.MOVIRUNE_LIVE_TVMAZE === "1") {
     await page.getByLabel("Series title").fill("Dark");

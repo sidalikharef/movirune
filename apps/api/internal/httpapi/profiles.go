@@ -60,7 +60,10 @@ func (a *api) profile(r *http.Request, u db.AuthenticateRow) (any, error) {
 	}
 	err := pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
 		if id == "" {
-			return tx.QueryRow(ctx, `INSERT INTO profiles(account_id,name,avatar,pin_hash,max_age) VALUES($1,$2,$3,coalesce($4,''),$5) RETURNING id::text`, u.Account, b.Name, b.Avatar, encoded, b.MaxAge).Scan(&id)
+			if err := tx.QueryRow(ctx, `INSERT INTO profiles(account_id,name,avatar,pin_hash,max_age) VALUES($1,$2,$3,coalesce($4,''),$5) RETURNING id::text`, u.Account, b.Name, b.Avatar, encoded, b.MaxAge).Scan(&id); err != nil {
+				return err
+			}
+			return ensureBuiltinProviders(ctx, tx, id)
 		}
 		if err := authorize(ctx, tx, u, id); err != nil {
 			return err

@@ -38,7 +38,10 @@ const feeds: [string, Browse][] = [
   ["Popular series", { kind: "tv", feed: "popular", page: 1 }],
   ["In cinemas", { kind: "movie", feed: "recent", page: 1 }],
   ["Upcoming movies", { kind: "movie", feed: "upcoming", page: 1 }],
+  ["Anime", { kind: "tv", feed: "filter", genre: 16, language: "ja", page: 1 }],
   ["Documentaries", { kind: "movie", feed: "filter", genre: 99, page: 1 }],
+  ["Kids and family", { kind: "movie", feed: "filter", genre: 10751, page: 1 }],
+  ["International entertainment", { kind: "movie", feed: "filter", language: "ko", page: 1 }],
 ];
 const key = (label: string) => "live:" + label;
 const image = (path: string, wide = false) =>
@@ -323,7 +326,8 @@ export default function Discovery({
             </button>
           )}
         </div>
-        <details>
+        <p className="muted">Categories: Movies, TV, Anime, Documentaries, Kids and family, and International entertainment. Sports and personal media appear in Add-ons and Library when configured.</p>
+      <details>
           <summary>Credits and shelf settings</summary>
           <a
             href="https://www.themoviedb.org/"

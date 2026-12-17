@@ -13,10 +13,12 @@ export type LocalProgress = {
   duration: number;
   completed: boolean;
 };
+export type GuestProvider = { id: string; name: string; category: string; enabled: boolean; removed: boolean; builtin: boolean; description: string };
 export type Guest = {
   saved: string[];
   hidden: string[];
   progress: Record<string, LocalProgress>;
+  providers: GuestProvider[];
   error: boolean;
 };
 export const defaults: Preferences = {
@@ -84,12 +86,36 @@ async function local(key: string, value?: string): Promise<string | null> {
 }
 const journal = "movirune:guest:pending";
 let writes = Promise.resolve();
+const defaultGuestProviders: GuestProvider[] = [
+  { id: "tmdb", name: "TMDB discovery", category: "movies", enabled: true, removed: false, builtin: true, description: "Metadata discovery through a configured Movirune account service. No credentials are stored in the client." },
+  { id: "tvmaze", name: "TVmaze series", category: "tv", enabled: false, removed: false, builtin: true, description: "Public TVmaze series metadata search through a configured account service." },
+  { id: "local-media", name: "Personal media", category: "personal", enabled: true, removed: false, builtin: true, description: "Local files chosen on this device." },
+];
+
 function normalizeGuest(value: unknown): Guest {
   const v = (value ?? {}) as Partial<Guest>;
   const strings = (a: unknown): string[] =>
     Array.isArray(a)
       ? a.filter((x): x is string => typeof x === "string").slice(0, 512)
       : [];
+  const providersRaw = Array.isArray(v.providers) ? v.providers : [];
+  const seen = new Set<string>();
+  const providers: GuestProvider[] = [];
+  for (const raw of providersRaw.slice(0, 64)) {
+    const p = (raw ?? {}) as Partial<GuestProvider>;
+    if (typeof p.id !== "string" || !p.id || seen.has(p.id)) continue;
+    seen.add(p.id);
+    providers.push({
+      id: p.id.slice(0, 64),
+      name: typeof p.name === "string" ? p.name.slice(0, 120) : p.id,
+      category: typeof p.category === "string" ? p.category.slice(0, 32) : "movies",
+      enabled: !!p.enabled && !p.removed,
+      removed: !!p.removed,
+      builtin: !!p.builtin,
+      description: typeof p.description === "string" ? p.description.slice(0, 300) : "",
+    });
+  }
+  for (const d of defaultGuestProviders) if (!seen.has(d.id)) providers.push(d);
   const progress: Record<string, LocalProgress> = {};
   if (v.progress && typeof v.progress === "object") {
     for (const [key, raw] of Object.entries(v.progress as Record<string, unknown>).slice(0, 512)) {
@@ -104,7 +130,7 @@ function normalizeGuest(value: unknown): Guest {
       };
     }
   }
-  return { saved: strings(v.saved), hidden: strings(v.hidden), progress, error: false };
+  return { saved: strings(v.saved), hidden: strings(v.hidden), progress, providers, error: false };
 }
 export function persistGuest(guest: Guest) {
   const clean = normalizeGuest(guest);
@@ -125,7 +151,7 @@ export function persistGuest(guest: Guest) {
   return writes;
 }
 export async function loadGuest(): Promise<Guest> {
-  const empty: Guest = { saved: [], hidden: [], progress: {}, error: true };
+  const empty: Guest = { saved: [], hidden: [], progress: {}, providers: defaultGuestProviders, error: true };
   try {
     const pending = localStorage.getItem(journal);
     if (pending) {

@@ -155,6 +155,8 @@ func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Ha
 		route(method+" /v1/profiles/{profile}/addons/tvmaze", true, a.tvmaze)
 	}
 	route("POST /v1/profiles/{profile}/addons/tvmaze/search", true, a.tvmaze)
+	route("GET /v1/profiles/{profile}/providers", true, a.providers)
+	route("POST /v1/profiles/{profile}/providers", true, a.providers)
 	route("POST /v1/profiles/{profile}/discovery", true, a.discovery)
 	route("POST /v1/profiles/{profile}/community", true, a.communityAction)
 	route("GET /v1/profiles/{profile}/{collection}", true, a.list)
