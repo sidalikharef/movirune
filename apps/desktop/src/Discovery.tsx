@@ -39,6 +39,7 @@ const feeds: [string, Browse][] = [
   ["In cinemas", { kind: "movie", feed: "recent", page: 1 }],
   ["Upcoming movies", { kind: "movie", feed: "upcoming", page: 1 }],
   ["Anime", { kind: "tv", feed: "filter", genre: 16, language: "ja", page: 1 }],
+  ["Sports", { kind: "tv", feed: "search", query: "sport", page: 1 }],
   ["Documentaries", { kind: "movie", feed: "filter", genre: 99, page: 1 }],
   ["Kids and family", { kind: "movie", feed: "filter", genre: 10751, page: 1 }],
   ["International entertainment", { kind: "movie", feed: "filter", language: "ko", page: 1 }],
@@ -176,7 +177,29 @@ export default function Discovery({
   demo,
   addons,
 }: Props) {
-  const selected = feeds.filter(([label]) => !hidden.includes(key(label)));
+  const [tmdbEnabled, setTmdbEnabled] = useState(true);
+  useEffect(() => {
+    let active = true;
+    if (typeof api.providerRegistry !== "function") {
+      return;
+    }
+    void api
+      .providerRegistry(profile)
+      .then((r) => {
+        if (active) {
+          setTmdbEnabled(r.providers.find((p) => p.id === "tmdb")?.enabled !== false);
+        }
+      })
+      .catch(() => {
+        if (active) setTmdbEnabled(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, profile]);
+  const selected = feeds.filter(
+    ([label]) => !hidden.includes(key(label)) && tmdbEnabled,
+  );
   const [query, change] = useState<Browse>();
   const [chosen, select] = useState<Browse | undefined>(() =>
     initialTitle ? details(initialTitle) : undefined,

@@ -73,3 +73,14 @@ func TestDiscovery(t *testing.T) {
 		}
 	}
 }
+
+func TestLookupPaths(t *testing.T) {
+	q := lookup{Kind: "tv", Feed: "search", Query: "sport", Page: 1}
+	path, err := q.path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != "search/tv?page=1&query=sport" {
+		t.Fatal(path)
+	}
+}
