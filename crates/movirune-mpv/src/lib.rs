@@ -109,10 +109,13 @@ fn resume_arg(start: u32) -> io::Result<String> {
     }
     Ok(format!("--start={start}"))
 }
-/// A URL check cannot bind mpv's later connections or nested requests.
-/// Refuse remote input before DNS or process creation.
-pub fn play_url(_: &str, _: u32) -> io::Result<bool> {
-    Err(io::ErrorKind::Unsupported.into())
+pub fn play_url(url: &str, start: u32) -> io::Result<bool> {
+    let body = remote::fetch_blocking(url)?;
+    let ext = remote::media_ext(&body)?;
+    let path = remote::write_temp(&body, ext)?;
+    let result = play_path(&path, start);
+    let _ = std::fs::remove_file(&path);
+    result
 }
 
 pub struct LocalPick {
@@ -227,6 +230,7 @@ pub fn choose_and_play() -> io::Result<bool> {
 }
 
 mod control;
+mod remote;
 use control::Player;
 pub use control::{Action, Snapshot, control};
 use std::sync::Mutex;
@@ -261,6 +265,19 @@ fn rejects_unsafe_streams() {
     ] {
         assert!(play_url(url, 0).is_err(), "{url}");
     }
+}
+
+#[test]
+fn validates_direct_remote_urls() {
+    assert!(remote::validate_destination("https://93.184.216.34/v.mp4").is_ok());
+    assert!(remote::validate_destination("http://93.184.216.34/v.mp4").is_err());
+    assert!(remote::validate_destination("https://localhost/v.mp4").is_err());
+    assert!(remote::validate_destination("https://127.0.0.1/v.mp4").is_err());
+    assert!(remote::validate_destination("https://10.0.0.1/v.mp4").is_err());
+    assert!(remote::validate_destination("https://user@93.184.216.34/v.mp4").is_err());
+    assert!(remote::validate_destination("https://93.184.216.34:8080/v.mp4").is_err());
+    assert!(remote::validate_destination("https://93.184.216.34/v.mp4#f").is_err());
+    assert!(remote::validate_destination("https://93.184.216.34/playlist.m3u8").is_err());
 }
 
 #[test]
