@@ -5,8 +5,10 @@ import {
   type Accounts,
   type Browse,
   type MediaRecord,
+  type Progress,
   type Results,
 } from "@movirune/api-client";
+import { checkpointDue, resumeSeconds } from "./local";
 import "./discovery.css";
 
 type Props = {
@@ -15,10 +17,20 @@ type Props = {
   profile: string;
   saved: string[];
   hidden: string[];
+  history: Map<string, Progress>;
+  checkpoint: (
+    item: string,
+    progress: Pick<Progress, "position" | "duration"> & {
+      series?: string;
+    },
+  ) => void;
+  resume?: { id: string; name: string };
   toggle: (key: "saved" | "hidden", id: string) => void;
   demo: () => void;
   addons: () => void;
 };
+type PlayerStatus = { paused: boolean; position: number; duration: number };
+type Monitor = { item: string; series?: string; last: number; timer?: number };
 const feeds: [string, Browse][] = [
   ["Trending movies", { kind: "movie", feed: "trending", page: 1 }],
   ["Trending series", { kind: "tv", feed: "trending", page: 1 }],
@@ -154,6 +166,9 @@ export default function Discovery({
   profile,
   saved,
   hidden,
+  history,
+  checkpoint,
+  resume,
   toggle,
   demo,
   addons,
@@ -170,13 +185,30 @@ export default function Discovery({
   const [streams, setStreams] = useState<import("@movirune/api-client").ResolvedSource[]>();
   const [streamState, setStreamState] = useState<"idle"|"loading"|"error">("idle");
   const [playMsg, setPlayMsg] = useState("");
+  const monitor = useRef<Monitor>();
   const first = selected[0];
   const current = chosen ?? query ?? first?.[1];
   const { result, feedback } = usePage(api, profile, current);
   const episodes = usePage(api, profile, season);
   const items = result?.Items ?? [];
   const hero = items[slide % Math.max(items.length, 1)];
+  useEffect(() => {
+    if (!resume) return;
+    const kind = resume.id.startsWith("tmdb:tv:") ? "series" : "movie";
+    void loadSources(resume.name, resume.id, kind);
+  }, [resume?.id]);
+  useEffect(
+    () => () => {
+      const active = monitor.current;
+      if (active?.timer) window.clearInterval(active.timer);
+      monitor.current = undefined;
+    },
+    [],
+  );
   function reset() {
+    const active = monitor.current;
+    if (active?.timer) window.clearInterval(active.timer);
+    monitor.current = undefined;
     rotate(0);
     pick(undefined);
     source(undefined);
@@ -203,12 +235,60 @@ export default function Discovery({
       setStreamState("error");
     }
   }
+  function watch(item: string) {
+    const active = monitor.current;
+    if (active?.timer) window.clearInterval(active.timer);
+    const starting = resumeSeconds(history.get(item));
+    let misses = 0;
+    const timer = window.setInterval(async () => {
+      const current = monitor.current;
+      if (!current || current.item !== item) return;
+      let status: PlayerStatus | null;
+      try {
+        status = await invoke<PlayerStatus | null>("playback", {
+          action: "status",
+        });
+      } catch {
+        return;
+      }
+      if (!status) {
+        misses += 1;
+        if (misses > 3) {
+          window.clearInterval(timer);
+          monitor.current = undefined;
+        }
+        return;
+      }
+      misses = 0;
+      const duration = Math.floor(Number(status.duration || 0));
+      const position = Math.floor(Number(status.position || 0));
+      if (position + 5 < current.last) {
+        current.last = position;
+        return;
+      }
+      if (!checkpointDue(current.last, position, duration)) return;
+      current.last = position;
+      checkpoint(item, { position, duration });
+      if (position >= duration) {
+        window.clearInterval(timer);
+        monitor.current = undefined;
+        setPlayMsg("Playback completed. Progress saved.");
+      }
+    }, 3000);
+    monitor.current = { item, last: starting, timer };
+  }
   async function play(url: string) {
     setPlayMsg("");
+    const start = sourcesFor ? resumeSeconds(history.get(sourcesFor.id)) : 0;
     if (isTauri()) {
       try {
-        await invoke("play_stream", { url });
-        setPlayMsg("Opened in native player.");
+        await invoke("play_stream", { url, start });
+        setPlayMsg(
+          start
+            ? "Resumed in native player. Progress will be saved."
+            : "Opened in native player. Progress will be saved.",
+        );
+        if (sourcesFor) watch(sourcesFor.id);
       } catch {
         setPlayMsg("Native player could not open this source.");
       }
@@ -424,6 +504,11 @@ export default function Discovery({
                   {sourcesFor && (
                     <section className="source-panel">
                       <h2>Sources · {sourcesFor.name}</h2>
+                      {resumeSeconds(history.get(sourcesFor.id)) > 0 && (
+                        <p className="resume-note">
+                          Resume at {resumeSeconds(history.get(sourcesFor.id))} of {history.get(sourcesFor.id)?.duration} seconds.
+                        </p>
+                      )}
                       {streamState === "loading" && <p role="status">Resolving configured providers…</p>}
                       {streamState === "error" && <p role="alert">Source lookup failed. <button onClick={() => void loadSources(sourcesFor.name, sourcesFor.id, sourcesFor.kind)}>Retry</button></p>}
                       {streamState === "idle" && streams && streams.length === 0 && <p>No authorized playable sources available.</p>}

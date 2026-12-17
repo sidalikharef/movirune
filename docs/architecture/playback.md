@@ -10,7 +10,9 @@ Library invokes a no-argument Rust command. One blocking task at a time opens /u
 
 The lazy Library view controls the separate Linux window using [mpv JSON IPC](https://mpv.io/manual/stable/#json-ipc). A private Unix socket pair passes one endpoint as descriptor 1 with terminal output disabled. No listening socket exists. Rust owns the process and accepts only typed playback actions. Seek is limited to one year, volume to 0–100 and speed to 0.25–3. Responses have a 16 KiB line budget, event count cap and socket timeouts. Initial startup allows five seconds, subsequent requests two. Stop and normal application exit kill and wait for the child. A background check reaps it after independent closure. The picker itself can outlive the application.
 
-The Library polls only while visible and active. It shows position, duration, buffering, format and acceleration information, with transport, audio and subtitle cycling controls. Use mpv shortcuts inside its window. No media paths are sent to the frontend or account service. History, resume, external subtitles and a process sandbox remain pending.
+The Library polls only while visible and active. It shows position, duration, buffering, format and acceleration information, with transport, audio and subtitle cycling controls. Use mpv shortcuts inside its window. No media paths are sent to the frontend or account service.
+
+Remote discovery playback can start an approved HTTPS stream in the external Linux player with a validated resume offset (`--start`). While that session is active, the desktop polls player status and checkpoints position/duration to profile progress sync; Continue Watching can reopen the same TMDB item and resume from the last checkpoint. Local Library files still have no stable account identity, and external subtitles and a process sandbox remain pending.
 
 ## Embedding boundary
 
