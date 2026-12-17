@@ -204,6 +204,12 @@ export class Accounts {
       signal,
     );
   }
+  streams(id: string, type: "movie" | "series", item: string) {
+    return this.request<ResolvedSource[]>(
+      "profiles/" + encodeURIComponent(id) + "/community",
+      { action: "streams", type, id: item },
+    );
+  }
   profiles() {
     return this.request<Profile[]>("profiles");
   }
@@ -258,7 +264,11 @@ export type Chapter = {
   Number: number;
   ID: number;
   Runtime: number;
+  Still?: string;
+  Date?: string;
 };
+export type Credit = { Name: string; Role: string };
+export type Trailer = { Name: string; Key: string; Site: string };
 export type MediaRecord = {
   id: string;
   Name: string;
@@ -269,9 +279,11 @@ export type MediaRecord = {
   Runtime: number;
   Poster: string;
   Backdrop: string;
+  Logo?: string;
   Genres: string[] | null;
-  Cast: string[] | null;
+  Cast: Credit[] | null;
   Crew: string[] | null;
+  Trailers?: Trailer[] | null;
   Seasons: Chapter[] | null;
   Episodes: Chapter[] | null;
   Related: MediaRecord[] | null;
@@ -293,3 +305,10 @@ export interface CommunityEntry {
   checked: string;
   enabled: boolean;
 }
+export type ResolvedSource = {
+  provider: string;
+  name: string;
+  url?: string;
+  kind: "https" | "info";
+  detail?: string;
+};

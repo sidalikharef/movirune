@@ -81,7 +81,7 @@ func (q lookup) path() (string, error) {
 			return "", bad
 		}
 		path = q.Kind + "/" + strconv.Itoa(q.ID)
-		values = url.Values{"append_to_response": {"credits,recommendations"}}
+		values = url.Values{"append_to_response": {"credits,recommendations,images,videos"}, "include_image_language": {"en,null"}}
 		if q.Season != nil {
 			if q.Kind != "tv" || *q.Season < 0 || *q.Season > 999 {
 				return "", bad
@@ -96,11 +96,23 @@ func (q lookup) path() (string, error) {
 }
 
 type person struct{ Name, Character, Job string }
+type video struct {
+	Site string `json:"site"`
+	Key  string `json:"key"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+type image struct {
+	Path string  `json:"file_path"`
+	Lang *string `json:"iso_639_1"`
+}
 type part struct {
 	ID, Runtime    int
 	Name, Overview string
-	Number         int `json:"episode_number"`
-	Season         int `json:"season_number"`
+	Number         int    `json:"episode_number"`
+	Season         int    `json:"season_number"`
+	Still          string `json:"still_path"`
+	Date           string `json:"air_date"`
 }
 type rawTitle struct {
 	ID, Runtime           int
@@ -119,13 +131,31 @@ type rawTitle struct {
 	Seasons, Episodes     []part
 	Credits               struct{ Cast, Crew []person }
 	Recommendations       struct{ Results []rawTitle }
+	Images                struct{ Logos []image }   `json:"images"`
+	Videos                struct{ Results []video } `json:"videos"`
 }
+type credit struct{ Name, Role string }
+type episode struct {
+	ID       int    `json:"ID"`
+	Name     string `json:"Name"`
+	Overview string `json:"Overview"`
+	Season   int    `json:"Season"`
+	Number   int    `json:"Number"`
+	Runtime  int    `json:"Runtime"`
+	Still    string `json:"Still,omitempty"`
+	Date     string `json:"Date,omitempty"`
+}
+type trailer struct{ Name, Key, Site string }
 type media struct {
 	ID                                               string `json:"id"`
 	Name, Date, Language, Overview, Poster, Backdrop string
+	Logo                                             string `json:"Logo,omitempty"`
 	Runtime                                          int
 	Rating                                           *float64
-	Genres, Cast, Crew                               []string
+	Genres                                           []string
+	Cast                                             []credit  `json:"Cast,omitempty"`
+	Crew                                             []string  `json:"Crew,omitempty"`
+	Trailers                                         []trailer `json:"Trailers,omitempty"`
 	Seasons, Episodes                                []part
 	Related                                          []media
 }
@@ -170,13 +200,20 @@ func normalize(t rawTitle, kind string, detail bool) (media, bool) {
 		}
 	}
 	for _, p := range t.Credits.Cast {
-		if len(m.Cast) < 10 {
-			m.Cast = append(m.Cast, clean(p.Name, 128))
+		if len(m.Cast) < 12 {
+			name := clean(p.Name, 128)
+			if name != "" {
+				m.Cast = append(m.Cast, credit{Name: name, Role: clean(p.Character, 128)})
+			}
 		}
 	}
 	for _, p := range t.Credits.Crew {
 		if len(m.Crew) < 8 {
-			m.Crew = append(m.Crew, clean(p.Name, 128)+" · "+clean(p.Job, 80))
+			job := clean(p.Job, 80)
+			name := clean(p.Name, 128)
+			if name != "" && (job == "Director" || job == "Creator" || job == "Writer" || len(m.Crew) < 4) {
+				m.Crew = append(m.Crew, name+" · "+job)
+			}
 		}
 	}
 	for _, s := range t.Seasons {
@@ -184,8 +221,32 @@ func normalize(t rawTitle, kind string, detail bool) (media, bool) {
 			m.Seasons = append(m.Seasons, part{Name: clean(s.Name, 256), Season: s.Season})
 		}
 	}
+	for _, v := range t.Videos.Results {
+		if len(m.Trailers) >= 4 {
+			break
+		}
+		if v.Site == "YouTube" && (v.Type == "Trailer" || v.Type == "Teaser") && len(v.Key) >= 6 && len(v.Key) <= 32 && regexp.MustCompile(`^[A-Za-z0-9_-]+$`).MatchString(v.Key) {
+			m.Trailers = append(m.Trailers, trailer{Name: clean(v.Name, 120), Key: v.Key, Site: v.Site})
+		}
+	}
+	m.Logo = pickLogo(t.Images.Logos)
 	m.Related = normalizeList(t.Recommendations.Results, kind)
 	return m, true
+}
+func pickLogo(logos []image) string {
+	best := ""
+	for _, l := range logos {
+		if !imagePath.MatchString(l.Path) {
+			continue
+		}
+		if l.Lang == nil || *l.Lang == "en" {
+			return l.Path
+		}
+		if best == "" {
+			best = l.Path
+		}
+	}
+	return best
 }
 func normalizeList(rows []rawTitle, kind string) []media {
 	items := []media{}
@@ -273,6 +334,10 @@ func (c *catalogue) fetch(ctx context.Context, path string, q lookup) (resultPag
 				}
 				e.Name = clean(e.Name, 256)
 				e.Overview = clean(e.Overview, 2048)
+				e.Date = clean(e.Date, 10)
+				if !imagePath.MatchString(e.Still) {
+					e.Still = ""
+				}
 				m.Episodes = append(m.Episodes, e)
 			}
 			page.Items = append(page.Items, m)

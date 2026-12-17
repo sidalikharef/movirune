@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -164,7 +165,7 @@ func (c *community) browse(ctx context.Context, row installed, kind, id string) 
 	if !row.Enabled || row.Manifest.NeedsConfig || !slices.ContainsFunc(row.Manifest.Catalogs, func(d declaration) bool { return d.Type == kind && d.ID == id }) {
 		return nil, bad
 	}
-	data, err := c.read(ctx, row.Origin, "/catalog/"+kind+"/"+id+".json")
+	data, err := c.read(ctx, row.Origin, "/catalog/"+kind+"/"+url.PathEscape(id)+".json")
 	if err != nil {
 		return nil, err
 	}
@@ -178,6 +179,102 @@ func (c *community) browse(ctx context.Context, row installed, kind, id string) 
 		}
 	}
 	return reply.Metas, nil
+}
+
+type streamSource struct {
+	Name          string `json:"name,omitempty"`
+	Title         string `json:"title,omitempty"`
+	URL           string `json:"url,omitempty"`
+	Description   string `json:"description,omitempty"`
+	BehaviorHints struct {
+		Filename   string `json:"filename,omitempty"`
+		BingeGroup string `json:"bingeGroup,omitempty"`
+	} `json:"behaviorHints,omitempty"`
+}
+type resolvedSource struct {
+	Provider string `json:"provider"`
+	Name     string `json:"name"`
+	URL      string `json:"url,omitempty"`
+	Kind     string `json:"kind"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+func safeMediaURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.Fragment != "" || u.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return false
+	}
+	if !(u.Port() == "" || u.Port() == "443") {
+		return false
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return public(ip)
+	}
+	if !publicHost.MatchString(host) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", host)
+	if err != nil || len(ips) == 0 {
+		return false
+	}
+	for _, ip := range ips {
+		if !public(ip) {
+			return false
+		}
+	}
+	return true
+}
+func (c *community) streams(ctx context.Context, row installed, kind, id string) ([]resolvedSource, error) {
+	if !row.Enabled || row.Manifest.NeedsConfig || !slices.Contains(row.Manifest.Resources, "stream") || (kind != "movie" && kind != "series") || !keyPattern.MatchString(id) {
+		return nil, bad
+	}
+	data, err := c.read(ctx, row.Origin, "/stream/"+kind+"/"+url.PathEscape(id)+".json")
+	if err != nil {
+		return nil, err
+	}
+	var reply struct{ Streams []streamSource }
+	if json.Unmarshal(data, &reply) != nil || reply.Streams == nil || len(reply.Streams) > 50 {
+		return nil, unavailable
+	}
+	out := []resolvedSource{}
+	for _, s := range reply.Streams {
+		name := strings.TrimSpace(s.Name)
+		if name == "" {
+			name = row.Manifest.Name
+		}
+		detail := strings.TrimSpace(strings.ReplaceAll(s.Title, "\n", " · "))
+		if len(detail) > 200 {
+			detail = detail[:200]
+		}
+		if len(name) > 120 {
+			name = name[:120]
+		}
+		if s.URL != "" {
+			if !safeMediaURL(s.URL) {
+				continue
+			}
+			out = append(out, resolvedSource{Provider: row.Manifest.Name, Name: name, URL: s.URL, Kind: "https", Detail: detail})
+		} else if detail != "" || strings.TrimSpace(s.Description) != "" {
+			msg := detail
+			if msg == "" {
+				msg = strings.TrimSpace(s.Description)
+			}
+			if len(msg) > 200 {
+				msg = msg[:200]
+			}
+			out = append(out, resolvedSource{Provider: row.Manifest.Name, Name: name, Kind: "info", Detail: msg})
+		}
+		if len(out) >= 20 {
+			break
+		}
+	}
+	return out, nil
 }
 func (a *api) communityAction(r *http.Request, u db.AuthenticateRow) (any, error) {
 	ctx, id := r.Context(), r.PathValue("profile")
@@ -212,6 +309,8 @@ func (a *api) communityAction(r *http.Request, u db.AuthenticateRow) (any, error
 		case "remove":
 			_, err := tx.Exec(ctx, "DELETE FROM community_addons WHERE profile_id=$1 AND addon=$2", id, input.ID)
 			return err
+		case "streams":
+			return nil
 		case "refresh", "enable", "disable", "catalog":
 			err := tx.QueryRow(ctx, "SELECT manifest,enabled,checked_at,origin FROM community_addons WHERE profile_id=$1 AND addon=$2", id, input.ID).Scan(&row.Manifest, &row.Enabled, &row.Checked, &row.Origin)
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -238,6 +337,49 @@ func (a *api) communityAction(r *http.Request, u db.AuthenticateRow) (any, error
 	}
 	if input.Action == "list" {
 		return list, nil
+	}
+	if input.Action == "streams" {
+		if !a.allow("community:"+u.Account, 20) {
+			return nil, busy
+		}
+		rows, err := func() ([]installed, error) {
+			var out []installed
+			err := pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
+				if err := authorize(ctx, tx, u, id); err != nil {
+					return err
+				}
+				rs, err := tx.Query(ctx, "SELECT manifest,enabled,checked_at,origin FROM community_addons WHERE profile_id=$1 AND enabled=true ORDER BY addon", id)
+				if err != nil {
+					return err
+				}
+				defer rs.Close()
+				for rs.Next() {
+					var v installed
+					if err := rs.Scan(&v.Manifest, &v.Enabled, &v.Checked, &v.Origin); err != nil {
+						return err
+					}
+					out = append(out, v)
+				}
+				return rs.Err()
+			})
+			return out, err
+		}()
+		if err != nil {
+			return nil, err
+		}
+		all := []resolvedSource{}
+		for _, r := range rows {
+			items, err := a.community.streams(ctx, r, input.Type, input.ID)
+			if err != nil {
+				continue
+			}
+			all = append(all, items...)
+			if len(all) >= 20 {
+				all = all[:20]
+				break
+			}
+		}
+		return all, nil
 	}
 	if input.Action != "catalog" && input.Action != "install" && input.Action != "preview" && input.Action != "refresh" {
 		return nil, nil

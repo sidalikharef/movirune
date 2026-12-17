@@ -442,7 +442,7 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                   </button>
                 )}
                 <small>Movirune · Fictional demo</small>
-                <h1 tabIndex={-1} ref={heading}>
+                <h1 tabIndex={-1} ref={heading} className="hero-title">
                   {item.title}
                 </h1>
                 <div className="meta">
@@ -450,10 +450,10 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                   {item.year} · {item.classification} · {item.minutes} min
                   {item.kind === "series" ? " / episode" : ""} · {item.language}
                 </div>
-                <div>{item.genres.join("  /  ")}</div>
-                <p>{item.overview}</p>
+                <div className="genres">{item.genres.join("  /  ")}</div>
+                <p className="overview">{item.overview}</p>
                 {detail && item.director && (
-                  <p>
+                  <p className="credits-line">
                     Director · {item.director}
                     <br />
                     Cast · {item.cast?.join(", ")}
@@ -465,8 +465,7 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                       View details
                     </button>
                   )}
-                  <button
-                    onClick={() => {
+                  <button className={detail ? "primary" : ""} onClick={() => {
                       if (detail)
                         document.getElementById("sources")?.scrollIntoView();
                       else open(item, true);

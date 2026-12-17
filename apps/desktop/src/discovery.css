@@ -53,3 +53,23 @@
 .live .poster:focus-visible .no-art {
   outline: 3px solid var(--focus);
 }
+
+.live-hero .logo { max-width:min(420px,72vw); max-height:120px; object-fit:contain; margin-bottom:10px; filter:drop-shadow(0 8px 28px #000c); }
+.people,.trailers,.seasons,.source-panel { margin:28px 0; }
+.cast-rail,.trail-rail,.episode-rail { display:flex; gap:18px; overflow:auto; padding:10px 4px; scrollbar-width:thin; }
+.person { flex:0 0 120px; text-align:center; }
+.person .avatar { width:96px; height:96px; border-radius:999px; margin:0 auto 10px; display:grid; place-items:center; font-size:1.8rem; font-weight:700; color:#e9ddff; background:linear-gradient(145deg,#3b2a5f,#1a1828); border:1px solid #ffffff18; }
+.person b,.person span { display:block; font-size:.88rem; line-height:1.35; }
+.person span { color:var(--muted); }
+.trailer { flex:0 0 min(320px,78vw); text-decoration:none; color:inherit; }
+.trailer img { width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:14px; display:block; margin-bottom:10px; background:#1a1828; }
+.episode-rail { flex-direction:column; overflow:visible; }
+.episode { display:grid; grid-template-columns:min(320px,38vw) 1fr; gap:18px; align-items:start; background:#14131df0; border:1px solid #ffffff10; border-radius:16px; padding:10px; }
+.episode img,.ep-art { width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:12px; background:#1a1828; }
+.ep-body b { display:block; font-size:1.05rem; margin:4px 0; }
+.ep-body p { color:var(--muted); margin:8px 0; max-width:70ch; }
+.source-panel { background:#14131df5; border:1px solid #ffffff12; border-radius:18px; padding:20px; }
+.source-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 0; border-top:1px solid #ffffff10; }
+.source-row span { display:block; color:var(--muted); font-size:.9rem; margin-top:4px; }
+.crew { color:var(--muted); max-width:70ch; }
+@media (max-width:800px){ .episode{ grid-template-columns:1fr; } .source-row{ flex-direction:column; align-items:flex-start; } }

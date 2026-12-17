@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   AccountError,
   type Accounts,
@@ -165,7 +166,10 @@ export default function Discovery({
   const [season, pick] = useState<Browse>();
   const [slide, rotate] = useState(0);
   const [recent, remember] = useState<MediaRecord[]>([]);
-  const [sources, source] = useState("");
+  const [sourcesFor, source] = useState<{name:string; id:string; kind:"movie"|"series"}>();
+  const [streams, setStreams] = useState<import("@movirune/api-client").ResolvedSource[]>();
+  const [streamState, setStreamState] = useState<"idle"|"loading"|"error">("idle");
+  const [playMsg, setPlayMsg] = useState("");
   const first = selected[0];
   const current = chosen ?? query ?? first?.[1];
   const { result, feedback } = usePage(api, profile, current);
@@ -175,13 +179,42 @@ export default function Discovery({
   function reset() {
     rotate(0);
     pick(undefined);
-    source("");
+    source(undefined);
+    setStreams(undefined);
+    setStreamState("idle");
+    setPlayMsg("");
     window.scrollTo(0, 0);
   }
   function open(m: MediaRecord) {
     reset();
     select(details(m.id));
     remember((v) => [m, ...v.filter((x) => x.id !== m.id)].slice(0, 10));
+  }
+  async function loadSources(name: string, id: string, kind: "movie"|"series") {
+    source({name, id, kind});
+    setStreams(undefined);
+    setStreamState("loading");
+    setPlayMsg("");
+    try {
+      const list = await api.streams(profile, kind, id.replace(/^tmdb:/,""));
+      setStreams(list);
+      setStreamState("idle");
+    } catch {
+      setStreamState("error");
+    }
+  }
+  async function play(url: string) {
+    setPlayMsg("");
+    if (isTauri()) {
+      try {
+        await invoke("play_stream", { url });
+        setPlayMsg("Opened in native player.");
+      } catch {
+        setPlayMsg("Native player could not open this source.");
+      }
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
   }
   return (
     <div className="live">
@@ -324,7 +357,7 @@ export default function Discovery({
               <small>
                 {chosen ? "Title details" : query ? "Search" : first[0]} · TMDB
               </small>
-              <h1>{hero.Name}</h1>
+              {hero.Logo ? <img className="logo" alt={hero.Name} src={image(hero.Logo, false)} /> : <h1>{hero.Name}</h1>}
               <div className="meta">
                 {[
                   hero.Date,
@@ -343,10 +376,13 @@ export default function Discovery({
                     View details
                   </button>
                 )}
+                {chosen && hero.id.startsWith("tmdb:tv:") && <button className="primary" onClick={() => {
+                  const first = hero.Seasons?.find((s) => s.Season > 0) ?? hero.Seasons?.[0];
+                  if (first) { pick({ ...details(hero.id), season: first.Season }); source(undefined); setStreams(undefined); }
+                }}>Browse episodes</button>}
                 <button onClick={() => toggle("saved", hero.id)}>
                   {saved.includes(hero.id)
-                    ? "Remove from watchlist"
-                    : "+ Watchlist"}
+                    ? "✓ Saved" : "+ Watchlist"}
                 </button>
                 {items.length > 1 && (
                   <button onClick={() => rotate((slide + 1) % items.length)}>
@@ -359,43 +395,46 @@ export default function Discovery({
               {chosen ? (
                 <>
                   {hero.Cast?.length ? (
-                    <p>Cast · {hero.Cast.join(", ")}</p>
+                    <div className="people"><h2>Cast</h2><div className="cast-rail">{hero.Cast.map((c: any) => { const name = typeof c === "string" ? c : c.Name; const role = typeof c === "string" ? "Cast" : c.Role; return <div className="person" key={name}><div className="avatar">{(name||"?").slice(0,1)}</div><b>{name}</b><span>{role || "Cast"}</span></div>; })}</div></div>
                   ) : null}
-                  {hero.Crew?.length ? (
-                    <p>Crew · {hero.Crew.join(", ")}</p>
+                  {hero.Crew?.length ? <p className="crew">Crew · {hero.Crew.join(", ")}</p> : null}
+                  {hero.Trailers?.length ? (
+                    <div className="trailers"><h2>Trailers</h2><div className="trail-rail">{hero.Trailers.map((t) => <a key={t.Key} className="trailer" href={"https://www.youtube.com/watch?v="+encodeURIComponent(t.Key)} target="_blank" rel="noreferrer"><img loading="lazy" alt="" src={"https://i.ytimg.com/vi/"+encodeURIComponent(t.Key)+"/hqdefault.jpg"} /><b>{t.Name}</b></a>)}</div></div>
                   ) : null}
-                  {hero.Seasons?.map((s) => (
-                    <button
-                      key={s.Season}
-                      onClick={() => {
-                        source("");
-                        pick({ ...chosen, season: s.Season });
-                      }}
-                    >
-                      {s.Name || "Season " + s.Season}
-                    </button>
-                  ))}
+                  {hero.Seasons?.length ? <div className="seasons"><h2>Episodes</h2><div className="actions">{hero.Seasons.map((s) => (
+                    <button key={s.Season} aria-pressed={season?.season===s.Season} onClick={() => { source(undefined); setStreams(undefined); pick({ ...chosen, season: s.Season }); }}>{s.Name || "Season " + s.Season}</button>
+                  ))}</div></div> : null}
                   {season && episodes.feedback}
-                  {episodes.result?.Items[0]?.Episodes?.map((e) => (
-                    <details key={e.ID}>
-                      <summary>
-                        {e.Number} · {e.Name}
-                      </summary>
-                      <p>{e.Overview}</p>
-                      <button onClick={() => source(e.Name)}>
-                        View sources
-                      </button>
-                    </details>
-                  ))}
-                  {chosen.kind === "movie" && (
-                    <button onClick={() => source(hero.Name)}>
-                      View sources
-                    </button>
+                  {episodes.result?.Items[0]?.Episodes?.length ? (
+                    <div className="episode-rail">{episodes.result.Items[0].Episodes.map((e) => (
+                      <article className="episode" key={e.ID}>
+                        {e.Still ? <img loading="lazy" alt="" src={image(e.Still, true)} /> : <div className="no-art ep-art">S{e.Season} · E{e.Number}</div>}
+                        <div className="ep-body">
+                          <small>Episode {e.Number}{e.Date ? " · " + e.Date : ""}</small>
+                          <b>{e.Name}</b>
+                          {e.Overview && <p>{e.Overview}</p>}
+                          <button onClick={() => void loadSources(e.Name, "tmdb:tv:"+e.ID, "series")}>View sources</button>
+                        </div>
+                      </article>
+                    ))}</div>
+                  ) : null}
+                  {chosen.kind === "movie" && !sourcesFor && (
+                    <button className="primary" onClick={() => void loadSources(hero.Name, hero.id, "movie")}>Find sources</button>
                   )}
-                  {sources && (
-                    <p role="status">
-                      {sources} · No authorized playable sources available.
-                    </p>
+                  {sourcesFor && (
+                    <section className="source-panel">
+                      <h2>Sources · {sourcesFor.name}</h2>
+                      {streamState === "loading" && <p role="status">Resolving configured providers…</p>}
+                      {streamState === "error" && <p role="alert">Source lookup failed. <button onClick={() => void loadSources(sourcesFor.name, sourcesFor.id, sourcesFor.kind)}>Retry</button></p>}
+                      {streamState === "idle" && streams && streams.length === 0 && <p>No authorized playable sources available.</p>}
+                      {streams?.map((s, i) => (
+                        <div className="source-row" key={i}>
+                          <div><b>{s.provider}</b><span>{s.name}{s.detail ? " · " + s.detail : ""}</span></div>
+                          {s.kind === "https" && s.url && /^https:\/\//.test(s.url) ? <button className="primary" onClick={() => void play(s.url!)}>Play</button> : <small>{s.kind}</small>}
+                        </div>
+                      ))}
+                      {playMsg && <p role="status">{playMsg}</p>}
+                    </section>
                   )}
                   {hero.Related?.length ? (
                     <>
