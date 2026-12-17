@@ -16,7 +16,7 @@ An independent open-source media player, discovery platform and streaming ecosys
 ![Status](https://img.shields.io/badge/status-in_development-6750bc)
 [![Discord](https://img.shields.io/badge/Discord-Join_the_community-5865F2?logo=discord&logoColor=white)](https://discord.gg/bcdaaJrh5)
 
-[Website (launch pending)](https://movirune.sidalikharef.cc) · [Docs](docs/architecture/overview.md) · [Discord](https://discord.gg/bcdaaJrh5) · [Discussions](https://github.com/sidalikharef/movirune/discussions) · [Issues](https://github.com/sidalikharef/movirune/issues) · [Roadmap](ROADMAP.md)
+[Official website](https://movirune.sidalikharef.cc/) · [Docs](docs/architecture/overview.md) · [Discord](https://discord.gg/bcdaaJrh5) · [Discussions](https://github.com/sidalikharef/movirune/discussions) · [Issues](https://github.com/sidalikharef/movirune/issues) · [Roadmap](ROADMAP.md)
 </div>
 
 **Development branch.** The default branch is `develop`. Stable releases are reserved for [main](https://github.com/sidalikharef/movirune/tree/main). Only founder Sid-Ali Kharef may authorize a release and personally merge develop into main.
