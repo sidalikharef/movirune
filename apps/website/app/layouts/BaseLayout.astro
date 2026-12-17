@@ -80,5 +80,72 @@ const schema = JSON.stringify([
       <slot />
     </main>
     <Footer pathname={pathname} />
+    <script is:inline>
+      (function () {
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        if (!("IntersectionObserver" in window)) return;
+        var els = document.querySelectorAll("[data-reveal]");
+        if (!els.length) return;
+        document.documentElement.classList.add("js-reveal");
+        var vh = window.innerHeight || 800;
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (e) {
+            if (e.isIntersecting) {
+              e.target.classList.add("is-visible");
+              io.unobserve(e.target);
+            }
+          });
+        }, { threshold: 0.12, rootMargin: "0px 0px -40px 0px" });
+        for (var i = 0; i < els.length; i++) {
+          var r = els[i].getBoundingClientRect();
+          if (r.top < vh && r.bottom > 0) {
+            els[i].classList.add("is-visible");
+          } else {
+            io.observe(els[i]);
+          }
+        }
+      })();
+    </script>
+    <script is:inline>
+      (function () {
+        var btn = document.querySelector('[data-motion-toggle]');
+        if (!btn) return;
+        btn.hidden = false;
+        var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+        if (reduce.matches) {
+          btn.setAttribute('aria-pressed', 'false');
+          btn.querySelector('.motion-toggle-label').textContent = 'Motion reduced';
+          btn.querySelector('.motion-toggle-icon').textContent = '—';
+          btn.disabled = true;
+          return;
+        }
+        function setPaused(paused) {
+          document.documentElement.setAttribute('data-motion', paused ? 'paused' : 'playing');
+          btn.setAttribute('aria-pressed', paused ? 'false' : 'true');
+          btn.querySelector('.motion-toggle-label').textContent = paused ? 'Play motion' : 'Pause motion';
+          btn.querySelector('.motion-toggle-icon').textContent = paused ? '▶' : '❚❚';
+          btn.setAttribute('aria-label', paused ? 'Play background motion' : 'Pause background motion');
+        }
+        var paused = false;
+        try { paused = localStorage.getItem('movirune-motion') === 'paused'; } catch (e) {}
+        setPaused(paused);
+        btn.addEventListener('click', function () {
+          paused = !paused;
+          setPaused(paused);
+          try { localStorage.setItem('movirune-motion', paused ? 'paused' : 'playing'); } catch (e) {}
+        });
+
+        // pause when hero is offscreen to save work
+        var hero = document.querySelector('.cine-hero');
+        if (hero && 'IntersectionObserver' in window) {
+          var io = new IntersectionObserver(function (entries) {
+            entries.forEach(function (e) {
+              hero.classList.toggle('is-offscreen', !e.isIntersecting);
+            });
+          }, { threshold: 0.05 });
+          io.observe(hero);
+        }
+      })();
+    </script>
   </body>
 </html>
