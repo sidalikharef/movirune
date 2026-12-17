@@ -4,6 +4,11 @@ export const site = new URL(
 );
 export const discord = process.env.DISCORD_INVITE || "https://discord.gg/bcdaaJrh5";
 
+export const tmdb = {
+  url: "https://www.themoviedb.org",
+  notice: "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+};
+
 export const founder = {
   name: "Sid-Ali Kharef",
   title: "Founder, Project Lead & Core Maintainer",
@@ -49,6 +54,7 @@ export const footerDeveloper = [
 export const footerCommunity = [
   { href: discord, label: "Discord", external: true },
   { href: founder.portfolio, label: "Founder website", external: true },
+  { href: "mailto:" + founder.email, label: "Founder email" },
   { href: "/contact/", label: "Contact" },
 ];
 export const footerLegal = [

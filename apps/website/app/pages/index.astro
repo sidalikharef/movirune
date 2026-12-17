@@ -1,22 +1,22 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
-import { site, hero, discord, repo, founder } from "../data";
+import { site, hero, discord, repo, founder, tmdb } from "../data";
 
 const postersRowA = [
-  { src: "/images/cinema/p1-signal.svg", alt: "Original sci-fi cinematic artwork" },
-  { src: "/images/cinema/p2-orbit.svg", alt: "Original space drama cinematic artwork" },
-  { src: "/images/cinema/p3-neon-drift.svg", alt: "Original action cinematic artwork" },
-  { src: "/images/cinema/p4-ember-city.svg", alt: "Original drama cinematic artwork" },
-  { src: "/images/cinema/p5-deep-blue.svg", alt: "Original mystery cinematic artwork" },
-  { src: "/images/cinema/p6-verdant.svg", alt: "Original fantasy cinematic artwork" },
+  { src: "/images/cinema/real/poster-dune.webp", alt: "Dune poster artwork from TMDB" },
+  { src: "/images/cinema/real/poster-interstellar.webp", alt: "Interstellar poster artwork from TMDB" },
+  { src: "/images/cinema/real/poster-spiderverse.webp", alt: "Spider-Man: Across the Spider-Verse poster artwork from TMDB" },
+  { src: "/images/cinema/real/poster-everything.webp", alt: "Everything Everywhere All at Once poster artwork from TMDB" },
+  { src: "/images/cinema/real/poster-batman.webp", alt: "The Batman poster artwork from TMDB" },
+  { src: "/images/cinema/real/poster-oppenheimer.webp", alt: "Oppenheimer poster artwork from TMDB" },
 ];
 const postersRowB = [
-  { src: "/images/cinema/p7-ronin.svg", alt: "Original anime action artwork" },
-  { src: "/images/cinema/p8-sakura.svg", alt: "Original anime drama artwork" },
-  { src: "/images/cinema/p9-voyage.svg", alt: "Original adventure cinematic artwork" },
-  { src: "/images/cinema/p10-midnight.svg", alt: "Original crime cinematic artwork" },
-  { src: "/images/cinema/p11-dune.svg", alt: "Original epic cinematic artwork" },
-  { src: "/images/cinema/p12-aurora.svg", alt: "Original science fiction cinematic artwork" },
+  { src: "/images/cinema/real/poster-arcane.webp", alt: "Arcane poster artwork from TMDB" },
+  { src: "/images/cinema/real/poster-severance.webp", alt: "Severance poster artwork from TMDB" },
+  { src: "/images/cinema/real/poster-lastofus.webp", alt: "The Last of Us poster artwork from TMDB" },
+  { src: "/images/cinema/real/poster-breakingbad.webp", alt: "Breaking Bad poster artwork from TMDB" },
+  { src: "/images/cinema/real/poster-aot.webp", alt: "Attack on Titan poster artwork from TMDB" },
+  { src: "/images/cinema/real/poster-demonslayer.webp", alt: "Demon Slayer poster artwork from TMDB" },
 ];
 const rowA = [...postersRowA, ...postersRowA];
 const rowB = [...postersRowB, ...postersRowB];
@@ -33,23 +33,23 @@ const categories = [
     kicker: "Movies",
     title: "Big-screen stories, on your terms.",
     text: "From science fiction to drama, Movirune is designed for the feeling of settling in with a film — with your library, your sources and your screen.",
-    image: "/images/cinema/back-movies.svg",
-    alt: "Cinematic movie-themed abstract artwork",
+    image: "/images/cinema/real/backdrop-dune.webp",
+    alt: "Dune backdrop artwork from TMDB, used as editorial movie artwork",
   },
   {
     kicker: "Television series",
     title: "Follow every chapter.",
     text: "Series deserve an experience built for continuity — seasons, episodes and next moments, organized around the way you actually watch.",
-    image: "/images/cinema/back-series.svg",
-    alt: "Cinematic television-themed abstract artwork",
+    image: "/images/cinema/real/backdrop-arcane.webp",
+    alt: "Arcane backdrop artwork from TMDB, used as editorial television artwork",
     reverse: true,
   },
   {
     kicker: "Anime",
     title: "A home for every world.",
     text: "Anime is part of the culture people love, not an afterthought. Movirune's vision includes anime alongside movies and series in one personal experience.",
-    image: "/images/cinema/back-anime.svg",
-    alt: "Anime-inspired cinematic abstract artwork",
+    image: "/images/cinema/real/backdrop-demonslayer.webp",
+    alt: "Demon Slayer backdrop artwork from TMDB, used as editorial anime artwork",
   },
   {
     kicker: "Personal media",
@@ -97,20 +97,21 @@ const screens = [
   <!-- HERO -->
   <section class="cine-hero" aria-label="Movirune cinematic introduction">
     <div class="cine-hero-bg" aria-hidden="true">
+      <img class="cine-hero-backdrop" src="/images/cinema/real/backdrop-dune.webp" alt="" fetchpriority="high" decoding="async" width="960" height="540" />
       <div class="poster-wall">
         <div class="poster-row" data-direction="left">
           <div class="poster-track">
-            {rowA.map((p) => <div class="poster"><img src={p.src} alt="" loading="eager" decoding="async" width="210" height="280" /></div>)}
+            {rowA.map((p) => <div class="poster"><img src={p.src} alt="" loading="eager" decoding="async" width="260" height="390" /></div>)}
           </div>
         </div>
         <div class="poster-row" data-direction="right">
           <div class="poster-track">
-            {rowB.map((p) => <div class="poster"><img src={p.src} alt="" loading="eager" decoding="async" width="210" height="280" /></div>)}
+            {rowB.map((p) => <div class="poster"><img src={p.src} alt="" loading="eager" decoding="async" width="260" height="390" /></div>)}
           </div>
         </div>
         <div class="poster-row" data-direction="left" data-slow="true">
           <div class="poster-track">
-            {rowB.map((p) => <div class="poster"><img src={p.src} alt="" loading="lazy" decoding="async" width="210" height="280" /></div>)}
+            {rowB.map((p) => <div class="poster"><img src={p.src} alt="" loading="lazy" decoding="async" width="260" height="390" /></div>)}
           </div>
         </div>
       </div>
@@ -140,12 +141,15 @@ const screens = [
         <span>Local-first</span>
         <span aria-hidden="true" class="meta-sep"></span>
         <span>No mandatory subscription</span>
+        <span aria-hidden="true" class="meta-sep"></span>
+        <span>Artwork: <a href={tmdb.url} target="_blank" rel="noopener">TMDB</a></span>
       </div>
+      <p class="cine-artwork-note" data-reveal>Editorial artwork from third-party metadata sources. Movirune does not supply copyrighted media.</p>
     </div>
 
     <div class="cine-hero-bottom container">
       <p class="cine-scroll-hint" aria-hidden="true"><span class="scroll-line"></span>Scroll to explore</p>
-      <button class="motion-toggle" type="button" data-motion-toggle aria-pressed="true" aria-label="Pause background motion" hidden>
+      <button class="motion-toggle" type="button" data-motion-toggle aria-pressed="true" aria-label="Pause motion" hidden>
         <span class="motion-toggle-icon" aria-hidden="true">❚❚</span>
         <span class="motion-toggle-label">Pause motion</span>
       </button>
@@ -163,7 +167,7 @@ const screens = [
       </div>
       <div class="cine-intro-aside" data-reveal data-delay="2">
         <figure class="cine-poster-feature">
-          <img src="/images/cinema/p2-orbit.svg" alt="Original cinematic space artwork representing the Movirune vision" loading="lazy" decoding="async" width="420" height="560" />
+          <img src="/images/cinema/real/feature-spiderverse.webp" alt="Spider-Verse poster artwork from TMDB, used as editorial illustration of the Movirune vision" loading="lazy" decoding="async" width="420" height="630" />
         </figure>
       </div>
     </div>
@@ -194,13 +198,13 @@ const screens = [
       <div class="cine-center-head" data-reveal>
         <span class="section-label">Made for the stories you love</span>
         <h2 class="cine-heading">Movies. Series. Anime. <span class="text-accent">Yours.</span></h2>
-        <p class="cine-body cine-body-center">One personal experience for the worlds you watch and the library you own. Movirune does not provide a licensed content catalog or streaming subscription — it gives you a beautiful way to enjoy media you have access to.</p>
+        <p class="cine-body cine-body-center">One personal experience for the worlds you watch and the library you own. Movirune does not provide a licensed content catalog or streaming subscription. Artwork below is editorial illustration credited to third-party metadata sources.</p>
       </div>
     </div>
     {categories.map((cat) => (
       <article class:list={["category-band", { reverse: cat.reverse }]}>
         <div class="category-media" aria-hidden="true">
-          <img src={cat.image} alt="" loading="lazy" decoding="async" width="1600" height="900" />
+          <img src={cat.image} alt="" loading="lazy" decoding="async" width="960" height="540" />
           <div class="category-media-scrim"></div>
         </div>
         <div class="container category-content">
@@ -341,7 +345,7 @@ const screens = [
   <!-- CLOSING -->
   <section class="cine-closing">
     <div class="cine-closing-bg" aria-hidden="true">
-      <img src="/images/cinema/back-movies.svg" alt="" loading="lazy" decoding="async" width="1600" height="900" />
+      <img src="/images/cinema/real/backdrop-interstellar.webp" alt="" loading="lazy" decoding="async" width="960" height="540" />
       <div class="cine-closing-scrim"></div>
     </div>
     <div class="container cine-closing-inner" data-reveal>
