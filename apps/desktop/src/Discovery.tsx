@@ -411,7 +411,7 @@ export default function Discovery({
                         {e.Still ? <img loading="lazy" alt="" src={image(e.Still, true)} /> : <div className="no-art ep-art">S{e.Season} · E{e.Number}</div>}
                         <div className="ep-body">
                           <small>Episode {e.Number}{e.Date ? " · " + e.Date : ""}</small>
-                          <b>{e.Name}</b>
+                          <b>{e.Number} · {e.Name}</b>
                           {e.Overview && <p>{e.Overview}</p>}
                           <button onClick={() => void loadSources(e.Name, "tmdb:tv:"+e.ID, "series")}>View sources</button>
                         </div>
