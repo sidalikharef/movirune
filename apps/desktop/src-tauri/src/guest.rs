@@ -482,6 +482,7 @@ pub async fn local_media_list(
     }).await.map_err(|_| ())?
 }
 
+#[cfg(target_os = "linux")]
 pub fn register_local(
     app: &tauri::AppHandle,
     id: &str,
@@ -546,6 +547,7 @@ pub fn register_local(
     .map_err(|_| ())
 }
 
+#[cfg(target_os = "linux")]
 pub fn local_path(app: &tauri::AppHandle, id: &str) -> Result<String, ()> {
     let conn = db(app)?;
     conn.query_row(
