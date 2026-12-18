@@ -38,11 +38,12 @@ try {
       if (url.pathname === "/v1/me") return route.fulfill({ json: { account: "a1", session: "s1", verified: true, email: "owner@example.org" } });
       if (url.pathname === "/v1/profiles" && method === "GET") return route.fulfill({ json: [{ id: "p1", name: "Alex", avatar: "orbit", max_age: 21, locked: false }] });
       if (url.pathname.endsWith("/sync")) return route.fulfill({ json: { entries: [], more: false, cursor: 0 } });
-      if (url.pathname.endsWith("/discovery") && method === "POST") {
+      if ((url.pathname === "/v1/public/discovery" || url.pathname.endsWith("/discovery")) && method === "POST") {
         const body = route.request().postDataJSON();
         if (body.feed === "details") return route.fulfill({ json: { Items: [details], More: false } });
         return route.fulfill({ json: { Items: [media(1, "Moonlight"), media(2, "Afterlight"), media(3, "Horizon"), media(4, "Signal"), media(5, "Nightfall"), media(6, "Tomorrow")], More: false } });
       }
+      if (url.pathname.startsWith("/v1/public/person/")) return route.fulfill({ json: { id: "tmdb:person:11", name: "Adaeze Okoye", biography: "Actor", credits: [] } });
       if (url.pathname.endsWith("/preferences") || url.pathname.endsWith("/watchlist") || url.pathname.endsWith("/history") || url.pathname.endsWith("/continue")) return route.fulfill({ json: [] });
       return route.fulfill({ json: { ok: true } });
     });
@@ -120,7 +121,32 @@ try {
     assert.ok(prefix);
     await page.close();
   }
-  console.log("V3 shell, cast, shelf and responsive layout assertions passed");
+  const guest = await browser.newPage({ viewport: { width: 1100, height: 720 }, reducedMotion: "reduce" });
+  await guest.route("https://app.test/**", (route) => {
+    const url = new URL(route.request().url());
+    const path = "apps/desktop/dist" + (url.pathname === "/" ? "/index.html" : url.pathname);
+    return existsSync(path) ? route.fulfill({ path }) : route.fulfill({ status: 404, body: "" });
+  });
+  await guest.route("https://image.tmdb.org/**", (route) => route.fulfill({ status: 200, contentType: "image/png", body: png }));
+  await guest.route("https://api.test/v1/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/v1/public/discovery") {
+      const body = route.request().postDataJSON();
+      return route.fulfill({ json: { Items: [body.feed === "details" ? details : media(1, "Moonlight")], More: false } });
+    }
+    if (url.pathname.startsWith("/v1/public/person/")) return route.fulfill({ json: { id: "tmdb:person:11", name: "Adaeze Okoye", biography: "Actor", credits: [] } });
+    return route.fulfill({ json: { ok: true } });
+  });
+  await guest.goto("https://app.test/");
+  await guest.getByRole("button", { name: /Continue as guest/ }).click();
+  await guest.getByRole("button", { name: "View details" }).waitFor();
+  await guest.getByRole("button", { name: "View details" }).click();
+  await guest.getByRole("heading", { name: "Cast", exact: true }).waitFor();
+  await guest.getByRole("button", { name: /Adaeze Okoye/ }).click();
+  await guest.getByRole("heading", { name: "Adaeze Okoye", exact: true }).waitFor();
+  assert.ok(await guest.getByRole("button", { name: "Sign in" }).count() > 0, "guest surfaces retain a sign-in path");
+  await guest.close();
+  console.log("V3 shell, cast, shelf, responsive and guest metadata flow assertions passed");
 } finally {
   await browser.close();
 }
