@@ -279,6 +279,38 @@ fn play_stream(_url: String, _start: Option<u32>) -> Result<bool, ()> {
     Err(())
 }
 
+#[cfg(not(dev))]
+fn allow_window_commands(
+    mut capability: tauri::ipc::CapabilityBuilder,
+) -> tauri::ipc::CapabilityBuilder {
+    for permission in [
+        "allow-diagnostics",
+        "allow-playback-capabilities",
+        "allow-account-origin",
+        "allow-account-environment-command",
+        "allow-account-request",
+        "allow-guest-state",
+        "allow-local-folder-pick",
+        "allow-local-scan",
+        "allow-local-scan-cancel",
+        "allow-local-scan-status",
+        "allow-local-media-progress",
+        "allow-local-media-list",
+        "allow-local-media-delete",
+        "allow-local-media-set-watched",
+        "allow-local-folders",
+        "allow-local-folder-remove",
+        "allow-playback",
+        "allow-local-mp4",
+        "allow-choose-local-file",
+        "allow-play-local",
+        "allow-play-stream",
+    ] {
+        capability = capability.permission(permission);
+    }
+    capability
+}
+
 fn main() {
     configure_graphics_compat();
     let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -294,15 +326,23 @@ fn main() {
         )
         .setup(move |app| {
             #[cfg(dev)]
-            let url = tauri::WebviewUrl::App(std::path::PathBuf::from("/"));
+            let url = {
+                let origin: tauri::Url = "http://localhost:5173".parse()?;
+                app.add_capability(allow_window_commands(
+                    tauri::ipc::CapabilityBuilder::new("main")
+                        .remote(origin.to_string())
+                        .window("main"),
+                ))?;
+                tauri::WebviewUrl::App(std::path::PathBuf::from("/"))
+            };
             #[cfg(not(dev))]
             let url = {
                 let url: tauri::Url = format!("http://127.0.0.1:{port}").parse()?;
-                app.add_capability(
-                    tauri::ipc::CapabilityBuilder::new("localhost")
+                app.add_capability(allow_window_commands(
+                    tauri::ipc::CapabilityBuilder::new("main")
                         .remote(url.to_string())
                         .window("main"),
-                )?;
+                ))?;
                 tauri::WebviewUrl::External(url)
             };
             tauri::WebviewWindowBuilder::new(app, "main", url)
