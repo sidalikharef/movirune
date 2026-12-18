@@ -32,3 +32,7 @@ Each milestone enters `develop` through review. Only the founder may authorize a
 10. Self-hosted services, accessibility review and release preparation.
 
 See [engineering backlog](docs/BACKLOG.md) for acceptance criteria. Each stage gets a dedicated feature branch and review.
+
+## Desktop alpha
+
+The [acceptance checklist](docs/development/desktop-alpha.md) covers the experimental Fedora RPM, Linux account restoration, X11 playback and restricted progressive HTTPS sources. Windows installer validation is separate from Windows media integration. Native Wayland rendering, authenticated provider acceptance, extended offline reconciliation and physical GPU validation remain open. See [measurements](docs/performance.md) for current resource gaps.

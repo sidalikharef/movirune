@@ -1,0 +1,51 @@
+# Desktop alpha acceptance
+
+These are unsigned engineering builds. Test with a new OS account or disposable VM. Keep private media, account identifiers and provider URLs out of reports. The official website and account service are separate.
+
+## Fedora 45 x86-64
+
+Use the [development prerequisites](fedora.md) and install rpm-build, desktop-file-utils, mpv, ffmpeg-free, zenity and libsecret. Run from the repository root with Node 22.24 or newer.
+
+```sh
+pnpm install --frozen-lockfile
+bash scripts/rpm-alpha.sh
+```
+
+Use the exact file printed by the script. Inspect the digest, requirements and payload first. The following runs the unpacked executable without installing it or overriding system package policies.
+
+```sh
+rpmfile=$(ls -t target/alpha/movirune-*.rpm | head -1)
+sha256sum "$rpmfile"
+rpm -Kv "$rpmfile"
+rpm -qpR "$rpmfile"
+rpm -qpl "$rpmfile"
+root=$(mktemp -d)
+rpm2cpio "$rpmfile" | (cd "$root" && cpio -idm)
+desktop-file-validate "$root/usr/share/applications/org.movirune.desktop.desktop"
+GDK_BACKEND=x11 "$root/usr/bin/movirune-desktop"
+```
+
+Expect missing OpenPGP signatures on local builds. For installation testing on a clean disposable Fedora VM, run `sudo dnf install "$rpmfile"`, launch `movirune-desktop`, then `sudo dnf remove movirune`. Stop if local policy requires a trusted signature. Never overwrite another installation. Uninstallation should preserve personal data in the XDG application data directory under org.movirune.desktop.
+
+The RPM ships the Tauri executable, icon, desktop entry and GPL license. Fedora supplies WebKitGTK, Zenity, Secret Service tools, timeout, mpv and ffprobe. No media codec pack or libmpv DLL is redistributed. Examine `rpm -qpR`, `rpm -q --qf '%{NAME} %{LICENSE}\\n' mpv ffmpeg-free webkit2gtk4.1 libsecret zenity`, Cargo.lock and frontend license inventory for each build before distribution. This is not a distribution clearance. AppImage needs separate dependency and desktop portal review.
+
+## Windows
+
+Follow [Windows setup](windows.md). In PowerShell from the root run
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm --filter @movirune/desktop tauri build --bundles nsis --config src-tauri/alpha.windows.json
+Get-ChildItem target/release/bundle/nsis/*.exe
+```
+
+The Windows alpha workflow retains unsigned NSIS artifacts for seven days. Test installation and removal in a clean VM with WebView2. Check icon, launch, scale, keyboard navigation and offline guest browsing. The Linux mpv and Secret Service implementations are excluded. Windows native playback requires a separately reviewed rendering host and DLL supply chain. Credential Manager, installer signing and physical Windows validation remain open.
+
+## Manual checks
+
+- With networking disabled, add a folder of authorized files. Verify duplicate, rename and missing-file behavior. Cancel a scan, reopen the app and confirm library state.
+- Play a local file, switch audio and subtitle tracks, adjust delay, pause, seek, change volume, enter fullscreen, exit and stop. Reopen offline and verify resume and watched state. Check for stray mpv processes.
+- Compare X11 embedding and the external window on Wayland. Record the active decoder from diagnostics during a known 1080p or 4K clip. Keep hardware support unverified when unavailable.
+- For an isolated development [API](api.md), set MOVIRUNE_ACCOUNT_ORIGIN to its loopback HTTP origin before launching. Register, opt into remembering the session, restart and select Restore saved session. Verify PIN denial, switch profiles, import guest data only by confirmation, revoke a session, sign out and check shared-device cleanup.
+- Resolve an authorized range-capable HTTPS file. Check resume, seek, pause and stop across restarts. Verify a rejected source leaves the app usable. Never report live sports from metadata alone.
+- Attach redacted evidence with OS, display, GPU driver, WebKit, mpv, commit, package checksum and expected versus actual behavior. Use private vulnerability reporting for sensitive findings.

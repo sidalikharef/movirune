@@ -55,3 +55,34 @@ Fedora 45, i7-6700K, GTX 1660 SUPER driver 620.73.04, WebKitGTK 2.54.3, mpv 0.41
 Build with `cargo build --locked --release -p movirune-desktop --features custom-protocol`. Two warm `MOVIRUNE_BIN=target/release/movirune-desktop xvfb-run -a python3 scripts/measure-desktop.py` runs with isolated XDG data gave 738/692 ms, 1.8/1.6% idle CPU, 376.9/376.7 MB RSS and 226.4/224.2 MB PSS. The second tree consisted of desktop 173.8/100.7, network 53.9/20.0 and content 149.0/103.6 MB RSS/PSS. Before, on XWayland under build load, one sample was 1,034 ms, 62%, 383.4/229.8 MB. Discarded a second sample after early exit. No controlled cold cache or comparable memory reduction established. Target 150 MB remains missed.
 
 Using the generated tracks.mkv in an isolated 1100×720 Xvfb session, sample the mpv child with psutil memory_full_info and cpu_percent(1) eight seconds after starting. Software EGL had visible artifacts and sampled 157.7% CPU and 409/268 MB RSS/PSS. X11 output rendered correctly and sampled 11–15% and 298/183–184 MB on two resumes. These are child-only snapshots, not physical GPU benchmarks. [Native capture](screenshots/native-x11.png).
+
+## Fedora desktop alpha, 18 December 2026
+
+Fedora 45 x86-64, i7-6700K, GTX 1660 SUPER, driver 620.73.04, mpv 0.41 and WebKitGTK 2.54.3. Release builds with custom-protocol. Xvfb, GDK X11 and WebKit DMA-BUF rendering disabled for this measurement only. DRI3 unavailable. No inference about NVIDIA decode, 4K, Wayland, audio or visible frame pacing.
+
+| Measurement | Account branch d3e2b37 | Progressive RPM d05a8a8 |
+| --- | --- | --- |
+| Entry JS / gzip, bytes | 45,830 / 17,848 | 45,739 / 17,808 |
+| CSS bytes | 13,174 | 13,174 |
+| Chromium navigation p95, one run in ms | 70.9 | 44.2 |
+| Startup median ms (range) | 1204 (1056–1703) | 943 (868–1019) |
+| Idle CPU % of one core | 1.2 (1–1.6) | 1.4 (1.4–1.4) |
+| Idle RSS MB | 378.2 (377.9–378.6) | 378.5 (378.3–378.6) |
+| Idle PSS MB | 181.4 (180.7–181.4) | 182.3 (182–183) |
+
+Three sequential desktop launches per column on a shared host, with no OS cache flush. The earlier run overlapped checks. The second executable was stripped by RPM packaging. Treat timing changes as observations only. At the final idle sample, desktop PSS was 65.6 MB, WebKit networking 17.5 MB and WebKit content 99.2 MB. The idle 150 MB and 1% targets are missed. Measure an empty WebView alongside Home on physical hardware before attributing this to artwork. The progressive executable was 22,416,376 bytes, RPM 5,952,580 bytes. Total desktop JS 81,362 bytes. TV initial gzip 9,647 bytes, browser navigation p95 36.2 ms. Website client JS zero.
+
+For each revision run `pnpm build && node scripts/measure.mjs`. Use a disposable account with the accessibility bus, Xvfb and python3-psutil. Set MOVIRUNE_BIN to the release or extracted RPM executable. Home timing ends at the accessible View details action. Each process-tree sample uses a five-second CPU interval.
+
+```sh
+for i in 1 2 3; do xvfb-run -a python3 scripts/measure-desktop.py; done
+fixture=$(mktemp -d)
+sed 's/640x360/1920x1080/' scripts/native-fixture.sh | bash -s "$fixture"
+for i in 1 2 3; do
+  xvfb-run -a python3 scripts/measure-playback.py "$fixture/tracks.mkv"
+done
+```
+
+Three 1080p24 H.264 runs used an isolated guest index, embedded X11 surface and the actual Play file and Stop actions. Video was scaled to the window. Median RSS/PSS in decimal MB was 704.0/351.7 during playback (703.4–705.9/350.3–352.4), then 388.2/189.5 on Library (381.1–388.5/185.4–189.9). CPU 19.8% (19.2–20.4), then 4.2% (3.2–4.2). No mpv child remained. Compare Library with Library on a longer soak before drawing leak conclusions.
+
+On the disposable Compose API only, `sed s/18181/19187/ scripts/api-latency.py | python3` with 35 seconds between three runs produced median p50 8.0 ms (7.8–8.9), p95 20.1 ms (15.6–20.2). Each used 20 warmups then 200 serial requests. An earlier burst alongside acceptance hit HTTP 429, so run the benchmark separately. No production throughput claim.

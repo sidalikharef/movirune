@@ -20,3 +20,5 @@ See [development workflow](docs/development/workflow.md) for branch naming, stac
 - Keep Go/PostgreSQL optional, Rust responsible for media and guest data local by default. Never relay video through the account service, silently upload guest state, persist bearer credentials in web storage or enable unreviewed remote providers.
 
 Keep the poster button and its caption transparent in every interaction state. Run node tests/posters.mjs against production output after changing card, rail or shared button styles. Keep live provider data separate from demo fixtures. Never put provider credentials in Vite inputs.
+
+Keep desktop alpha packages unsigned and for validation only. Verify package contents in isolation. Run the disposable TLS range test for transport changes and distinguish X11 playback from Wayland, Windows and hardware decoder acceptance.
