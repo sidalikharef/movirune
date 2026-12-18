@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { trailerUrls, type TrailerRecord } from "./cinematic";
 
 function command(frame: HTMLIFrameElement | null, func: string, args: unknown[] = []) {
@@ -41,7 +41,7 @@ export function FloatingTrailer({
     setMuted(false);
   }, [trailer.Key]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     function keydown(event: KeyboardEvent) {
       if (event.key === "Escape" || event.key === "BrowserBack" || event.key === "GoBack") {
         event.preventDefault();
