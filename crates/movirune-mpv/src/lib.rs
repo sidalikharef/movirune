@@ -258,6 +258,7 @@ pub fn choose_and_play() -> io::Result<bool> {
 
 mod control;
 mod remote;
+mod subtitle;
 use control::Player;
 pub use control::{Action, Snapshot, control};
 use std::sync::Mutex;

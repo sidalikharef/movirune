@@ -78,6 +78,7 @@ try {
       // Fixture exercises the presentation only. Rust tests drive actual mpv.
       await page.evaluate(() => {
         window.isTauri = true;
+        window.playerActions = [];
         let active = false,
           paused = false;
         const local = { id: "local:test", name: "test.mp4", position: 0, duration: 0, completed: false };
@@ -93,6 +94,7 @@ try {
             if (name === "local_scan_status") return { running: false, scanned: 0, indexed: 0, missing: 0, cancelled: false, message: "" };
             if (name === "local_mp4") return (active = true);
             if (name !== "playback") throw Error("unexpected IPC " + name);
+            if (args.action !== "status") window.playerActions.push(args.action);
             if (args.action === "stop") active = false;
             if (args.action === "pause") paused = !paused;
             return active
@@ -104,6 +106,17 @@ try {
       await click("Library");
       await click("Open local MP4");
       await click("Pause");
+      await page.getByText("Picture", { exact: true }).click();
+      await click("16:9");
+      await page.getByText("Captions", { exact: true }).click();
+      await click("Open SRT file");
+      await click("48");
+      await click("Cyan");
+      await click("90%");
+      assert.deepEqual(await page.evaluate(() => window.playerActions), [
+        "pause", { aspect: 1 }, "loadSubtitle", { fontSize: 48 },
+        { subtitleColor: 2 }, { subtitlePosition: 90 },
+      ]);
       await click("Play");
       await click("Stop");
       await button("Open local MP4").waitFor();

@@ -69,6 +69,11 @@ type Control =
   | { subtitleTrack: number }
   | { audioDelay: number }
   | { subtitleDelay: number }
+  | "loadSubtitle"
+  | { fontSize: number }
+  | { subtitleColor: number }
+  | { subtitlePosition: number }
+  | { aspect: number }
   | "status"
   | "pause"
   | "mute"
@@ -129,6 +134,7 @@ export function Library({
   const [scan, setScan] = useState<ScanState>();
   const [state, set] = useState<Playback | null>(null);
   const [seeking, seek] = useState<number>();
+  const [subtitleError, subtitleMessage] = useState("");
   const [checking, check] = useState(false);
   const [polling, poll] = useState(true);
   const [failed, fail] = useState(false);
@@ -181,6 +187,7 @@ export function Library({
   async function command(action: Control, media = current) {
     check(true);
     try {
+      if (action === "loadSubtitle" || action === "stop") subtitleMessage("");
       const next = await invoke<Playback | null>("playback", { action });
       if (next && !state)
         requestAnimationFrame(() =>
@@ -236,6 +243,10 @@ export function Library({
       }
       say(!next && action !== "status" ? "Player closed." : "");
     } catch {
+      if (action === "loadSubtitle") {
+        subtitleMessage("Choose a plain UTF-8 SRT under 1 MiB. Up to four files per session.");
+        return;
+      }
       poll(false);
       fail(true);
       say("Player unavailable. Retry or stop the player.");
@@ -573,6 +584,37 @@ export function Library({
             />
           </label>
           <div className="menus">
+            <details>
+              <summary>Picture</summary>
+              {["Original", "16:9", "4:3", "2.39:1"].map((label, aspect) => (
+                <button key={label} onClick={() => void command({ aspect })}>
+                  {label}
+                </button>
+              ))}
+            </details>
+            <details>
+              <summary>Captions</summary>
+              <button disabled={checking} onClick={() => void command("loadSubtitle")}>
+                Open SRT file
+              </button>
+              {subtitleError && <p role="alert">{subtitleError}</p>}
+              <p>Plain UTF-8 text only. Embedded track styles may override these settings.</p>
+              <p>Size{" "}
+                {[28, 38, 48, 58].map((fontSize) => (
+                  <button key={fontSize} onClick={() => void command({ fontSize })}>{fontSize}</button>
+                ))}
+              </p>
+              <p>Color{" "}
+                {["White", "Yellow", "Cyan"].map((name, subtitleColor) => (
+                  <button key={name} onClick={() => void command({ subtitleColor })}>{name}</button>
+                ))}
+              </p>
+              <p>Position{" "}
+                {[100, 90, 80, 70].map((subtitlePosition) => (
+                  <button key={subtitlePosition} onClick={() => void command({ subtitlePosition })}>{subtitlePosition}%</button>
+                ))}
+              </p>
+            </details>
             <details>
               <summary>Speed · {state.speed}×</summary>
               {[0.5, 0.75, 1, 1.25, 1.5, 2].map((speed) => (
