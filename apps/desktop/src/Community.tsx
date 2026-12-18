@@ -31,7 +31,8 @@ export function Community({ api, id }: { api: Accounts; id: string }) {
   const [url, setURL] = useState("");
   const [preview, show] = useState<ManifestInfo>();
   const [entries, list] = useState<CommunityEntry[]>([]);
-  const [busy, wait] = useState(false);
+  // Disable input from first render so the initial list request cannot interrupt typing.
+  const [busy, wait] = useState(true);
   const [message, say] = useState("");
   async function run(
     action:
