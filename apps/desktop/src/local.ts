@@ -294,6 +294,16 @@ export class ProfileStore {
   get queued() {
     return this.state.pending.length;
   }
+  async importGuest(guest: Guest) {
+    for (const item of guest.saved) {
+      try { await this.run({ kind: "watchlist", item }); } catch { /* skip */ }
+    }
+    for (const [item, p] of Object.entries(guest.progress)) {
+      try {
+        await this.run({ kind: "progress", item, position: p.position, duration: p.duration, completed: p.completed });
+      } catch { /* skip */ }
+    }
+  }
   run(change?: Omit<Change, "key" | "base">, discard = false) {
     const job = this.chain.then(async () => {
       if (this.stopped) return;

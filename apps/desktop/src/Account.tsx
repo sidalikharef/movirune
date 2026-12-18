@@ -7,7 +7,7 @@ import {
 } from "@movirune/api-client";
 import { nativeAccount } from "./nativeAccount";
 import { isTauri, invoke } from "@tauri-apps/api/core";
-import { ProfileStore, purgeAccount } from "./local";
+import { ProfileStore, purgeAccount, loadGuest } from "./local";
 
 const browserEndpoint =
   import.meta.env.VITE_MOVIRUNE_API ||
@@ -476,6 +476,19 @@ export function Account({
             {store && (
               <button onClick={() => select({ session })}>
                 Switch to guest
+              </button>
+            )}
+            {store && (
+              <button
+                onClick={() =>
+                  void perform(async () => {
+                    const guest = await loadGuest();
+                    await store.importGuest(guest);
+                    say("Guest data imported.");
+                  })
+                }
+              >
+                Import guest data
               </button>
             )}
             <button
