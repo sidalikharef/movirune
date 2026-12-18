@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { lazy, useEffect, useState, useRef } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   AccountError,
@@ -8,7 +8,7 @@ import {
   type Progress,
   type Results,
 } from "@movirune/api-client";
-import { checkpointDue, resumeSeconds } from "./local";
+import { resumeSeconds } from "./local";
 import "./discovery.css";
 
 type Props = {
@@ -29,8 +29,9 @@ type Props = {
   demo: () => void;
   addons: () => void;
 };
-type PlayerStatus = { paused: boolean; position: number; duration: number };
-type Monitor = { item: string; series?: string; last: number; timer?: number };
+const NativePlayer = lazy(() =>
+  import("./Diagnostics").then((m) => ({ default: m.Library })),
+);
 const feeds: [string, Browse][] = [
   ["Trending movies", { kind: "movie", feed: "trending", page: 1 }],
   ["Trending series", { kind: "tv", feed: "trending", page: 1 }],
@@ -211,7 +212,10 @@ export default function Discovery({
   const [streams, setStreams] = useState<import("@movirune/api-client").ResolvedSource[]>();
   const [streamState, setStreamState] = useState<"idle"|"loading"|"error">("idle");
   const [playMsg, setPlayMsg] = useState("");
-  const monitor = useRef<Monitor>();
+  const [playing, setPlaying] = useState<{id:string; name:string}>();
+  const active = useRef(true);
+  const opening = useRef(false);
+  const ownsPlayer = useRef(false);
   const first = selected[0];
   const current = chosen ?? query ?? first?.[1];
   const { result, feedback } = usePage(api, profile, current);
@@ -223,18 +227,14 @@ export default function Discovery({
     const kind = resume.id.startsWith("tmdb:tv:") ? "series" : "movie";
     void loadSources(resume.name, resume.id, kind);
   }, [resume?.id]);
-  useEffect(
-    () => () => {
-      const active = monitor.current;
-      if (active?.timer) window.clearInterval(active.timer);
-      monitor.current = undefined;
-    },
-    [],
-  );
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      if (ownsPlayer.current) void invoke("playback", { action: "stop" }).catch(() => {});
+    };
+  }, []);
   function reset() {
-    const active = monitor.current;
-    if (active?.timer) window.clearInterval(active.timer);
-    monitor.current = undefined;
     rotate(0);
     pick(undefined);
     source(undefined);
@@ -261,67 +261,39 @@ export default function Discovery({
       setStreamState("error");
     }
   }
-  function watch(item: string) {
-    const active = monitor.current;
-    if (active?.timer) window.clearInterval(active.timer);
-    const starting = resumeSeconds(history.get(item));
-    let misses = 0;
-    const timer = window.setInterval(async () => {
-      const current = monitor.current;
-      if (!current || current.item !== item) return;
-      let status: PlayerStatus | null;
-      try {
-        status = await invoke<PlayerStatus | null>("playback", {
-          action: "status",
-        });
-      } catch {
-        return;
-      }
-      if (!status) {
-        misses += 1;
-        if (misses > 3) {
-          window.clearInterval(timer);
-          monitor.current = undefined;
-        }
-        return;
-      }
-      misses = 0;
-      const duration = Math.floor(Number(status.duration || 0));
-      const position = Math.floor(Number(status.position || 0));
-      if (position + 5 < current.last) {
-        current.last = position;
-        return;
-      }
-      if (!checkpointDue(current.last, position, duration)) return;
-      current.last = position;
-      checkpoint(item, { position, duration });
-      if (position >= duration) {
-        window.clearInterval(timer);
-        monitor.current = undefined;
-        setPlayMsg("Playback completed. Progress saved.");
-      }
-    }, 3000);
-    monitor.current = { item, last: starting, timer };
-  }
   async function play(url: string) {
-    setPlayMsg("");
-    const start = sourcesFor ? resumeSeconds(history.get(sourcesFor.id)) : 0;
-    if (isTauri()) {
-      try {
-        await invoke("play_stream", { url, start });
-        setPlayMsg(
-          start
-            ? "Resumed in native player. Progress will be saved."
-            : "Opened in native player. Progress will be saved.",
-        );
-        if (sourcesFor) watch(sourcesFor.id);
-      } catch {
-        setPlayMsg("Native player could not open this source.");
-      }
-    } else {
+    if (!sourcesFor || opening.current) return;
+    if (!isTauri()) {
       window.open(url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    opening.current = true;
+    setPlayMsg("Opening secure stream…");
+    try {
+      const start = resumeSeconds(history.get(sourcesFor.id));
+      await invoke("play_stream", { url, start, external: localStorage.getItem("movirune:external") === "yes" });
+      if (!active.current) {
+        await invoke("playback", { action: "stop" });
+        return;
+      }
+      ownsPlayer.current = true;
+      setPlaying(sourcesFor);
+      setPlayMsg("");
+    } catch {
+      setPlayMsg("Cannot open this source. Choose an HTTPS video with byte ranges and a strong ETag.");
+    } finally {
+      opening.current = false;
     }
   }
+  if (playing) return (
+    <NativePlayer stream={{ ...playing, close: () => {
+      ownsPlayer.current = false;
+      setPlaying(undefined);
+    } }} onProgress={(id, entry) => {
+      if (active.current && entry && entry.duration > 0)
+        checkpoint(id, { position: entry.position, duration: entry.duration });
+    }} />
+  );
   return (
     <div className="live">
       <section>

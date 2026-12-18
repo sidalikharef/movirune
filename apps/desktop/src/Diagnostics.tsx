@@ -107,7 +107,9 @@ function clock(seconds: number | null) {
 
 export function Library({
   onProgress,
+  stream,
 }: {
+  stream?: { id: string; name: string; close: () => void };
   onProgress?: (
     id: string,
     entry: {
@@ -139,7 +141,7 @@ export function Library({
   const [external, preferExternal] = useState(
     () => localStorage.getItem("movirune:external") === "yes",
   );
-  const [current, setCurrent] = useState<string>();
+  const [current, setCurrent] = useState<string | undefined>(stream?.id);
 
   useEffect(() => {
     if (isTauri())
@@ -149,7 +151,7 @@ export function Library({
   }, []);
 
   async function refresh(nextQuery = query) {
-    if (!isTauri()) return;
+    if (!isTauri() || stream) return;
     try {
       const [list, dirs, scanState] = await Promise.all([
         invoke<LocalEntry[]>("local_media_list", { query: nextQuery }),
@@ -216,7 +218,7 @@ export function Library({
             paused: sample.paused,
             at: now,
           };
-          void invoke("local_media_progress", { id: media, ...progress }).catch(
+          if (!stream) void invoke("local_media_progress", { id: media, ...progress }).catch(
             () => {
               lastSave.current = undefined;
               say("Local progress could not be saved.");
@@ -228,6 +230,7 @@ export function Library({
         }
       }
       if (!next) {
+        stream?.close();
         setCurrent(undefined);
         seek(undefined);
       }
@@ -379,7 +382,7 @@ export function Library({
 
   return (
     <>
-      {!state && (
+      {!stream && !state && (
         <>
           <h2>Local playback</h2>
           <p>
@@ -500,8 +503,8 @@ export function Library({
           <button onClick={() => void command("stop")}>Stop</button>
         </div>
       ) : state ? (
-        <section className="transport" aria-label="Local player" tabIndex={-1}>
-          <h2>{items.find((i) => i.id === current)?.name ?? "Local video"}</h2>
+        <section className="transport" aria-label={stream ? "Stream player" : "Local player"} tabIndex={-1}>
+          <h2>{stream?.name ?? items.find((i) => i.id === current)?.name ?? "Local video"}</h2>
           <small>
             {state.embedded ? "Movirune · X11" : "mpv · Separate window"}
           </small>

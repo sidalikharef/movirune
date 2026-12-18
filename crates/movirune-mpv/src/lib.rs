@@ -109,13 +109,34 @@ fn resume_arg(start: u32) -> io::Result<String> {
     }
     Ok(format!("--start={start}"))
 }
-pub fn play_url(url: &str, start: u32) -> io::Result<bool> {
-    let body = remote::fetch_blocking(url)?;
-    let ext = remote::media_ext(&body)?;
-    let path = remote::write_temp(&body, ext)?;
-    let result = play_path(&path, start);
-    let _ = std::fs::remove_file(&path);
-    result
+
+fn remote_command(stream: &remote::Stream, start: u32) -> io::Result<Command> {
+    let mut cmd = base_player();
+    cmd.stdin(Stdio::null()).arg(resume_arg(start)?).args([
+        "--demuxer=lavf",
+        "--demuxer-max-bytes=8MiB",
+        "--demuxer-max-back-bytes=2MiB",
+        "--idle=once",
+    ]);
+    if stream.ext == "mp4" {
+        cmd.args([
+            "--demuxer-lavf-format=mov",
+            "--demuxer-lavf-o=enable_drefs=0",
+        ]);
+    } else {
+        cmd.arg("--demuxer-lavf-format=matroska");
+    }
+    Ok(cmd)
+}
+/// Open a restricted HTTPS resource. Only the native host selects the surface.
+pub fn play_url(url: &str, start: u32, output: Output) -> io::Result<bool> {
+    let _guard = PICKER.try_lock().map_err(|_| io::ErrorKind::WouldBlock)?;
+    if control(Action::Status)?.is_some() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let stream = remote::Stream::open(url)?;
+    let cmd = remote_command(&stream, start)?;
+    launch(cmd, output, Some(stream))
 }
 
 pub struct LocalPick {
@@ -189,8 +210,11 @@ pub fn play_on(path: &Path, start: u32, output: Output) -> io::Result<bool> {
         .unwrap_or("")
         .to_ascii_lowercase();
     let file = selected(path)?;
+    launch(player(file, start, &ext)?, output, None)
+}
+fn launch(mut cmd: Command, output: Output, stream: Option<remote::Stream>) -> io::Result<bool> {
     let mut slot = ACTIVE.lock().map_err(|_| io::Error::other("player lock"))?;
-    let mut cmd = player(file, start, &ext)?;
+
     if let Output::X11 { xid, .. } = &output {
         cmd.arg(format!("--wid={xid}")).args([
             "--vo=x11",
@@ -200,6 +224,9 @@ pub fn play_on(path: &Path, start: u32, output: Output) -> io::Result<bool> {
     }
     let mut session = Player::start(cmd)?;
     session.output = output;
+    if let Some(stream) = stream {
+        session.load(stream)?;
+    }
     let pid = session.pid();
     *slot = Some(session);
     std::thread::spawn(move || {
@@ -263,7 +290,7 @@ fn rejects_unsafe_streams() {
         "https://example.com/v.mp4#frag",
         "file:///etc/passwd",
     ] {
-        assert!(play_url(url, 0).is_err(), "{url}");
+        assert!(play_url(url, 0, Output::External).is_err(), "{url}");
     }
 }
 

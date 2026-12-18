@@ -122,9 +122,23 @@ fn playback() -> Result<(), ()> {
 
 #[cfg(target_os = "linux")]
 #[tauri::command]
-async fn play_stream(url: String, start: Option<u32>) -> Result<bool, ()> {
+async fn play_stream(
+    window: tauri::WebviewWindow,
+    url: String,
+    start: Option<u32>,
+    external: Option<bool>,
+) -> Result<bool, ()> {
     tauri::async_runtime::spawn_blocking(move || {
-        movirune_mpv::play_url(&url, start.unwrap_or(0)).map_err(|_| ())
+        movirune_mpv::play_url(
+            &url,
+            start.unwrap_or(0),
+            if external.unwrap_or(false) {
+                movirune_mpv::Output::External
+            } else {
+                surface::output(window)
+            },
+        )
+        .map_err(|_| ())
     })
     .await
     .map_err(|_| ())?

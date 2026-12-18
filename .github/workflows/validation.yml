@@ -77,6 +77,7 @@ jobs:
           bash scripts/native-fixture.sh "$RUNNER_TEMP/native"
           MOVIRUNE_TEST_TRACKS="$RUNNER_TEMP/native/tracks.mkv" cargo test -p movirune-mpv native_tracks -- --ignored
           cargo test -p movirune-media local_mp4 -- --ignored
+          bash scripts/stream/tls.sh
           node tests/vidaa.mjs
       - run: cargo build --locked -p movirune-desktop --features custom-protocol
   advisories:
