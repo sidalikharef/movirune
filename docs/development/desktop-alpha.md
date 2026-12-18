@@ -57,3 +57,26 @@ The Windows alpha workflow retains unsigned NSIS artifacts for seven days. Test 
 - For an isolated development [API](api.md), set MOVIRUNE_ACCOUNT_ORIGIN to its loopback HTTP origin before launching. Register, opt into remembering the session, restart and select Restore saved session. Verify PIN denial, switch profiles, import guest data only by confirmation, revoke a session, sign out and check shared-device cleanup.
 - Resolve an authorized range-capable HTTPS file. Check resume, seek, pause and stop across restarts. Verify a rejected source leaves the app usable. Never report live sports from metadata alone.
 - Attach redacted evidence with OS, display, GPU driver, WebKit, mpv, commit, package checksum and expected versus actual behavior. Use private vulnerability reporting for sensitive findings.
+
+## Local live-alpha development environment
+
+The desktop native account client reads runtime `MOVIRUNE_ACCOUNT_ORIGIN`; a Vite `.env` file alone does not configure it. Copy the non-secret template to the ignored local file and keep credentials out of it:
+
+```sh
+cp apps/desktop/.env.example apps/desktop/.env.local
+# defaults to MOVIRUNE_ACCOUNT_ORIGIN=https://movirune-server.sidalikharef.cc
+```
+
+Convenience commands load `apps/desktop/.env.local`, explicitly export allow-listed desktop variables to the native process, and preserve the default Wayland session unless X11 is requested:
+
+```sh
+pnpm desktop:dev:alpha          # Tauri dev against live alpha backend
+pnpm desktop:dev:alpha:x11      # Tauri dev with GDK_BACKEND=x11
+pnpm desktop:run:alpha          # local release binary against live alpha backend
+pnpm desktop:build:alpha        # builds fresh RPM with alpha compile-time default
+pnpm desktop:dev:local          # isolated local API at http://127.0.0.1:18181
+pnpm desktop:dev:guest          # guest-only mode (MOVIRUNE_DISABLE_ACCOUNT=1)
+pnpm desktop:run:guest          # guest-only release executable
+```
+
+`MOVIRUNE_DESKTOP_ENV_FILE` can point to another trusted local file; only `MOVIRUNE_ACCOUNT_ORIGIN`, `MOVIRUNE_ALPHA_ACCOUNT_ORIGIN`, `VITE_MOVIRUNE_API` and `MOVIRUNE_DISABLE_ACCOUNT` are accepted. `--dry-run` prints the resolved command without launching. Runtime `MOVIRUNE_ACCOUNT_ORIGIN` overrides the alpha compile-time default. `MOVIRUNE_DISABLE_ACCOUNT=1` explicitly forces guest-only mode even in an alpha build. Credentials remain scoped by backend origin in Secret Service and local profile storage, so changing origins cannot send stored tokens to another service.
