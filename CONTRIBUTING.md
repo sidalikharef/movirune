@@ -22,3 +22,5 @@ Install stable Rust, Node.js 22.23+, pnpm 10.33.0, Git and the platform-specific
 Prefer safe Rust, typed interfaces, deterministic tests, and accessible keyboard/remote navigation. Never commit credentials, copyrighted media, private logs or personal data. New dependencies require license and security review. Avoid unrelated refactoring and generated-file noise. Disclose substantial AI-generated changes and review them personally. Contributors must have the right to submit their work under GPL-3.0-or-later; use `git commit -s` to certify the [Developer Certificate of Origin](https://developercertificate.org/).
 
 Security issues must follow SECURITY.md, not public issue templates.
+
+For desktop changes, follow the [alpha checklist](docs/development/desktop-alpha.md) and record [performance measurements](docs/performance.md). Test Rust media changes with generated fixtures, including `bash scripts/stream/tls.sh` on Linux. Use [disposable API services](docs/development/api.md) for account changes. Run `node tests/vidaa.mjs` after building the TV client. Report actual device coverage separately.
