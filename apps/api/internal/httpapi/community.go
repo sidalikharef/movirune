@@ -30,15 +30,30 @@ type declaration struct {
 	Type string `json:"type"`
 	Name string `json:"name"`
 }
+type configField struct {
+	Key         string   `json:"key"`
+	Label       string   `json:"label"`
+	Type        string   `json:"type"`
+	Description string   `json:"description,omitempty"`
+	Required    bool     `json:"required,omitempty"`
+	Secret      bool     `json:"secret,omitempty"`
+	Options     []string `json:"options,omitempty"`
+}
 type manifest struct {
-	ID          string        `json:"id"`
-	Name        string        `json:"name"`
-	Description string        `json:"description"`
-	Version     string        `json:"version"`
-	Types       []string      `json:"types"`
-	Resources   []string      `json:"resources"`
-	Catalogs    []declaration `json:"catalogs"`
-	NeedsConfig bool          `json:"needsConfig"`
+	ID              string        `json:"id"`
+	Name            string        `json:"name"`
+	Description     string        `json:"description"`
+	Version         string        `json:"version"`
+	ManifestVersion int           `json:"manifestVersion"`
+	Author          string        `json:"author,omitempty"`
+	Homepage        string        `json:"homepage,omitempty"`
+	Types           []string      `json:"types"`
+	Resources       []string      `json:"resources"`
+	Catalogs        []declaration `json:"catalogs"`
+	Permissions     []string      `json:"permissions,omitempty"`
+	Platforms       []string      `json:"platforms,omitempty"`
+	ConfigSchema    []configField `json:"configSchema,omitempty"`
+	NeedsConfig     bool          `json:"needsConfig"`
 }
 type installed struct {
 	Manifest manifest  `json:"manifest"`
@@ -49,6 +64,34 @@ type installed struct {
 
 var semver = regexp.MustCompile(`^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-[a-zA-Z0-9.-]{1,32})?$`)
 var publicHost = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,24}$`)
+var manifestPermissions = map[string]bool{
+	"metadata.read":  true,
+	"catalog.read":   true,
+	"stream.read":    true,
+	"subtitles.read": true,
+}
+var manifestPlatforms = map[string]bool{
+	"linux": true, "windows": true, "macos": true, "android": true, "ios": true,
+	"androidtv": true, "googletv": true, "vidaa": true, "webos": true, "web": true, "tvos": true,
+}
+var configTypes = map[string]bool{
+	"text": true, "url": true, "number": true, "boolean": true,
+	"select": true, "multiselect": true, "secret": true,
+}
+
+func approvedHomepage(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	if len(raw) > 300 || strings.IndexFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 || strings.ContainsAny(raw, "?#\\") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || u.Port() != "" || !publicHost.MatchString(u.Host) || !strings.HasPrefix(raw, "https://"+u.Host) {
+		return false
+	}
+	return true
+}
 
 func approved(raw string, allowed []string) bool {
 	u, err := url.Parse(raw)
@@ -69,17 +112,53 @@ func newCommunity(allowed []string) *community {
 }
 func parseManifest(b []byte) (manifest, error) {
 	var raw struct {
-		ID, Name, Description, Version string
-		Types                          []string
-		Resources                      []json.RawMessage
-		Catalogs                       []declaration
-		BehaviorHints                  struct{ ConfigurationRequired bool }
+		ID, Name, Description, Version, Author, Homepage string
+		ManifestVersion                                  int `json:"manifestVersion"`
+		Types                                            []string
+		Resources                                        []json.RawMessage
+		Catalogs                                         []declaration
+		Permissions                                      []string
+		Platforms                                        []string
+		ConfigSchema                                     []configField `json:"configSchema"`
+		BehaviorHints                                    struct{ ConfigurationRequired bool }
 	}
 	var zero manifest
-	if len(b) > 256<<10 || json.Unmarshal(b, &raw) != nil || !keyPattern.MatchString(raw.ID) || !semver.MatchString(raw.Version) || strings.TrimSpace(raw.Name) == "" || len(raw.Name) > 120 || len(raw.Description) > 1500 || len(raw.Types) == 0 || len(raw.Types) > 8 || len(raw.Resources) == 0 || len(raw.Resources) > 16 || len(raw.Catalogs) > 32 {
+	if len(b) > 256<<10 || json.Unmarshal(b, &raw) != nil || !keyPattern.MatchString(raw.ID) || !semver.MatchString(raw.Version) || (raw.ManifestVersion != 0 && (raw.ManifestVersion < 1 || raw.ManifestVersion > 2)) || strings.TrimSpace(raw.Name) == "" || len(raw.Name) > 120 || len(raw.Description) > 1500 || len(strings.TrimSpace(raw.Author)) > 120 || !approvedHomepage(raw.Homepage) || len(raw.Types) == 0 || len(raw.Types) > 8 || len(raw.Resources) == 0 || len(raw.Resources) > 16 || len(raw.Catalogs) > 32 || len(raw.Permissions) > 16 || len(raw.Platforms) > 12 || len(raw.ConfigSchema) > 24 {
 		return zero, unavailable
 	}
-	m := manifest{ID: raw.ID, Name: raw.Name, Description: raw.Description, Version: raw.Version, Types: raw.Types, Catalogs: raw.Catalogs, NeedsConfig: raw.BehaviorHints.ConfigurationRequired}
+	manifestVersion := raw.ManifestVersion
+	if manifestVersion == 0 {
+		manifestVersion = 1
+	}
+	m := manifest{ID: raw.ID, Name: raw.Name, Description: raw.Description, Version: raw.Version, ManifestVersion: manifestVersion, Author: strings.TrimSpace(raw.Author), Homepage: raw.Homepage, Types: raw.Types, Catalogs: raw.Catalogs, Permissions: raw.Permissions, Platforms: raw.Platforms, ConfigSchema: raw.ConfigSchema, NeedsConfig: raw.BehaviorHints.ConfigurationRequired}
+	for _, permission := range m.Permissions {
+		if !manifestPermissions[permission] {
+			return zero, unavailable
+		}
+	}
+	for _, platform := range m.Platforms {
+		if !manifestPlatforms[platform] {
+			return zero, unavailable
+		}
+	}
+	configKeys := map[string]bool{}
+	for _, field := range m.ConfigSchema {
+		if !keyPattern.MatchString(field.Key) || configKeys[field.Key] || strings.TrimSpace(field.Label) == "" || len(field.Label) > 120 || len(field.Description) > 300 || !configTypes[field.Type] {
+			return zero, unavailable
+		}
+		configKeys[field.Key] = true
+		if (field.Type == "select" || field.Type == "multiselect") && (len(field.Options) == 0 || len(field.Options) > 32) {
+			return zero, unavailable
+		}
+		if field.Type != "select" && field.Type != "multiselect" && len(field.Options) > 0 {
+			return zero, unavailable
+		}
+		for _, option := range field.Options {
+			if strings.TrimSpace(option) == "" || len(option) > 120 {
+				return zero, unavailable
+			}
+		}
+	}
 	for _, kind := range m.Types {
 		if kind != "movie" && kind != "series" {
 			return zero, unavailable

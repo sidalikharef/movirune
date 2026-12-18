@@ -313,14 +313,29 @@ export type MediaRecord = {
   Related: MediaRecord[] | null;
 };
 export type Results = { Items: MediaRecord[]; More: boolean };
+export interface ProviderConfigField {
+  key: string;
+  label: string;
+  type: "text" | "url" | "number" | "boolean" | "select" | "multiselect" | "secret";
+  description?: string;
+  required?: boolean;
+  secret?: boolean;
+  options?: string[];
+}
 export interface ManifestInfo {
   id: string;
   name: string;
   description: string;
   version: string;
+  manifestVersion?: number;
+  author?: string;
+  homepage?: string;
   types: string[];
   resources: string[];
   catalogs: { id: string; type: string; name: string }[] | null;
+  permissions?: string[];
+  platforms?: string[];
+  configSchema?: ProviderConfigField[];
   needsConfig: boolean;
 }
 export interface CommunityEntry {
