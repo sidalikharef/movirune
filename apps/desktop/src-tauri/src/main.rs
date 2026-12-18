@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(not(dev))]
 use tauri::Manager;
 #[cfg(target_os = "linux")]
 mod account;
