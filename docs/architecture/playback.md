@@ -31,3 +31,9 @@ The private loopback endpoint serves one fixed object under a random 256-bit pat
 Run `bash scripts/stream/tls.sh` on Linux with Python 3, OpenSSL, FFmpeg with libx264 and mpv. Only the test injects a disposable CA and loopback address. It checks byte equality across blocks, rejects changed validators, ignored ranges, bad lengths, redirects, playlists and malformed headers, then exercises resume, seek, playback and cleanup with null audio and video outputs. This test does not establish GPU decoding or visible rendering.
 
 GTK controls occupy a separate strip. The native surface is outside the DOM. A Wayland port needs a graphics context and synchronization with libmpv rendering, scaling and teardown. Windows needs a separate HWND host, WebView2 focus and DPI tests, plus reviewed native binaries. No Windows media backend is shipped. The native picker can outlive an abnormal application exit. A sandbox and crash recovery are still pending.
+
+## Desktop captions and picture
+
+During playback open Captions to select a plain UTF-8 SubRip file using the Linux system picker. Up to four files per session, each up to 1 MiB, 20,000 cues and 4 KiB per cue. The importer requires numbered cues, comma milliseconds and plain text. It rejects final symlinks, non-regular files, tags and ASS overrides. Private 0600 snapshots in /tmp are removed on player teardown. A hard application crash can leave a snapshot until OS cleanup. External paths are never taken from the webview or returned in track titles. Remote subtitle URLs are unsupported.
+
+Size, color, position and aspect buttons apply to the current playback session. They do not persist between sessions. Embedded subtitle styles and bitmap subtitles may ignore text settings. The native track test loads generated media plus an external SRT, switches tracks and checks cleanup. The browser fixture checks the exact typed actions separately.
