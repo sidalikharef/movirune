@@ -558,6 +558,36 @@ func (a *api) person(r *http.Request, u db.AuthenticateRow) (any, error) {
 	}
 	return a.tmdb.fetchPerson(ctx, id)
 }
+func (a *api) publicDiscovery(r *http.Request, _ db.AuthenticateRow) (any, error) {
+	var q lookup
+	if decode(r, &q) != nil {
+		return nil, bad
+	}
+	path, err := q.path()
+	if err != nil {
+		return nil, err
+	}
+	if a.tmdb.token == "" {
+		return nil, failure{503, "metadata_unconfigured"}
+	}
+	if !a.allow("public-tmdb:"+a.clientIP(r), 60) || !a.allow("public-tmdb", 240) {
+		return nil, busy
+	}
+	return a.tmdb.fetch(r.Context(), path, q)
+}
+func (a *api) publicPerson(r *http.Request, _ db.AuthenticateRow) (any, error) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 || id > 2147483647 {
+		return nil, bad
+	}
+	if a.tmdb.token == "" {
+		return nil, failure{503, "metadata_unconfigured"}
+	}
+	if !a.allow("public-tmdb:"+a.clientIP(r), 60) || !a.allow("public-tmdb", 240) {
+		return nil, busy
+	}
+	return a.tmdb.fetchPerson(r.Context(), id)
+}
 func (a *api) discovery(r *http.Request, u db.AuthenticateRow) (any, error) {
 	var q lookup
 	if decode(r, &q) != nil {

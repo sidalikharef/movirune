@@ -230,6 +230,12 @@ export class Accounts {
       signal,
     );
   }
+  publicDiscovery(request: Browse, signal?: AbortSignal) {
+    return this.request<Results>("public/discovery", request, "POST", true, signal);
+  }
+  publicPerson(personId: string, signal?: AbortSignal) {
+    return this.request<PersonDetails>("public/person/" + encodeURIComponent(personId), undefined, "GET", true, signal);
+  }
   person(id: string, personId: string, signal?: AbortSignal) {
     return this.request<PersonDetails>(
       "profiles/" + encodeURIComponent(id) + "/person/" + encodeURIComponent(personId),
