@@ -12,6 +12,12 @@ SHA=${GIT_SHA:-$(cat .source-sha 2>/dev/null || true)}
 [ -f compose.yaml ] || { echo "missing compose.yaml" >&2; exit 1; }
 [ -f api/Dockerfile ] || { echo "missing api/Dockerfile" >&2; exit 1; }
 export API_IMAGE="movirune-api:${SHA}"
+if grep -q '^API_IMAGE=' .env; then
+  sed -i "s|^API_IMAGE=.*|API_IMAGE=${API_IMAGE}|" .env
+else
+  printf '\nAPI_IMAGE=%s\n' "$API_IMAGE" >> .env
+fi
+chmod 600 .env
 docker compose -p movirune-develop -f compose.yaml config >/dev/null
 if ! docker image inspect "$API_IMAGE" >/dev/null 2>&1; then
   docker compose -p movirune-develop -f compose.yaml build api

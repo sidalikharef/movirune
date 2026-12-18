@@ -15,7 +15,7 @@ try {
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     const path =
-      "apps/desktop/dist" + (url.pathname === "/" ? "/index.html" : url.pathname);
+      "apps/desktop/dist-fixture" + (url.pathname === "/" ? "/fixture.html" : url.pathname);
     if (url.host !== "demo.test" || !existsSync(path)) {
       failures.push(url.href);
       return route.abort();

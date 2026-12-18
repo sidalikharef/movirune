@@ -6,7 +6,8 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite --strictPort",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:fixture": "vite build --mode fixture"
   },
   "dependencies": {
     "@movirune/api-client": "workspace:*",

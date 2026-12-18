@@ -29,3 +29,5 @@ docker compose -p movirune-develop -f compose.yaml logs --tail=100 api
 Install `cron.example` in the deployment user's crontab for daily compressed backups at 03:15 UTC. Daily backups retain seven copies; Sunday copies retain four weekly copies. Restore is intentionally guarded by `CONFIRM_RESTORE=yes` and requires stopping the API and taking a fresh backup first. Validate restores against a disposable PostgreSQL instance. Never reset the live database or run global Docker prune commands.
 
 The API reads optional server-side `TMDB_READ_TOKEN` and `COMMUNITY_MANIFESTS` only from `.env`; leave them empty unless explicitly configured. Keep `CORS_ORIGINS` empty for native-only alpha access and add only exact browser origins if needed. TLS terminates at Cloudflare Tunnel; do not expose PostgreSQL or the loopback API port publicly.
+
+`deploy-develop.sh` and `rollback.sh` persist the selected immutable `API_IMAGE` tag in `.env`; ordinary `docker compose up -d --no-deps --force-recreate api` recreations preserve that image instead of falling back to the local build tag.

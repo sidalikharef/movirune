@@ -1,6 +1,7 @@
 /target/
 node_modules/
 dist/
+dist-fixture/
 .env
 .env.*
 !.env.example

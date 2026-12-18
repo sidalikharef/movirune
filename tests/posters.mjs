@@ -10,7 +10,7 @@ try {
     await p.route("https://demo.test/**", (route) => {
       const path = new URL(route.request().url()).pathname;
       return route.fulfill({
-        path: "apps/desktop/dist" + (path === "/" ? "/index.html" : path),
+        path: "apps/desktop/dist-fixture" + (path === "/" ? "/fixture.html" : path),
       });
     });
     await p.goto("https://demo.test/");
