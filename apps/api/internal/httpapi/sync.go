@@ -27,11 +27,13 @@ type mutation struct {
 	Preferences *preferences `json:"preferences,omitempty"`
 }
 type preferences struct {
-	Language  string   `json:"language"`
-	Audio     string   `json:"audio"`
-	Subtitles string   `json:"subtitles"`
-	Autoplay  bool     `json:"autoplay"`
-	Hidden    []string `json:"hidden"`
+	Language          string   `json:"language"`
+	Audio             string   `json:"audio"`
+	Subtitles         string   `json:"subtitles"`
+	Autoplay          bool     `json:"autoplay"`
+	Hidden            []string `json:"hidden"`
+	SourceSort        string   `json:"sourceSort,omitempty"`
+	InterfaceLanguage string   `json:"interfaceLanguage,omitempty"`
 }
 type progress struct {
 	Position  int64  `json:"position"`
@@ -55,7 +57,7 @@ func (m mutation) value() (any, error) {
 		}
 		if !m.Delete {
 			p := m.Preferences
-			if p == nil || !keyPattern.MatchString(p.Language) || !keyPattern.MatchString(p.Audio) || !keyPattern.MatchString(p.Subtitles) || len(p.Hidden) > 32 {
+			if p == nil || !keyPattern.MatchString(p.Language) || !keyPattern.MatchString(p.Audio) || !keyPattern.MatchString(p.Subtitles) || len(p.Hidden) > 32 || p.SourceSort != "" && p.SourceSort != "best" && p.SourceSort != "name" && p.SourceSort != "provider" || p.InterfaceLanguage != "" && !lang.MatchString(p.InterfaceLanguage) {
 				return nil, bad
 			}
 			for _, row := range p.Hidden {

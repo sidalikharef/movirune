@@ -4,6 +4,8 @@ export type Preferences = {
   subtitles: string;
   autoplay: boolean;
   hidden: string[];
+  sourceSort?: "best" | "name" | "provider";
+  interfaceLanguage?: string;
 };
 export type Progress = {
   position: number;
@@ -205,10 +207,10 @@ export class Accounts {
     await this.request("password", { current, password }, "PUT");
     this.tokens = undefined;
   }
-  edit(profile: Profile, name: string, pin?: string) {
+  edit(profile: Profile, name: string, pin?: string, avatar = profile.avatar, maxAge = profile.max_age) {
     return this.request(
       "profiles/" + encodeURIComponent(profile.id),
-      { name, avatar: profile.avatar, maxAge: profile.max_age, pin },
+      { name, avatar, maxAge, ...(pin === undefined ? {} : { pin }) },
       "PUT",
     );
   }
@@ -246,11 +248,11 @@ export class Accounts {
   profiles() {
     return this.request<Profile[]>("profiles");
   }
-  create(name: string, pin: string) {
+  create(name: string, pin: string, avatar = "orbit") {
     return this.request<{ id: string }>("profiles", {
       name,
       pin,
-      avatar: "orbit",
+      avatar,
       maxAge: 18,
     });
   }
