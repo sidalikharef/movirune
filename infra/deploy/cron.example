@@ -1,0 +1,2 @@
+# Daily compressed PostgreSQL backup with seven daily and four weekly retention.
+15 3 * * * cd /home/sid/deployments/movirune-develop && ./backup-db.sh >> backups/backup.log 2>&1
