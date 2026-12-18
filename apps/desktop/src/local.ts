@@ -27,6 +27,8 @@ export const defaults: Preferences = {
   subtitles: "off",
   autoplay: false,
   hidden: [],
+  sourceSort: "best",
+  interfaceLanguage: "en",
 };
 const oldKey = "movirune:demo:v1";
 

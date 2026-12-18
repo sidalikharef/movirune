@@ -338,3 +338,14 @@ button.mv-person:disabled { cursor: default; }
 .mv-filter-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .mv-filter-row .mv-result-tabs { margin: 0; }
 @media (max-width: 720px) { .mv-person-hero-inner { flex-direction: column; align-items: flex-start; } .mv-person-portrait { width: 130px; } }
+
+
+.mv-auth-language { margin: -4px 0 14px; max-width: 240px; }
+.mv-profile-card-wrap { position: relative; min-width: 0; }
+.mv-profile-card-actions { display: flex; justify-content: center; gap: 6px; margin-top: 8px; }
+.mv-btn.compact { padding: 7px 12px; font-size: 0.76rem; min-height: 34px; }
+.mv-btn.danger { background: #5a1d29; border-color: #8f3345; color: #ffe9ee; }
+.mv-btn.danger:hover { background: #732536; }
+.mv-password-form { max-width: 420px; margin: 18px 0 12px; padding: 18px; border: 1px solid var(--mvs-border); border-radius: 16px; background: #ffffff05; }
+.mv-password-form h3 { margin: 0 0 8px; font-size: 0.98rem; }
+[dir="rtl"] .mv-sidebar { right: 0; left: auto; }

@@ -208,12 +208,13 @@ function Hero({ media, onDetails, onPlay, saved, onWatchlist }: {
   );
 }
 
-function DetailsView({ api, profile, id, history, saved, onToggleSaved, onClose, onBack, onPerson }: {
+function DetailsView({ api, profile, id, history, saved, onToggleSaved, onClose, onBack, onPerson, language = "en", sourceSort = "best" }: {
   api: Accounts; profile: string; id: string; history: Map<string, { position: number; duration: number; completed: boolean; series?: string }>;
   saved: string[]; onToggleSaved: (id: string) => void; onClose: () => void; onBack?: () => void; onPerson?: (id: string) => void;
+  language?: string; sourceSort?: "best" | "name" | "provider";
 }) {
   const kind = mediaKind(id);
-  const detailsQuery: Browse = { kind, feed: "details", id: mediaNumber(id), page: 1, language: "en" };
+  const detailsQuery: Browse = { kind, feed: "details", id: mediaNumber(id), page: 1, language };
   const { data, loading, error } = useDiscovery(api, profile, detailsQuery);
   const media = data?.Items[0];
   const [season, setSeason] = useState<number>();
@@ -224,6 +225,8 @@ function DetailsView({ api, profile, id, history, saved, onToggleSaved, onClose,
   const [sourcesLoading, setSourcesLoading] = useState(false);
   const [sourcesError, setSourcesError] = useState("");
   const [expanded, setExpanded] = useState(false);
+  const [sourceOrder, setSourceOrder] = useState<"best" | "name" | "provider">(sourceSort);
+  useEffect(() => { setSourceOrder(sourceSort); }, [sourceSort]);
   useEffect(() => {
     setSeason(undefined);
     setSeasonItems([]);
@@ -240,12 +243,12 @@ function DetailsView({ api, profile, id, history, saved, onToggleSaved, onClose,
     if (!season && season !== 0) return;
     const control = new AbortController();
     setSeasonLoading(true);
-    api.discovery(profile, { kind: "tv", feed: "details", id: mediaNumber(id), season, page: 1, language: "en" }, control.signal).then(
+    api.discovery(profile, { kind: "tv", feed: "details", id: mediaNumber(id), season, page: 1, language }, control.signal).then(
       (result) => { if (!control.signal.aborted) setSeasonItems(result.Items[0]?.Episodes ? [{ ...result.Items[0] }] : []); },
       () => { if (!control.signal.aborted) setSeasonItems([]); },
     ).finally(() => setSeasonLoading(false));
     return () => control.abort();
-  }, [season, id, api, profile]);
+  }, [season, id, api, profile, language]);
   async function resolveSources() {
     setSourcesLoading(true); setSourcesError("");
     try {
@@ -268,6 +271,7 @@ function DetailsView({ api, profile, id, history, saved, onToggleSaved, onClose,
   if (error || !media) return <div className="mv-detail-page"><button className="mv-btn" onClick={onClose ?? onBack}><Icon name="Back" /> Back</button><div className="mv-empty-state"><h2>Could not load title</h2><p>{error || "This title is no longer available."}</p></div></div>;
   const backdrop = artwork(media.Backdrop, "backdrop") || artwork(media.Poster);
   const episodes = seasonItems[0]?.Episodes ?? [];
+  const sortedSources = sources ? [...sources].sort((a, b) => sourceOrder === "name" ? a.name.localeCompare(b.name) : sourceOrder === "provider" ? (a.provider + a.name).localeCompare(b.provider + b.name) : 0) : sources;
   return (
     <div className="mv-detail-page">
       <button className="mv-btn mv-back" onClick={onClose ?? onBack}><Icon name="Back" /> Back</button>
@@ -295,10 +299,10 @@ function DetailsView({ api, profile, id, history, saved, onToggleSaved, onClose,
       </section>
       {sources !== null || sourcesLoading || sourcesError ? (
         <section className="mv-section">
-          <h2>Sources</h2>
+          <div className="mv-section-head"><h2>Sources</h2>{sources && sources.length > 1 && <label className="mv-field inline">Sort<select value={sourceOrder} onChange={(e) => setSourceOrder(e.currentTarget.value as typeof sourceOrder)}><option value="best">Provider order</option><option value="name">Source name</option><option value="provider">Provider</option></select></label>}</div>
           {sourcesLoading && <p className="mv-muted">Resolving configured providers…</p>}
           {sourcesError && <div className="mv-inline-error">{sourcesError}</div>}
-          {sources && sources.length > 0 && <div className="mv-source-list">{sources.map((s, i) => (
+          {sortedSources && sortedSources.length > 0 && <div className="mv-source-list">{sortedSources.map((s, i) => (
             <article className="mv-card mv-source" key={i}>
               <div><b>{s.provider}</b><span>{s.name}{s.detail ? " · " + s.detail : ""}</span><small>{s.kind === "https" ? "HTTPS stream" : s.kind}</small></div>
               {s.kind === "https" && s.url && /^https:\/\//.test(s.url) ? <button className="mv-btn primary" onClick={() => void playSource(s.url!)}>Play</button> : <span className="mv-badge">Unsupported transport</span>}
@@ -536,15 +540,41 @@ function AddonsView({ api, profile, onToast }: { api: Accounts; profile: string;
   );
 }
 
-function SettingsView({ api, session, profile, store, environment, endpoint, onProfileSwitch, onSignOut, onGuest, onToast, updatePrefs }: {
+function SettingsView({ api, session, profile, store, environment, endpoint, onProfileSwitch, onSignOut, onGuest, onToast, updatePrefs, interfaceLanguage, onLanguageChange, onPasswordChanged }: {
   api?: Accounts; session?: SessionState; profile?: Profile; store: ProfileStore | null; environment: string; endpoint: string;
   onProfileSwitch: () => void; onSignOut: () => void; onGuest: () => void;
   onToast: (m: string) => void; updatePrefs: (next: Partial<typeof defaults>) => Promise<void> | void;
+  interfaceLanguage: string; onLanguageChange: (language: string) => void; onPasswordChanged: () => void;
 }) {
   const [section, setSection] = useState("General");
   const [sessions, setSessions] = useState<DeviceSession[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
   const [diagnostics, setDiagnostics] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
+  const [passwordCurrent, setPasswordCurrent] = useState("");
+  const [passwordNext, setPasswordNext] = useState("");
+  const [passwordConfirm, setPasswordConfirm] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  useEffect(() => {
+    if (section !== "Devices" || !session) return;
+    setSessionsLoading(true);
+    api?.sessions().then(setSessions, () => setMessage("Unable to load sessions.")).finally(() => setSessionsLoading(false));
+  }, [section, session, api]);
+  async function changePassword(event: React.FormEvent) {
+    event.preventDefault();
+    if (!api || !session) return;
+    if (passwordNext !== passwordConfirm) { setPasswordError("New passwords do not match."); return; }
+    setPasswordBusy(true); setPasswordError("");
+    try {
+      await api.password(passwordCurrent, passwordNext);
+      setPasswordCurrent(""); setPasswordNext(""); setPasswordConfirm("");
+      onToast("Password changed. Sign in again with your new password.");
+      onPasswordChanged();
+    } catch (e) {
+      setPasswordError(e instanceof AccountError && e.status === 401 ? "Current password is incorrect." : e instanceof AccountError && e.status === 400 ? "Use a new password of at least 12 characters." : errorMessage(e));
+    } finally { setPasswordBusy(false); }
+  }
   useEffect(() => {
     if (!isTauri()) return;
     Promise.all([
@@ -565,18 +595,29 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
       <div className="mv-settings-body">
         {section === "General" && (
           <section className="mv-settings-section"><h2>General</h2><p>Application language and startup behaviour for this device.</p>
-            <label className="mv-field">Interface language<select defaultValue="en" onChange={(e) => { localStorage.setItem("movirune:interface-language", e.target.value); onToast("Interface language saved."); }}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
+            <label className="mv-field">Interface language<select value={interfaceLanguage} onChange={(e) => { onLanguageChange(e.currentTarget.value); onToast("Interface language preference saved."); }}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
             <button className="mv-btn" onClick={onProfileSwitch}>Switch profile</button>
           </section>
         )}
         {section === "Account" && (
-          <section className="mv-settings-section"><h2>Account</h2>{session ? <><p>Signed in as {session.account}? Account identifiers are scoped to {endpoint}.</p><label className="mv-field">Current password<input type="password" autoComplete="current-password" /></label><p className="mv-muted">Password changes and account recovery are managed in the profile/account dialog during this alpha.</p><button className="mv-btn" onClick={onSignOut}>Sign out</button></> : <><p>You are browsing as a guest. Sign in to synchronize profiles, watchlists and progress.</p><button className="mv-btn" onClick={onGuest}>Back to welcome</button></>}</section>
+          <section className="mv-settings-section"><h2>Account</h2>{session ? <><p>Signed in as {session.account}. Account identifiers are scoped to {endpoint}.</p>
+            <form className="mv-form mv-password-form" onSubmit={(e) => void changePassword(e)}>
+              <h3>Change password</h3>
+              <label className="mv-field">Current password<input type="password" autoComplete="current-password" required value={passwordCurrent} onChange={(e) => setPasswordCurrent(e.currentTarget.value)} /></label>
+              <label className="mv-field">New password<input type="password" autoComplete="new-password" minLength={12} required value={passwordNext} onChange={(e) => setPasswordNext(e.currentTarget.value)} placeholder="At least 12 characters" /></label>
+              <label className="mv-field">Confirm new password<input type="password" autoComplete="new-password" minLength={12} required value={passwordConfirm} onChange={(e) => setPasswordConfirm(e.currentTarget.value)} /></label>
+              {passwordError && <div className="mv-inline-error" role="alert">{passwordError}</div>}
+              <button className="mv-btn primary" disabled={passwordBusy}>{passwordBusy ? "Updating…" : "Update password"}</button>
+            </form>
+            <p className="mv-muted">Changing your password signs out all sessions, including this device.</p>
+            <button className="mv-btn" onClick={onSignOut}>Sign out</button></> : <><p>You are browsing as a guest. Sign in to synchronize profiles, watchlists and progress.</p><button className="mv-btn" onClick={onGuest}>Back to welcome</button></>}</section>
         )}
         {section === "Profiles" && (
           <section className="mv-settings-section"><h2>Profiles</h2><p>Current profile: <b>{profile?.name ?? "Guest"}</b></p><button className="mv-btn primary" onClick={onProfileSwitch}>Switch or manage profiles</button></section>
         )}
         {section === "Playback" && (
-          <section className="mv-settings-section"><h2>Playback</h2><label className="mv-field">Preferred language<select value={currentPrefs.language ?? "en"} onChange={(e) => void updatePrefs({ language: e.target.value })}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label><label className="mv-switch-row"><span>Autoplay next episode</span><input type="checkbox" checked={currentPrefs.autoplay ?? false} onChange={(e) => void updatePrefs({ autoplay: e.currentTarget.checked })} /></label><p className="mv-muted">Native hardware decoding and source selection use the active desktop player engine. Cinematic pause timers remain 2.5 s playing and 3 s paused.</p></section>
+          <section className="mv-settings-section"><h2>Playback</h2><label className="mv-field">Preferred language<select value={currentPrefs.language ?? "en"} onChange={(e) => void updatePrefs({ language: e.target.value })}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label><label className="mv-switch-row"><span>Autoplay next episode</span><input type="checkbox" checked={currentPrefs.autoplay ?? false} onChange={(e) => void updatePrefs({ autoplay: e.currentTarget.checked })} /></label><label className="mv-field">Source sorting<select value={currentPrefs.sourceSort ?? "best"} onChange={(e) => void updatePrefs({ sourceSort: e.currentTarget.value as "best" | "name" | "provider" })}><option value="best">Provider order</option><option value="name">Source name</option><option value="provider">Provider</option></select></label>
+            <p className="mv-muted">Native hardware decoding and source selection use the active desktop player engine. Cinematic pause timers remain 2.5 s playing and 3 s paused.</p></section>
         )}
         {section === "Audio" && (
           <section className="mv-settings-section"><h2>Audio</h2><label className="mv-field">Preferred audio language<select value={currentPrefs.audio ?? "en"} onChange={(e) => void updatePrefs({ audio: e.target.value })}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label><p className="mv-muted">Preferred audio is used when matching available tracks and source preferences.</p></section>
@@ -591,7 +632,7 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
           <section className="mv-settings-section"><h2>Storage</h2><p>Local profile state is stored in local browser/native storage; guest state uses bounded SQLite/local persistence. Clearing account data is available from sign-out.</p><p className="mv-muted">No centralized media or artwork files are stored by Movirune.</p></section>
         )}
         {section === "Devices" && (
-          <section className="mv-settings-section"><h2>Connected devices</h2>{session ? <><button className="mv-btn" onClick={() => void api?.sessions().then(setSessions, () => setMessage("Unable to load sessions."))}>Load sessions</button>{sessions.map((d) => <article className="mv-card" key={d.id}><b>{d.device}</b><small>{session.current === d.id ? "This device" : d.id} · expires {new Date(d.expires_at).toLocaleString()}</small>{session.current !== d.id && <button className="mv-btn" onClick={() => void api?.revoke(d.id).then(() => { setSessions(sessions.filter((x) => x.id !== d.id)); onToast("Session revoked."); })}>Revoke</button>}</article>)}<p role="status">{message}</p></> : <p>Sign in to manage device sessions.</p>}</section>
+          <section className="mv-settings-section"><h2>Connected devices</h2>{session ? <>{sessionsLoading && <p className="mv-muted">Loading sessions…</p>}{sessions.length === 0 && !sessionsLoading ? <p className="mv-muted">No active sessions were returned.</p> : null}{sessions.map((d) => <article className="mv-card" key={d.id}><b>{d.device}</b><small>{session.current === d.id ? "This device" : d.id} · expires {new Date(d.expires_at).toLocaleString()}</small>{session.current !== d.id && <button className="mv-btn" onClick={() => void api?.revoke(d.id).then(() => { setSessions(sessions.filter((x) => x.id !== d.id)); onToast("Session revoked."); }, () => setMessage("Unable to revoke that session."))}>Revoke</button>}</article>)}<p role="status">{message}</p><button className="mv-btn" onClick={() => { setSessionsLoading(true); api?.sessions().then(setSessions, () => setMessage("Unable to load sessions.")).finally(() => setSessionsLoading(false)); }}>Refresh sessions</button></> : <p>Sign in to manage device sessions.</p>}</section>
         )}
         {section === "Advanced" && (
           <section className="mv-settings-section"><h2>Advanced</h2><dl className="mv-details"><div><dt>Account environment</dt><dd>{environment}</dd></div><div><dt>Account service</dt><dd>{endpoint || "Not configured"}</dd></div>{Object.entries(diagnostics).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></section>
@@ -632,6 +673,13 @@ export default function AppV3() {
   const [newName, setNewName] = useState("");
   const [newPin, setNewPin] = useState("");
   const [newAvatar, setNewAvatar] = useState<string>(avatars[0]);
+  const [interfaceLanguage, setInterfaceLanguage] = useState(() => (typeof localStorage !== "undefined" && localStorage.getItem("movirune:interface-language")) || "en");
+  const [editingProfile, setEditingProfile] = useState<Profile>();
+  const [editName, setEditName] = useState("");
+  const [editAvatar, setEditAvatar] = useState<string>(avatars[0]);
+  const [editPin, setEditPin] = useState("");
+  const [editRemovePin, setEditRemovePin] = useState(false);
+  const [removingProfile, setRemovingProfile] = useState<Profile>();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [trailer, setTrailer] = useState<TrailerRecord>();
   const [search, setSearch] = useState("");
@@ -645,6 +693,21 @@ export default function AppV3() {
   const searchRef = useRef<HTMLInputElement>(null);
   const narrow = useMediaQuery("(max-width: 900px)");
 
+  useEffect(() => {
+    document.documentElement.lang = interfaceLanguage;
+    document.documentElement.dir = interfaceLanguage === "ar" ? "rtl" : "ltr";
+    localStorage.setItem("movirune:interface-language", interfaceLanguage);
+  }, [interfaceLanguage]);
+  useEffect(() => {
+    const synced = (store?.view.prefs ?? defaults).interfaceLanguage;
+    if (synced && synced !== interfaceLanguage) setInterfaceLanguage(synced);
+  }, [store?.view.prefs.interfaceLanguage]);
+  function chooseInterfaceLanguage(next: string) {
+    setInterfaceLanguage(next);
+    if (store) void updatePrefs({ interfaceLanguage: next });
+  }
+  const currentPrefs = store?.view.prefs ?? defaults;
+  const preferredLanguage = currentPrefs.language || "en";
   useEffect(() => {
     let active = true;
     async function init() {
@@ -722,13 +785,45 @@ export default function AppV3() {
     if (!session || !newName.trim()) return;
     setBusy(true); setError("");
     try {
-      await session.api.create(newName.trim(), newPin);
+      await session.api.create(newName.trim(), newPin, newAvatar);
       const profiles = await session.api.profiles();
       setSession({ ...session, profiles });
-      setShowNewProfile(false); setNewName(""); setNewPin("");
+      setShowNewProfile(false); setNewName(""); setNewPin(""); setNewAvatar(avatars[0]);
       setToast("Profile created. Select it to start watching.");
     } catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
+  }
+  function beginEditProfile(p: Profile) {
+    setEditingProfile(p); setEditName(p.name); setEditAvatar(p.avatar); setEditPin(""); setEditRemovePin(false); setError("");
+  }
+  async function saveProfileEdit() {
+    if (!session || !editingProfile || !editName.trim()) return;
+    setBusy(true); setError("");
+    try {
+      const pin = editRemovePin ? "" : editPin.trim() ? editPin.trim() : undefined;
+      await session.api.edit(editingProfile, editName.trim(), pin, editAvatar, editingProfile.max_age);
+      const profiles = await session.api.profiles();
+      setSession({ ...session, profiles });
+      setEditingProfile(undefined); setEditPin("");
+      setToast("Profile updated.");
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setBusy(false); }
+  }
+  async function removeProfile() {
+    if (!session || !removingProfile) return;
+    setBusy(true); setError("");
+    try {
+      await session.api.remove(removingProfile.id);
+      const profiles = await session.api.profiles();
+      setSession({ ...session, profiles });
+      setRemovingProfile(undefined);
+      setToast("Profile removed.");
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setBusy(false); }
+  }
+  function passwordChanged() {
+    store?.stop();
+    setSession(undefined); setProfile(undefined); setStore(null); setSelectedProfile(undefined); setGuestMode(false); setStage("auth"); setEmail(""); setPassword("");
   }
   async function logout() {
     setBusy(true); setError("");
@@ -778,7 +873,7 @@ export default function AppV3() {
     }
     const control = new AbortController();
     setSearchLoading(true); setSearchError("");
-    const queries: Browse[] = (searchType === "tv" ? ["tv"] : searchType === "movie" ? ["movie"] : ["movie", "tv"]).map((kind) => ({ kind: kind as "movie" | "tv", feed: "search", query: debounced, page: 1, language: "en" }));
+    const queries: Browse[] = (searchType === "tv" ? ["tv"] : searchType === "movie" ? ["movie"] : ["movie", "tv"]).map((kind) => ({ kind: kind as "movie" | "tv", feed: "search", query: debounced, page: 1, language: preferredLanguage }));
     Promise.all(queries.map((q) => api.discovery(profileId, q, control.signal).then(
       (value) => ({ ok: true as const, value }),
       (reason: unknown) => ({ ok: false as const, reason }),
@@ -796,10 +891,10 @@ export default function AppV3() {
       setSearchResults(items.slice(0, 60)); setSearchLoading(false);
     });
     return () => { control.abort(); setSearchLoading(false); };
-  }, [debounced, searchType, page, api, profileId]);
-  const trending = useDiscovery(api, profileId, page === "Home" && profileId ? { kind: "movie", feed: "trending", page: 1, language: "en" } : undefined);
-  const movies = useDiscovery(api, profileId, page === "Movies" && profileId ? { kind: "movie", feed: "popular", page: 1, language: "en" } : undefined);
-  const series = useDiscovery(api, profileId, page === "Series" && profileId ? { kind: "tv", feed: "trending", page: 1, language: "en" } : undefined);
+  }, [debounced, searchType, page, api, profileId, preferredLanguage]);
+  const trending = useDiscovery(api, profileId, page === "Home" && profileId ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
+  const movies = useDiscovery(api, profileId, page === "Movies" && profileId ? { kind: "movie", feed: "popular", page: 1, language: preferredLanguage } : undefined);
+  const series = useDiscovery(api, profileId, page === "Series" && profileId ? { kind: "tv", feed: "trending", page: 1, language: preferredLanguage } : undefined);
   const posterWall = useDiscovery(api, profileId, page === "Search" && !debounced && profileId ? { kind: "movie", feed: "trending", page: 1, language: "en" } : undefined);
 
   if (boot) return <div className="mv-startup"><div className="mv-startup-mark"><Logo /><span className="mv-startup-line" /></div><p>Preparing Movirune…</p></div>;
@@ -810,6 +905,7 @@ export default function AppV3() {
       <main className="mv-auth-panel">
         <div className="mv-auth-card">
           <div className="mv-auth-head"><Logo compact /><h2>{authMode === "login" ? "Welcome back" : "Create your account"}</h2><p>{authMode === "login" ? "Sign in to continue to your profiles." : "Join the Movirune alpha to sync your library."}</p></div>
+          <label className="mv-field mv-auth-language">Interface language<select value={interfaceLanguage} onChange={(e) => chooseInterfaceLanguage(e.currentTarget.value)}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
           {!endpoint ? <div className="mv-inline-error">No account service is configured for this build or launch. You can continue as a guest for local playback.{environment === "guest" ? " This launch is in guest-only mode." : ""}</div> : null}
           {endpoint && (
             <form onSubmit={(e) => { e.preventDefault(); void signIn(); }} className="mv-form">
@@ -839,10 +935,16 @@ export default function AppV3() {
         {error && <div className="mv-inline-error" role="alert">{error}</div>}
         <div className="mv-profile-grid">
           {session?.profiles.map((p) => (
-            <button key={p.id} className="mv-profile-card" onClick={() => void chooseProfile(p)}>
-              <span className={"mv-profile-avatar avatar-" + p.avatar}>{p.name.slice(0, 1).toUpperCase()}{p.locked && <span className="mv-lock"><Icon name="Lock" size={16} /></span>}</span>
-              <b>{p.name}</b><small>{p.locked ? "PIN protected" : p.max_age < 18 ? "Restricted profile" : "Profile"}</small>
-            </button>
+            <div className="mv-profile-card-wrap" key={p.id}>
+              <button className="mv-profile-card" onClick={() => void chooseProfile(p)}>
+                <span className={"mv-profile-avatar avatar-" + p.avatar}>{p.name.slice(0, 1).toUpperCase()}{p.locked && <span className="mv-lock"><Icon name="Lock" size={16} /></span>}</span>
+                <b>{p.name}</b><small>{p.locked ? "PIN protected" : p.max_age < 18 ? "Restricted profile" : "Profile"}</small>
+              </button>
+              <div className="mv-profile-card-actions">
+                <button type="button" className="mv-btn compact" aria-label={"Edit " + p.name} onClick={() => beginEditProfile(p)}>Edit</button>
+                <button type="button" className="mv-btn compact" aria-label={"Delete " + p.name} onClick={() => { setError(""); setRemovingProfile(p); }}><Icon name="Trash" size={16} /></button>
+              </div>
+            </div>
           ))}
           <button className="mv-profile-card add" onClick={() => setShowNewProfile(true)}><span className="mv-profile-avatar add"><Icon name="Plus" size={30} /></span><b>Add profile</b><small>Create a new space</small></button>
         </div>
@@ -865,6 +967,27 @@ export default function AppV3() {
               {error && <div className="mv-inline-error" role="alert">{error}</div>}
               <div className="mv-actions"><button className="mv-btn primary" disabled={busy || !newName.trim()}>Create profile</button><button type="button" className="mv-btn" onClick={() => setShowNewProfile(false)}>Cancel</button></div>
             </form>
+          </Modal>
+        )}
+        {editingProfile && (
+          <Modal title={"Edit " + editingProfile.name} onClose={() => setEditingProfile(undefined)}>
+            <form className="mv-form" onSubmit={(e) => { e.preventDefault(); void saveProfileEdit(); }}>
+              <label className="mv-field">Display name<input autoFocus required maxLength={60} value={editName} onChange={(e) => setEditName(e.target.value)} /></label>
+              <label className="mv-field">Avatar color<div className="mv-avatar-picker">{avatars.map((a) => <button type="button" key={a} aria-label={a} aria-pressed={editAvatar === a} className={"mv-profile-avatar avatar-" + a + (editAvatar === a ? " selected" : "")} onClick={() => setEditAvatar(a)}>{editName.slice(0, 1).toUpperCase() || "M"}</button>)}</div></label>
+              <label className="mv-field">New PIN<input type="password" inputMode="numeric" pattern="[0-9]{4,10}" value={editPin} disabled={editRemovePin} onChange={(e) => setEditPin(e.target.value)} placeholder="Leave blank to keep current PIN" /></label>
+              {editingProfile.locked && <label className="mv-switch-row"><span>Remove profile PIN</span><input type="checkbox" checked={editRemovePin} onChange={(e) => setEditRemovePin(e.currentTarget.checked)} /></label>}
+              {error && <div className="mv-inline-error" role="alert">{error}</div>}
+              <div className="mv-actions"><button className="mv-btn primary" disabled={busy || !editName.trim()}>Save changes</button><button type="button" className="mv-btn" onClick={() => setEditingProfile(undefined)}>Cancel</button></div>
+            </form>
+          </Modal>
+        )}
+        {removingProfile && (
+          <Modal title={"Delete " + removingProfile.name + "?"} onClose={() => setRemovingProfile(undefined)}>
+            <div className="mv-form">
+              <p>This permanently removes this profile, its watchlist and synced progress from this account. This cannot be undone.</p>
+              {error && <div className="mv-inline-error" role="alert">{error}</div>}
+              <div className="mv-actions"><button type="button" className="mv-btn danger" disabled={busy} onClick={() => void removeProfile()}>Delete profile</button><button type="button" className="mv-btn" onClick={() => setRemovingProfile(undefined)}>Cancel</button></div>
+            </div>
           </Modal>
         )}
       </main>
@@ -899,7 +1022,7 @@ export default function AppV3() {
         ) : personId && api && profileId ? (
           <PersonView api={api} profile={profileId} personId={personId} onBack={() => setPersonId(undefined)} onOpenMedia={(id) => { setPersonId(undefined); setDetailId(id); window.scrollTo(0, 0); }} />
         ) : detailId && api && profileId ? (
-          <DetailsView api={api} profile={profileId} id={detailId} history={store?.view.history ?? new Map()} saved={saved} onToggleSaved={(id) => void toggleSaved(id)} onClose={() => setDetailId(undefined)} onPerson={(id) => { setPersonId(id); window.scrollTo(0, 0); }} />
+          <DetailsView api={api} profile={profileId} id={detailId} history={store?.view.history ?? new Map()} saved={saved} onToggleSaved={(id) => void toggleSaved(id)} onClose={() => setDetailId(undefined)} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id) => { setPersonId(id); window.scrollTo(0, 0); }} />
         ) : page === "Home" ? (
           <>
             {!profileId ? <section className="mv-guest-hero"><Logo /><h1>Welcome to Movirune</h1><p>Sign in to discover real movies and series, sync your watchlist and continue watching across devices.</p><div className="mv-actions"><button className="mv-btn primary" onClick={() => { setStage("auth"); setGuestMode(false); }}>Sign in</button><button className="mv-btn" onClick={() => { setPage("My Library"); }}>Open local library</button></div></section> : (
@@ -949,7 +1072,7 @@ export default function AppV3() {
         ) : page === "Add-ons" ? (
           api && profileId ? <AddonsView api={api} profile={profileId} onToast={setToast} /> : <div className="mv-empty-state"><h2>Add-ons need an account and profile</h2><p>Sign in to configure declarative providers for your profile.</p></div>
         ) : page === "Settings" ? (
-          <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} />
+          <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} />
         ) : null}
       </main>
       {trailer && <FloatingTrailer trailer={trailer} trailers={[trailer]} title="" onSelect={(t) => setTrailer(t)} onClose={() => setTrailer(undefined)} />}

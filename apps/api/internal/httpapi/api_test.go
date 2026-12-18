@@ -170,7 +170,7 @@ func TestIntegration(t *testing.T) {
 	write(watch, 200)
 	write(watch, 200)
 	write(strings.Replace(watch, "movie", "other", 1), 409)
-	write(`{"changes":[{"key":"b","kind":"progress","item":"s1e1","series":"s","position":11,"duration":50},{"key":"c","kind":"preferences","item":"home","preferences":{"language":"en","audio":"fr","subtitles":"off","autoplay":true,"hidden":[]}}]}`, 200)
+	write(`{"changes":[{"key":"b","kind":"progress","item":"s1e1","series":"s","position":11,"duration":50},{"key":"c","kind":"preferences","item":"home","preferences":{"language":"en","audio":"fr","subtitles":"off","autoplay":true,"hidden":[],"sourceSort":"name","interfaceLanguage":"fr"}}]}`, 200)
 	read := func(path string, count int) obj {
 		t.Helper()
 		v := call("GET", path, access, "", 200)
