@@ -33,12 +33,42 @@ fn origin(raw: &str) -> Result<String> {
     }
     Ok(raw.to_owned())
 }
+fn build_origin() -> Option<&'static str> {
+    option_env!("MOVIRUNE_ALPHA_ACCOUNT_ORIGIN").filter(|value| !value.is_empty())
+}
+fn effective_origin(runtime: Option<&str>, compiled: Option<&str>) -> Result<String> {
+    let selected = runtime
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .or_else(|| compiled.map(str::to_owned))
+        .ok_or(503u16)?;
+    origin(&selected)
+}
 fn configured() -> Result<String> {
-    origin(&std::env::var("MOVIRUNE_ACCOUNT_ORIGIN").map_err(|_| 503u16)?)
+    effective_origin(
+        std::env::var("MOVIRUNE_ACCOUNT_ORIGIN").ok().as_deref(),
+        build_origin(),
+    )
+}
+pub fn account_environment() -> &'static str {
+    let runtime = std::env::var("MOVIRUNE_ACCOUNT_ORIGIN")
+        .ok()
+        .filter(|value| !value.is_empty());
+    match (runtime.as_deref(), build_origin()) {
+        (Some(value), Some(compiled)) if value == compiled => "alpha",
+        (Some(value), _) if value.starts_with("http://127.0.0.1") => "development",
+        (Some(_), _) => "custom",
+        (None, Some(_)) => "alpha",
+        (None, None) => "unconfigured",
+    }
 }
 #[tauri::command]
 pub fn account_origin() -> Result<String> {
     configured()
+}
+#[tauri::command]
+pub fn account_environment_command() -> &'static str {
+    account_environment()
 }
 
 fn valid_route(method: &str, path: &str) -> bool {
@@ -260,6 +290,25 @@ pub async fn account_request(
         .await
         .dispatch(&host, &method, &path, body, generation, remember)
         .await
+}
+
+#[test]
+fn effective_origin_prefers_runtime_and_validates_compiled() {
+    assert_eq!(
+        effective_origin(
+            Some("http://127.0.0.1:18181"),
+            Some("https://movirune-server.sidalikharef.cc")
+        )
+        .unwrap(),
+        "http://127.0.0.1:18181"
+    );
+    assert_eq!(
+        effective_origin(None, Some("https://movirune-server.sidalikharef.cc")).unwrap(),
+        "https://movirune-server.sidalikharef.cc"
+    );
+    assert!(effective_origin(Some("http://example.org"), None).is_err());
+    assert!(effective_origin(None, Some("http://example.org")).is_err());
+    assert_eq!(effective_origin(None, None), Err(503));
 }
 
 #[test]

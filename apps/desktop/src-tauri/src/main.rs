@@ -14,6 +14,10 @@ mod account {
     pub fn account_request() -> Result<(), ()> {
         Err(())
     }
+    #[tauri::command]
+    pub fn account_environment_command() -> &'static str {
+        "unavailable"
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -239,6 +243,7 @@ fn main() {
             diagnostics,
             playback_capabilities,
             account::account_origin,
+            account::account_environment_command,
             account::account_request,
             guest::guest_state,
             guest::local_folder_pick,

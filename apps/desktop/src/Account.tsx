@@ -38,18 +38,23 @@ export function Account({
   const native = isTauri();
   const [endpoint, configure] = useState(native ? "" : browserEndpoint);
   const [remember, persist] = useState(false);
+  const [environment, setEnvironment] = useState(native ? "" : "browser");
   useEffect(() => {
-    if (native)
+    if (native) {
       void invoke<string>("account_origin")
         .then(configure)
         .catch(() => configure(""));
+      void invoke<string>("account_environment_command")
+        .then(setEnvironment)
+        .catch(() => setEnvironment("custom"));
+    }
   }, [native]);
   if (!endpoint)
     return (
       <p>
         Guest mode.{" "}
         {native
-          ? "Linux sign-in requires a trusted MOVIRUNE_ACCOUNT_ORIGIN at launch."
+          ? "Linux sign-in requires a trusted MOVIRUNE_ACCOUNT_ORIGIN at launch or an alpha build configured with an account service."
           : "No account service configured."}
       </p>
     );
@@ -127,7 +132,7 @@ export function Account({
             Local guest mode is always available. Signing in never imports guest
             activity.{" "}
             {native
-              ? "Account service · " + endpoint
+              ? "Account service · " + (environment ? environment + " · " : "") + endpoint
               : "Browser sessions last until reload or sign-out."}
           </p>
           <form
