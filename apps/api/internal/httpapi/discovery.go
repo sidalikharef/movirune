@@ -100,6 +100,7 @@ func (q lookup) path() (string, error) {
 }
 
 type person struct {
+	ID          int    `json:"id"`
 	Name        string `json:"name"`
 	Character   string `json:"character"`
 	Job         string `json:"job"`
@@ -144,6 +145,7 @@ type rawTitle struct {
 	Videos                struct{ Results []video } `json:"videos"`
 }
 type credit struct {
+	ID      int    `json:"ID,omitempty"`
 	Name    string `json:"Name"`
 	Role    string `json:"Role"`
 	Profile string `json:"Profile,omitempty"`
@@ -220,7 +222,7 @@ func normalize(t rawTitle, kind string, detail bool, preferred string) (media, b
 				if imagePath.MatchString(p.ProfilePath) {
 					profile = p.ProfilePath
 				}
-				m.Cast = append(m.Cast, credit{Name: name, Role: clean(p.Character, 128), Profile: profile})
+				m.Cast = append(m.Cast, credit{ID: p.ID, Name: name, Role: clean(p.Character, 128), Profile: profile})
 			}
 		}
 	}
@@ -294,6 +296,201 @@ func normalizeList(rows []rawTitle, kind string) []media {
 		}
 	}
 	return items
+}
+
+type rawPersonCredit struct {
+	ID         int     `json:"id"`
+	Title      string  `json:"title"`
+	Name       string  `json:"name"`
+	Release    string  `json:"release_date"`
+	First      string  `json:"first_air_date"`
+	Poster     string  `json:"poster_path"`
+	Backdrop   string  `json:"backdrop_path"`
+	MediaType  string  `json:"media_type"`
+	Character  string  `json:"character"`
+	Job        string  `json:"job"`
+	Department string  `json:"department"`
+	Language   string  `json:"original_language"`
+	Overview   string  `json:"overview"`
+	Popularity float64 `json:"popularity"`
+	Rating     float64 `json:"vote_average"`
+}
+type personCredit struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Date       string   `json:"date"`
+	Poster     string   `json:"poster"`
+	Backdrop   string   `json:"backdrop"`
+	MediaType  string   `json:"mediaType"`
+	Character  string   `json:"character,omitempty"`
+	Job        string   `json:"job,omitempty"`
+	Department string   `json:"department,omitempty"`
+	Language   string   `json:"language,omitempty"`
+	Overview   string   `json:"overview,omitempty"`
+	Popularity float64  `json:"popularity"`
+	Rating     *float64 `json:"rating"`
+}
+type personDetails struct {
+	ID           string         `json:"id"`
+	Name         string         `json:"name"`
+	Biography    string         `json:"biography"`
+	Birthday     string         `json:"birthday,omitempty"`
+	Deathday     string         `json:"deathday,omitempty"`
+	PlaceOfBirth string         `json:"placeOfBirth,omitempty"`
+	KnownFor     string         `json:"knownForDepartment,omitempty"`
+	Profile      string         `json:"profile,omitempty"`
+	Credits      []personCredit `json:"credits"`
+}
+
+func (c *catalogue) fetchPerson(ctx context.Context, id int) (personDetails, error) {
+	var zero personDetails
+	if id <= 0 || id > 2147483647 {
+		return zero, bad
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.themoviedb.org/3/person/"+strconv.Itoa(id)+"?append_to_response=combined_credits,images,external_ids&language=en", nil)
+	if err != nil {
+		return zero, unavailable
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	res, err := c.client.Do(req)
+	if err != nil {
+		return zero, unavailable
+	}
+	defer res.Body.Close()
+	if res.StatusCode == 429 {
+		return zero, busy
+	}
+	if res.StatusCode != 200 {
+		return zero, unavailable
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
+	if err != nil || len(b) > 1<<20 {
+		return zero, unavailable
+	}
+	var raw struct {
+		ID           int                                    `json:"id"`
+		Name         string                                 `json:"name"`
+		Biography    string                                 `json:"biography"`
+		Birthday     string                                 `json:"birthday"`
+		Deathday     string                                 `json:"deathday"`
+		PlaceOfBirth string                                 `json:"place_of_birth"`
+		Department   string                                 `json:"known_for_department"`
+		ProfilePath  string                                 `json:"profile_path"`
+		Images       struct{ Profiles []image }             `json:"images"`
+		Combined     struct{ Cast, Crew []rawPersonCredit } `json:"combined_credits"`
+	}
+	if json.Unmarshal(b, &raw) != nil || raw.ID != id || clean(raw.Name, 160) == "" {
+		return zero, unavailable
+	}
+	profile := ""
+	if imagePath.MatchString(raw.ProfilePath) {
+		profile = raw.ProfilePath
+	} else {
+		for _, img := range raw.Images.Profiles {
+			if imagePath.MatchString(img.Path) {
+				profile = img.Path
+				break
+			}
+		}
+	}
+	out := personDetails{
+		ID:           "tmdb:person:" + strconv.Itoa(id),
+		Name:         clean(raw.Name, 160),
+		Biography:    clean(raw.Biography, 5000),
+		Birthday:     clean(raw.Birthday, 20),
+		Deathday:     clean(raw.Deathday, 20),
+		PlaceOfBirth: clean(raw.PlaceOfBirth, 160),
+		KnownFor:     clean(raw.Department, 80),
+		Profile:      profile,
+		Credits:      []personCredit{},
+	}
+	seen := map[string]bool{}
+	add := func(raw rawPersonCredit, kind string) {
+		if len(out.Credits) >= 100 || raw.ID <= 0 || raw.ID > 2147483647 || !keyPattern.MatchString(kind) && kind != "movie" && kind != "tv" {
+			return
+		}
+		name := raw.Title
+		date := raw.Release
+		if kind == "tv" {
+			name = raw.Name
+			date = raw.First
+		}
+		name = clean(name, 256)
+		if name == "" {
+			return
+		}
+		id := "tmdb:" + kind + ":" + strconv.Itoa(raw.ID)
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		credit := personCredit{
+			ID: id, Name: name, Date: clean(date, 10), MediaType: kind,
+			Character: clean(raw.Character, 128), Job: clean(raw.Job, 80), Department: clean(raw.Department, 80),
+			Language: clean(raw.Language, 8), Overview: clean(raw.Overview, 2000), Popularity: raw.Popularity,
+		}
+		if imagePath.MatchString(raw.Poster) {
+			credit.Poster = raw.Poster
+		}
+		if imagePath.MatchString(raw.Backdrop) {
+			credit.Backdrop = raw.Backdrop
+		}
+		if raw.Rating >= 0 && raw.Rating <= 10 {
+			rating := raw.Rating
+			credit.Rating = &rating
+		}
+		out.Credits = append(out.Credits, credit)
+	}
+	for _, credit := range raw.Combined.Cast {
+		if credit.MediaType == "movie" || credit.MediaType == "tv" {
+			add(credit, credit.MediaType)
+		}
+	}
+	for _, credit := range raw.Combined.Crew {
+		if credit.MediaType == "movie" || credit.MediaType == "tv" {
+			add(credit, credit.MediaType)
+		}
+	}
+	slices.SortFunc(out.Credits, func(a, b personCredit) int {
+		if a.Popularity > b.Popularity {
+			return -1
+		}
+		if a.Popularity < b.Popularity {
+			return 1
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return out, nil
+}
+func (a *api) person(r *http.Request, u db.AuthenticateRow) (any, error) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 || id > 2147483647 {
+		return nil, bad
+	}
+	ctx := r.Context()
+	if err = pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
+		if err := authorize(ctx, tx, u, r.PathValue("profile")); err != nil {
+			return err
+		}
+		if err := ensureBuiltinProviders(ctx, tx, r.PathValue("profile")); err != nil {
+			return err
+		}
+		var enabled bool
+		err := tx.QueryRow(ctx, "SELECT enabled AND NOT removed FROM profile_providers WHERE profile_id=$1 AND provider='tmdb'", r.PathValue("profile")).Scan(&enabled)
+		if err == nil && !enabled {
+			return failure{403, "provider_disabled"}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if a.tmdb.token == "" {
+		return nil, failure{503, "metadata_unconfigured"}
+	}
+	if !a.allow("tmdb:"+u.Account, 60) || !a.allow("tmdb", 180) {
+		return nil, busy
+	}
+	return a.tmdb.fetchPerson(ctx, id)
 }
 func (a *api) discovery(r *http.Request, u db.AuthenticateRow) (any, error) {
 	var q lookup

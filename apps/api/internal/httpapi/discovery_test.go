@@ -107,3 +107,16 @@ func TestLogoLanguagePreference(t *testing.T) {
 }
 
 func ptrString(value string) *string { return &value }
+
+func TestPersonDetails(t *testing.T) {
+	client := *provider
+	client.Transport = fixtureTransport(func(r *http.Request) (*http.Response, error) {
+		body := `{"id":9,"name":"Sky","biography":"Actor","birthday":"1970-01-01","place_of_birth":"Paris","known_for_department":"Acting","profile_path":"/person.jpg","combined_credits":{"cast":[{"id":7,"title":"Moon","release_date":"2020-01-01","poster_path":"/poster.jpg","media_type":"movie","character":"Pilot","popularity":3}],"crew":[{"id":10,"name":"Snow","first_air_date":"2021-01-01","media_type":"tv","job":"Director","popularity":2}]}}`
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	c := catalogue{token: "fixture", client: &client}
+	person, err := c.fetchPerson(context.Background(), 9)
+	if err != nil || person.Name != "Sky" || person.Profile != "/person.jpg" || len(person.Credits) != 2 || person.Credits[0].ID != "tmdb:movie:7" || person.Credits[1].ID != "tmdb:tv:10" {
+		t.Fatalf("person: %#v %v", person, err)
+	}
+}

@@ -322,3 +322,19 @@ h3 { letter-spacing: -0.02em; }
 }
 
 .sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+
+button.mv-person { border: 0; background: none; padding: 6px; color: inherit; font: inherit; }
+button.mv-person:not(:disabled):hover { background: #ffffff0a; }
+button.mv-person:disabled { cursor: default; }
+.mv-person-page { padding-bottom: 56px; }
+.mv-person-hero { position: relative; min-height: clamp(430px, 62vh, 720px); display: flex; align-items: flex-end; overflow: hidden; isolation: isolate; padding: 76px clamp(20px, 4.2vw, 64px) 38px; background: #07070c; }
+.mv-person-hero-inner { display: flex; align-items: flex-end; gap: clamp(20px, 3vw, 40px); width: 100%; max-width: 1120px; }
+.mv-person-portrait { width: clamp(140px, 18vw, 220px); aspect-ratio: 2/3; object-fit: cover; border-radius: 18px; border: 1px solid var(--mvs-border-strong); box-shadow: var(--mvs-shadow); flex: none; background: #141520; }
+.mv-person-portrait.mv-art-fallback { display: grid; place-items: center; font-size: 3rem; font-weight: 800; }
+.mv-person-hero .mv-hero-copy { max-width: 680px; }
+.mv-person-hero .mv-hero-copy h1 { text-transform: none; letter-spacing: -0.055em; font-size: clamp(2.2rem, 4.4vw, 4.3rem); }
+.mv-person-filmography { padding: 0 clamp(18px, 3.4vw, 56px); max-width: 1680px; margin-inline: auto; }
+.mv-filter-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.mv-filter-row .mv-result-tabs { margin: 0; }
+@media (max-width: 720px) { .mv-person-hero-inner { flex-direction: column; align-items: flex-start; } .mv-person-portrait { width: 130px; } }

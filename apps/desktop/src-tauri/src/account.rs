@@ -111,6 +111,12 @@ fn valid_route(method: &str, path: &str) -> bool {
         | ("GET" | "POST", ["profiles", id, "providers"])
         | ("GET" | "PUT" | "DELETE", ["profiles", id, "addons", "tvmaze"])
         | ("POST", ["profiles", id, "addons", "tvmaze", "search"]) => uuid(id),
+        ("GET", ["profiles", id, "person", person]) => {
+            uuid(id)
+                && !person.is_empty()
+                && person.len() < 12
+                && person.bytes().all(|b| b.is_ascii_digit())
+        }
         ("GET", ["profiles", id, query]) => {
             uuid(id)
                 && query

@@ -183,6 +183,7 @@ func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Ha
 	route("GET /v1/profiles/{profile}/providers", true, a.providers)
 	route("POST /v1/profiles/{profile}/providers", true, a.providers)
 	route("POST /v1/profiles/{profile}/discovery", true, a.discovery)
+	route("GET /v1/profiles/{profile}/person/{id}", true, a.person)
 	route("POST /v1/profiles/{profile}/community", true, a.communityAction)
 	route("GET /v1/profiles/{profile}/{collection}", true, a.list)
 	route("POST /v1/profiles/{profile}/sync", true, a.sync)
