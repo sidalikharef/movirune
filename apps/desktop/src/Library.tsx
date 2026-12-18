@@ -500,12 +500,12 @@ export function Library({
       if (action) {
         e.preventDefault();
         noteActivity();
-        if (!checking && !e.repeat) void command(action);
+        if (!e.repeat) void command(action);
       }
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [state, checking, current, fullscreen]);
+  }, [state, current, fullscreen]);
 
   async function play(entry: LocalEntry) {
     if (entry.missing) {
