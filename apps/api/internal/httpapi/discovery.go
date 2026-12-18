@@ -99,7 +99,12 @@ func (q lookup) path() (string, error) {
 	return path + "?" + values.Encode(), nil
 }
 
-type person struct{ Name, Character, Job string }
+type person struct {
+	Name        string `json:"name"`
+	Character   string `json:"character"`
+	Job         string `json:"job"`
+	ProfilePath string `json:"profile_path"`
+}
 type video struct {
 	Site string `json:"site"`
 	Key  string `json:"key"`
@@ -138,7 +143,11 @@ type rawTitle struct {
 	Images                struct{ Logos []image }   `json:"images"`
 	Videos                struct{ Results []video } `json:"videos"`
 }
-type credit struct{ Name, Role string }
+type credit struct {
+	Name    string `json:"Name"`
+	Role    string `json:"Role"`
+	Profile string `json:"Profile,omitempty"`
+}
 type episode struct {
 	ID       int    `json:"ID"`
 	Name     string `json:"Name"`
@@ -207,7 +216,11 @@ func normalize(t rawTitle, kind string, detail bool, preferred string) (media, b
 		if len(m.Cast) < 12 {
 			name := clean(p.Name, 128)
 			if name != "" {
-				m.Cast = append(m.Cast, credit{Name: name, Role: clean(p.Character, 128)})
+				profile := ""
+				if imagePath.MatchString(p.ProfilePath) {
+					profile = p.ProfilePath
+				}
+				m.Cast = append(m.Cast, credit{Name: name, Role: clean(p.Character, 128), Profile: profile})
 			}
 		}
 	}

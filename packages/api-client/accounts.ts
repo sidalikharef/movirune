@@ -291,7 +291,7 @@ export type Chapter = {
   Still?: string;
   Date?: string;
 };
-export type Credit = { Name: string; Role: string };
+export type Credit = { Name: string; Role: string; Profile?: string };
 export type Trailer = { Name: string; Key: string; Site: string };
 export type MediaRecord = {
   id: string;

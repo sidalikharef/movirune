@@ -35,6 +35,8 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           pnpm exec playwright install --with-deps chromium
+          pnpm --filter @movirune/desktop build:fixture
+          node tests/production-build.mjs
           node tests/desktop.mjs
           node tests/posters.mjs
           node tests/cinematic.mjs

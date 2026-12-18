@@ -11,7 +11,7 @@ const server = createServer(async (req, res) => {
   }
   try {
     const file = await readFile(
-      "apps/desktop/dist" + (path === "/" ? "/index.html" : path),
+      "apps/desktop/dist-fixture" + (path === "/" ? "/fixture.html" : path),
     );
     res.setHeader(
       "Content-Type",
