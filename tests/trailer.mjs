@@ -71,18 +71,12 @@ try {
   if (shots) await page.screenshot({ path: shots + "/cinematic-trailer.png" });
   await page.getByRole("button", { name: "Close trailer", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
-  assert.equal(
-    await page.evaluate(() => document.activeElement?.id),
-    "open",
-  );
+  await page.waitForFunction(() => document.activeElement?.id === "open");
   await page.locator("#open").click();
   await dialog.waitFor();
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
-  assert.equal(
-    await page.evaluate(() => document.activeElement?.id),
-    "open",
-  );
+  await page.waitForFunction(() => document.activeElement?.id === "open");
   await page.locator("#open-fallback").click();
   await dialog.waitFor();
   assert.equal(await page.locator(".floating-trailer iframe").count(), 0);
