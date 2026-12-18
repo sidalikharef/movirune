@@ -1,0 +1,43 @@
+"""Disposable HTTPS range server for the native transport test."""
+import http.server
+import pathlib
+import re
+import ssl
+import sys
+
+root = pathlib.Path(sys.argv[1])
+media = (root / "video.mp4").read_bytes()
+
+class RangeServer(http.server.BaseHTTPRequestHandler):
+    def log_message(self,*args):
+        pass
+    def do_GET(self):
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1:1/private")
+            self.end_headers()
+            return
+        match = re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range",""))
+        if not match:
+            return self.send_error(400)
+        start, last = map(int, match.groups())
+        end = min(last+1,len(media))
+        chunk=media[start:end]
+        if self.path == "/playlist":
+            chunk=b"#EXTM3U\n"+chunk[8:]
+        if self.path == "/malformed":
+            chunk=b"!"*len(chunk)
+        self.send_response(200 if self.path=="/ignored" else 206)
+        self.send_header("Content-Range",f"bytes {start+int(self.path=='/bad')}-{end-1}/{len(media)}")
+        self.send_header("Content-Length",str(len(chunk) + int(self.path=="/oversize")))
+        self.send_header("Content-Type","video/mp4")
+        self.send_header("ETag",'"changed"' if self.path=="/changed" and start else '"fixture"')
+        self.end_headers()
+        self.wfile.write(chunk)
+
+server=http.server.ThreadingHTTPServer(("127.0.0.1",0), RangeServer)
+context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(root/"server.pem",root/"server.key")
+server.socket=context.wrap_socket(server.socket,server_side=True)
+(root/"port").write_text(str(server.server_port))
+server.serve_forever()

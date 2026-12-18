@@ -113,8 +113,8 @@ pub struct Snapshot {
     paused: bool,
     muted: bool,
     buffering: bool,
-    position: Option<f64>,
-    duration: Option<f64>,
+    pub(super) position: Option<f64>,
+    pub(super) duration: Option<f64>,
     volume: Option<f64>,
     speed: Option<f64>,
     hw: String,
@@ -128,6 +128,7 @@ pub struct Snapshot {
 pub(super) struct Player {
     pub(super) output: super::Output,
     child: Child,
+    stream: Option<super::remote::Stream>,
     socket: BufReader<UnixStream>,
     seq: u64,
     deadline: Instant,
@@ -157,10 +158,17 @@ impl Player {
         Ok(Self {
             child,
             output: super::Output::External,
+            stream: None,
             socket: BufReader::new(parent),
             seq: 0,
             deadline: Instant::now(),
         })
+    }
+    pub(super) fn load(&mut self, stream: super::remote::Stream) -> io::Result<()> {
+        self.deadline = Instant::now() + Duration::from_secs(5);
+        self.request(json!(["loadfile", stream.address, "replace"]))?;
+        self.stream = Some(stream);
+        Ok(())
     }
     fn remaining(&self) -> io::Result<Duration> {
         self.deadline
