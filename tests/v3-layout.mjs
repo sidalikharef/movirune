@@ -20,7 +20,7 @@ const details = {
 };
 const browser = await chromium.launch();
 try {
-  for (const [width, height] of [[800, 600], [1100, 720], [1920, 1080]]) {
+  for (const [width, height] of [[800, 600], [1100, 720], [1366, 768], [1920, 1080], [2560, 1440], [3440, 1440]]) {
     const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -53,8 +53,8 @@ try {
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByRole("heading", { name: "Who's watching?" }).waitFor();
     await page.getByRole("button", { name: /Alex/ }).click();
-    await page.getByRole("button", { name: "View details" }).waitFor();
-    await page.getByRole("button", { name: "View details" }).click();
+    await page.getByRole("button", { name: "View details", exact: true }).waitFor();
+    await page.getByRole("button", { name: "View details", exact: true }).click();
     await page.getByRole("heading", { name: "Cast", exact: true }).waitFor();
     assert.equal(await page.locator(".mv-app").count(), 1);
     const headerBounds = async () => page.evaluate(() => {
@@ -95,6 +95,42 @@ try {
     assert.ok(beforeToggle.cards.length >= 3 && beforeToggle.cards.every((card) => card.width >= 120), "cast cards keep readable width");
     assert.ok(beforeToggle.art.every((ratio) => Math.abs(ratio - 0.75) < 0.08), "cast portraits maintain 3:4 ratio");
     assert.ok(beforeToggle.arrows >= 2, "shelves include navigation arrows");
+    const castHeights = await page.locator(".mv-cast .mv-person").evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().height));
+    assert.ok(castHeights.every((height) => Math.abs(height - castHeights[0]) < 1.5), "cast cards have identical heights");
+    if (await page.locator(".mv-app.sidebar-expanded").count()) {
+      const wordmark = await page.locator(".mv-sidebar-brand .mv-logo > span").evaluate((node) => ({ text: node.textContent, clipped: node.scrollWidth > node.clientWidth + 1, width: node.getBoundingClientRect().width }));
+      assert.equal(wordmark.text, "Movirune");
+      assert.ok(!wordmark.clipped, "expanded sidebar shows full Movirune wordmark");
+    }
+    const backdropCheck = await page.evaluate(() => {
+      const img = document.querySelector(".mv-backdrop-image");
+      if (!img) return { ok: true };
+      const rect = img.getBoundingClientRect();
+      const natural = img.naturalWidth / img.naturalHeight;
+      const rendered = rect.width / rect.height;
+      return { ok: Math.abs(natural - rendered) < 0.06, natural, rendered };
+    });
+    assert.ok(backdropCheck.ok, "cinematic backdrop preserves image aspect ratio");
+    const alignment = await page.evaluate(() => {
+      const hero = document.querySelector(".mv-backdrop")?.closest("section");
+      const heading = document.querySelector(".mv-cast-section h2, .mv-detail-page .mv-section h2, .mv-row h2");
+      if (!hero || !heading) return true;
+      const heroBox = hero.getBoundingClientRect();
+      const headingBox = heading.getBoundingClientRect();
+      const heroStyle = getComputedStyle(hero);
+      const heroStart = heroBox.left + parseFloat(heroStyle.paddingLeft);
+      return Math.abs(heroStart - headingBox.left) <= 2;
+    });
+    assert.ok(alignment, "hero and section content share the same starting gutter");
+    const poster = page.locator(".mv-poster").first();
+    if (await poster.count()) {
+      await poster.scrollIntoViewIfNeeded();
+      const boundsBefore = await poster.boundingBox();
+      await poster.hover();
+      await page.waitForTimeout(200);
+      const boundsAfter = await poster.boundingBox();
+      assert.ok(boundsBefore && boundsAfter && Math.abs(boundsBefore.x - boundsAfter.x) < 0.5 && Math.abs(boundsBefore.y - boundsAfter.y) < 0.5 && Math.abs(boundsBefore.width - boundsAfter.width) < 0.5 && Math.abs(boundsBefore.height - boundsAfter.height) < 0.5, "poster hover never changes card bounds");
+    }
     if (width === 1100) assert.ok(beforeToggle.sidebarWidth >= 210, "large window starts with expanded sidebar");
     if (width === 800) assert.ok(beforeToggle.sidebarWidth <= 80, "compact window starts with collapsed sidebar");
     const toggle = page.getByRole("button", { name: /sidebar$/i }).last();
@@ -139,8 +175,8 @@ try {
   });
   await guest.goto("https://app.test/");
   await guest.getByRole("button", { name: /Continue as guest/ }).click();
-  await guest.getByRole("button", { name: "View details" }).waitFor();
-  await guest.getByRole("button", { name: "View details" }).click();
+  await guest.getByRole("button", { name: "View details", exact: true }).waitFor();
+  await guest.getByRole("button", { name: "View details", exact: true }).click();
   await guest.getByRole("heading", { name: "Cast", exact: true }).waitFor();
   await guest.getByRole("button", { name: /Adaeze Okoye/ }).click();
   await guest.getByRole("heading", { name: "Adaeze Okoye", exact: true }).waitFor();
