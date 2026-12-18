@@ -273,3 +273,37 @@ func TestTVMaze(t *testing.T) {
 		t.Log(rows[0].Name, rows[0].ID)
 	}
 }
+
+func TestTrustedProxyClientIdentity(t *testing.T) {
+	proxied := api{proxyHeader: "Cf-Connecting-Ip"}
+	for _, remote := range []string{"127.0.0.1:41000", "[::1]:41000"} {
+		r := httptest.NewRequest("GET", "/v1/me", nil)
+		r.RemoteAddr = remote
+		r.Header.Set("CF-Connecting-IP", "203.0.113.9")
+		if got := proxied.clientIP(r); got != "203.0.113.9" {
+			t.Fatalf("trusted proxy client %s = %q", remote, got)
+		}
+		r.Header.Set("CF-Connecting-IP", "203.0.113.9, 10.0.0.1")
+		host := "127.0.0.1"
+		if remote == "[::1]:41000" {
+			host = "::1"
+		}
+		if got := proxied.clientIP(r); got != host {
+			t.Fatalf("multi-value proxy header accepted: %q", got)
+		}
+		r.Header.Set("CF-Connecting-IP", "not-an-ip")
+		if got := proxied.clientIP(r); got == "not-an-ip" {
+			t.Fatalf("invalid proxy header accepted: %q", got)
+		}
+	}
+	r := httptest.NewRequest("GET", "/v1/me", nil)
+	r.RemoteAddr = "192.0.2.10:41000"
+	r.Header.Set("CF-Connecting-IP", "203.0.113.9")
+	if got := proxied.clientIP(r); got != "192.0.2.10" {
+		t.Fatalf("untrusted remote used proxy header: %q", got)
+	}
+	direct := api{}
+	if got := direct.clientIP(r); got != "192.0.2.10" {
+		t.Fatalf("header used without trusted proxy config: %q", got)
+	}
+}

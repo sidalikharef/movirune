@@ -8,7 +8,7 @@ curl -f http://127.0.0.1:18181/readyz
 docker compose down
 ```
 
-Only the API binds to loopback. PostgreSQL 17 persists in the Compose volume. Compose down retains data. The non-root scratch image has no shell. The health probe assumes port 8080 inside the container. Shutdown drains requests for 12 seconds. Local Compose credentials bootstrap the database owner. Use separate migration and runtime roles, TLS, a secret manager, backups, managed ingress limits and explicit proxy trust before any deployment. No production deployment is configured.
+Behind a trusted local reverse proxy or Cloudflare Tunnel set `TRUSTED_PROXY_IP_HEADER=CF-Connecting-IP` so per-client rate limits use the proxy-validated client address only when the direct peer is loopback; forwarded headers from direct non-loopback peers are ignored. Only the API binds to loopback. PostgreSQL 17 persists in the Compose volume. Compose down retains data. The non-root scratch image has no shell. The health probe assumes port 8080 inside the container. Shutdown drains requests for 12 seconds. Local Compose credentials bootstrap the database owner. Use separate migration and runtime roles, TLS, a secret manager, backups, managed ingress limits and explicit proxy trust before any deployment. No production deployment is configured.
 
 For host development install Go 1.27.5 or newer, point DATABASE_URL at a local PostgreSQL instance, set LISTEN_ADDR (default 127.0.0.1:8080) and CORS_ORIGINS (space-separated exact browser origins, empty by default). Run go run ./cmd/api. Embedded numbered migrations are immutable. Startup fails on checksum drift. Add a new file to roll schema changes forward. Regenerate stable queries with sqlc v1.30.0 generate from apps/api.
 

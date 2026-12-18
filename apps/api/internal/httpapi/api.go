@@ -13,6 +13,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -25,13 +26,14 @@ import (
 )
 
 type api struct {
-	pool      *pgxpool.Pool
-	tmdb      *catalogue
-	community *community
-	mu        sync.Mutex
-	window    int64
-	hits      map[string]int
-	slots     chan struct{}
+	pool        *pgxpool.Pool
+	tmdb        *catalogue
+	community   *community
+	mu          sync.Mutex
+	window      int64
+	hits        map[string]int
+	slots       chan struct{}
+	proxyHeader string
 }
 type failure struct {
 	status int
@@ -61,6 +63,25 @@ func decode(r *http.Request, v any) error {
 	}
 	return nil
 }
+func (a *api) clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if a.proxyHeader != "" {
+		if source, err := netip.ParseAddr(host); err == nil && source.IsLoopback() {
+			if value := strings.TrimSpace(r.Header.Get(a.proxyHeader)); value != "" && !strings.Contains(value, ",") {
+				if client, err := netip.ParseAddr(value); err == nil && client.IsValid() && !client.IsUnspecified() && !client.IsMulticast() && !client.IsLinkLocalUnicast() {
+					return client.String()
+				}
+			}
+		}
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.String()
+	}
+	return host
+}
 func (a *api) allow(key string, limit int) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -81,7 +102,11 @@ func New(pool *pgxpool.Pool, origins []string) http.Handler {
 	return newHandler(pool, origins, newCommunity(strings.Fields(os.Getenv("COMMUNITY_MANIFESTS"))))
 }
 func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Handler {
-	a := &api{community: client, tmdb: &catalogue{token: os.Getenv("TMDB_READ_TOKEN"), client: provider}, pool: pool, slots: make(chan struct{}, 2)}
+	proxyHeader := strings.TrimSpace(os.Getenv("TRUSTED_PROXY_IP_HEADER"))
+	if proxyHeader != "" {
+		proxyHeader = http.CanonicalHeaderKey(proxyHeader)
+	}
+	a := &api{community: client, tmdb: &catalogue{token: os.Getenv("TMDB_READ_TOKEN"), client: provider}, pool: pool, slots: make(chan struct{}, 2), proxyHeader: proxyHeader}
 	mux := http.NewServeMux()
 	send := func(w http.ResponseWriter, status int, value any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -190,8 +215,8 @@ func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Ha
 				return
 			}
 		}
-		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-		if strings.HasPrefix(r.URL.Path, "/v1/") && !a.allow(ip, 600) {
+		client := a.clientIP(r)
+		if strings.HasPrefix(r.URL.Path, "/v1/") && !a.allow(client, 600) {
 			fail(w, busy)
 			return
 		}
