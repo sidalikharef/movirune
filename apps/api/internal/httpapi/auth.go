@@ -8,7 +8,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sidalikharef/movirune/apps/api/internal/db"
 	"golang.org/x/crypto/argon2"
-	"net"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -16,8 +15,7 @@ import (
 
 // Bound simultaneous memory-hard operations independently from connection count.
 func (a *api) admit(r *http.Request) bool {
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if !a.allow("auth:"+ip, 20) {
+	if !a.allow("auth:"+a.clientIP(r), 20) {
 		return false
 	}
 	select {
