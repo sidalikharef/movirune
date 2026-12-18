@@ -1,11 +1,23 @@
 import type { Identity } from "./Account";
 import { persistGuest, loadGuest, type Guest } from "./local";
 import { AccountError, type Change } from "@movirune/api-client";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import React, { lazy, Suspense, useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { demo } from "@movirune/api-client";
 import type { Title, Shelf, Source } from "@movirune/types";
-import { Brand } from "@movirune/ui";
+import { Brand, MetaBadges, TitleArt } from "@movirune/ui";
+import {
+  ContinueWatchingShelf,
+  FloatingResumeCard,
+  Hero,
+  MediaRail,
+} from "./CinematicHome";
+import {
+  nextIndex,
+  selectContinueWatching,
+  type ContinueWatchingEntry,
+} from "./cinematic";
 const Library = lazy(() =>
   import("./Diagnostics").then((m) => ({ default: m.Library })),
 );
@@ -41,65 +53,46 @@ const pages = Object.keys(icons) as Page[];
 const empty = {
   "Continue Watching": "No playback progress on this device.",
 };
+const resumeDismissKey = "movirune:resume-card-dismissed";
 
-function Rail({
-  label,
-  items,
-  open,
-}: {
-  label: string;
-  items: Title[];
-  open: (item: Title) => void;
-}) {
-  const rail = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState({ start: true, end: true });
+function readDismissed(): string[] {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(resumeDismissKey) || "[]");
+    return Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === "string").slice(-32)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function usePrefersReducedMotion() {
+  const [reduced, setReduced] = useState(
+    () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false,
+  );
   useEffect(() => {
-    const el = rail.current!;
-    const measure = () =>
-      setEdges({
-        start: el.scrollLeft < 1,
-        end: el.scrollLeft + el.clientWidth >= el.scrollWidth - 1,
-      });
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    el.addEventListener("scroll", measure);
-    measure();
-    return () => {
-      observer.disconnect();
-      el.removeEventListener("scroll", measure);
-    };
-  }, [items.length]);
+    const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (!media) return;
+    const update = () => setReduced(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, []);
+  return reduced;
+}
+
+function Synopsis({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const long = text.length > 220;
   return (
-    <section>
-      <header>
-        <h2>{label}</h2>
-        {!(edges.start && edges.end) &&
-          [-1, 1].map((dir) => (
-            <button
-              key={dir}
-              disabled={dir < 0 ? edges.start : edges.end}
-              aria-label={(dir < 0 ? "Previous " : "Next ") + label}
-              onClick={() => {
-                const el = rail.current!;
-                el.scrollBy({ left: dir * el.clientWidth * 0.78 });
-              }}
-            >
-              {dir < 0 ? "‹" : "›"}
-            </button>
-          ))}
-      </header>
-      <div ref={rail} className="rail">
-        {items.map((t) => (
-          <button className="poster" key={t.id} onClick={() => open(t)}>
-            <img loading="lazy" decoding="async" src={t.poster} alt="" />
-            <b>{t.title}</b>
-            <span>
-              {t.year} · {t.kind}
-            </span>
-          </button>
-        ))}
-      </div>
-    </section>
+    <div className={"synopsis" + (long && !expanded ? " is-clamped" : "")}>
+      <p className="overview">{text}</p>
+      {long ? (
+        <button type="button" className="text-button" onClick={() => setExpanded((value) => !value)}>
+          {expanded ? "Show less" : "Read more"}
+        </button>
+      ) : null}
+    </div>
   );
 }
 
@@ -164,7 +157,7 @@ function Sources({ id }: { id: string }) {
   );
 }
 
-function Episodes({ item }: { item: Title }) {
+function Episodes({ item, progress }: { item: Title; progress?: Guest["progress"] }) {
   const [index, pick] = useState(0);
   const episode = item.episodes[index];
   return (
@@ -185,7 +178,7 @@ function Episodes({ item }: { item: Title }) {
               </button>
             ))}
           </div>
-          <div className="actions">
+          <div className="actions episode-picker">
             {item.episodes.map(
               (x, i) =>
                 x.season === episode.season && (
@@ -202,6 +195,13 @@ function Episodes({ item }: { item: Title }) {
               <button onClick={() => pick(index + 1)}>Next episode →</button>
             )}
           </div>
+          {progress?.[episode.id] ? (
+            <p className="episode-progress-note">
+              {progress[episode.id].completed
+                ? "Watched"
+                : `${progress[episode.id].position} of ${progress[episode.id].duration} seconds watched`}
+            </p>
+          ) : null}
         </section>
       )}
       <Sources key={episode?.id ?? item.id} id={episode?.id ?? item.id} />
@@ -221,9 +221,14 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
   const active = useRef<Identity>({});
   const [savedTitle, chooseSaved] = useState<string>();
   const [resume, chooseResume] = useState<{ id: string; name: string }>();
+  const [resumeLocal, setResumeLocal] = useState<string>();
   const [live, setLive] = useState(false);
+  const [playerActive, setPlayerActive] = useState(false);
+  const [heroHeld, setHeroHeld] = useState(false);
+  const [dismissedResume, setDismissedResume] = useState<string[]>(readDismissed);
   const [syncStatus, status] = useState("");
   const [, render] = useState(0);
+  const reducedMotion = usePrefersReducedMotion();
   const { store } = identity;
   const prefs = store?.view ?? guest;
   function switchProfile(next: Identity) {
@@ -231,7 +236,9 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
       active.current.store?.stop();
       chooseSaved(undefined);
       chooseResume(undefined);
+      setResumeLocal(undefined);
       setLive(false);
+      setPlayerActive(false);
     }
     active.current = next;
     setIdentity(next);
@@ -271,9 +278,52 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
   const [sources, check] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const featured = items.slice(0, 4);
-  const item = detail ?? featured[slide];
+  const heroItem = featured[slide % Math.max(featured.length, 1)] ?? items[0];
+  const item = detail ?? heroItem;
   const saved = prefs.saved.includes(item.id);
   const shelves = Object.keys(rows) as Shelf[];
+  const continueEntries = selectContinueWatching(
+    guest.progress,
+    store ? store.view.history : undefined,
+    items,
+  );
+  const primaryResume = continueEntries[0];
+
+  useEffect(() => {
+    if (detail || live || page !== "Home" || heroHeld || reducedMotion || featured.length < 2)
+      return;
+    let timer: number | undefined;
+    const arm = () => {
+      if (document.hidden) return;
+      timer = window.setTimeout(() => {
+        rotate((index) => nextIndex(index, featured.length));
+        arm();
+      }, 8000);
+    };
+    const onVisibility = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (!document.hidden) arm();
+    };
+    arm();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [detail, live, page, heroHeld, reducedMotion, featured.length]);
+
+  useEffect(() => {
+    if (detail || live || page !== "Home" || featured.length < 2 || document.hidden) return;
+    const next = featured[nextIndex(slide, featured.length)];
+    if (!next?.backdrop) return;
+    const image = new Image();
+    image.decoding = "async";
+    image.src = next.backdrop;
+    return () => {
+      image.src = "";
+    };
+  }, [detail, live, page, slide, featured]);
+
   function toggle(key: "saved" | "hidden", value: string) {
     const values = prefs[key];
     const next = {
@@ -299,28 +349,105 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
     update(guestNext);
     void persistGuest(guestNext).catch(() => update((v) => ({ ...v, error: true })));
   }
+
   function open(title?: Title, showSources = false) {
     select(title);
     check(showSources);
+    setHeroHeld(false);
     window.scrollTo(0, 0);
-    requestAnimationFrame(() =>
-      heading.current?.focus({ preventScroll: true }),
-    );
+    requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }));
   }
   function navigate(next: Page) {
     chooseSaved(undefined);
     chooseResume(undefined);
+    setResumeLocal(undefined);
+    if (next === "Home") rotate(0);
     go(next);
     expand(false);
     open();
   }
+  function openLocalResume(id: string) {
+    chooseSaved(undefined);
+    chooseResume(undefined);
+    setResumeLocal(id);
+    go("Library");
+    expand(false);
+    open();
+  }
+  function resumeEntry(entry: ContinueWatchingEntry) {
+    if (entry.local) {
+      openLocalResume(entry.id);
+      return;
+    }
+    if (store) {
+      chooseSaved(undefined);
+      go("Discover");
+      expand(false);
+      open();
+      chooseResume({ id: entry.id, name: entry.name });
+      setLive(true);
+      return;
+    }
+    openLocalResume(entry.id);
+  }
+  function removeEntry(entry: ContinueWatchingEntry) {
+    if (store) {
+      void sync({ kind: "progress", item: entry.id, delete: true });
+      return;
+    }
+    const progress = { ...guest.progress };
+    delete progress[entry.id];
+    const next = { ...guest, progress };
+    update(next);
+    void persistGuest(next).catch(() => update((v) => ({ ...v, error: true })));
+    if (entry.local && isTauri())
+      void invoke("local_media_set_watched", { id: entry.id, watched: false }).catch(() => {});
+  }
+  function markEntryWatched(entry: ContinueWatchingEntry) {
+    if (store) {
+      void sync({
+        kind: "progress",
+        item: entry.id,
+        position: entry.duration,
+        duration: entry.duration,
+        completed: true,
+      });
+      return;
+    }
+    const nextProgress = {
+      ...guest.progress,
+      [entry.id]: {
+        name: entry.name,
+        position: entry.duration,
+        duration: entry.duration,
+        completed: true,
+      },
+    };
+    const next = { ...guest, progress: nextProgress };
+    update(next);
+    void persistGuest(next).catch(() => update((v) => ({ ...v, error: true })));
+    if (entry.local && isTauri())
+      void invoke("local_media_set_watched", { id: entry.id, watched: true }).catch(() => {});
+  }
+  function dismissResume(id: string) {
+    setDismissedResume((current) => {
+      const next = [...current.filter((value) => value !== id), id].slice(-32);
+      try {
+        sessionStorage.setItem(resumeDismissKey, JSON.stringify(next));
+      } catch {
+        /* session storage may be unavailable */
+      }
+      return next;
+    });
+  }
+
   useEffect(() => {
-    let active = true;
+    let alive = true;
     demo.search(query, "en").then((list) => {
-      if (active) results(list);
+      if (alive) results(list);
     });
     return () => {
-      active = false;
+      alive = false;
     };
   }, [query]);
   useEffect(() => {
@@ -351,6 +478,7 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
           {pages.map((name) => (
             <button
               key={name}
+              type="button"
               title={name}
               aria-label={name}
               aria-current={page === name ? "page" : undefined}
@@ -423,6 +551,8 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                 }
                 resume={resume}
                 toggle={toggle}
+                onPlayerActive={setPlayerActive}
+                language={store ? store.view.prefs.language : "en"}
                 demo={() => {
                   chooseSaved(undefined);
                   chooseResume(undefined);
@@ -431,104 +561,127 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                 addons={() => navigate("Add-ons")}
               />
             </Suspense>
-          ) : detail || page === "Home" ? (
+          ) : detail ? (
             <>
-              <article className={item.id === "demo-0" ? "wide" : ""}>
-                <img
-                  key={item.id}
-                  className="scene"
-                  src={item.backdrop}
-                  alt=""
-                />
-                {detail && (
+              <article className={"hero detail-hero" + (detail.id === "demo-0" ? " wide" : "")}>
+                <img key={detail.id} className="scene" src={detail.backdrop} alt="" />
+                <div className="hero-shade" aria-hidden="true" />
+                <div className="hero-copy">
                   <button className="back" onClick={() => open()}>
                     ← Back to {page}
                   </button>
-                )}
-                <small>Movirune · Fictional demo</small>
-                <h1 tabIndex={-1} ref={heading} className="hero-title">
-                  {item.title}
-                </h1>
-                <div className="meta">
-                  <b>★ {item.year > 2026 ? "Unrated" : item.rating}</b> ·{" "}
-                  {item.year} · {item.classification} · {item.minutes} min
-                  {item.kind === "series" ? " / episode" : ""} · {item.language}
-                </div>
-                <div className="genres">{item.genres.join("  /  ")}</div>
-                <p className="overview">{item.overview}</p>
-                {detail && item.director && (
-                  <p className="credits-line">
-                    Director · {item.director}
-                    <br />
-                    Cast · {item.cast?.join(", ")}
-                  </p>
-                )}
-                <div className="actions">
-                  {!detail && (
-                    <button className="primary" onClick={() => open(item)}>
-                      View details
-                    </button>
+                  <small>Movirune · Fictional demo</small>
+                  <TitleArt title={detail.title} headingRef={heading} className="hero-title" />
+                  <MetaBadges
+                    items={[
+                      { label: detail.kind === "series" ? "Series" : "Film", tone: "type" as const },
+                      String(detail.year),
+                      detail.classification,
+                      ...detail.genres,
+                      {
+                        key: "rating",
+                        label:
+                          detail.year > 2026
+                            ? "Unrated"
+                            : `★ ${detail.rating.toFixed(1)} · Movirune demo`,
+                        tone: "rating" as const,
+                      },
+                      {
+                        label:
+                          detail.kind === "series"
+                            ? `${detail.episodes.length || 1} episodes · ${detail.minutes} min`
+                            : `${detail.minutes} min`,
+                        tone: "muted" as const,
+                      },
+                    ]}
+                  />
+                  <div className="genres">{detail.genres.join("  /  ")}</div>
+                  <Synopsis text={detail.overview} />
+                  {detail.director && (
+                    <p className="credits-line">
+                      Director · {detail.director}
+                      <br />
+                      Cast · {detail.cast?.join(", ")}
+                    </p>
                   )}
-                  <button className={detail ? "primary" : ""} onClick={() => {
-                      if (detail)
+                  <div className="actions hero-actions">
+                    <button
+                      className="primary"
+                      onClick={() => {
                         document.getElementById("sources")?.scrollIntoView();
-                      else open(item, true);
-                    }}
-                  >
-                    View sources
-                  </button>
-                  <button
-                    aria-pressed={saved}
-                    onClick={() => toggle("saved", item.id)}
-                  >
-                    {saved ? "✓ Saved" : "+ Watchlist"}
-                  </button>
+                      }}
+                    >
+                      View sources
+                    </button>
+                    <button
+                      aria-pressed={saved}
+                      className="secondary"
+                      onClick={() => toggle("saved", detail.id)}
+                    >
+                      {saved ? "✓ Saved" : "+ Watchlist"}
+                    </button>
+                  </div>
                 </div>
-                {!detail && (
-                  <div className="dots">
-                    {featured.map((t, i) => (
-                      <button
-                        key={t.id}
-                        aria-label={"Feature " + t.title}
-                        aria-pressed={i === slide}
-                        onClick={() => rotate(i)}
-                      />
-                    ))}
-                  </div>
-                )}
               </article>
-              {detail ? (
-                <>
-                  <div id="sources">
-                    <Episodes key={item.id} item={item} />
-                  </div>
-                  <Rail
-                    label="More to explore"
-                    items={items.filter((x) => x.id !== item.id)}
+              <div id="sources">
+                <Episodes key={detail.id} item={detail} progress={store ? undefined : guest.progress} />
+              </div>
+              <MediaRail
+                label="More to explore"
+                items={items.filter((x) => x.id !== detail.id)}
+                open={open}
+              />
+            </>
+          ) : page === "Home" ? (
+            <>
+              <Hero
+                item={heroItem}
+                slide={slide}
+                featured={featured}
+                saved={prefs.saved.includes(heroItem.id)}
+                headingRef={heading}
+                onSlide={rotate}
+                onDetails={(title) => open(title)}
+                onSources={(title) => open(title, true)}
+                onToggleSaved={(id) => toggle("saved", id)}
+                onHold={setHeroHeld}
+                onInteract={() => setHeroHeld(true)}
+              />
+              <ContinueWatchingShelf
+                entries={continueEntries}
+                onResume={resumeEntry}
+                onRemove={removeEntry}
+                onMarkWatched={markEntryWatched}
+              />
+              {shelves
+                .filter((key) => !prefs.hidden.includes(key))
+                .map((key) => (
+                  <MediaRail
+                    key={key}
+                    label={key}
+                    items={rows[key]
+                      .map((id) => items.find((x) => x.id === id))
+                      .filter((title): title is Title => Boolean(title))}
                     open={open}
                   />
-                </>
-              ) : (
-                <>
-                  {shelves
-                    .filter((k) => !prefs.hidden.includes(k))
-                    .map((k) => (
-                      <Rail
-                        key={k}
-                        label={k}
-                        items={rows[k].map((id) =>
-                          items.find((x) => x.id === id)!,
-                        )}
-                        open={open}
-                      />
-                    ))}
-                  {shelves.every((k) => prefs.hidden.includes(k)) && (
-                    <button onClick={() => navigate("Settings")}>
-                      Choose home rows
-                    </button>
-                  )}
-                </>
+                ))}
+              {shelves.every((key) => prefs.hidden.includes(key)) && (
+                <button onClick={() => navigate("Settings")}>
+                  Choose home rows
+                </button>
               )}
+              {primaryResume &&
+              !dismissedResume.includes(primaryResume.id) &&
+              !playerActive ? (
+                <FloatingResumeCard
+                  entry={primaryResume}
+                  onResume={(entry) => {
+                    dismissResume(entry.id);
+                    resumeEntry(entry);
+                  }}
+                  onDismiss={dismissResume}
+                />
+              ) : null}
             </>
           ) : (
             <section className="page">
@@ -578,12 +731,29 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                 )}
               {page === "Library" ? (
                 <Library
+                  autoResumeId={resumeLocal}
+                  onResumeHandled={() => setResumeLocal(undefined)}
+                  onPlayerActive={setPlayerActive}
                   onProgress={(id, progress) => {
+                    if (store) {
+                      if (progress)
+                        void sync({
+                          kind: "progress",
+                          item: id,
+                          position: progress.position,
+                          duration: progress.duration,
+                          completed: progress.completed,
+                        });
+                      else void sync({ kind: "progress", item: id, delete: true });
+                      return;
+                    }
                     const next = { ...guest, progress: { ...guest.progress } };
                     if (!progress) delete next.progress[id];
                     else next.progress[id] = progress;
                     update(next);
-                    void persistGuest(next).catch(() => update((v) => ({ ...v, error: true })));
+                    void persistGuest(next).catch(() =>
+                      update((v) => ({ ...v, error: true })),
+                    );
                   }}
                 />
               ) : page === "Add-ons" ? (
@@ -612,14 +782,14 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
               ) : page === "Settings" ? (
                 <>
                   <h2>Home rows</h2>
-                  {shelves.map((k) => (
-                    <label key={k}>
+                  {shelves.map((key) => (
+                    <label key={key}>
                       <input
                         type="checkbox"
-                        checked={!prefs.hidden.includes(k)}
-                        onChange={() => toggle("hidden", k)}
+                        checked={!prefs.hidden.includes(key)}
+                        onChange={() => toggle("hidden", key)}
                       />{" "}
-                      {k}
+                      {key}
                     </label>
                   ))}
                   {store ? (
@@ -701,8 +871,38 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                     Object.entries(guest.progress).map(([id, progress]) => (
                       <article key={id}>
                         <h2>{progress.name}</h2>
-                        <p>{progress.completed ? "Completed" : progress.position + " of " + progress.duration + " seconds"}</p>
-                        <button onClick={() => navigate("Library")}>Open in Library</button>
+                        <p>
+                          {progress.completed
+                            ? "Completed"
+                            : progress.position + " of " + progress.duration + " seconds"}
+                        </p>
+                        <div className="actions">
+                          <button onClick={() => navigate("Library")}>Open in Library</button>
+                          {!progress.completed ? (
+                            <button
+                              onClick={() =>
+                                markEntryWatched({
+                                  id,
+                                  ...progress,
+                                  local: id.startsWith("local:"),
+                                })
+                              }
+                            >
+                              Mark watched
+                            </button>
+                          ) : null}
+                          <button
+                            onClick={() =>
+                              removeEntry({
+                                id,
+                                ...progress,
+                                local: id.startsWith("local:"),
+                              })
+                            }
+                          >
+                            Remove from Continue Watching
+                          </button>
+                        </div>
                       </article>
                     ))
                   )}
@@ -713,9 +913,9 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                   {store.view.history.size === 0 && (
                     <p>No progress in this profile.</p>
                   )}
-                  {Array.from(store.view.history, ([item, progress]) => (
-                    <article key={item}>
-                      <h2>{items.find((x) => x.id === item)?.title ?? item}</h2>
+                  {Array.from(store.view.history, ([entryId, progress]) => (
+                    <article key={entryId}>
+                      <h2>{items.find((x) => x.id === entryId)?.title ?? entryId}</h2>
                       <p>
                         {progress.completed
                           ? "Completed"
@@ -724,7 +924,7 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                             progress.duration +
                             " seconds"}
                       </p>
-                      {/^(tmdb:movie:|tmdb:tv:)[0-9]+$/.test(item) && (
+                      {/^(tmdb:movie:|tmdb:tv:)[0-9]+$/.test(entryId) && (
                         <button
                           onClick={() => {
                             chooseSaved(undefined);
@@ -732,8 +932,8 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                             expand(false);
                             open();
                             chooseResume({
-                              id: item,
-                              name: items.find((x) => x.id === item)?.title ?? item,
+                              id: entryId,
+                              name: items.find((x) => x.id === entryId)?.title ?? entryId,
                             });
                             setLive(true);
                           }}
@@ -741,12 +941,27 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                           Resume
                         </button>
                       )}
+                      {!progress.completed ? (
+                        <button
+                          onClick={() =>
+                            void sync({
+                              kind: "progress",
+                              item: entryId,
+                              position: progress.duration,
+                              duration: progress.duration,
+                              completed: true,
+                            })
+                          }
+                        >
+                          Mark as watched
+                        </button>
+                      ) : null}
                       <button
                         onClick={() => {
                           if (
                             confirm("Remove this entry from viewing history?")
                           )
-                            void sync({ kind: "progress", item, delete: true });
+                            void sync({ kind: "progress", item: entryId, delete: true });
                         }}
                       >
                         Remove from history
@@ -768,7 +983,7 @@ function Shell({ items, rows, initial }: Catalogue & { initial: Guest }) {
                     />
                   )}
                   {filtered.length ? (
-                    <Rail
+                    <MediaRail
                       label={
                         filtered.length === 1
                           ? "1 title"

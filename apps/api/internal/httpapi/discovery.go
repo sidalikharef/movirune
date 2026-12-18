@@ -81,7 +81,11 @@ func (q lookup) path() (string, error) {
 			return "", bad
 		}
 		path = q.Kind + "/" + strconv.Itoa(q.ID)
-		values = url.Values{"append_to_response": {"credits,recommendations,images,videos"}, "include_image_language": {"en,null"}}
+		logoLanguages := "en,null"
+		if q.Language != "" {
+			logoLanguages = q.Language + ",en,null"
+		}
+		values = url.Values{"append_to_response": {"credits,recommendations,images,videos"}, "include_image_language": {logoLanguages}}
 		if q.Season != nil {
 			if q.Kind != "tv" || *q.Season < 0 || *q.Season > 999 {
 				return "", bad
@@ -170,7 +174,7 @@ func clean(s string, n int) string {
 	}
 	return strings.TrimSpace(s)
 }
-func normalize(t rawTitle, kind string, detail bool) (media, bool) {
+func normalize(t rawTitle, kind string, detail bool, preferred string) (media, bool) {
 	name, date := t.Title, t.Release
 	if kind == "tv" {
 		name, date = t.Name, t.First
@@ -229,30 +233,46 @@ func normalize(t rawTitle, kind string, detail bool) (media, bool) {
 			m.Trailers = append(m.Trailers, trailer{Name: clean(v.Name, 120), Key: v.Key, Site: v.Site})
 		}
 	}
-	m.Logo = pickLogo(t.Images.Logos)
+	m.Logo = pickLogo(t.Images.Logos, preferred, t.Language)
 	m.Related = normalizeList(t.Recommendations.Results, kind)
 	return m, true
 }
-func pickLogo(logos []image) string {
-	best := ""
+func pickLogo(logos []image, preferred, original string) string {
+	fallback, english, originalLogo := "", "", ""
 	for _, l := range logos {
 		if !imagePath.MatchString(l.Path) {
 			continue
 		}
-		if l.Lang == nil || *l.Lang == "en" {
+		language := ""
+		if l.Lang != nil {
+			language = *l.Lang
+		}
+		if preferred != "" && language == preferred {
 			return l.Path
 		}
-		if best == "" {
-			best = l.Path
+		if original != "" && language == original && originalLogo == "" {
+			originalLogo = l.Path
+		}
+		if language == "en" && english == "" {
+			english = l.Path
+		}
+		if fallback == "" {
+			fallback = l.Path
 		}
 	}
-	return best
+	if originalLogo != "" {
+		return originalLogo
+	}
+	if english != "" {
+		return english
+	}
+	return fallback
 }
 func normalizeList(rows []rawTitle, kind string) []media {
 	items := []media{}
 	seen := map[string]bool{}
 	for _, t := range rows {
-		if m, ok := normalize(t, kind, false); ok && !seen[m.ID] {
+		if m, ok := normalize(t, kind, false, ""); ok && !seen[m.ID] {
 			items = append(items, m)
 			seen[m.ID] = true
 		}
@@ -355,7 +375,7 @@ func (c *catalogue) fetch(ctx context.Context, path string, q lookup) (resultPag
 			}
 			page.Items = append(page.Items, m)
 		} else {
-			m, ok := normalize(t, q.Kind, true)
+			m, ok := normalize(t, q.Kind, true, q.Language)
 			if !ok || t.ID != q.ID {
 				return empty, unavailable
 			}

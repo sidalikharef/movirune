@@ -84,3 +84,26 @@ func TestLookupPaths(t *testing.T) {
 		t.Fatal(path)
 	}
 }
+
+func TestLogoLanguagePreference(t *testing.T) {
+	logos := []image{
+		{Path: "/fallback.png", Lang: nil},
+		{Path: "/english.png", Lang: ptrString("en")},
+		{Path: "/original.png", Lang: ptrString("ja")},
+		{Path: "/selected.png", Lang: ptrString("fr")},
+	}
+	if got := pickLogo(logos, "fr", "ja"); got != "/selected.png" {
+		t.Fatalf("selected language logo: %s", got)
+	}
+	if got := pickLogo(logos, "de", "ja"); got != "/original.png" {
+		t.Fatalf("original language fallback: %s", got)
+	}
+	if got := pickLogo(logos[:2], "", "ja"); got != "/english.png" {
+		t.Fatalf("english fallback: %s", got)
+	}
+	if got := pickLogo(logos[:1], "", "ja"); got != "/fallback.png" {
+		t.Fatalf("first usable fallback: %s", got)
+	}
+}
+
+func ptrString(value string) *string { return &value }
