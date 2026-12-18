@@ -22,3 +22,13 @@ See [development workflow](docs/development/workflow.md) for branch naming, stac
 Keep the poster button and its caption transparent in every interaction state. Run node tests/posters.mjs against production output after changing card, rail or shared button styles. Keep live provider data separate from demo fixtures. Never put provider credentials in Vite inputs.
 
 Keep desktop alpha packages unsigned and for validation only. Verify package contents in isolation. Run the disposable TLS range test for transport changes and distinguish X11 playback from Wayland, Windows and hardware decoder acceptance.
+
+## Desktop-first development policy
+
+Until the repository owner explicitly approves expansion, freeze new feature work for VIDAA, Android TV, Google TV, LG webOS, Android/iOS mobile and additional web clients. Preserve existing platform code, shared contracts and passing builds, but prioritize the central backend, the desktop application, continuous owner testing, Linux desktop beta, Windows desktop beta and stable desktop release preparation. Do not introduce unrelated product features that delay desktop release readiness.
+
+## Major-milestone deployment policy
+
+After every major development milestone: implement and test the work; open a focused PR to `develop`; wait for required CI; merge only validated work into `develop`; inspect changes since the deployed backend revision and redeploy the backend when API code, auth, sessions, profiles, schema, provider APIs, sync contracts, device management, dependencies, security or deployment configuration changed; apply safe additive migrations after a verified backup; verify public HTTPS health, authentication and synchronization; build the latest desktop application locally with the trusted alpha account service; run real-backend integration tests; and provide the owner fresh installation/launch commands.
+
+Track deployed backend SHA and local desktop build SHA explicitly; they may differ only when API contracts are compatible. Never deploy `main`, never execute untrusted PR code on the home server, never overwrite the live PostgreSQL volume, preserve Cloudflare routes and unrelated applications, and never interrupt owner playback or replace the installed desktop package automatically. For frontend-only changes, verify API compatibility and rebuild/test the desktop build without unnecessary backend restarts.
