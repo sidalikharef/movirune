@@ -117,16 +117,12 @@ let accountOrigin = "";
 let command;
 let args;
 if (options.mode === "build-alpha") {
+  const officialOrigin = "https://movirune-server.sidalikharef.cc";
   const alphaOrigin = validateOrigin(
-    childEnv.MOVIRUNE_ALPHA_ACCOUNT_ORIGIN || childEnv.MOVIRUNE_ACCOUNT_ORIGIN || "",
+    childEnv.MOVIRUNE_ALPHA_ACCOUNT_ORIGIN || childEnv.MOVIRUNE_ACCOUNT_ORIGIN || officialOrigin,
     "alpha account origin",
   );
-  if (!alphaOrigin) {
-    throw new Error(
-      "set MOVIRUNE_ALPHA_ACCOUNT_ORIGIN (or MOVIRUNE_ACCOUNT_ORIGIN) in apps/desktop/.env.local, e.g. from apps/desktop/.env.example",
-    );
-  }
-  childEnv.MOVIRUNE_ALPHA_ACCOUNT_ORIGIN = alphaOrigin;
+  childEnv.MOVIRUNE_ALPHA_ACCOUNT_ORIGIN = alphaOrigin || officialOrigin;
   accountOrigin = alphaOrigin;
   command = "bash";
   args = [join(root, "scripts/rpm-alpha.sh")];

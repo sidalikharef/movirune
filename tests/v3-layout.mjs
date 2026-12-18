@@ -56,6 +56,18 @@ try {
     await page.getByRole("button", { name: "View details" }).click();
     await page.getByRole("heading", { name: "Cast", exact: true }).waitFor();
     assert.equal(await page.locator(".mv-app").count(), 1);
+    const headerBounds = async () => page.evaluate(() => {
+      const box = (selector) => { const node = document.querySelector(selector); if (!node) return null; const r = node.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
+      const logo = box(".mv-sidebar-brand .mv-logo-mark");
+      const wordmark = box(".mv-sidebar-brand .mv-logo > span");
+      const toggle = box(".mv-sidebar-toggle");
+      const overlaps = (a, b) => a && b && a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
+      return { logo, wordmark, toggle, overlap: overlaps(logo, toggle) || overlaps(wordmark, toggle), toggleArea: toggle ? Math.min(toggle.width, toggle.height) : 0 };
+    });
+    const initialHeader = await headerBounds();
+    assert.ok(initialHeader.logo && initialHeader.toggle, "sidebar logo and toggle exist");
+    assert.ok(!initialHeader.overlap, "collapse button must not overlap logo or wordmark");
+    assert.ok(initialHeader.toggleArea >= 32, "collapse button has a 32px+ interaction target");
     const beforeToggle = await page.evaluate(() => {
       const sidebar = document.querySelector(".mv-sidebar").getBoundingClientRect();
       const main = document.querySelector(".mv-main").getBoundingClientRect();
@@ -95,6 +107,8 @@ try {
     });
     assert.ok(toggled.width > 100 || toggled.width < 80, "toggle changes sidebar width");
     assert.ok(toggled.ok, "toggled sidebar does not overlap content");
+    const toggledHeader = await headerBounds();
+    assert.ok(!toggledHeader.overlap, "toggled sidebar header elements must not overlap");
     const scrollBefore = await page.locator(".mv-sidebar").evaluate((node) => node.getBoundingClientRect().top);
     await page.locator(".mv-main").evaluate((node) => node.scrollTo(0, 420));
     await page.waitForTimeout(80);

@@ -35,7 +35,7 @@ const iconPaths: Record<string, string> = {
   Search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6",
   Movies: "M3 7l17-4 1 4-18 4v10h18V11H3zM8 6l3 3m3-4 3 3",
   Series: "M3 5h18v13H3zM8 21h8",
-  "My Library": "M4 4v16M9 4v16M14 4l6 16",
+  "My Library": "M4 5h3v14H4zM9 5h3v14H9zM14.5 5.5l3.8-.8 2.2 13.2-3.8 1z",
   "Add-ons": "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6m-3-3h6",
   Settings: "M3 7h5m4 0h9M3 17h10m4 0h4M8 4h4v6H8zM13 14h4v6h-4z",
   Play: "M7 5v14l12-7z",
@@ -180,6 +180,20 @@ function useDiscovery(api: Accounts | undefined, profile: string | undefined, qu
     return () => control.abort();
   }, [api, profile, key]);
   return state;
+}
+
+function AuthRequired({ title, description, onSignIn, local }: { title: string; description: string; onSignIn: () => void; local?: boolean }) {
+  return (
+    <div className="mv-page">
+      <section className="mv-auth-required">
+        <span className="mv-auth-required-mark"><Icon name="Lock" size={22} /></span>
+        <h2>{title}</h2>
+        <p>{description}</p>
+        {local ? <p className="mv-muted">Local media and guest watch progress remain available on this device.</p> : null}
+        <button className="mv-btn primary" onClick={onSignIn}>Sign in</button>
+      </section>
+    </div>
+  );
 }
 
 function MediaRow({ title, query, api, profile, onOpen }: {
@@ -748,6 +762,13 @@ export default function AppV3() {
   const [, setTick] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const compactViewport = useMediaQuery("(max-width: 999px)");
+  const [documentHidden, setDocumentHidden] = useState(false);
+  useEffect(() => {
+    const update = () => setDocumentHidden(document.hidden);
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
   useEffect(() => {
     if (typeof localStorage !== "undefined" && localStorage.getItem("movirune:sidebar-expanded") === null) setSidebarOpen(!compactViewport);
   }, [compactViewport]);
@@ -1077,7 +1098,7 @@ export default function AppV3() {
           <button type="button" className="mv-sidebar-toggle" aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"} aria-expanded={sidebarOpen} title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"} onClick={toggleSidebar}><Icon name="Chevron" size={18} /></button>
         </div>
         <nav>
-          {navItems.map((item) => <button key={item} aria-label={item} title={sidebarOpen ? undefined : item} className={page === item && !detailId && !personId ? "active" : ""} onClick={() => { setPage(item); setDetailId(undefined); setPersonId(undefined); }}><Icon name={item === "My Library" ? "Movies" : item} /><span>{item}</span></button>)}
+          {navItems.map((item) => <button key={item} aria-label={item} title={sidebarOpen ? undefined : item} className={page === item && !detailId && !personId ? "active" : ""} onClick={() => { setPage(item); setDetailId(undefined); setPersonId(undefined); }}><Icon name={item} /><span>{item}</span></button>)}
         </nav>
         <div className="mv-sidebar-bottom">
           <button aria-label="Settings" title={sidebarOpen ? undefined : "Settings"} className={page === "Settings" && !detailId && !personId ? "active" : ""} onClick={() => { setPage("Settings"); setDetailId(undefined); setPersonId(undefined); }}><Icon name="Settings" /><span>Settings</span></button>
@@ -1098,7 +1119,7 @@ export default function AppV3() {
           <DetailsView api={api} profile={profileId} id={detailId} history={store?.view.history ?? new Map()} saved={saved} onToggleSaved={(id) => void toggleSaved(id)} onClose={() => setDetailId(undefined)} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id) => { setPersonId(id); resetMainScroll(); }} onOpenRelated={(id) => { setDetailId(id); resetMainScroll(); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
         ) : page === "Home" ? (
           <>
-            {!profileId ? <section className="mv-guest-hero"><Logo /><h1>Welcome to Movirune</h1><p>Sign in to discover real movies and series, sync your watchlist and continue watching across devices.</p><div className="mv-actions"><button className="mv-btn primary" onClick={() => { setStage("auth"); setGuestMode(false); }}>Sign in</button><button className="mv-btn" onClick={() => { setPage("My Library"); }}>Open local library</button></div></section> : (
+            {!profileId ? <section className="mv-guest-hero"><Logo /><h1>Welcome to Movirune</h1><p>Continue as a guest to use local media and device settings, or sign in to browse live metadata and synchronize profiles across devices.</p><div className="mv-actions"><button className="mv-btn primary" onClick={() => { setStage("auth"); setGuestMode(false); }}>Sign in</button><button className="mv-btn" onClick={() => { setPage("My Library"); }}>Open local library</button></div></section> : (
               <>
                 <Hero media={featured} saved={featured ? saved.includes(featured.id) : false} onDetails={() => featured && openDetails(featured)} onPlay={() => featured && openDetails(featured)} onWatchlist={() => featured && void toggleSaved(featured.id)} />
                 {trending.error && <div className="mv-inline-error">{trending.error}</div>}
@@ -1110,7 +1131,7 @@ export default function AppV3() {
             )}
           </>
         ) : page === "Discover" ? (
-          !profileId ? <div className="mv-empty-state"><h2>Discover needs an account</h2><p>Sign in to browse real metadata from enabled providers.</p><button className="mv-btn primary" onClick={() => setStage("auth")}>Sign in</button></div> :
+          !profileId ? <AuthRequired title="Discover films and series" description="Sign in to sync profiles and browse live metadata from enabled providers." onSignIn={() => setStage("auth")} /> :
           <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Discover</span><h1>Find something to watch</h1><p>Curated shelves from enabled metadata providers.</p></div></div>
             <MediaRow title="Trending this week" query={{ kind: "movie", feed: "trending", page: 1, language: "en" }} api={api!} profile={profileId} onOpen={openDetails} />
             <MediaRow title="Popular films" query={{ kind: "movie", feed: "popular", page: 1, language: "en" }} api={api!} profile={profileId} onOpen={openDetails} />
@@ -1119,31 +1140,33 @@ export default function AppV3() {
             <MediaRow title="Upcoming movies" query={{ kind: "movie", feed: "upcoming", page: 1, language: "en" }} api={api!} profile={profileId} onOpen={openDetails} />
           </div>
         ) : page === "Search" ? (
-          <div className={"mv-search-page" + (debounced ? " has-query" : "")}>
-            {!debounced && <div className="mv-poster-wall" aria-hidden="true">{[0, 1, 2].map((row) => <div className={"mv-wall-row row-" + row} key={row}>{Array.from({ length: 12 }, (_, i) => { const item = posterWall.data?.Items[(i + row * 3) % Math.max(posterWall.data.Items.length, 1)]; const src = artwork(item?.Poster); return src ? <img key={i} src={src} alt="" loading="lazy" /> : <span key={i} className="mv-art-fallback" />; })}</div>)}</div>}
-            <div className="mv-search-inner">
-              <div className="mv-search-box"><Icon name="Search" size={22} /><input ref={searchRef} type="search" autoFocus={false} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search movies, series, or actors…" aria-label="Search movies and series" /><kbd>Ctrl K</kbd>{search && <button className="mv-icon-btn" aria-label="Clear search" onClick={() => setSearch("")}><Icon name="Close" /></button>}</div>
+          <div className={"mv-search-page" + (debounced ? " has-query" : "") + (documentHidden ? " is-paused" : "")}>
+            {!profileId && <div className="mv-search-inner"><AuthRequired title="Search movies and series" description="Sign in to search live metadata and sync your library across devices." onSignIn={() => setStage("auth")} /></div>}
+            {profileId && !debounced && <div className="mv-poster-wall" aria-hidden="true">{[0, 1, 2].map((row) => <div className={"mv-wall-row row-" + row} key={row}>{Array.from({ length: 12 }, (_, i) => { const item = posterWall.data?.Items[(i + row * 3) % Math.max(posterWall.data.Items.length, 1)]; const src = artwork(item?.Poster); return src ? <img key={i} src={src} alt="" loading="lazy" /> : <span key={i} className="mv-art-fallback" />; })}</div>)}</div>}
+            {profileId && <div className="mv-search-inner">
+              <div className="mv-search-box"><Icon name="Search" size={22} /><input ref={searchRef} type="search" autoFocus={false} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search movies and series…" aria-label="Search movies and series" /><kbd>Ctrl K</kbd>{search && <button className="mv-icon-btn" aria-label="Clear search" onClick={() => setSearch("")}><Icon name="Close" /></button>}</div>
               {!debounced ? <div className="mv-search-empty"><h2>Search across movies and series</h2><p>Type a title to search enabled metadata providers in one place.</p>{localStorage.getItem("movirune:recent-searches") ? <div className="mv-chip-row">{JSON.parse(localStorage.getItem("movirune:recent-searches") || "[]").slice(0, 5).map((q: string) => <button key={q} className="mv-chip" onClick={() => setSearch(q)}>{q}</button>)}</div> : null}</div> : (
                 <div className="mv-results">
                   <div className="mv-result-tabs">{(["all", "movie", "tv"] as const).map((t) => <button key={t} className={searchType === t ? "active" : ""} onClick={() => setSearchType(t)}>{t === "all" ? "All" : t === "movie" ? "Movies" : "Series"}</button>)}</div>
                   {searchLoading ? <SkeletonCards count={10} /> : searchError ? <div className="mv-inline-error">{searchError}</div> : searchResults.length ? <div className="mv-grid">{searchResults.map((m) => <Poster key={m.id} media={m} onOpen={(media) => { if (!profileId) return; const recent = JSON.parse(localStorage.getItem("movirune:recent-searches") || "[]").filter((x: string) => x !== debounced); localStorage.setItem("movirune:recent-searches", JSON.stringify([debounced, ...recent].slice(0, 8))); openDetails(media); }} />)}</div> : <div className="mv-empty-state"><h3>No results for “{debounced}”</h3><p>Try another title, or check that the metadata provider is enabled and configured.</p></div>}
                 </div>
               )}
-            </div>
+            </div>}
           </div>
         ) : page === "Movies" ? (
-          !profileId ? <div className="mv-empty-state"><h2>Movies need an account</h2><p>Sign in to browse real movie metadata.</p></div> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Movies</span><h1>Films</h1><p>Popular and trending movies from enabled metadata providers.</p></div></div>{movies.loading ? <SkeletonCards count={12} /> : movies.error ? <div className="mv-inline-error">{movies.error}</div> : <div className="mv-grid">{movies.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Upcoming" query={{ kind: "movie", feed: "upcoming", page: 1, language: "en" }} api={api!} profile={profileId} onOpen={openDetails} /></div>
+          !profileId ? <AuthRequired title="Browse movies" description="Sign in to browse live movie metadata, ratings and recommendations." onSignIn={() => setStage("auth")} /> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Movies</span><h1>Films</h1><p>Popular and trending movies from enabled metadata providers.</p></div></div>{movies.loading ? <SkeletonCards count={12} /> : movies.error ? <div className="mv-inline-error">{movies.error}</div> : <div className="mv-grid">{movies.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Upcoming" query={{ kind: "movie", feed: "upcoming", page: 1, language: "en" }} api={api!} profile={profileId} onOpen={openDetails} /></div>
         ) : page === "Series" ? (
-          !profileId ? <div className="mv-empty-state"><h2>Series need an account</h2><p>Sign in to browse real series metadata.</p></div> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Series</span><h1>Television</h1><p>Trending and popular series from enabled metadata providers.</p></div></div>{series.loading ? <SkeletonCards count={12} /> : series.error ? <div className="mv-inline-error">{series.error}</div> : <div className="mv-grid">{series.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Popular series" query={{ kind: "tv", feed: "popular", page: 1, language: "en" }} api={api!} profile={profileId} onOpen={openDetails} /></div>
+          !profileId ? <AuthRequired title="Browse series" description="Sign in to browse live series metadata, seasons and episodes." onSignIn={() => setStage("auth")} /> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Series</span><h1>Television</h1><p>Trending and popular series from enabled metadata providers.</p></div></div>{series.loading ? <SkeletonCards count={12} /> : series.error ? <div className="mv-inline-error">{series.error}</div> : <div className="mv-grid">{series.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Popular series" query={{ kind: "tv", feed: "popular", page: 1, language: "en" }} api={api!} profile={profileId} onOpen={openDetails} /></div>
         ) : page === "My Library" ? (
           <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">My Library</span><h1>Your library</h1><p>Continue Watching, Watchlist and local media on this device.</p></div></div>
             <div className="mv-tabs"><span className="active">Continue Watching</span><span>Watchlist ({saved.length})</span><span>Local Media</span></div>
             <ContinueWatching store={store} guest={guest} api={api} profile={profileId} onOpen={openById} />
+            {!profileId && <div className="mv-inline-signin"><span>Local media works without an account. Sign in to sync your watchlist and profiles.</span><button className="mv-btn" onClick={() => setStage("auth")}>Sign in</button></div>}
             <section className="mv-section"><h2>Watchlist</h2>{saved.length ? <div className="mv-grid">{saved.map((id) => <button key={id} className="mv-card" onClick={() => openById(id)}><b>{id}</b><small>Saved title</small></button>)}</div> : <div className="mv-empty-state"><h3>Your watchlist awaits</h3><p>Save movies and series you want to watch later.</p></div>}</section>
             <section className="mv-section"><h2>Local media</h2>{guestMode ? <Library onProgress={(id, entry) => handleProgress(id, entry)} /> : <Library onProgress={(id, entry) => handleProgress(id, entry)} />}</section>
           </div>
         ) : page === "Add-ons" ? (
-          api && profileId ? <AddonsView api={api} profile={profileId} onToast={setToast} /> : <div className="mv-empty-state"><h2>Add-ons need an account and profile</h2><p>Sign in to configure declarative providers for your profile.</p></div>
+          api && profileId ? <AddonsView api={api} profile={profileId} onToast={setToast} /> : <AuthRequired title="Configure add-ons" description="Sign in to install and configure declarative metadata and source providers for your profile." onSignIn={() => setStage("auth")} />
         ) : page === "Settings" ? (
           <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} />
         ) : null}
