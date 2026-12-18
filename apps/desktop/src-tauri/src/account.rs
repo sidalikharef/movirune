@@ -44,13 +44,30 @@ fn effective_origin(runtime: Option<&str>, compiled: Option<&str>) -> Result<Str
         .ok_or(503u16)?;
     origin(&selected)
 }
+fn disabled(value: Option<&str>) -> bool {
+    value.is_some_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes"
+        )
+    })
+}
+fn account_disabled() -> bool {
+    disabled(std::env::var("MOVIRUNE_DISABLE_ACCOUNT").ok().as_deref())
+}
 fn configured() -> Result<String> {
+    if account_disabled() {
+        return Err(503u16);
+    }
     effective_origin(
         std::env::var("MOVIRUNE_ACCOUNT_ORIGIN").ok().as_deref(),
         build_origin(),
     )
 }
 pub fn account_environment() -> &'static str {
+    if account_disabled() {
+        return "guest";
+    }
     let runtime = std::env::var("MOVIRUNE_ACCOUNT_ORIGIN")
         .ok()
         .filter(|value| !value.is_empty());
@@ -290,6 +307,23 @@ pub async fn account_request(
         .await
         .dispatch(&host, &method, &path, body, generation, remember)
         .await
+}
+
+#[test]
+fn guest_override_flag_is_explicit() {
+    for value in ["1", "true", "TRUE", "yes", " yes "] {
+        assert!(disabled(Some(value)), "{value}");
+    }
+    for value in [
+        None,
+        Some(""),
+        Some("0"),
+        Some("false"),
+        Some("no"),
+        Some("random"),
+    ] {
+        assert!(!disabled(value), "{value:?}");
+    }
 }
 
 #[test]

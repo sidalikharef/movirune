@@ -8,7 +8,14 @@
     "lint": "eslint apps packages",
     "typecheck": "tsc && tsc -p apps/website",
     "build": "turbo run build",
-    "test": "node --import tsx --test tests/*.test.ts"
+    "test": "node --import tsx --test tests/*.test.ts",
+    "desktop:dev:alpha": "node scripts/desktop-launch.mjs dev",
+    "desktop:dev:alpha:x11": "node scripts/desktop-launch.mjs dev --x11",
+    "desktop:build:alpha": "node scripts/desktop-launch.mjs build-alpha",
+    "desktop:run:alpha": "node scripts/desktop-launch.mjs run",
+    "desktop:dev:local": "node scripts/desktop-launch.mjs dev --local-api",
+    "desktop:dev:guest": "node scripts/desktop-launch.mjs dev --guest",
+    "desktop:run:guest": "node scripts/desktop-launch.mjs run --guest"
   },
   "devDependencies": {
     "@types/react": "^18",

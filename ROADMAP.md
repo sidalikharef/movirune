@@ -14,6 +14,10 @@ Phase 0 established governance. Phase 1 covers workspace setup, playback contrac
 
 Tested means a documented result for a specific environment. Supported requires ongoing maintenance. Released requires an actual published build. No target currently has supported or released status. Historical device coverage depends on hardware and firmware.
 
+## Desktop-first focus (current)
+
+New platform expansion is frozen pending explicit owner approval. Preserve existing VIDAA/mobile/web source and contracts, but concentrate development on backend reliability, the Tauri/Rust/React desktop client, continuous owner testing against the live alpha service, Linux and Windows desktop beta readiness and stable desktop release preparation. The optional Go/PostgreSQL backend handles only accounts and synchronization; media transport and artwork remain client-side.
+
 ## Integration
 
 Each milestone enters `develop` through review. Only the founder may authorize and personally merge a stable promotion from `develop` into `main`. See the [development workflow](docs/development/workflow.md).

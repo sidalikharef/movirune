@@ -54,7 +54,9 @@ export function Account({
       <p>
         Guest mode.{" "}
         {native
-          ? "Linux sign-in requires a trusted MOVIRUNE_ACCOUNT_ORIGIN at launch or an alpha build configured with an account service."
+          ? environment === "guest"
+            ? "Guest-only mode is configured for this launch."
+            : "Linux sign-in requires a trusted MOVIRUNE_ACCOUNT_ORIGIN at launch or an alpha build configured with an account service."
           : "No account service configured."}
       </p>
     );
