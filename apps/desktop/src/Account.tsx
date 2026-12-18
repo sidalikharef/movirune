@@ -1,14 +1,15 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Accounts,
   AccountError,
   type Profile,
   type DeviceSession,
 } from "@movirune/api-client";
-import { isTauri } from "@tauri-apps/api/core";
+import { nativeAccount } from "./nativeAccount";
+import { isTauri, invoke } from "@tauri-apps/api/core";
 import { ProfileStore, purgeAccount } from "./local";
 
-const endpoint =
+const browserEndpoint =
   import.meta.env.VITE_MOVIRUNE_API ||
   (location.hostname === "127.0.0.1" ? "http://127.0.0.1:18181" : "");
 type Session = {
@@ -34,11 +35,22 @@ export function Account({
   const [devices, list] = useState<DeviceSession[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, say] = useState("");
-  if (isTauri() || !endpoint)
+  const native = isTauri();
+  const [endpoint, configure] = useState(native ? "" : browserEndpoint);
+  const [remember, persist] = useState(false);
+  useEffect(() => {
+    if (native)
+      void invoke<string>("account_origin")
+        .then(configure)
+        .catch(() => configure(""));
+  }, [native]);
+  if (!endpoint)
     return (
       <p>
-        Guest mode. Optional sign-in is available on the configured browser
-        client. Native secure sign-in is pending.
+        Guest mode.{" "}
+        {native
+          ? "Linux sign-in requires a trusted MOVIRUNE_ACCOUNT_ORIGIN at launch."
+          : "No account service configured."}
       </p>
     );
   async function perform(task: () => Promise<void>) {
@@ -53,6 +65,8 @@ export function Account({
           ? ((
               {
                 401: "Check your credentials or PIN.",
+                503: "Service or saved session unavailable. Guest mode is still available.",
+                507: "Secure storage failed. Check your system keyring or sign in for this session only.",
                 403: "Unlock this profile first.",
                 409: "Account already exists.",
                 429: "Too many attempts. Try again later.",
@@ -82,12 +96,18 @@ export function Account({
     action: "login" | "register",
   ) {
     const data = new FormData(form);
-    const api = new Accounts(endpoint);
+    const api = native
+      ? nativeAccount(endpoint, remember).api
+      : new Accounts(endpoint);
+    form.reset();
     await api.signIn(
       action,
       String(data.get("email")),
       String(data.get("password")),
     );
+    await enter(api);
+  }
+  async function enter(api: Accounts) {
     const me = await api.me();
     select({
       session: {
@@ -104,7 +124,10 @@ export function Account({
         <>
           <p>
             Local guest mode is always available. Signing in never imports guest
-            activity. Browser sessions last until reload or sign-out.
+            activity.{" "}
+            {native
+              ? "Account service · " + endpoint
+              : "Browser sessions last until reload or sign-out."}
           </p>
           <form
             key="authentication"
@@ -139,6 +162,36 @@ export function Account({
                 autoComplete="current-password"
               />
             </label>
+            {native && (
+              <>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    onChange={(e) => persist(e.currentTarget.checked)}
+                  />{" "}
+                  Remember me using Linux Secret Service
+                </label>
+                <p>
+                  {remember
+                    ? "A working system keyring is required."
+                    : "Session only. Credentials are discarded when you close the app."}
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void perform(async () => {
+                      const client = nativeAccount(endpoint, true);
+                      await client.restore();
+                      await enter(client.api);
+                    })
+                  }
+                >
+                  Restore saved session
+                </button>
+              </>
+            )}
             <div className="actions">
               <button disabled={busy} value="login">
                 Sign in
@@ -306,7 +359,7 @@ export function Account({
                 }
                 if (
                   !confirm(
-                    "Change your password and sign out on all devices? This removes cached profiles and unsent edits for this account in this browser.",
+                    "Change your password and sign out on all devices? This removes cached profiles and unsent edits for this account on this device.",
                   )
                 )
                   return;
@@ -430,7 +483,7 @@ export function Account({
                 void perform(async () => {
                   if (
                     !confirm(
-                      "Sign out and clear cached profiles and unsent edits for this account in this browser?",
+                      "Sign out and clear cached profiles and unsent edits for this account on this device?",
                     )
                   )
                     return;

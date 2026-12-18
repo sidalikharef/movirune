@@ -54,7 +54,15 @@ export class AccountError extends Error {
 export class Accounts {
   private tokens?: Tokens;
   private refreshing?: Promise<void>;
-  constructor(readonly origin: string) {
+  constructor(
+    readonly origin: string,
+    private readonly native?: (
+      path: string,
+      body: unknown,
+      method: string,
+      signal?: AbortSignal,
+    ) => Promise<unknown>,
+  ) {
     const url = new URL(origin);
     if (
       origin !== url.origin ||
@@ -73,6 +81,8 @@ export class Accounts {
     retry = true,
     signal?: AbortSignal,
   ): Promise<T> {
+    if (this.native)
+      return (await this.native(path, body, method, signal)) as T;
     const before = this.tokens;
     const response = await fetch(this.origin + "/v1/" + path, {
       method,
@@ -117,6 +127,14 @@ export class Accounts {
     return response.json();
   }
   async signIn(action: "login" | "register", email: string, password: string) {
+    if (this.native) {
+      await this.native(
+        action,
+        { email, password, device: "Linux desktop" },
+        "POST",
+      );
+      return;
+    }
     this.tokens = await this.request<Tokens>(action, {
       email,
       password,

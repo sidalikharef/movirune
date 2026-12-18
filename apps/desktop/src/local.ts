@@ -67,8 +67,7 @@ function open() {
   }));
 }
 async function local(key: string, value?: string): Promise<string | null> {
-  if (isTauri()) {
-    if (key !== "guest") throw Error("Web account required");
+  if (isTauri() && key === "guest") {
     return invoke("guest_state", { value: value ?? null });
   }
   const store = await open();
@@ -118,10 +117,23 @@ function normalizeGuest(value: unknown): Guest {
   for (const d of defaultGuestProviders) if (!seen.has(d.id)) providers.push(d);
   const progress: Record<string, LocalProgress> = {};
   if (v.progress && typeof v.progress === "object") {
-    for (const [key, raw] of Object.entries(v.progress as Record<string, unknown>).slice(0, 512)) {
+    for (const [key, raw] of Object.entries(
+      v.progress as Record<string, unknown>,
+    ).slice(0, 512)) {
       const p = (raw ?? {}) as Partial<LocalProgress>;
-      if (typeof p.name !== "string" || typeof p.position !== "number" || typeof p.duration !== "number") continue;
-      if (p.position < 0 || p.duration <= 0 || p.position > p.duration || p.duration > 31536000) continue;
+      if (
+        typeof p.name !== "string" ||
+        typeof p.position !== "number" ||
+        typeof p.duration !== "number"
+      )
+        continue;
+      if (
+        p.position < 0 ||
+        p.duration <= 0 ||
+        p.position > p.duration ||
+        p.duration > 31536000
+      )
+        continue;
       progress[key] = {
         name: p.name.slice(0, 180),
         position: Math.floor(p.position),
@@ -171,7 +183,11 @@ export async function loadGuest(): Promise<Guest> {
     try {
       return {
         ...normalizeGuest(
-          JSON.parse(localStorage.getItem(journal) ?? localStorage.getItem(oldKey) ?? "{}"),
+          JSON.parse(
+            localStorage.getItem(journal) ??
+              localStorage.getItem(oldKey) ??
+              "{}",
+          ),
         ),
         error: true,
       };

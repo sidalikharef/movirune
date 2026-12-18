@@ -1,7 +1,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[cfg(target_os = "linux")]
+mod account;
 mod guest;
 #[cfg(target_os = "linux")]
 mod surface;
+#[cfg(not(target_os = "linux"))]
+mod account {
+    #[tauri::command]
+    pub fn account_origin() -> Result<String, ()> {
+        Err(())
+    }
+    #[tauri::command]
+    pub fn account_request() -> Result<(), ()> {
+        Err(())
+    }
+}
 
 #[derive(serde::Serialize)]
 struct Diagnostics {
@@ -126,6 +139,8 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             diagnostics,
+            account::account_origin,
+            account::account_request,
             guest::guest_state,
             guest::local_folder_pick,
             guest::local_scan,

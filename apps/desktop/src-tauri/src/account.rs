@@ -1,0 +1,372 @@
+//! Linux account transport. Authentication tokens never enter the webview.
+use reqwest::{Client, Method, Url, redirect::Policy};
+use serde_json::{Value, json};
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+    time::Duration,
+};
+use tokio::sync::Mutex;
+
+type Result<T> = std::result::Result<T, u16>;
+#[derive(Default)]
+struct Session {
+    generation: u64,
+    access: String,
+    refresh: String,
+    remember: bool,
+}
+static CURRENT: Mutex<Session> = Mutex::const_new(Session {
+    generation: 0,
+    access: String::new(),
+    refresh: String::new(),
+    remember: false,
+});
+
+fn origin(raw: &str) -> Result<String> {
+    let url = Url::parse(raw).map_err(|_| 400u16)?;
+    if url.origin().ascii_serialization() != raw
+        || !(url.scheme() == "https"
+            || url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
+    {
+        return Err(400);
+    }
+    Ok(raw.to_owned())
+}
+fn configured() -> Result<String> {
+    origin(&std::env::var("MOVIRUNE_ACCOUNT_ORIGIN").map_err(|_| 503u16)?)
+}
+#[tauri::command]
+pub fn account_origin() -> Result<String> {
+    configured()
+}
+
+fn valid_route(method: &str, path: &str) -> bool {
+    let uuid = |s: &str| s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    if path.len() > 160 {
+        return false;
+    }
+    let parts: Vec<_> = path.split('/').collect();
+    match (method, parts.as_slice()) {
+        ("GET", ["me" | "sessions" | "profiles"])
+        | ("POST", ["login" | "register" | "restore" | "logout" | "profiles"])
+        | ("PUT", ["password"]) => true,
+        ("DELETE", ["sessions" | "profiles", id])
+        | ("PUT", ["profiles", id])
+        | (
+            "POST",
+            [
+                "profiles",
+                id,
+                "unlock" | "sync" | "community" | "discovery",
+            ],
+        )
+        | ("GET" | "PUT" | "DELETE", ["profiles", id, "addons", "tvmaze"])
+        | ("POST", ["profiles", id, "addons", "tvmaze", "search"]) => uuid(id),
+        ("GET", ["profiles", id, query]) => {
+            uuid(id)
+                && query
+                    .strip_prefix("sync?after=")
+                    .is_some_and(|v| v.parse::<u64>().is_ok())
+        }
+        _ => false,
+    }
+}
+
+fn token(v: &str) -> bool {
+    v.len() == 43
+        && v.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+// No shell, no secret in argv, no inherited terminal or diagnostic output.
+async fn keyring(host: &str, action: &'static str, secret: Option<String>) -> Result<String> {
+    let host = host.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut c = Command::new("/usr/bin/timeout");
+        c.args(["-k", "1", "10", "/usr/bin/secret-tool", action]);
+        if action == "store" {
+            c.arg("--label=Movirune desktop session");
+        }
+        let mut child = c
+            .args(["application", "org.movirune.desktop", "origin", &host])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| 503u16)?;
+        let mut input = child.stdin.take().ok_or(503u16)?;
+        let wrote = secret.is_none_or(|s| input.write_all(s.as_bytes()).is_ok());
+        drop(input);
+        let output = child.wait_with_output().map_err(|_| 503u16)?;
+        if !wrote || !output.status.success() {
+            return Err(503);
+        }
+        let text = String::from_utf8(output.stdout).map_err(|_| 503u16)?;
+        if action == "lookup" && !token(text.trim()) {
+            return Err(503);
+        }
+        Ok(text.trim().to_owned())
+    })
+    .await
+    .map_err(|_| 503u16)?
+}
+
+async fn send(
+    client: &Client,
+    host: &str,
+    method: &str,
+    path: &str,
+    body: &Value,
+    access: &str,
+) -> Result<Value> {
+    let mut req = client.request(
+        Method::from_bytes(method.as_bytes()).map_err(|_| 400u16)?,
+        format!("{host}/v1/{path}"),
+    );
+    if !access.is_empty() {
+        req = req.bearer_auth(access);
+    }
+    if !body.is_null() {
+        req = req.json(body);
+    }
+    let mut res = req.send().await.map_err(|_| 503u16)?;
+    if !res.status().is_success() {
+        return Err(res.status().as_u16());
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|_| 503u16)? {
+        if buf.len() + chunk.len() > 2 * 1024 * 1024 {
+            return Err(502);
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&buf).map_err(|_| 502)
+}
+impl Session {
+    async fn accept(&mut self, host: &str, pair: Value, remember: bool) -> Result<()> {
+        let read = |k: &str| {
+            pair[k]
+                .as_str()
+                .filter(|s| token(s))
+                .map(str::to_owned)
+                .ok_or(502u16)
+        };
+        let access = read("access")?;
+        let refresh = read("refresh")?;
+        if remember && keyring(host, "store", Some(refresh.clone())).await.is_err() {
+            self.clear();
+            return Err(507);
+        }
+        self.access = access;
+        self.refresh = refresh;
+        self.remember = remember;
+        Ok(())
+    }
+    fn clear(&mut self) {
+        *self = Session {
+            generation: self.generation + 1,
+            ..Default::default()
+        }
+    }
+    async fn rotate(&mut self, client: &Client, host: &str) -> Result<()> {
+        let pair = send(
+            client,
+            host,
+            "POST",
+            "refresh",
+            &json!({"refresh":self.refresh}),
+            "",
+        )
+        .await;
+        match pair {
+            Ok(pair) => self.accept(host, pair, self.remember).await,
+            Err(e) => {
+                if e == 401 {
+                    if self.remember {
+                        let _ = keyring(host, "clear", None).await;
+                    }
+                    self.clear();
+                }
+                Err(e)
+            }
+        }
+    }
+    async fn dispatch(
+        &mut self,
+        host: &str,
+        method: &str,
+        path: &str,
+        body: Value,
+        generation: u64,
+        remember: bool,
+    ) -> Result<Value> {
+        if !valid_route(method, path) || body.to_string().len() > 262144 {
+            return Err(400);
+        }
+        let client = Client::builder()
+            .redirect(Policy::none())
+            .no_proxy()
+            .timeout(Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(4))
+            .build()
+            .map_err(|_| 503u16)?;
+        if matches!(path, "register" | "login" | "restore") {
+            if path == "restore" {
+                let refresh = keyring(host, "lookup", None).await?;
+                self.clear();
+                self.refresh = refresh;
+                self.remember = true;
+                self.rotate(&client, host).await?;
+            } else {
+                let pair = send(&client, host, method, path, &body, "").await?;
+                self.clear();
+                self.accept(host, pair, remember).await?;
+            }
+            return Ok(json!({"generation":self.generation,"remembered":self.remember}));
+        }
+        if self.generation != generation || self.access.is_empty() {
+            return Err(401);
+        }
+        let mut result = send(&client, host, method, path, &body, &self.access).await;
+        if matches!(result, Err(401)) && path != "password" && !path.ends_with("/unlock") {
+            result = match self.rotate(&client, host).await {
+                Ok(()) => send(&client, host, method, path, &body, &self.access).await,
+                Err(e) => Err(e),
+            };
+        }
+        if path == "logout" || path == "password" && result.is_ok() {
+            let stored = self.remember;
+            self.clear();
+            if stored && keyring(host, "clear", None).await.is_err() {
+                return Err(507);
+            }
+        }
+        result
+    }
+}
+#[tauri::command]
+pub async fn account_request(
+    method: String,
+    path: String,
+    body: Value,
+    generation: u64,
+    remember: bool,
+) -> Result<Value> {
+    let host = configured()?;
+    CURRENT
+        .lock()
+        .await
+        .dispatch(&host, &method, &path, body, generation, remember)
+        .await
+}
+
+#[test]
+fn boundaries() {
+    for value in [
+        "http://example.org",
+        "http://127.0.0.1:18181/path",
+        "https://a@host",
+        "https://host?x",
+        "file:///tmp/a",
+    ] {
+        assert!(origin(value).is_err())
+    }
+    assert!(origin("http://127.0.0.1:18181").is_ok());
+    for p in [
+        "../login",
+        "refresh",
+        "//example.org",
+        "profiles/../sync",
+        "login?x",
+        "restore#",
+    ] {
+        assert!(!valid_route("POST", p))
+    }
+    assert!(!token("not a credential"));
+}
+
+#[test]
+#[ignore = "requires a disposable loopback API"]
+fn real_rotation() {
+    let host = origin(&std::env::var("MOVIRUNE_TEST_API").unwrap()).unwrap();
+    assert!(host.starts_with("http://127.0.0.1:"));
+    tauri::async_runtime::block_on(async {
+        let mut session = Session::default();
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let data = json!({"email":format!("alpha{nonce}@example.org"),"password":format!("Test!{nonce}"),"device":"Native test"});
+        let auth = session
+            .dispatch(&host, "POST", "register", data.clone(), 0, false)
+            .await
+            .unwrap();
+        assert!(auth.get("access").is_none() && auth.get("refresh").is_none());
+        let g = session.generation;
+        let original = session.refresh.clone();
+        session.access = "expired".into();
+        let account = session
+            .dispatch(&host, "GET", "me", Value::Null, g, false)
+            .await
+            .unwrap();
+        assert!(account["account"].is_string());
+        assert!(original != session.refresh);
+        let profile = session
+            .dispatch(
+                &host,
+                "POST",
+                "profiles",
+                json!({"name":"Alice","avatar":"orbit","maxAge":18,"pin":"4567"}),
+                g,
+                false,
+            )
+            .await
+            .unwrap();
+        let root = format!("profiles/{}", profile["id"].as_str().unwrap());
+        let sync = format!("{root}/sync?after=0");
+        assert_eq!(
+            session
+                .dispatch(&host, "GET", &sync, Value::Null, g, false)
+                .await,
+            Err(403)
+        );
+        session
+            .dispatch(
+                &host,
+                "POST",
+                &format!("{root}/unlock"),
+                json!({"pin":"4567"}),
+                g,
+                false,
+            )
+            .await
+            .unwrap();
+        session
+            .dispatch(&host, "GET", &sync, Value::Null, g, false)
+            .await
+            .unwrap();
+        session
+            .dispatch(&host, "POST", "logout", json!({}), g, false)
+            .await
+            .unwrap();
+        assert!(session.access.is_empty() && session.refresh.is_empty());
+        session
+            .dispatch(&host, "POST", "login", data, 0, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            session
+                .dispatch(&host, "GET", "me", Value::Null, g, false)
+                .await,
+            Err(401)
+        );
+        let next = session.generation;
+        assert_eq!(
+            session
+                .dispatch(&host, "GET", &sync, Value::Null, next, false)
+                .await,
+            Err(403)
+        );
+    });
+}
