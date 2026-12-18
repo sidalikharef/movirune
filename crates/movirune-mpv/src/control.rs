@@ -26,10 +26,31 @@ pub enum Action {
     SubtitleTrack(u32),
     SubtitleDelay(i32),
     AudioDelay(i32),
+    LoadSubtitle,
+    FontSize(u8),
+    SubtitlePosition(u8),
+    SubtitleColor(u8),
+    Aspect(u8),
 }
 impl Action {
     fn command(self) -> io::Result<Value> {
         Ok(match self {
+            Self::FontSize(v) if (18..=72).contains(&v) => {
+                json!(["set_property", "sub-font-size", v])
+            }
+            Self::SubtitlePosition(v) if (50..=100).contains(&v) => {
+                json!(["set_property", "sub-pos", v])
+            }
+            Self::SubtitleColor(v) if v < 3 => json!([
+                "set_property",
+                "sub-color",
+                (["#FFFFFFFF", "#FFFF80FF", "#80FFFFFF"][v as usize])
+            ]),
+            Self::Aspect(v) if v < 4 => json!([
+                "set_property",
+                "video-aspect-override",
+                ([-2., 16. / 9., 4. / 3., 2.39][v as usize])
+            ]),
             Self::Pause => json!(["cycle", "pause"]),
             Self::Mute => json!(["cycle", "mute"]),
             Self::Fullscreen => json!(["cycle", "fullscreen"]),
@@ -129,6 +150,7 @@ pub(super) struct Player {
     pub(super) output: super::Output,
     child: Child,
     stream: Option<super::remote::Stream>,
+    subtitles: Vec<super::subtitle::Subtitle>,
     socket: BufReader<UnixStream>,
     seq: u64,
     deadline: Instant,
@@ -159,6 +181,7 @@ impl Player {
             child,
             output: super::Output::External,
             stream: None,
+            subtitles: Vec::new(),
             socket: BufReader::new(parent),
             seq: 0,
             deadline: Instant::now(),
@@ -168,6 +191,24 @@ impl Player {
         self.deadline = Instant::now() + Duration::from_secs(5);
         self.request(json!(["loadfile", stream.address, "replace"]))?;
         self.stream = Some(stream);
+        Ok(())
+    }
+    fn add_subtitle(&mut self, file: super::subtitle::Subtitle) -> io::Result<()> {
+        if self.subtitles.len() >= 4 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        // sub-add inherits the forced container. Only open validated SubRip
+        // during this synchronous IPC operation, then restore the video format.
+        let key = "options/demuxer-lavf-format";
+        let format = self.request(json!(["get_property", key]))?;
+        if !matches!(format.as_str(), Some("mov" | "matroska")) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.request(json!(["set_property", key, "srt"]))?;
+        let result = self.request(json!(["sub-add", file.0, "select", "Local subtitles"]));
+        self.request(json!(["set_property", key, format]))?;
+        result?;
+        self.subtitles.push(file);
         Ok(())
     }
     fn remaining(&self) -> io::Result<Duration> {
@@ -240,6 +281,18 @@ impl Player {
 }
 /// Apply a typed action and return the current state, or None if closed.
 pub fn control(action: Action) -> io::Result<Option<Snapshot>> {
+    // Never block stop or status behind a native file chooser.
+    let picked = if matches!(action, Action::LoadSubtitle) {
+        let id = ACTIVE
+            .lock()
+            .map_err(|_| io::Error::other("player lock"))?
+            .as_ref()
+            .map(Player::pid)
+            .ok_or(io::ErrorKind::NotConnected)?;
+        Some((id, super::subtitle::choose()?))
+    } else {
+        None
+    };
     let mut slot = ACTIVE.lock().map_err(|_| io::Error::other("player lock"))?;
     let Some(player) = slot.as_mut() else {
         return Ok(None);
@@ -260,13 +313,24 @@ pub fn control(action: Action) -> io::Result<Option<Snapshot>> {
     if matches!(action, Action::Fullscreen) && matches!(player.output, super::Output::X11 { .. }) {
         return player.snapshot().map(Some);
     }
-    if !matches!(action, Action::Status) {
+    if let Some((id, file)) = picked {
+        if player.pid() != id {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if let Some(file) = file {
+            player.add_subtitle(file)?
+        }
+    } else if !matches!(action, Action::Status) {
         player.request(action.command()?)?;
     }
     player.snapshot().map(Some)
 }
 #[test]
 fn command_limits() {
+    assert!(Action::FontSize(0).command().is_err());
+    assert!(Action::SubtitlePosition(101).command().is_err());
+    assert!(Action::SubtitleColor(3).command().is_err());
+    assert!(Action::Aspect(4).command().is_err());
     assert!(Action::AudioTrack(0).command().is_err());
     assert!(Action::AudioDelay(i32::MIN).command().is_err());
     assert!(Action::SubtitleDelay(60001).command().is_err());
@@ -356,4 +420,36 @@ fn native_tracks() {
     assert!(!state.tracks.iter().any(|t| t.kind == "sub" && t.selected));
     assert_eq!(state.subtitle_delay, Some(-0.5));
     assert_eq!(state.audio_delay, Some(0.25));
+    for command in [
+        Action::FontSize(46),
+        Action::SubtitlePosition(85),
+        Action::SubtitleColor(1),
+        Action::Aspect(2),
+    ] {
+        p.request(command.command().unwrap()).unwrap();
+    }
+    assert_eq!(
+        p.request(json!(["get_property", "sub-font-size"]))
+            .unwrap()
+            .as_f64(),
+        Some(46.)
+    );
+    let sub =
+        super::subtitle::read(&std::path::Path::new(&file).with_file_name("test.srt")).unwrap();
+    let temp = sub.0.clone();
+    p.add_subtitle(sub).unwrap();
+    for _ in 0..50 {
+        if p.snapshot().unwrap().tracks.len() == 4 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let tracks = p.snapshot().unwrap().tracks;
+    assert!(
+        tracks
+            .iter()
+            .any(|t| t.kind == "sub" && t.id == 2 && t.selected && t.title.is_empty())
+    );
+    drop(p);
+    assert!(!temp.exists());
 }
