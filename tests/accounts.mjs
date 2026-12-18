@@ -308,6 +308,8 @@ try {
   await page.getByLabel("Password", { exact: true }).fill(password);
   await click("Sign in");
   await text("Check your credentials or PIN.");
+  assert.equal(await page.getByLabel("Email").inputValue(), email);
+  assert.equal(await page.getByLabel("Password", { exact: true }).inputValue(), "");
   await page.getByLabel("Password", { exact: true }).fill(changed);
   await click("Sign in");
   await text("Use Moon");

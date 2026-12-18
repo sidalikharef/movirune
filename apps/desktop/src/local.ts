@@ -67,8 +67,7 @@ function open() {
   }));
 }
 async function local(key: string, value?: string): Promise<string | null> {
-  if (isTauri()) {
-    if (key !== "guest") throw Error("Web account required");
+  if (isTauri() && key === "guest") {
     return invoke("guest_state", { value: value ?? null });
   }
   const store = await open();
@@ -277,6 +276,16 @@ export class ProfileStore {
   }
   get queued() {
     return this.state.pending.length;
+  }
+  async importGuest(guest: Guest) {
+    for (const item of guest.saved) {
+      if (!this.view.saved.includes(item)) await this.run({ kind: "watchlist", item });
+    }
+    for (const [item, p] of Object.entries(guest.progress)) {
+      // Existing history and tombstones take precedence over a guest snapshot.
+      if (!this.state.entries["progress:" + item] && !this.view.history.has(item) && p.duration > 0)
+        await this.run({ kind: "progress", item, position: p.position, duration: p.duration, completed: p.completed });
+    }
   }
   run(change?: Omit<Change, "key" | "base">, discard = false) {
     const job = this.chain.then(async () => {

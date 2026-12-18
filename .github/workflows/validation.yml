@@ -58,6 +58,17 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - if: runner.os == 'Linux'
+        name: Native account transport against disposable PostgreSQL
+        run: |
+          export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          export API_PORT=19187 MOVIRUNE_TEST_API=http://127.0.0.1:19187
+          export COMPOSE_PROJECT_NAME=movirune-native-${GITHUB_RUN_ID}
+          trap 'docker compose -f apps/api/compose.yaml down -v' EXIT
+          docker compose -f apps/api/compose.yaml up --build -d --wait
+          cargo test -p movirune-desktop real_rotation -- --ignored
+          DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null cargo test -p movirune-desktop keyring_unavailable -- --ignored
+      - if: runner.os == 'Linux'
         name: Exercise MP4 inspection and native decoding
         run: |
           export MOVIRUNE_TEST_MP4="$RUNNER_TEMP/movirune.mp4"

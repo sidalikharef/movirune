@@ -39,3 +39,13 @@ In the browser, Profiles → Manage opens only for the selected profile. Saving 
 Deletion requires confirmation and removes the authorized profile and its dependent server records. The current tab stops its sync queue, waits for outstanding work and deletes that profile's local snapshot, including unsent edits. Guest data and other profiles stay in place. Other devices and browser tabs may retain old caches. A failed local cleanup displays a warning. Profile deletion does not delete the account.
 
 Account security checks the current password, requires matching new entries and confirms global sign-out. Successful changes revoke all sessions and clear the browser's in-memory credentials. An expired access token during this operation requires signing in again. No password reset by email is available.
+
+## Linux desktop alpha
+
+Set MOVIRUNE_ACCOUNT_ORIGIN in the process environment before launch. Use a bare HTTPS origin or explicitly opt into HTTP on 127.0.0.1 for local development. The API URL cannot be changed through a provider or the webview. The Rust client uses bounded responses, a ten-second timeout and no redirects or system proxies. The frontend receives a session generation and account information. Only Rust handles bearer tokens. The password and profile PIN necessarily pass through their input forms.
+
+The default session is memory-only. With Remember me, the Linux client stores a rotating refresh credential using secret-tool over a private stdin pipe. One saved login is supported per API origin and OS user. Restore saved session is an explicit action after restart. Use a separate OS user on shared devices. An unlocked desktop keyring is accessible to other applications in that user's session. Unavailable storage reports an error. Sign out while online to confirm server revocation. Changing the password revokes all devices.
+
+The same profile queue and origin/account/profile IndexedDB namespace run in WebKit and browsers. Native guest state stays in SQLite. Authorization precedes display of cached profile data. Explicit guest import copies watchlist and progress identifiers and positions, never files, paths, provider settings or tokens. Library indexing remains device-local. Other tabs can retain snapshots. Automatic sign-in and Windows credential storage are pending.
+
+For local testing use an isolated Compose project, a unique API_PORT and a random POSTGRES_PASSWORD. Point MOVIRUNE_TEST_API at that loopback instance and run `cargo test -p movirune-desktop real_rotation -- --ignored`. The remembered_session test requires a disposable D-Bus session, Secret Service and temporary HOME. Never point it at a personal keyring.
