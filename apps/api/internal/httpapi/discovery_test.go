@@ -44,10 +44,10 @@ func TestDiscovery(t *testing.T) {
 	if calls != 1 {
 		t.Fatal("cache")
 	}
-	q = lookup{Kind: "tv", Feed: "details", ID: 9, Page: 1}
-	body = `{"id":9,"name":"Rain","episode_run_time":[42],"credits":{"cast":[{"name":"Sky","character":"Pilot","profile_path":"/person.jpg"}],"crew":[{"name":"Lee","job":"Director"}]},"seasons":[{"season_number":1}],"images":{"logos":[{"file_path":"/logo.png","iso_639_1":"en"}]},"videos":{"results":[{"site":"YouTube","key":"abc12345","name":"Trailer","type":"Trailer"},{"site":"Vimeo","key":"x","name":"Bad","type":"Trailer"}]},"recommendations":{"results":[{"id":10,"name":"Snow"}]}}`
+	q = lookup{Kind: "tv", Feed: "details", ID: 9, Page: 1, Language: "fr"}
+	body = `{"id":9,"name":"Rain","episode_run_time":[42],"credits":{"cast":[{"name":"Sky","character":"Pilot","profile_path":"/person.jpg"}],"crew":[{"name":"Lee","job":"Director"}]},"seasons":[{"season_number":1}],"images":{"logos":[{"file_path":"/logo.png","iso_639_1":"en"}]},"videos":{"results":[{"site":"Vimeo","key":"x","name":"Bad","type":"Trailer"},{"site":"YouTube","key":"zzzzzzzz","name":"Teaser","type":"Teaser","iso_639_1":"en"},{"site":"YouTube","key":"abc12345","name":"Trailer","type":"Trailer","iso_639_1":"fr","official":true}]},"recommendations":{"results":[{"id":10,"name":"Snow"}]}}`
 	p, err := run(q)
-	if err != nil || p.Items[0].Runtime != 42 || len(p.Items[0].Cast) != 1 || p.Items[0].Cast[0].Name != "Sky" || p.Items[0].Cast[0].Role != "Pilot" || p.Items[0].Cast[0].Profile != "/person.jpg" || p.Items[0].Logo != "/logo.png" || len(p.Items[0].Trailers) != 1 || p.Items[0].Trailers[0].Key != "abc12345" || p.Items[0].Related[0].ID != "tmdb:tv:10" {
+	if err != nil || p.Items[0].Runtime != 42 || len(p.Items[0].Cast) != 1 || p.Items[0].Cast[0].Name != "Sky" || p.Items[0].Cast[0].Role != "Pilot" || p.Items[0].Cast[0].Profile != "/person.jpg" || p.Items[0].Logo != "/logo.png" || len(p.Items[0].Trailers) != 2 || p.Items[0].Trailers[0].Key != "abc12345" || p.Items[0].Trailers[0].Language != "fr" || !p.Items[0].Trailers[0].Official || p.Items[0].Related[0].ID != "tmdb:tv:10" {
 		t.Fatal("details")
 	}
 	n := 1

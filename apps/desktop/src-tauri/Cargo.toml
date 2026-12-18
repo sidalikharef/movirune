@@ -9,6 +9,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+tauri-plugin-localhost = "2.4.0"
 serde.workspace = true
 rusqlite = {version="0.41",features= ["bundled"] }
 

@@ -278,7 +278,37 @@ fn play_stream(_url: String, _start: Option<u32>) -> Result<bool, ()> {
 
 fn main() {
     configure_graphics_compat();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .ok()
+        .and_then(|listener| listener.local_addr().ok())
+        .map(|address| address.port())
+        .unwrap_or(1430);
     tauri::Builder::default()
+        .plugin(
+            tauri_plugin_localhost::Builder::new(port)
+                .host("127.0.0.1")
+                .build(),
+        )
+        .setup(move |app| {
+            #[cfg(dev)]
+            let url = tauri::WebviewUrl::App(std::path::PathBuf::from("/"));
+            #[cfg(not(dev))]
+            let url = {
+                let url: tauri::Url = format!("http://127.0.0.1:{port}").parse()?;
+                app.add_capability(
+                    tauri::ipc::CapabilityBuilder::new("localhost")
+                        .remote(url.to_string())
+                        .window("main"),
+                )?;
+                tauri::WebviewUrl::External(url)
+            };
+            tauri::WebviewWindowBuilder::new(app, "main", url)
+                .title("Movirune")
+                .inner_size(1100.0, 720.0)
+                .min_inner_size(720.0, 520.0)
+                .build()?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             diagnostics,
             playback_capabilities,

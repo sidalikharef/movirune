@@ -10,8 +10,8 @@ import {
   type PersonDetails,
   type Profile,
   type ProviderRegistry,
-  type Trailer,
 } from "@movirune/api-client";
+import markUrl from "./mark.svg";
 import { nativeAccount } from "./nativeAccount";
 import { loadGuest, persistGuest, ProfileStore, defaults, resumeSeconds, type Guest, type LocalProgress } from "./local";
 import { Library } from "./Library";
@@ -98,7 +98,7 @@ type SessionState = { api: Accounts; account: string; current: string; profiles:
 function Logo({ compact = false }: { compact?: boolean }) {
   return (
     <div className={"mv-logo" + (compact ? " compact" : "")}>
-      <span className="mv-mark" aria-hidden="true">▶</span>
+      <img className="mv-logo-mark" src={markUrl} alt="" aria-hidden="true" />
       {!compact && <span>Movirune</span>}
     </div>
   );
@@ -142,6 +142,23 @@ function Poster({ media, onOpen, progress }: { media: MediaRecord; onOpen: (m: M
   );
 }
 
+function Rail({ children, className = "", label = "shelf" }: { children: React.ReactNode; className?: string; label?: string }) {
+  const track = useRef<HTMLDivElement>(null);
+  const scroll = (direction: number) => {
+    const node = track.current;
+    if (!node) return;
+    const amount = Math.max(260, node.clientWidth * 0.78);
+    node.scrollBy({ left: direction * amount * (document.dir === "rtl" ? -1 : 1), behavior: "smooth" });
+  };
+  return (
+    <div className="mv-rail-shell">
+      <button type="button" className="mv-rail-arrow previous" aria-label={"Scroll " + label + " backward"} onClick={() => scroll(-1)}><Icon name="Chevron" size={20} /></button>
+      <div className={"mv-rail mv-rail-track " + className} ref={track}>{children}</div>
+      <button type="button" className="mv-rail-arrow next" aria-label={"Scroll " + label + " forward"} onClick={() => scroll(1)}><Icon name="Chevron" size={20} /></button>
+    </div>
+  );
+}
+
 function SkeletonCards({ count = 8 }: { count?: number }) {
   return <div className="mv-grid">{Array.from({ length: count }, (_, i) => <div key={i} className="mv-skeleton-card"><span /><span /><span /></div>)}</div>;
 }
@@ -173,7 +190,7 @@ function MediaRow({ title, query, api, profile, onOpen }: {
     <section className="mv-row">
       <header><h2>{title}</h2><span>{loading ? "Loading…" : data ? data.Items.length + " titles" : ""}</span></header>
       {loading ? <SkeletonCards count={6} /> : error ? <div className="mv-inline-error">{error}</div> : data?.Items.length ? (
-        <div className="mv-rail">{data.Items.map((m) => <Poster key={m.id} media={m} onOpen={onOpen} />)}</div>
+        <Rail label={title}>{data.Items.map((m) => <Poster key={m.id} media={m} onOpen={onOpen} />)}</Rail>
       ) : <p className="mv-empty">No titles available right now.</p>}
     </section>
   );
@@ -208,9 +225,10 @@ function Hero({ media, onDetails, onPlay, saved, onWatchlist }: {
   );
 }
 
-function DetailsView({ api, profile, id, history, saved, onToggleSaved, onClose, onBack, onPerson, language = "en", sourceSort = "best" }: {
+function DetailsView({ api, profile, id, history, saved, onToggleSaved, onClose, onBack, onPerson, onOpenRelated, onPlayTrailer, language = "en", sourceSort = "best" }: {
   api: Accounts; profile: string; id: string; history: Map<string, { position: number; duration: number; completed: boolean; series?: string }>;
   saved: string[]; onToggleSaved: (id: string) => void; onClose: () => void; onBack?: () => void; onPerson?: (id: string) => void;
+  onOpenRelated?: (id: string) => void; onPlayTrailer?: (trailer: TrailerRecord, trailers: TrailerRecord[], title: string) => void;
   language?: string; sourceSort?: "best" | "name" | "provider";
 }) {
   const kind = mediaKind(id);
@@ -220,7 +238,6 @@ function DetailsView({ api, profile, id, history, saved, onToggleSaved, onClose,
   const [season, setSeason] = useState<number>();
   const [seasonItems, setSeasonItems] = useState<MediaRecord[]>([]);
   const [seasonLoading, setSeasonLoading] = useState(false);
-  const [trailer, setTrailer] = useState<Trailer | undefined>();
   const [sources, setSources] = useState<Array<{ provider: string; name: string; url?: string; kind: string; detail?: string }> | null>(null);
   const [sourcesLoading, setSourcesLoading] = useState(false);
   const [sourcesError, setSourcesError] = useState("");
@@ -230,7 +247,6 @@ function DetailsView({ api, profile, id, history, saved, onToggleSaved, onClose,
   useEffect(() => {
     setSeason(undefined);
     setSeasonItems([]);
-    setTrailer(undefined);
     setSources(null);
     setSourcesError("");
     setExpanded(false);
@@ -293,7 +309,6 @@ function DetailsView({ api, profile, id, history, saved, onToggleSaved, onClose,
           <div className="mv-actions">
             <button className="mv-btn primary" onClick={() => void resolveSources()}><Icon name="Play" /> {progress && !progress.completed ? "Resume" : "Play"}</button>
             <button className={"mv-btn" + (saved.includes(id) ? " active" : "")} onClick={() => onToggleSaved(id)}><Icon name="Heart" /> {saved.includes(id) ? "In watchlist" : "Add to watchlist"}</button>
-            {media.Trailers?.[0] && <button className="mv-btn" onClick={() => setTrailer(media.Trailers![0])}>Trailer</button>}
           </div>
         </div>
       </section>
@@ -337,17 +352,53 @@ function DetailsView({ api, profile, id, history, saved, onToggleSaved, onClose,
         </section>
       ) : null}
       {media.Cast?.length ? (
-        <section className="mv-section"><h2>Cast</h2><div className="mv-cast">{media.Cast.map((c) => (
-          <button type="button" className="mv-person" key={c.Name} disabled={!c.ID} onClick={() => c.ID && onPerson?.(String(c.ID))} aria-label={"View " + c.Name + (c.Role ? " as " + c.Role : "")}>
-            {artwork(c.Profile, "poster") ? <img className="mv-person-photo" loading="lazy" decoding="async" referrerPolicy="no-referrer" src={artwork(c.Profile, "poster")} alt="" /> : <span className="mv-avatar">{c.Name.slice(0, 1)}</span>}
-            <b>{c.Name}</b><small>{c.Role || "Cast"}</small>
-          </button>
-        ))}</div></section>
+        <section className="mv-section mv-cast-section">
+          <div className="mv-section-head"><h2>Cast</h2><span className="mv-section-count">{media.Cast.length} members</span></div>
+          <Rail className="mv-cast" label="cast">{media.Cast.map((c) => (
+            <button type="button" className="mv-person" key={c.Name} disabled={!c.ID} onClick={() => c.ID && onPerson?.(String(c.ID))} aria-label={"View " + c.Name + (c.Role ? " as " + c.Role : "")}>
+              <span className="mv-person-art">
+                {artwork(c.Profile, "poster") ? <img className="mv-person-photo" loading="lazy" decoding="async" referrerPolicy="no-referrer" src={artwork(c.Profile, "poster")} alt={c.Name} /> : <span className="mv-person-placeholder" aria-hidden="true">{c.Name.slice(0, 1)}</span>}
+              </span>
+              <b>{c.Name}</b><small>{c.Role || "Cast"}</small>
+            </button>
+          ))}</Rail>
+        </section>
       ) : null}
-      {media.Crew?.length ? <section className="mv-section"><h2>Crew</h2><p className="mv-muted">{media.Crew.join(" · ")}</p></section> : null}
-      {media.Trailers?.length ? <section className="mv-section"><h2>Trailers</h2><div className="mv-actions">{media.Trailers.map((t) => <button key={t.Key} className="mv-btn" onClick={() => setTrailer(t)}>▶ {t.Name}</button>)}</div></section> : null}
-      {media.Related?.length ? <section className="mv-section"><h2>Related titles</h2><div className="mv-rail">{media.Related.map((m) => <Poster key={m.id} media={m} onOpen={() => { location.hash = ""; onClose(); }} />)}</div></section> : null}
-      {trailer && <FloatingTrailer trailer={trailer} trailers={media.Trailers ?? [trailer]} title={media.Name} onSelect={setTrailer} onClose={() => setTrailer(undefined)} />}
+      {media.CrewCredits?.length ? (
+        <section className="mv-section mv-cast-section">
+          <div className="mv-section-head"><h2>Key crew</h2><span className="mv-section-count">{media.CrewCredits.length} members</span></div>
+          <Rail className="mv-cast mv-crew" label="crew">{media.CrewCredits.map((c) => (
+            <button type="button" className="mv-person" key={(c.ID || c.Name) + "-" + c.Role} disabled={!c.ID} onClick={() => c.ID && onPerson?.(String(c.ID))} aria-label={"View " + c.Name + (c.Role ? " · " + c.Role : "")}>
+              <span className="mv-person-art">
+                {artwork(c.Profile, "poster") ? <img className="mv-person-photo" loading="lazy" decoding="async" referrerPolicy="no-referrer" src={artwork(c.Profile, "poster")} alt={c.Name} /> : <span className="mv-person-placeholder" aria-hidden="true">{c.Name.slice(0, 1)}</span>}
+              </span>
+              <b>{c.Name}</b><small>{c.Role || "Crew"}</small>
+            </button>
+          ))}</Rail>
+        </section>
+      ) : media.Crew?.length ? (
+        <section className="mv-section"><h2>Key crew</h2><p className="mv-muted">{media.Crew.join(" · ")}</p></section>
+      ) : null}
+      {media.Trailers?.length ? (
+        <section className="mv-section mv-trailer-section">
+          <div className="mv-section-head"><h2>Trailers</h2><span className="mv-section-count">{media.Trailers.length} official clips</span></div>
+          <Rail className="mv-trailer-rail" label="trailers">{media.Trailers.map((t) => (
+            <button type="button" key={t.Key} className="mv-trailer-card" onClick={() => onPlayTrailer?.(t, media.Trailers ?? [t], media.Name)} aria-label={"Play trailer " + t.Name}>
+              <span className="mv-trailer-thumb">
+                <img loading="lazy" decoding="async" referrerPolicy="no-referrer" src={"https://i.ytimg.com/vi/" + encodeURIComponent(t.Key) + "/hqdefault.jpg"} alt="" />
+                <span className="mv-trailer-play" aria-hidden="true"><Icon name="Play" size={24} /></span>
+              </span>
+              <b>{t.Name}</b><small>{[t.Official ? "Official" : "Trailer", t.Language ? t.Language.toUpperCase() : ""].filter(Boolean).join(" · ") || "YouTube"}</small>
+            </button>
+          ))}</Rail>
+        </section>
+      ) : null}
+      {media.Related?.length ? (
+        <section className="mv-section mv-related-section">
+          <div className="mv-section-head"><h2>More like this</h2></div>
+          <Rail label="related titles">{media.Related.map((m) => <Poster key={m.id} media={m} onOpen={() => onOpenRelated?.(m.id)} />)}</Rail>
+        </section>
+      ) : null}
     </div>
   );
 }
@@ -374,7 +425,7 @@ function ContinueWatching({ store, guest, api, profile, onOpen }: { store: Profi
   return (
     <section className="mv-row">
       <header><h2>Continue Watching</h2><span>{entries.length} in progress</span></header>
-      <div className="mv-rail">
+      <Rail label="Continue Watching">
         {entries.map((entry) => {
           const media = names[entry.id];
           const percent = Math.round((entry.position / entry.duration) * 100);
@@ -389,7 +440,7 @@ function ContinueWatching({ store, guest, api, profile, onOpen }: { store: Profi
             </button>
           );
         })}
-      </div>
+      </Rail>
     </section>
   );
 }
@@ -670,6 +721,7 @@ export default function AppV3() {
   const [selectedProfile, setSelectedProfile] = useState<Profile>();
   const [pin, setPin] = useState("");
   const [showNewProfile, setShowNewProfile] = useState(false);
+  const [manageProfiles, setManageProfiles] = useState(false);
   const [newName, setNewName] = useState("");
   const [newPin, setNewPin] = useState("");
   const [newAvatar, setNewAvatar] = useState<string>(avatars[0]);
@@ -680,8 +732,12 @@ export default function AppV3() {
   const [editPin, setEditPin] = useState("");
   const [editRemovePin, setEditRemovePin] = useState(false);
   const [removingProfile, setRemovingProfile] = useState<Profile>();
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [trailer, setTrailer] = useState<TrailerRecord>();
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    const stored = typeof localStorage !== "undefined" ? localStorage.getItem("movirune:sidebar-expanded") : null;
+    if (stored !== null) return stored === "true";
+    return typeof matchMedia === "function" ? matchMedia("(min-width: 1000px)").matches : true;
+  });
+  const [trailerPlayback, setTrailerPlayback] = useState<{ current: TrailerRecord; list: TrailerRecord[]; title: string }>();
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   const [searchType, setSearchType] = useState<"all" | "movie" | "tv">("all");
@@ -691,7 +747,17 @@ export default function AppV3() {
   const [playing, setPlaying] = useState<{ id: string; title: string; source: string }>();
   const [, setTick] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
-  const narrow = useMediaQuery("(max-width: 900px)");
+  const compactViewport = useMediaQuery("(max-width: 999px)");
+  useEffect(() => {
+    if (typeof localStorage !== "undefined" && localStorage.getItem("movirune:sidebar-expanded") === null) setSidebarOpen(!compactViewport);
+  }, [compactViewport]);
+  function toggleSidebar() {
+    setSidebarOpen((open) => {
+      const next = !open;
+      localStorage.setItem("movirune:sidebar-expanded", String(next));
+      return next;
+    });
+  }
 
   useEffect(() => {
     document.documentElement.lang = interfaceLanguage;
@@ -940,15 +1006,15 @@ export default function AppV3() {
                 <span className={"mv-profile-avatar avatar-" + p.avatar}>{p.name.slice(0, 1).toUpperCase()}{p.locked && <span className="mv-lock"><Icon name="Lock" size={16} /></span>}</span>
                 <b>{p.name}</b><small>{p.locked ? "PIN protected" : p.max_age < 18 ? "Restricted profile" : "Profile"}</small>
               </button>
-              <div className="mv-profile-card-actions">
+              {manageProfiles && <div className="mv-profile-card-actions">
                 <button type="button" className="mv-btn compact" aria-label={"Edit " + p.name} onClick={() => beginEditProfile(p)}>Edit</button>
                 <button type="button" className="mv-btn compact" aria-label={"Delete " + p.name} onClick={() => { setError(""); setRemovingProfile(p); }}><Icon name="Trash" size={16} /></button>
-              </div>
+              </div>}
             </div>
           ))}
           <button className="mv-profile-card add" onClick={() => setShowNewProfile(true)}><span className="mv-profile-avatar add"><Icon name="Plus" size={30} /></span><b>Add profile</b><small>Create a new space</small></button>
         </div>
-        <div className="mv-actions center"><button className="mv-btn" onClick={() => void continueGuest()}>Continue as guest</button><button className="mv-btn" onClick={() => setStage("auth")}>Use another account</button></div>
+        <div className="mv-actions center"><button className="mv-btn" onClick={() => setManageProfiles((v) => !v)}>{manageProfiles ? "Done managing" : "Manage profiles"}</button><button className="mv-btn" onClick={() => void continueGuest()}>Continue as guest</button><button className="mv-btn" onClick={() => setStage("auth")}>Use another account</button></div>
         {selectedProfile && (
           <Modal title={"Enter PIN for " + selectedProfile.name} onClose={() => setSelectedProfile(undefined)}>
             <form className="mv-form" onSubmit={(e) => { e.preventDefault(); void enterProfile(selectedProfile); }}>
@@ -994,24 +1060,31 @@ export default function AppV3() {
     </div>
   );
 
-  const openDetails = (media: MediaRecord) => { setDetailId(media.id); setPersonId(undefined); setPage("Home"); window.scrollTo(0, 0); };
-  const openById = (id: string) => { setDetailId(id); setPersonId(undefined); window.scrollTo(0, 0); };
+  const resetMainScroll = () => {
+    document.getElementById("movirune-main")?.scrollTo({ top: 0 });
+    window.scrollTo(0, 0);
+  };
+  const openDetails = (media: MediaRecord) => { setDetailId(media.id); setPersonId(undefined); setPage("Home"); resetMainScroll(); };
+  const openById = (id: string) => { setDetailId(id); setPersonId(undefined); resetMainScroll(); };
   const featured = trending.data?.Items?.[0];
   const navItems: Page[] = ["Home", "Discover", "Search", "Movies", "Series", "My Library", "Add-ons"];
 
   return (
-    <div className="mv-app">
-      <aside className={"mv-sidebar" + (sidebarOpen && !narrow ? " expanded" : "")}>
-        <button className="mv-sidebar-brand" aria-label="Toggle navigation" onClick={() => setSidebarOpen(!sidebarOpen)}><Logo compact={!sidebarOpen || narrow} /></button>
+    <div className={"mv-app " + (sidebarOpen ? "sidebar-expanded" : "sidebar-collapsed")}>
+      <aside className={"mv-sidebar" + (sidebarOpen ? " expanded" : "")} aria-label="Primary navigation">
+        <div className="mv-sidebar-top">
+          <button type="button" className="mv-sidebar-brand" aria-label="Movirune home" onClick={() => { setPage("Home"); setDetailId(undefined); setPersonId(undefined); }}><Logo compact={!sidebarOpen} /></button>
+          <button type="button" className="mv-sidebar-toggle" aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"} aria-expanded={sidebarOpen} title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"} onClick={toggleSidebar}><Icon name="Chevron" size={18} /></button>
+        </div>
         <nav>
-          {navItems.map((item) => <button key={item} aria-label={item} title={item} className={page === item ? "active" : ""} onClick={() => { setPage(item); setDetailId(undefined); setSidebarOpen(false); }}><Icon name={item === "My Library" ? "Movies" : item} /><span>{item}</span></button>)}
+          {navItems.map((item) => <button key={item} aria-label={item} title={sidebarOpen ? undefined : item} className={page === item && !detailId && !personId ? "active" : ""} onClick={() => { setPage(item); setDetailId(undefined); setPersonId(undefined); }}><Icon name={item === "My Library" ? "Movies" : item} /><span>{item}</span></button>)}
         </nav>
         <div className="mv-sidebar-bottom">
-          <button aria-label="Settings" title="Settings" className={page === "Settings" ? "active" : ""} onClick={() => { setPage("Settings"); setDetailId(undefined); }}><Icon name="Settings" /><span>Settings</span></button>
-          <button className="mv-avatar-menu" aria-label="Profile menu" onClick={() => { setStage("profiles"); setDetailId(undefined); }}><span className={"mv-avatar avatar-" + (profile?.avatar ?? avatars[0])}>{(profile?.name ?? "G").slice(0, 1).toUpperCase()}</span><span>{profile?.name ?? "Guest"}</span></button>
+          <button aria-label="Settings" title={sidebarOpen ? undefined : "Settings"} className={page === "Settings" && !detailId && !personId ? "active" : ""} onClick={() => { setPage("Settings"); setDetailId(undefined); setPersonId(undefined); }}><Icon name="Settings" /><span>Settings</span></button>
+          <button className="mv-avatar-menu" aria-label="Profile menu" title={sidebarOpen ? undefined : profile?.name ?? "Profile"} onClick={() => { setStage("profiles"); setDetailId(undefined); setPersonId(undefined); }}><span className={"mv-avatar avatar-" + (profile?.avatar ?? avatars[0])}>{(profile?.name ?? "G").slice(0, 1).toUpperCase()}</span><span>{profile?.name ?? "Guest"}</span></button>
         </div>
       </aside>
-      <main className="mv-main">
+      <main className="mv-main" id="movirune-main">
         {toast && <div className="mv-toast" role="status">{toast}<button aria-label="Dismiss notification" onClick={() => setToast("")}>×</button></div>}
         {playing ? (
           <Library
@@ -1020,9 +1093,9 @@ export default function AppV3() {
             onPlayerActive={() => undefined}
           />
         ) : personId && api && profileId ? (
-          <PersonView api={api} profile={profileId} personId={personId} onBack={() => setPersonId(undefined)} onOpenMedia={(id) => { setPersonId(undefined); setDetailId(id); window.scrollTo(0, 0); }} />
+          <PersonView api={api} profile={profileId} personId={personId} onBack={() => setPersonId(undefined)} onOpenMedia={(id) => { setPersonId(undefined); setDetailId(id); resetMainScroll(); }} />
         ) : detailId && api && profileId ? (
-          <DetailsView api={api} profile={profileId} id={detailId} history={store?.view.history ?? new Map()} saved={saved} onToggleSaved={(id) => void toggleSaved(id)} onClose={() => setDetailId(undefined)} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id) => { setPersonId(id); window.scrollTo(0, 0); }} />
+          <DetailsView api={api} profile={profileId} id={detailId} history={store?.view.history ?? new Map()} saved={saved} onToggleSaved={(id) => void toggleSaved(id)} onClose={() => setDetailId(undefined)} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id) => { setPersonId(id); resetMainScroll(); }} onOpenRelated={(id) => { setDetailId(id); resetMainScroll(); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
         ) : page === "Home" ? (
           <>
             {!profileId ? <section className="mv-guest-hero"><Logo /><h1>Welcome to Movirune</h1><p>Sign in to discover real movies and series, sync your watchlist and continue watching across devices.</p><div className="mv-actions"><button className="mv-btn primary" onClick={() => { setStage("auth"); setGuestMode(false); }}>Sign in</button><button className="mv-btn" onClick={() => { setPage("My Library"); }}>Open local library</button></div></section> : (
@@ -1075,7 +1148,7 @@ export default function AppV3() {
           <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} />
         ) : null}
       </main>
-      {trailer && <FloatingTrailer trailer={trailer} trailers={[trailer]} title="" onSelect={(t) => setTrailer(t)} onClose={() => setTrailer(undefined)} />}
+      {trailerPlayback && <FloatingTrailer trailer={trailerPlayback.current} trailers={trailerPlayback.list} title={trailerPlayback.title} onSelect={(t) => setTrailerPlayback((current) => current ? { ...current, current: t } : current)} onClose={() => setTrailerPlayback(undefined)} />}
     </div>
   );
 }

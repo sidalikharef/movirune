@@ -26,13 +26,14 @@ export function FloatingTrailer({
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(75);
   const [expanded, setExpanded] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const urls = trailerUrls(trailer);
-  const embed = urls.embed
-    ? urls.embed +
-      (typeof window !== "undefined" && window.location?.origin
-        ? "&origin=" + encodeURIComponent(window.location.origin)
-        : "")
+  const origin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "";
+  const httpOrigin = /^https?:\/\//.test(origin) ? origin : "";
+  const embed = urls.embed && httpOrigin
+    ? urls.embed + "&origin=" + encodeURIComponent(httpOrigin) + "&widget_referrer=" + encodeURIComponent(httpOrigin)
     : undefined;
 
   useEffect(() => {
@@ -41,6 +42,12 @@ export function FloatingTrailer({
     setMuted(false);
   }, [trailer.Key]);
 
+  useEffect(() => {
+    const onChange = () => setFullscreen(document.fullscreenElement === root.current);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
   useLayoutEffect(() => {
     function keydown(event: KeyboardEvent) {
       if (event.key === "Escape" || event.key === "BrowserBack" || event.key === "GoBack") {
@@ -48,20 +55,30 @@ export function FloatingTrailer({
         event.stopPropagation();
         command(frame.current, "pauseVideo");
         command(frame.current, "stopVideo");
+        if (document.fullscreenElement && document.exitFullscreen) void document.exitFullscreen().catch(() => undefined);
         onClose();
       }
     }
     window.addEventListener("keydown", keydown, true);
     return () => {
       window.removeEventListener("keydown", keydown, true);
+      command(frame.current, "pauseVideo");
       command(frame.current, "stopVideo");
+      if (document.fullscreenElement && document.exitFullscreen) void document.exitFullscreen().catch(() => undefined);
     };
   }, [onClose]);
 
   function close() {
     command(frame.current, "pauseVideo");
     command(frame.current, "stopVideo");
+    if (document.fullscreenElement && document.exitFullscreen) void document.exitFullscreen().catch(() => undefined);
     onClose();
+  }
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await root.current?.requestFullscreen();
+    } catch { /* fullscreen unsupported by the current shell */ }
   }
   function togglePlayback() {
     const next = !playing;
@@ -82,7 +99,8 @@ export function FloatingTrailer({
 
   return (
     <div
-      className={"floating-trailer" + (expanded ? " is-expanded" : "")}
+      ref={root}
+      className={"floating-trailer" + (expanded ? " is-expanded" : "") + (fullscreen ? " is-fullscreen" : "")}
       role="dialog"
       aria-modal="false"
       aria-label={"Trailer · " + title}
@@ -124,7 +142,7 @@ export function FloatingTrailer({
               title={"Trailer · " + trailer.Name}
               allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
               allowFullScreen
-              referrerPolicy="strict-origin-when-cross-origin"
+              referrerPolicy="origin"
               onLoad={() => setReady(true)}
             />
             {!ready ? (
@@ -136,7 +154,8 @@ export function FloatingTrailer({
         ) : (
           <div className="trailer-fallback" role="status">
             <b>Trailer playback unavailable in the embedded player.</b>
-            <p>This provider does not offer a supported secure embed for this trailer.</p>
+            <p>This video needs an external player or the current secure app origin.</p>
+            {urls.external ? <a href={urls.external} target="_blank" rel="noreferrer">Watch trailer on YouTube</a> : null}
           </div>
         )}
       </div>
@@ -161,6 +180,9 @@ export function FloatingTrailer({
         </label>
         <button type="button" aria-label={expanded ? "Compact trailer" : "Expand trailer"} onClick={() => setExpanded((value) => !value)}>
           {expanded ? "Compact" : "Expand"}
+        </button>
+        <button type="button" aria-label={fullscreen ? "Exit trailer fullscreen" : "Fullscreen trailer"} onClick={() => void toggleFullscreen()} disabled={!embed}>
+          {fullscreen ? "Exit fullscreen" : "Fullscreen"}
         </button>
         {urls.external ? (
           <a href={urls.external} target="_blank" rel="noreferrer">

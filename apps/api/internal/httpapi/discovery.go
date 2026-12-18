@@ -107,10 +107,12 @@ type person struct {
 	ProfilePath string `json:"profile_path"`
 }
 type video struct {
-	Site string `json:"site"`
-	Key  string `json:"key"`
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Site     string `json:"site"`
+	Key      string `json:"key"`
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Lang     string `json:"iso_639_1"`
+	Official bool   `json:"official"`
 }
 type image struct {
 	Path string  `json:"file_path"`
@@ -160,7 +162,13 @@ type episode struct {
 	Still    string `json:"Still,omitempty"`
 	Date     string `json:"Date,omitempty"`
 }
-type trailer struct{ Name, Key, Site string }
+type trailer struct {
+	Name     string `json:"Name"`
+	Key      string `json:"Key"`
+	Site     string `json:"Site"`
+	Language string `json:"Language,omitempty"`
+	Official bool   `json:"Official,omitempty"`
+}
 type media struct {
 	ID                                               string `json:"id"`
 	Name, Date, Language, Overview, Poster, Backdrop string
@@ -170,6 +178,7 @@ type media struct {
 	Genres                                           []string
 	Cast                                             []credit  `json:"Cast,omitempty"`
 	Crew                                             []string  `json:"Crew,omitempty"`
+	CrewCredits                                      []credit  `json:"CrewCredits,omitempty"`
 	Trailers                                         []trailer `json:"Trailers,omitempty"`
 	Seasons, Episodes                                []part
 	Related                                          []media
@@ -232,6 +241,11 @@ func normalize(t rawTitle, kind string, detail bool, preferred string) (media, b
 			name := clean(p.Name, 128)
 			if name != "" && (job == "Director" || job == "Creator" || job == "Writer" || len(m.Crew) < 4) {
 				m.Crew = append(m.Crew, name+" · "+job)
+				profile := ""
+				if imagePath.MatchString(p.ProfilePath) {
+					profile = p.ProfilePath
+				}
+				m.CrewCredits = append(m.CrewCredits, credit{ID: p.ID, Name: name, Role: job, Profile: profile})
 			}
 		}
 	}
@@ -240,13 +254,65 @@ func normalize(t rawTitle, kind string, detail bool, preferred string) (media, b
 			m.Seasons = append(m.Seasons, part{Name: clean(s.Name, 256), Season: s.Season})
 		}
 	}
+	videoKey := regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	type rankedVideo struct {
+		video video
+		index int
+	}
+	preferredLang := preferred
+	if preferredLang == "" {
+		preferredLang = "en"
+	}
+	languageRank := func(code string) int {
+		switch {
+		case code == "":
+			return 3
+		case strings.EqualFold(code, preferredLang):
+			return 0
+		case strings.EqualFold(code, t.Language):
+			return 1
+		case strings.EqualFold(code, "en"):
+			return 2
+		default:
+			return 4
+		}
+	}
+	var ranked []rankedVideo
 	for _, v := range t.Videos.Results {
+		if v.Site == "YouTube" && (v.Type == "Trailer" || v.Type == "Teaser") && len(v.Key) >= 6 && len(v.Key) <= 32 && videoKey.MatchString(v.Key) {
+			ranked = append(ranked, rankedVideo{video: v, index: len(ranked)})
+		}
+	}
+	slices.SortStableFunc(ranked, func(a, b rankedVideo) int {
+		if d := languageRank(a.video.Lang) - languageRank(b.video.Lang); d != 0 {
+			return d
+		}
+		if a.video.Official != b.video.Official {
+			if a.video.Official {
+				return -1
+			}
+			return 1
+		}
+		if a.video.Type != b.video.Type {
+			if a.video.Type == "Trailer" {
+				return -1
+			}
+			return 1
+		}
+		if a.index < b.index {
+			return -1
+		}
+		if a.index > b.index {
+			return 1
+		}
+		return 0
+	})
+	for _, item := range ranked {
 		if len(m.Trailers) >= 4 {
 			break
 		}
-		if v.Site == "YouTube" && (v.Type == "Trailer" || v.Type == "Teaser") && len(v.Key) >= 6 && len(v.Key) <= 32 && regexp.MustCompile(`^[A-Za-z0-9_-]+$`).MatchString(v.Key) {
-			m.Trailers = append(m.Trailers, trailer{Name: clean(v.Name, 120), Key: v.Key, Site: v.Site})
-		}
+		v := item.video
+		m.Trailers = append(m.Trailers, trailer{Name: clean(v.Name, 120), Key: v.Key, Site: v.Site, Language: clean(v.Lang, 8), Official: v.Official})
 	}
 	m.Logo = pickLogo(t.Images.Logos, preferred, t.Language)
 	m.Related = normalizeList(t.Recommendations.Results, kind)

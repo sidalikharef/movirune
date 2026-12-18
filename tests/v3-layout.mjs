@@ -1,0 +1,112 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z8S8AAAAASUVORK5CYII=", "base64");
+const media = (id, name, poster = "/poster.jpg", backdrop = "/backdrop.jpg") => ({
+  id: "tmdb:movie:" + id, Name: name, Date: "2024-03-01", Language: "en", Overview: "A carefully framed story with real metadata for layout validation.", Rating: 8.1, Runtime: 118,
+  Poster: poster, Backdrop: backdrop, Logo: "", Genres: ["Drama", "Science Fiction"], Cast: null, Crew: null, Trailers: [], Seasons: [], Episodes: [], Related: [],
+});
+const details = {
+  ...media(1, "Moonlight"),
+  Cast: [
+    { ID: 11, Name: "Adaeze Okoye", Role: "Mara", Profile: "/actor1.jpg" },
+    { ID: 12, Name: "Julian Alejandro Montenegro", Role: "Commander Sol", Profile: "/actor2.jpg" },
+    { ID: 13, Name: "Mei Lin", Role: "Dr. Chen", Profile: "" },
+  ],
+  CrewCredits: [{ ID: 21, Name: "Sofia Laurent", Role: "Director", Profile: "/crew.jpg" }],
+  Trailers: [{ Name: "Official Trailer", Key: "dQw4w9WgXcQ", Site: "YouTube", Language: "en", Official: true }],
+  Related: [media(2, "Afterlight")],
+};
+const browser = await chromium.launch();
+try {
+  for (const [width, height] of [[800, 600], [1100, 720], [1920, 1080]]) {
+    const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.route("https://app.test/**", (route) => {
+      const url = new URL(route.request().url());
+      const path = "apps/desktop/dist" + (url.pathname === "/" ? "/index.html" : url.pathname);
+      if (!existsSync(path)) return route.fulfill({ status: 404, body: "" });
+      return route.fulfill({ path });
+    });
+    await page.route("https://image.tmdb.org/**", (route) => route.fulfill({ status: 200, contentType: "image/png", body: png }));
+    await page.route("https://api.test/v1/**", async (route) => {
+      const url = new URL(route.request().url());
+      const method = route.request().method();
+      if (url.pathname === "/v1/login" && method === "POST") return route.fulfill({ json: { access: "a", refresh: "r" } });
+      if (url.pathname === "/v1/me") return route.fulfill({ json: { account: "a1", session: "s1", verified: true, email: "owner@example.org" } });
+      if (url.pathname === "/v1/profiles" && method === "GET") return route.fulfill({ json: [{ id: "p1", name: "Alex", avatar: "orbit", max_age: 21, locked: false }] });
+      if (url.pathname.endsWith("/sync")) return route.fulfill({ json: { entries: [], more: false, cursor: 0 } });
+      if (url.pathname.endsWith("/discovery") && method === "POST") {
+        const body = route.request().postDataJSON();
+        if (body.feed === "details") return route.fulfill({ json: { Items: [details], More: false } });
+        return route.fulfill({ json: { Items: [media(1, "Moonlight"), media(2, "Afterlight"), media(3, "Horizon"), media(4, "Signal"), media(5, "Nightfall"), media(6, "Tomorrow")], More: false } });
+      }
+      if (url.pathname.endsWith("/preferences") || url.pathname.endsWith("/watchlist") || url.pathname.endsWith("/history") || url.pathname.endsWith("/continue")) return route.fulfill({ json: [] });
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.goto("https://app.test/");
+    await page.locator('input[autocomplete="username"]').fill("owner@example.org");
+    await page.locator('input[autocomplete="current-password"]').fill("secret-long-password");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByRole("heading", { name: "Who's watching?" }).waitFor();
+    await page.getByRole("button", { name: /Alex/ }).click();
+    await page.getByRole("button", { name: "View details" }).waitFor();
+    await page.getByRole("button", { name: "View details" }).click();
+    await page.getByRole("heading", { name: "Cast", exact: true }).waitFor();
+    assert.equal(await page.locator(".mv-app").count(), 1);
+    const beforeToggle = await page.evaluate(() => {
+      const sidebar = document.querySelector(".mv-sidebar").getBoundingClientRect();
+      const main = document.querySelector(".mv-main").getBoundingClientRect();
+      const cards = [...document.querySelectorAll(".mv-cast .mv-person")].map((node) => {
+        const box = node.getBoundingClientRect();
+        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width };
+      });
+      const art = [...document.querySelectorAll(".mv-cast .mv-person-art")].map((node) => {
+        const box = node.getBoundingClientRect();
+        return box.width / box.height;
+      });
+      const overlap = cards.some((a, i) => cards.some((b, j) => i < j && a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1));
+      return {
+        sidebarWidth: sidebar.width,
+        noSidebarOverlap: sidebar.right <= main.left + 1 || sidebar.left >= main.right - 1,
+        noOverflow: document.documentElement.scrollWidth <= innerWidth + 1,
+        overlap, cards, art,
+        arrows: document.querySelectorAll(".mv-rail-arrow").length,
+      };
+    });
+    assert.ok(beforeToggle.noSidebarOverlap, "sidebar must not intersect main content at " + width);
+    assert.ok(beforeToggle.noOverflow, "application must not horizontally overflow at " + width);
+    assert.ok(!beforeToggle.overlap, "cast cards must not overlap at " + width);
+    assert.ok(beforeToggle.cards.length >= 3 && beforeToggle.cards.every((card) => card.width >= 120), "cast cards keep readable width");
+    assert.ok(beforeToggle.art.every((ratio) => Math.abs(ratio - 0.75) < 0.08), "cast portraits maintain 3:4 ratio");
+    assert.ok(beforeToggle.arrows >= 2, "shelves include navigation arrows");
+    if (width === 1100) assert.ok(beforeToggle.sidebarWidth >= 210, "large window starts with expanded sidebar");
+    if (width === 800) assert.ok(beforeToggle.sidebarWidth <= 80, "compact window starts with collapsed sidebar");
+    const toggle = page.getByRole("button", { name: /sidebar$/i }).last();
+    const prefix = await toggle.getAttribute("aria-label");
+    await toggle.click();
+    await page.waitForTimeout(260);
+    const toggled = await page.evaluate(() => {
+      const sidebar = document.querySelector(".mv-sidebar").getBoundingClientRect();
+      const main = document.querySelector(".mv-main").getBoundingClientRect();
+      return { width: sidebar.width, ok: sidebar.right <= main.left + 1 || sidebar.left >= main.right - 1 };
+    });
+    assert.ok(toggled.width > 100 || toggled.width < 80, "toggle changes sidebar width");
+    assert.ok(toggled.ok, "toggled sidebar does not overlap content");
+    const scrollBefore = await page.locator(".mv-sidebar").evaluate((node) => node.getBoundingClientRect().top);
+    await page.locator(".mv-main").evaluate((node) => node.scrollTo(0, 420));
+    await page.waitForTimeout(80);
+    const scrollAfter = await page.locator(".mv-sidebar").evaluate((node) => node.getBoundingClientRect().top);
+    const scrollTop = await page.locator(".mv-main").evaluate((node) => node.scrollTop);
+    assert.ok(scrollTop > 0, "main content area scrolls independently");
+    assert.ok(Math.abs(scrollAfter - scrollBefore) <= 1, "sidebar remains stationary while content scrolls");
+    assert.equal(errors.length, 0, "no page errors: " + errors.join("; "));
+    assert.ok(prefix);
+    await page.close();
+  }
+  console.log("V3 shell, cast, shelf and responsive layout assertions passed");
+} finally {
+  await browser.close();
+}

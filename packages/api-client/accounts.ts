@@ -329,7 +329,7 @@ export type PersonDetails = {
   profile?: string;
   credits: PersonCredit[];
 };
-export type Trailer = { Name: string; Key: string; Site: string };
+export type Trailer = { Name: string; Key: string; Site: string; Language?: string; Official?: boolean };
 export type MediaRecord = {
   id: string;
   Name: string;
@@ -344,6 +344,7 @@ export type MediaRecord = {
   Genres: string[] | null;
   Cast: Credit[] | null;
   Crew: string[] | null;
+  CrewCredits?: Credit[] | null;
   Trailers?: Trailer[] | null;
   Seasons: Chapter[] | null;
   Episodes: Chapter[] | null;
