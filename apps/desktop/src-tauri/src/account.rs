@@ -314,7 +314,14 @@ fn guest_override_flag_is_explicit() {
     for value in ["1", "true", "TRUE", "yes", " yes "] {
         assert!(disabled(Some(value)), "{value}");
     }
-    for value in [None, Some(""), Some("0"), Some("false"), Some("no"), Some("random")] {
+    for value in [
+        None,
+        Some(""),
+        Some("0"),
+        Some("false"),
+        Some("no"),
+        Some("random"),
+    ] {
         assert!(!disabled(value), "{value:?}");
     }
 }
