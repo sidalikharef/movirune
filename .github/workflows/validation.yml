@@ -37,6 +37,8 @@ jobs:
           pnpm exec playwright install --with-deps chromium
           pnpm --filter @movirune/desktop build:fixture
           node tests/production-build.mjs
+          VITE_MOVIRUNE_API=https://api.test pnpm --filter @movirune/desktop build
+          node tests/v3-layout.mjs
           node tests/desktop.mjs
           node tests/posters.mjs
           node tests/cinematic.mjs
