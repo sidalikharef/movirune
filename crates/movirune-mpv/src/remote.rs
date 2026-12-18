@@ -7,14 +7,16 @@ use std::{
     io::{self, Read, Write},
     net::{IpAddr, SocketAddr, TcpListener, TcpStream},
     sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
 use url::Url;
 const BLOCK: u64 = 512 * 1024;
 const MAX: u64 = 32 << 30;
+const MAX_CONNECTIONS: usize = 4;
+const MAX_HEADER: usize = 8192;
 fn invalid(_: impl std::fmt::Debug) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "restricted media unavailable")
 }
@@ -78,6 +80,47 @@ fn builder() -> ClientBuilder {
         .timeout(Duration::from_secs(8))
         .connect_timeout(Duration::from_secs(4))
 }
+fn number(value: &str) -> Option<u64> {
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+fn parse_range(value: &str, len: u64) -> io::Result<Option<(u64, u64)>> {
+    if len == 0 {
+        return Err(invalid(()));
+    }
+    let spec = value
+        .trim()
+        .strip_prefix("bytes=")
+        .ok_or_else(|| invalid(()))?
+        .trim();
+    if spec.contains(',') {
+        return Err(invalid(()));
+    }
+    let (first, last) = spec.split_once('-').ok_or_else(|| invalid(()))?;
+    let first = first.trim();
+    let last = last.trim();
+    if first.is_empty() {
+        let suffix = number(last)
+            .filter(|value| *value > 0)
+            .ok_or_else(|| invalid(()))?;
+        let start = len.saturating_sub(suffix);
+        return Ok(Some((start, len - 1)));
+    }
+    let start = number(first)
+        .filter(|value| *value < len)
+        .ok_or_else(|| invalid(()))?;
+    let end = if last.is_empty() {
+        len - 1
+    } else {
+        number(last).ok_or_else(|| invalid(()))?.min(len - 1)
+    };
+    if end < start {
+        return Err(invalid(()));
+    }
+    Ok(Some((start, end)))
+}
 struct Source {
     client: Client,
     url: Url,
@@ -136,71 +179,106 @@ impl Source {
         }
         Ok(data)
     }
-    fn serve(&mut self, mut s: TcpStream, path: &str, stop: &AtomicBool) -> io::Result<()> {
-        s.set_read_timeout(Some(Duration::from_secs(2)))?;
-        s.set_write_timeout(Some(Duration::from_secs(2)))?;
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let mut buf = [0; 8192];
-        let mut used = 0;
-        while !buf[..used].ends_with(b"\r\n\r\n") {
-            let n = s.read(&mut buf[used..])?;
-            if n == 0 || Instant::now() > deadline {
-                return Err(invalid(()));
-            }
-            used += n;
-        }
-        let mut lines = std::str::from_utf8(&buf[..used]).map_err(invalid)?.lines();
-        if lines.next() != Some(format!("GET /{path} HTTP/1.1").as_str()) {
+}
+fn read_request(stream: &mut TcpStream, path: &str) -> io::Result<Option<String>> {
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut buf = [0; MAX_HEADER];
+    let mut used = 0;
+    while !buf[..used].ends_with(b"\r\n\r\n") {
+        if used == buf.len() || Instant::now() > deadline {
             return Err(invalid(()));
         }
-        let mut range = None;
-        for l in lines {
-            if let Some((k, v)) = l.split_once(':')
-                && k.eq_ignore_ascii_case("range")
-            {
-                if range.is_some() {
-                    return Err(invalid(()));
-                }
-                range = Some(
-                    v.trim()
-                        .strip_prefix("bytes=")
-                        .and_then(|x| x.split_once('-'))
-                        .ok_or_else(|| invalid(()))?,
-                );
-            }
+        let n = stream.read(&mut buf[used..])?;
+        if n == 0 {
+            return Err(invalid(()));
         }
-        let (mut pos, end, status) = if let Some((a, b)) = range {
-            let p = a.parse::<u64>().map_err(invalid)?;
-            let e = if b.is_empty() {
-                self.len - 1
-            } else {
-                b.parse::<u64>().map_err(invalid)?.min(self.len - 1)
-            };
-            if p > e {
+        used += n;
+    }
+    let mut lines = std::str::from_utf8(&buf[..used]).map_err(invalid)?.lines();
+    let expected = format!("GET /{path} HTTP/1.1");
+    if lines.next() != Some(expected.as_str()) {
+        return Err(invalid(()));
+    }
+    let mut range = None;
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        let (key, value) = line.split_once(':').ok_or_else(|| invalid(()))?;
+        let key = key.trim();
+        let value = value.trim();
+        if key.eq_ignore_ascii_case("range") {
+            if range.is_some() {
                 return Err(invalid(()));
             }
-            (
-                p,
-                e,
-                format!(
-                    "206 Partial Content\r\nContent-Range: bytes {p}-{e}/{}",
-                    self.len
-                ),
-            )
-        } else {
-            (0, self.len - 1, "200 OK".into())
-        };
-        write!(
-            s,
-            "HTTP/1.1 {status}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            end - pos + 1
-        )?;
-        while pos <= end && !stop.load(Ordering::Relaxed) {
-            let data = self.chunk(pos, end.min(pos + BLOCK - 1))?;
-            s.write_all(&data)?;
-            pos += data.len() as u64;
+            range = Some(value.to_owned());
+        } else if key.eq_ignore_ascii_case("transfer-encoding")
+            || (key.eq_ignore_ascii_case("content-length") && value != "0")
+        {
+            return Err(invalid(()));
         }
-        Ok(())
+    }
+    Ok(range)
+}
+fn serve(
+    shared: Arc<Mutex<Source>>,
+    mut stream: TcpStream,
+    path: &str,
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    let range = read_request(&mut stream, path)?;
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    let len = shared
+        .lock()
+        .map_err(|_| io::Error::other("source lock"))?
+        .len;
+    let (mut pos, end, status) = match range {
+        None => (0, len - 1, "200 OK".to_owned()),
+        Some(value) => match parse_range(&value, len) {
+            Ok(Some((start, end))) => (
+                start,
+                end,
+                format!("206 Partial Content\r\nContent-Range: bytes {start}-{end}/{len}"),
+            ),
+            _ => {
+                write!(
+                    stream,
+                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{len}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )?;
+                return Ok(());
+            }
+        },
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        end - pos + 1
+    )?;
+    while pos <= end && !stop.load(Ordering::Relaxed) {
+        let last = end.min(pos + BLOCK - 1);
+        let data = {
+            let mut source = shared.lock().map_err(|_| io::Error::other("source lock"))?;
+            if source.len != len {
+                return Err(invalid(()));
+            }
+            source.chunk(pos, last)?
+        };
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        stream.write_all(&data)?;
+        pos += data.len() as u64;
+    }
+    Ok(())
+}
+struct ConnectionGuard(Arc<AtomicUsize>);
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 pub(super) struct Stream {
@@ -243,19 +321,41 @@ impl Stream {
         let address = format!("http://{}/{path}", listener.local_addr()?);
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
-        std::thread::Builder::new().spawn(move || {
-            while !flag.load(Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((s, _)) => {
-                        let _ = source.serve(s, &path, &flag);
+        let shared = Arc::new(Mutex::new(source));
+        let active = Arc::new(AtomicUsize::new(0));
+        let capability = path.clone();
+        std::thread::Builder::new()
+            .name("movirune-media".into())
+            .spawn(move || {
+                while !flag.load(Ordering::Relaxed) {
+                    match listener.accept() {
+                        Ok((stream, _)) => {
+                            if active.fetch_add(1, Ordering::Relaxed) >= MAX_CONNECTIONS {
+                                active.fetch_sub(1, Ordering::Relaxed);
+                                drop(stream);
+                                continue;
+                            }
+                            let shared = Arc::clone(&shared);
+                            let stop = Arc::clone(&flag);
+                            let active = Arc::clone(&active);
+                            let path = capability.clone();
+                            let spawned = std::thread::Builder::new()
+                                .name("movirune-media-conn".into())
+                                .spawn(move || {
+                                    let _guard = ConnectionGuard(active);
+                                    let _ = serve(shared, stream, &path, &stop);
+                                });
+                            if spawned.is_err() {
+                                std::thread::sleep(Duration::from_millis(25));
+                            }
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(25))
+                        }
+                        _ => break,
                     }
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(25))
-                    }
-                    _ => break,
                 }
-            }
-        })?;
+            })?;
         Ok(Self { stop, address, ext })
     }
 }
@@ -297,6 +397,41 @@ pub fn media_ext(body: &[u8]) -> io::Result<&'static str> {
 mod tests {
     use super::*;
 
+    fn raw_request(address: &str, request: &str) -> io::Result<Vec<u8>> {
+        let u = Url::parse(address).map_err(invalid)?;
+        let host = u.host_str().ok_or_else(|| invalid(()))?;
+        let port = u.port_or_known_default().ok_or_else(|| invalid(()))?;
+        let mut stream = TcpStream::connect((host, port))?;
+        stream.set_read_timeout(Some(Duration::from_secs(4)))?;
+        stream.write_all(request.as_bytes())?;
+        let mut out = Vec::new();
+        let _ = stream.read_to_end(&mut out);
+        Ok(out)
+    }
+
+    #[test]
+    fn range_parser_handles_bounded_open_suffix_and_invalid_values() {
+        assert_eq!(parse_range("bytes=0-0", 100).unwrap(), Some((0, 0)));
+        assert_eq!(parse_range("bytes=50-", 100).unwrap(), Some((50, 99)));
+        assert_eq!(parse_range("bytes=-20", 100).unwrap(), Some((80, 99)));
+        assert_eq!(parse_range("bytes=90-200", 100).unwrap(), Some((90, 99)));
+        for bad in [
+            "",
+            "bytes=",
+            "bytes=-",
+            "bytes=-0",
+            "bytes=0-1,2-3",
+            "bytes=x-1",
+            "bytes=5-4",
+            "bytes=100-101",
+            "items=0-1",
+            "bytes=+1-2",
+        ] {
+            assert!(parse_range(bad, 100).is_err(), "{bad}");
+        }
+        assert!(parse_range("bytes=0-1", 0).is_err());
+    }
+
     #[test]
     fn rejects_unsafe_destinations() {
         for url in [
@@ -308,6 +443,7 @@ mod tests {
             "https://localhost/v.mp4",
             "https://127.0.0.1/v.mp4",
             "https://10.0.0.1/v.mp4",
+            "https://169.254.169.254/v.mp4",
             "file:///etc/passwd",
         ] {
             assert!(validate_destination(url).is_err(), "{url}");
@@ -330,7 +466,6 @@ mod tests {
     }
 
     #[test]
-
     fn rejects_reserved() {
         assert!(
             check_answers(&[
@@ -350,6 +485,7 @@ mod tests {
             assert!(!public(ip.parse().unwrap()));
         }
     }
+
     #[test]
     #[ignore = "requires isolated HTTPS range fixture"]
     fn progressive_tls() {
@@ -376,7 +512,7 @@ mod tests {
             "oversize",
             "bad",
         ] {
-            assert!(open(bad).is_err(), "{bad}")
+            assert!(open(bad).is_err(), "{bad}");
         }
         let local = Client::builder()
             .no_proxy()
@@ -401,8 +537,61 @@ mod tests {
             .unwrap();
         assert_eq!(r.status(), 206);
         assert_eq!(&r.bytes().unwrap()[..], &bytes[600000..=1200000]);
+        let capability_path = Url::parse(&stream.address)
+            .unwrap()
+            .path()
+            .trim_start_matches('/')
+            .to_owned();
+        for bad in [
+            format!("POST /{capability_path} HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+            "GET /missing HTTP/1.1\r\nHost: localhost\r\n\r\n".to_owned(),
+            format!(
+                "GET {capability_path}?url=https://example.org HTTP/1.1\r\nHost: localhost\r\n\r\n"
+            ),
+            format!(
+                "GET /{capability_path} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-1\r\nRange: bytes=2-3\r\n\r\n"
+            ),
+        ] {
+            let response = raw_request(&stream.address, &bad).unwrap_or_default();
+            assert!(
+                !String::from_utf8_lossy(&response).starts_with("HTTP/1.1 2"),
+                "{bad}"
+            );
+        }
+        let malformed = raw_request(
+            &stream.address,
+            &format!(
+                "GET /{capability_path} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=5-4\r\n\r\n"
+            ),
+        )
+        .unwrap();
+        assert!(String::from_utf8_lossy(&malformed).starts_with("HTTP/1.1 416"));
+        let oversized = raw_request(
+            &stream.address,
+            &format!(
+                "GET /{capability_path} HTTP/1.1\r\nHost: localhost\r\nX-Fill: {}\r\n\r\n",
+                "x".repeat(MAX_HEADER)
+            ),
+        )
+        .unwrap_or_default();
+        assert!(oversized.is_empty());
+        let suffix = local
+            .get(&stream.address)
+            .header(RANGE, "bytes=-64")
+            .send()
+            .unwrap();
+        assert_eq!(suffix.status(), 206);
+        assert_eq!(
+            suffix.headers()[CONTENT_RANGE],
+            format!(
+                "bytes {}-{}/{}",
+                bytes.len() - 64,
+                bytes.len() - 1,
+                bytes.len()
+            )
+        );
+        assert_eq!(&suffix.bytes().unwrap()[..], &bytes[bytes.len() - 64..]);
         let mut cmd = crate::remote_command(&stream, 6).unwrap();
-
         cmd.args(["--vo=null", "--ao=null", "--pause"]);
         let addr = stream.address.clone();
         crate::launch(cmd, crate::Output::External, Some(stream)).unwrap();
@@ -434,5 +623,84 @@ mod tests {
         control(Action::Stop).unwrap();
         std::thread::sleep(Duration::from_millis(150));
         assert!(local.get(addr).send().is_err());
+
+        let large = open("large").unwrap();
+        let total = 128u64 << 20;
+        let offset = (70u64 << 20) + 12345;
+        let end = offset + 4095;
+        let r = local
+            .get(&large.address)
+            .header(RANGE, format!("bytes={offset}-{end}"))
+            .send()
+            .unwrap();
+        assert_eq!(r.status(), 206);
+        assert_eq!(
+            r.headers()[CONTENT_RANGE],
+            format!("bytes {offset}-{end}/{total}")
+        );
+        assert_eq!(
+            &r.bytes().unwrap()[..],
+            &fixture_bytes(offset, end + 1).unwrap()
+        );
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                local
+                    .get(&large.address)
+                    .header(RANGE, format!("bytes={offset}-{}", offset + 1023))
+                    .send()
+                    .unwrap()
+                    .bytes()
+                    .unwrap()
+            });
+            let second = scope.spawn(|| {
+                local
+                    .get(&large.address)
+                    .header(RANGE, format!("bytes={}-{}", offset + 4096, offset + 5119))
+                    .send()
+                    .unwrap()
+                    .bytes()
+                    .unwrap()
+            });
+            assert_eq!(
+                &first.join().unwrap()[..],
+                &fixture_bytes(offset, offset + 1024).unwrap()
+            );
+            assert_eq!(
+                &second.join().unwrap()[..],
+                &fixture_bytes(offset + 4096, offset + 5120).unwrap()
+            );
+        });
+        let open_ended = local
+            .get(&large.address)
+            .header(RANGE, format!("bytes={}-", total - 128))
+            .send()
+            .unwrap();
+        assert_eq!(open_ended.status(), 206);
+        assert_eq!(
+            &open_ended.bytes().unwrap()[..],
+            &fixture_bytes(total - 128, total).unwrap()
+        );
+        let large_addr = large.address.clone();
+        drop(large);
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(local.get(large_addr).send().is_err());
+    }
+
+    fn fixture_bytes(start: u64, end: u64) -> io::Result<Vec<u8>> {
+        let root = std::path::PathBuf::from(std::env::var_os("MOVIRUNE_TLS_FIXTURE").unwrap());
+        let media = std::fs::read(root.join("video.mp4")).map_err(invalid)?;
+        let len = 128u64 << 20;
+        if end > len || start > end {
+            return Err(invalid(()));
+        }
+        if start < media.len() as u64 {
+            let prefix_end = end.min(media.len() as u64);
+            let mut out = media[start as usize..prefix_end as usize].to_vec();
+            if end > prefix_end {
+                out.extend((prefix_end..end).map(|index| (index % 251) as u8));
+            }
+            return Ok(out);
+        }
+        Ok((start..end).map(|index| (index % 251) as u8).collect())
     }
 }
