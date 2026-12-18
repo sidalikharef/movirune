@@ -7,6 +7,7 @@ import sys
 
 root = pathlib.Path(sys.argv[1])
 media = (root / "video.mp4").read_bytes()
+large_size = 128 * 1024 * 1024
 
 class RangeServer(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):
@@ -21,17 +22,28 @@ class RangeServer(http.server.BaseHTTPRequestHandler):
         if not match:
             return self.send_error(400)
         start, last = map(int, match.groups())
-        end = min(last+1,len(media))
-        chunk=media[start:end]
+        total = large_size if self.path == "/large" else len(media)
+        end = min(last+1,total)
+        if self.path == "/large":
+            if start < len(media):
+                prefix_end = min(end, len(media))
+                chunk = bytearray(media[start:prefix_end])
+                if end > prefix_end:
+                    chunk.extend(index % 251 for index in range(prefix_end, end))
+                chunk = bytes(chunk)
+            else:
+                chunk = bytes(index % 251 for index in range(start, end))
+        else:
+            chunk = media[start:end]
         if self.path == "/playlist":
             chunk=b"#EXTM3U\n"+chunk[8:]
         if self.path == "/malformed":
             chunk=b"!"*len(chunk)
         self.send_response(200 if self.path=="/ignored" else 206)
-        self.send_header("Content-Range",f"bytes {start+int(self.path=='/bad')}-{end-1}/{len(media)}")
+        self.send_header("Content-Range",f"bytes {start+int(self.path=='/bad')}-{end-1}/{total}")
         self.send_header("Content-Length",str(len(chunk) + int(self.path=="/oversize")))
         self.send_header("Content-Type","video/mp4")
-        self.send_header("ETag",'"changed"' if self.path=="/changed" and start else '"fixture"')
+        self.send_header("ETag",'"large"' if self.path == "/large" else ('"changed"' if self.path=="/changed" and start else '"fixture"'))
         self.end_headers()
         self.wfile.write(chunk)
 
