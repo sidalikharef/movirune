@@ -21,6 +21,7 @@ export interface Title extends MediaSummary {
   overview: string;
   poster: string;
   backdrop: string;
+  logo?: string;
   episodes: Episode[];
   cast?: string[];
   director?: string;

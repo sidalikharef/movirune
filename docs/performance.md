@@ -86,3 +86,18 @@ done
 Three 1080p24 H.264 runs used an isolated guest index, embedded X11 surface and the actual Play file and Stop actions. Video was scaled to the window. Median RSS/PSS in decimal MB was 704.0/351.7 during playback (703.4–705.9/350.3–352.4), then 388.2/189.5 on Library (381.1–388.5/185.4–189.9). CPU 19.8% (19.2–20.4), then 4.2% (3.2–4.2). No mpv child remained. Compare Library with Library on a longer soak before drawing leak conclusions.
 
 On the disposable Compose API only, `sed s/18181/19187/ scripts/api-latency.py | python3` with 35 seconds between three runs produced median p50 8.0 ms (7.8–8.9), p95 20.1 ms (15.6–20.2). Each used 20 warmups then 200 serial requests. An earlier burst alongside acceptance hit HTTP 429, so run the benchmark separately. No production throughput claim.
+
+## Cinematic experience V2, 18 December 2026
+
+Baseline `origin/develop` (`93ad889`) versus `feat/cinematic-experience-v2`. Production desktop output measured in headless Chromium at 1280×800, three runs per column. Full desktop bundle on Home plus navigation between Home and Discover. Browser-only; no native PSS claim.
+
+| Metric | Baseline median | V2 median |
+|---|---:|---:|
+| Initial JS gzip, bytes | 17,835 | 20,898 |
+| Initial CSS gzip, bytes | 3,197 | 5,744 |
+| All desktop JS, bytes | 82,332 | 109,961 |
+| Home ready, ms | 276 (253–282) | 307 (270–369) |
+| Navigation p95, ms | 39.1 (35.1–39.2) | 52.3 (34.1–58.8) |
+| CDP used JS heap, bytes | 2,405,500 | 2,481,320 |
+
+The measurement pass caught a software-rendered full-page radial-gradient regression (170–250 ms stalls on repeat Discover transitions); replacing it with a solid near-black surface restored navigation to tens of milliseconds. Library status polling was also bounded to active playback sessions instead of looping native IPC while idle. Native startup/PSS still requires a disposable X11 or physical Wayland environment. See [the V2 checkpoint](development/cinematic-v2.md).

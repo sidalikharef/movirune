@@ -842,3 +842,73 @@ fn local_progress_persists_across_restart() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn guest_state_and_continue_watching_lifecycle_survives_restart() {
+    let dir = std::env::temp_dir().join(format!("movirune-resume-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("guest.sqlite3");
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        ensure_local(&conn).unwrap();
+        access(&conn, Some(r#"{"progress":{"local:1":{"name":"Fixture","position":18,"duration":55,"completed":false}}}"#)).unwrap();
+        conn.execute(
+            "INSERT INTO local_folder(id,path,added_at) VALUES('adhoc','',1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO local_media(id,folder_id,path,name,ext,size,mtime,duration,missing,position,completed,updated_at,fingerprint) VALUES('local:1','adhoc','/tmp/fixture.mkv','Fixture','mkv',1,1,55,0,18,0,2,'fp')",
+            [],
+        )
+        .unwrap();
+    }
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        ensure_local(&conn).unwrap();
+        let saved = access(&conn, None).unwrap().unwrap();
+        assert!(saved.contains("\"position\":18"));
+        let row: (i64, i64, i64) = conn
+            .query_row(
+                "SELECT position,duration,completed FROM local_media WHERE id='local:1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (18, 55, 0));
+        conn.execute(
+            "UPDATE local_media SET position=duration,completed=1,updated_at=3 WHERE id='local:1'",
+            [],
+        )
+        .unwrap();
+        access(&conn, Some(r#"{"progress":{}}"#)).unwrap();
+    }
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        ensure_local(&conn).unwrap();
+        let row: (i64, i64) = conn
+            .query_row(
+                "SELECT position,completed FROM local_media WHERE id='local:1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (55, 1));
+        assert_eq!(
+            access(&conn, None).unwrap().as_deref(),
+            Some(r#"{"progress":{}}"#)
+        );
+        conn.execute("DELETE FROM local_media WHERE id='local:1'", [])
+            .unwrap();
+    }
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        ensure_local(&conn).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM local_media", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

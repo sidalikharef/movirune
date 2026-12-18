@@ -7,8 +7,15 @@ import {
   type MediaRecord,
   type Progress,
   type Results,
+  type ResolvedSource,
+  type Trailer,
 } from "@movirune/api-client";
+import { MetaBadges, TitleArt } from "@movirune/ui";
 import { resumeSeconds } from "./local";
+import { sourceTypeLabel, trailerUrls } from "./cinematic";
+import { FloatingTrailer } from "./Trailer";
+import { PlaybackLoading } from "./PlaybackLoading";
+import type { PlayerStream } from "./Library";
 import "./discovery.css";
 
 type Props = {
@@ -28,6 +35,8 @@ type Props = {
   toggle: (key: "saved" | "hidden", id: string) => void;
   demo: () => void;
   addons: () => void;
+  onPlayerActive?: (active: boolean) => void;
+  language?: string;
 };
 const NativePlayer = lazy(() =>
   import("./Diagnostics").then((m) => ({ default: m.Library })),
@@ -46,17 +55,18 @@ const feeds: [string, Browse][] = [
   ["International entertainment", { kind: "movie", feed: "filter", language: "ko", page: 1 }],
 ];
 const key = (label: string) => "live:" + label;
-const image = (path: string, wide = false) =>
-  /^\/[a-zA-Z0-9_-]+\.(jpg|png)$/.test(path)
+const image = (path: string | undefined, wide = false) =>
+  path && /^\/[a-zA-Z0-9_-]+\.(jpg|png)$/.test(path)
     ? "https://image.tmdb.org/t/p/" + (wide ? "w1280" : "w342") + path
     : "";
-function details(id: string): Browse {
+function details(id: string, language?: string): Browse {
   const [, kind, num] = id.split(":");
   return {
     kind: kind === "tv" ? "tv" : "movie",
     feed: "details",
     id: Number(num),
     page: 1,
+    ...(language ? { language } : {}),
   };
 }
 function usePage(api: Accounts, profile: string, q: Browse | undefined) {
@@ -102,7 +112,7 @@ function Strip({ items, open }: { items: MediaRecord[]; open: Open }) {
   return (
     <div className="rail">
       {items.map((m) => (
-        <button className="poster" key={m.id} onClick={() => open(m)}>
+        <button type="button" className="poster" key={m.id} onClick={() => open(m)}>
           {image(m.Poster) ? (
             <img
               loading="lazy"
@@ -152,11 +162,7 @@ function Shelf({
     watcher.observe(el.current!);
     return () => watcher.disconnect();
   }, []);
-  const { feedback, result } = usePage(
-    api,
-    profile,
-    visible ? query : undefined,
-  );
+  const { feedback, result } = usePage(api, profile, visible ? query : undefined);
   return (
     <section ref={el} className="live-shelf">
       <h2>{title}</h2>
@@ -165,6 +171,23 @@ function Shelf({
     </section>
   );
 }
+
+type SourcesTarget = {
+  name: string;
+  id: string;
+  kind: "movie" | "series";
+  title?: string;
+  episode?: string;
+  overview?: string;
+  logo?: string;
+  backdrop?: string;
+};
+type Launch = {
+  source: ResolvedSource;
+  phase: "connecting" | "initializing" | "failed" | "cancelled";
+  error?: string;
+};
+
 export default function Discovery({
   initialTitle,
   api,
@@ -177,123 +200,215 @@ export default function Discovery({
   toggle,
   demo,
   addons,
+  onPlayerActive,
+  language,
 }: Props) {
   const [tmdbEnabled, setTmdbEnabled] = useState(true);
   useEffect(() => {
-    let active = true;
-    if (typeof api.providerRegistry !== "function") {
-      return;
-    }
+    let alive = true;
+    if (typeof api.providerRegistry !== "function") return;
     void api
       .providerRegistry(profile)
       .then((r) => {
-        if (active) {
-          setTmdbEnabled(r.providers.find((p) => p.id === "tmdb")?.enabled !== false);
-        }
+        if (alive) setTmdbEnabled(r.providers.find((p) => p.id === "tmdb")?.enabled !== false);
       })
       .catch(() => {
-        if (active) setTmdbEnabled(true);
+        if (alive) setTmdbEnabled(true);
       });
     return () => {
-      active = false;
+      alive = false;
     };
   }, [api, profile]);
-  const selected = feeds.filter(
-    ([label]) => !hidden.includes(key(label)) && tmdbEnabled,
-  );
+  const selected = feeds.filter(([label]) => !hidden.includes(key(label)) && tmdbEnabled);
   const [query, change] = useState<Browse>();
   const [chosen, select] = useState<Browse | undefined>(() =>
-    initialTitle ? details(initialTitle) : undefined,
+    initialTitle ? details(initialTitle, language) : undefined,
   );
   const [season, pick] = useState<Browse>();
   const [slide, rotate] = useState(0);
   const [recent, remember] = useState<MediaRecord[]>([]);
-  const [sourcesFor, source] = useState<{name:string; id:string; kind:"movie"|"series"}>();
-  const [streams, setStreams] = useState<import("@movirune/api-client").ResolvedSource[]>();
-  const [streamState, setStreamState] = useState<"idle"|"loading"|"error">("idle");
+  const [sourcesFor, source] = useState<SourcesTarget>();
+  const [streams, setStreams] = useState<ResolvedSource[]>();
+  const [streamState, setStreamState] = useState<"idle" | "loading" | "error">("idle");
   const [playMsg, setPlayMsg] = useState("");
-  const [playing, setPlaying] = useState<{id:string; name:string}>();
+  const [playing, setPlaying] = useState<Omit<PlayerStream, "close">>();
+  const [launch, setLaunch] = useState<Launch>();
+  const [trailer, setTrailer] = useState<Trailer>();
+  const [expandedOverview, setExpandedOverview] = useState(false);
   const active = useRef(true);
   const opening = useRef(false);
   const ownsPlayer = useRef(false);
+  const requestRef = useRef(0);
+  const launchRef = useRef<Launch | undefined>(undefined);
+  const trailerTrigger = useRef<HTMLButtonElement | null>(null);
+  launchRef.current = launch;
   const first = selected[0];
   const current = chosen ?? query ?? first?.[1];
   const { result, feedback } = usePage(api, profile, current);
   const episodes = usePage(api, profile, season);
   const items = result?.Items ?? [];
   const hero = items[slide % Math.max(items.length, 1)];
+
   useEffect(() => {
     if (!resume) return;
     const kind = resume.id.startsWith("tmdb:tv:") ? "series" : "movie";
-    void loadSources(resume.name, resume.id, kind);
+    void loadSources(resume.name, resume.id, kind, { title: resume.name });
   }, [resume?.id]);
+
   useEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
-      if (ownsPlayer.current) void invoke("playback", { action: "stop" }).catch(() => {});
+      requestRef.current += 1;
+      if (ownsPlayer.current || launchRef.current)
+        void invoke("playback", { action: "stop" }).catch(() => {});
     };
   }, []);
+
+  useEffect(() => {
+    setTrailer(undefined);
+  }, [chosen?.id]);
+
   function reset() {
+    requestRef.current += 1;
+    opening.current = false;
     rotate(0);
     pick(undefined);
     source(undefined);
     setStreams(undefined);
     setStreamState("idle");
     setPlayMsg("");
+    setLaunch(undefined);
+    setTrailer(undefined);
+    setExpandedOverview(false);
     window.scrollTo(0, 0);
   }
   function open(m: MediaRecord) {
     reset();
-    select(details(m.id));
+    select(details(m.id, language));
     remember((v) => [m, ...v.filter((x) => x.id !== m.id)].slice(0, 10));
   }
-  async function loadSources(name: string, id: string, kind: "movie"|"series") {
-    source({name, id, kind});
+  async function loadSources(
+    name: string,
+    id: string,
+    kind: "movie" | "series",
+    meta: Partial<SourcesTarget> = {},
+  ) {
+    source({ name, id, kind, ...meta });
     setStreams(undefined);
     setStreamState("loading");
     setPlayMsg("");
     try {
-      const list = await api.streams(profile, kind, id.replace(/^tmdb:/,""));
+      const list = await api.streams(profile, kind, id.replace(/^tmdb:/, ""));
       setStreams(list);
       setStreamState("idle");
     } catch {
       setStreamState("error");
     }
   }
-  async function play(url: string) {
+  function cancelLaunch() {
+    requestRef.current += 1;
+    opening.current = false;
+    setLaunch(undefined);
+    setPlayMsg("Playback cancelled.");
+    if (isTauri()) void invoke("playback", { action: "stop" }).catch(() => {});
+  }
+  async function play(url: string, selectedSource?: ResolvedSource) {
     if (!sourcesFor || opening.current) return;
     if (!isTauri()) {
       window.open(url, "_blank", "noopener,noreferrer");
       return;
     }
+    const target = selectedSource ??
+      streams?.find((item) => item.url === url) ?? {
+        provider: "Secure source",
+        name: sourcesFor.name,
+        kind: "https" as const,
+        url,
+      };
+    const request = ++requestRef.current;
     opening.current = true;
-    setPlayMsg("Opening secure stream…");
+    setTrailer(undefined);
+    setPlayMsg("");
+    setLaunch({ source: target, phase: "connecting" });
     try {
       const start = resumeSeconds(history.get(sourcesFor.id));
-      await invoke("play_stream", { url, start, external: localStorage.getItem("movirune:external") === "yes" });
-      if (!active.current) {
-        await invoke("playback", { action: "stop" });
-        return;
-      }
+      await invoke("play_stream", {
+        url,
+        start,
+        external: localStorage.getItem("movirune:external") === "yes",
+      });
+      if (!active.current || request !== requestRef.current) return;
       ownsPlayer.current = true;
-      setPlaying(sourcesFor);
-      setPlayMsg("");
+      setLaunch(undefined);
+      setPlaying({
+        id: sourcesFor.id,
+        name: sourcesFor.name,
+        title: sourcesFor.title ?? sourcesFor.name,
+        episode: sourcesFor.episode,
+        overview: sourcesFor.overview,
+        logo: sourcesFor.logo,
+        backdrop: sourcesFor.backdrop,
+        source: target.provider + (target.detail ? " · " + target.detail : ""),
+        provider: target.provider,
+      });
     } catch {
-      setPlayMsg("Cannot open this source. Choose an HTTPS video with byte ranges and a strong ETag.");
+      if (!active.current || request !== requestRef.current) return;
+      const error =
+        "Cannot open this source. Choose an HTTPS video with byte ranges and a strong ETag.";
+      setPlayMsg(error);
+      setLaunch({ source: target, phase: "failed", error });
     } finally {
-      opening.current = false;
+      if (request === requestRef.current) opening.current = false;
     }
   }
-  if (playing) return (
-    <NativePlayer stream={{ ...playing, close: () => {
-      ownsPlayer.current = false;
-      setPlaying(undefined);
-    } }} onProgress={(id, entry) => {
-      if (active.current && entry && entry.duration > 0)
-        checkpoint(id, { position: entry.position, duration: entry.duration });
-    }} />
-  );
+  function retryLaunch() {
+    const url = launch?.source.url;
+    if (url) void play(url, launch.source);
+  }
+  function openTrailer(next: Trailer, trigger: HTMLButtonElement) {
+    trailerTrigger.current = trigger;
+    setTrailer(next);
+  }
+  function closeTrailer() {
+    setTrailer(undefined);
+    requestAnimationFrame(() => trailerTrigger.current?.focus());
+  }
+
+  if (playing) {
+    return (
+      <NativePlayer
+        stream={{
+          ...playing,
+          close: () => {
+            ownsPlayer.current = false;
+            setPlaying(undefined);
+          },
+        }}
+        onPlayerActive={onPlayerActive}
+        onProgress={(id, entry) => {
+          if (active.current && entry && entry.duration > 0)
+            checkpoint(id, { position: entry.position, duration: entry.duration });
+        }}
+      />
+    );
+  }
+  if (launch) {
+    return (
+      <PlaybackLoading
+        title={sourcesFor?.title ?? sourcesFor?.name ?? "Playback"}
+        episode={sourcesFor?.episode}
+        source={launch.source.provider + (launch.source.detail ? " · " + launch.source.detail : "")}
+        backdrop={sourcesFor?.backdrop}
+        logo={sourcesFor?.logo}
+        overview={sourcesFor?.overview}
+        phase={launch.phase}
+        detail={launch.error}
+        onCancel={cancelLaunch}
+        onRetry={launch.phase === "failed" ? retryLaunch : undefined}
+      />
+    );
+  }
   return (
     <div className="live">
       <section>
@@ -321,14 +436,13 @@ export default function Discovery({
             </button>
           )}
         </div>
-        <p className="muted">Categories: Movies, TV, Anime, Documentaries, Kids and family, and International entertainment. Sports and personal media appear in Add-ons and Library when configured.</p>
-      <details>
+        <p className="muted">
+          Categories: Movies, TV, Anime, Documentaries, Kids and family, and International
+          entertainment. Sports and personal media appear in Add-ons and Library when configured.
+        </p>
+        <details>
           <summary>Credits and shelf settings</summary>
-          <a
-            href="https://www.themoviedb.org/"
-            rel="noreferrer"
-            target="_blank"
-          >
+          <a href="https://www.themoviedb.org/" rel="noreferrer" target="_blank">
             <img
               loading="lazy"
               width="92"
@@ -337,10 +451,7 @@ export default function Discovery({
               src="https://www.themoviedb.org/assets/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg"
             />
           </a>
-          <p>
-            This product uses the TMDB API but is not endorsed or certified by
-            TMDB.
-          </p>
+          <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
           {feeds.map(([label]) => (
             <label key={label}>
               <input
@@ -375,13 +486,7 @@ export default function Discovery({
               <option value="movie">Movies</option>
               <option value="tv">TV</option>
             </select>
-            <input
-              name="title"
-              maxLength={100}
-              type="search"
-              placeholder="Search titles"
-              aria-label="Title"
-            />
+            <input name="title" maxLength={100} type="search" placeholder="Search titles" aria-label="Title" />
             <select name="genre" aria-label="Genre">
               <option value="0">All genres</option>
               <option value="18">Drama</option>
@@ -389,21 +494,8 @@ export default function Discovery({
               <option value="99">Documentary</option>
               <option value="16">Animation</option>
             </select>
-            <input
-              type="number"
-              min="1870"
-              max="2200"
-              name="year"
-              aria-label="Release year"
-              placeholder="Year"
-            />
-            <input
-              name="language"
-              pattern="[a-zA-Z]{2}"
-              maxLength={2}
-              aria-label="Language code"
-              placeholder="Language (en)"
-            />
+            <input type="number" min="1870" max="2200" name="year" aria-label="Release year" placeholder="Year" />
+            <input name="language" pattern="[a-zA-Z]{2}" maxLength={2} aria-label="Language code" placeholder="Language (en)" />
             <button>Find titles</button>
           </form>
         )}
@@ -414,9 +506,7 @@ export default function Discovery({
         <section>
           {feedback}
           {result?.More && (
-            <button
-              onClick={() => change({ ...current, page: current.page + 1 })}
-            >
+            <button onClick={() => change({ ...current, page: current.page + 1 })}>
               Next page
             </button>
           )}
@@ -433,88 +523,281 @@ export default function Discovery({
                   src={image(hero.Backdrop, true)}
                 />
               )}
-              <small>
-                {chosen ? "Title details" : query ? "Search" : first[0]} · TMDB
-              </small>
-              {hero.Logo ? <img className="logo" alt={hero.Name} src={image(hero.Logo, false)} /> : <h1>{hero.Name}</h1>}
-              <div className="meta">
-                {[
-                  hero.Date,
-                  hero.Language,
-                  hero.Runtime > 0 ? hero.Runtime + " min" : "",
-                  hero.Rating != null ? "★ " + hero.Rating.toFixed(1) : "",
-                  ...(hero.Genres ?? []),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </div>
-              <p>{hero.Overview}</p>
-              <div className="actions">
-                {!chosen && (
-                  <button className="primary" onClick={() => open(hero)}>
-                    View details
+              <div className="hero-shade" aria-hidden="true" />
+              <div className="hero-copy">
+                <small>
+                  {chosen ? "Title details" : query ? "Search" : first[0]} · TMDB
+                </small>
+                <TitleArt
+                  title={hero.Name}
+                  logo={image(hero.Logo, false) || undefined}
+                  className="hero-title detail-title"
+                />
+                <MetaBadges
+                  items={[
+                    hero.id.startsWith("tmdb:tv:") ? "Series" : "Film",
+                    hero.Date,
+                    hero.Language,
+                    hero.Runtime > 0 ? hero.Runtime + " min" : "",
+                    hero.Rating != null
+                      ? "★ " + hero.Rating.toFixed(1) + " · TMDB"
+                      : "",
+                    ...(hero.Genres ?? []),
+                  ]}
+                />
+                <div className={"synopsis" + (!expandedOverview && hero.Overview.length > 240 ? " is-clamped" : "")}>
+                  <p>{hero.Overview}</p>
+                  {hero.Overview.length > 240 ? (
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => setExpandedOverview((value) => !value)}
+                    >
+                      {expandedOverview ? "Show less" : "Read more"}
+                    </button>
+                  ) : null}
+                </div>
+                <div className="actions hero-actions">
+                  {!chosen && (
+                    <button className="primary" onClick={() => open(hero)}>
+                      View details
+                    </button>
+                  )}
+                  {chosen && hero.id.startsWith("tmdb:tv:") && (
+                    <button
+                      className="primary"
+                      onClick={() => {
+                        const firstSeason =
+                          hero.Seasons?.find((s) => s.Season > 0) ?? hero.Seasons?.[0];
+                        if (firstSeason) {
+                          pick({ ...details(hero.id, language), season: firstSeason.Season });
+                          source(undefined);
+                          setStreams(undefined);
+                        }
+                      }}
+                    >
+                      Browse episodes
+                    </button>
+                  )}
+                  <button onClick={() => toggle("saved", hero.id)} className="secondary">
+                    {saved.includes(hero.id) ? "✓ Saved" : "+ Watchlist"}
                   </button>
-                )}
-                {chosen && hero.id.startsWith("tmdb:tv:") && <button className="primary" onClick={() => {
-                  const first = hero.Seasons?.find((s) => s.Season > 0) ?? hero.Seasons?.[0];
-                  if (first) { pick({ ...details(hero.id), season: first.Season }); source(undefined); setStreams(undefined); }
-                }}>Browse episodes</button>}
-                <button onClick={() => toggle("saved", hero.id)}>
-                  {saved.includes(hero.id)
-                    ? "✓ Saved" : "+ Watchlist"}
-                </button>
-                {items.length > 1 && (
-                  <button onClick={() => rotate((slide + 1) % items.length)}>
-                    Next feature
-                  </button>
-                )}
+                  {items.length > 1 && (
+                    <button onClick={() => rotate((slide + 1) % items.length)}>Next feature</button>
+                  )}
+                </div>
               </div>
             </article>
             <section>
               {chosen ? (
                 <>
                   {hero.Cast?.length ? (
-                    <div className="people"><h2>Cast</h2><div className="cast-rail">{hero.Cast.map((c) => { const person = typeof c === "string" ? { Name: c, Role: "" } : c; const name = person.Name; const role = person.Role; return <div className="person" key={name}><div className="avatar">{(name||"?").slice(0,1)}</div><b>{name}</b><span>{role || "Cast"}</span></div>; })}</div></div>
+                    <div className="people">
+                      <h2>Cast</h2>
+                      <div className="cast-rail" role="list">
+                        {hero.Cast.map((entry) => {
+                          const person =
+                            typeof entry === "string"
+                              ? { Name: entry, Role: "" }
+                              : entry;
+                          return (
+                            <article
+                              className="person"
+                              role="listitem"
+                              tabIndex={0}
+                              key={person.Name}
+                              aria-label={person.Name + (person.Role ? ", " + person.Role : "")}
+                            >
+                              <div className="avatar" aria-hidden="true">
+                                {(person.Name || "?").slice(0, 1)}
+                              </div>
+                              <b>{person.Name}</b>
+                              <span>{person.Role || "Cast"}</span>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </div>
                   ) : null}
-                  {hero.Crew?.length ? <p className="crew">Crew · {hero.Crew.join(", ")}</p> : null}
+                  {hero.Crew?.length ? (
+                    <p className="crew">Crew · {hero.Crew.join(", ")}</p>
+                  ) : null}
                   {hero.Trailers?.length ? (
-                    <div className="trailers"><h2>Trailers</h2><div className="trail-rail">{hero.Trailers.map((t) => <a key={t.Key} className="trailer" href={"https://www.youtube.com/watch?v="+encodeURIComponent(t.Key)} target="_blank" rel="noreferrer"><img loading="lazy" alt="" src={"https://i.ytimg.com/vi/"+encodeURIComponent(t.Key)+"/hqdefault.jpg"} /><b>{t.Name}</b></a>)}</div></div>
+                    <div className="trailers">
+                      <h2>Trailers</h2>
+                      <div className="trail-rail">
+                        {hero.Trailers.map((item) => (
+                          <button
+                            type="button"
+                            key={item.Key}
+                            className="trailer"
+                            onClick={(event) => openTrailer(item, event.currentTarget)}
+                          >
+                            {trailerUrls(item).embed ? (
+                              <img
+                                loading="lazy"
+                                alt=""
+                                src={
+                                  "https://i.ytimg.com/vi/" +
+                                  encodeURIComponent(item.Key) +
+                                  "/hqdefault.jpg"
+                                }
+                              />
+                            ) : (
+                              <span className="trailer-thumb-fallback">Trailer</span>
+                            )}
+                            <b>{item.Name}</b>
+                            <span>{item.Site} · {item.Name.toLowerCase().includes("teaser") ? "Teaser" : "Trailer"}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   ) : null}
-                  {hero.Seasons?.length ? <div className="seasons"><h2>Episodes</h2><div className="actions">{hero.Seasons.map((s) => (
-                    <button key={s.Season} aria-pressed={season?.season===s.Season} onClick={() => { source(undefined); setStreams(undefined); pick({ ...chosen, season: s.Season }); }}>{s.Name || "Season " + s.Season}</button>
-                  ))}</div></div> : null}
+                  {hero.Seasons?.length ? (
+                    <div className="seasons">
+                      <h2>Episodes</h2>
+                      <div className="actions">
+                        {hero.Seasons.map((s) => (
+                          <button
+                            key={s.Season}
+                            aria-pressed={season?.season === s.Season}
+                            onClick={() => {
+                              source(undefined);
+                              setStreams(undefined);
+                              pick({ ...chosen, season: s.Season });
+                            }}
+                          >
+                            {s.Name || "Season " + s.Season}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
                   {season && episodes.feedback}
                   {episodes.result?.Items[0]?.Episodes?.length ? (
-                    <div className="episode-rail">{episodes.result.Items[0].Episodes.map((e) => (
-                      <article className="episode" key={e.ID}>
-                        {e.Still ? <img loading="lazy" alt="" src={image(e.Still, true)} /> : <div className="no-art ep-art">S{e.Season} · E{e.Number}</div>}
-                        <div className="ep-body">
-                          <small>Episode {e.Number}{e.Date ? " · " + e.Date : ""}</small>
-                          <b>{e.Number} · {e.Name}</b>
-                          {e.Overview && <p>{e.Overview}</p>}
-                          <button onClick={() => void loadSources(e.Name, "tmdb:tv:"+e.ID, "series")}>View sources</button>
-                        </div>
-                      </article>
-                    ))}</div>
+                    <div className="episode-rail">
+                      {episodes.result.Items[0].Episodes.map((e) => {
+                        const progress = history.get("tmdb:tv:" + e.ID);
+                        const percent =
+                          progress && progress.duration > 0
+                            ? Math.max(0, Math.min(100, (progress.position / progress.duration) * 100))
+                            : 0;
+                        return (
+                          <article className="episode" key={e.ID}>
+                            {e.Still ? (
+                              <img loading="lazy" alt="" src={image(e.Still, true)} />
+                            ) : (
+                              <div className="no-art ep-art">
+                                S{e.Season} · E{e.Number}
+                              </div>
+                            )}
+                            <div className="ep-body">
+                              <small>
+                                Episode {e.Number}
+                                {e.Date ? " · " + e.Date : ""}
+                                {e.Runtime > 0 ? " · " + e.Runtime + " min" : ""}
+                              </small>
+                              <b>
+                                {e.Number} · {e.Name}
+                              </b>
+                              {e.Overview && <p>{e.Overview}</p>}
+                              {progress ? (
+                                <div className="episode-watch-state">
+                                  <span>
+                                    {progress.completed
+                                      ? "Watched"
+                                      : "Resume at " + resumeSeconds(progress) + "s"}
+                                  </span>
+                                  <span className="episode-progress" aria-hidden="true">
+                                    <span style={{ width: percent + "%" }} />
+                                  </span>
+                                </div>
+                              ) : null}
+                              <button
+                                onClick={() =>
+                                  void loadSources(e.Name, "tmdb:tv:" + e.ID, "series", {
+                                    title: hero.Name,
+                                    episode:
+                                      "Season " + e.Season + " · Episode " + e.Number + " · " + e.Name,
+                                    overview: e.Overview,
+                                    logo: image(hero.Logo, false) || undefined,
+                                    backdrop: image(hero.Backdrop, true) || undefined,
+                                  })
+                                }
+                              >
+                                View sources
+                              </button>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
                   ) : null}
                   {chosen.kind === "movie" && !sourcesFor && (
-                    <button className="primary" onClick={() => void loadSources(hero.Name, hero.id, "movie")}>Find sources</button>
+                    <button
+                      className="primary"
+                      onClick={() =>
+                        void loadSources(hero.Name, hero.id, "movie", {
+                          title: hero.Name,
+                          overview: hero.Overview,
+                          logo: image(hero.Logo, false) || undefined,
+                          backdrop: image(hero.Backdrop, true) || undefined,
+                        })
+                      }
+                    >
+                      Find sources
+                    </button>
                   )}
                   {sourcesFor && (
-                    <section className="source-panel">
+                    <section className="source-panel" aria-live="polite">
                       <h2>Sources · {sourcesFor.name}</h2>
                       {resumeSeconds(history.get(sourcesFor.id)) > 0 && (
                         <p className="resume-note">
-                          Resume at {resumeSeconds(history.get(sourcesFor.id))} of {history.get(sourcesFor.id)?.duration} seconds.
+                          Resume at {resumeSeconds(history.get(sourcesFor.id))} of{" "}
+                          {history.get(sourcesFor.id)?.duration} seconds.
                         </p>
                       )}
-                      {streamState === "loading" && <p role="status">Resolving configured providers…</p>}
-                      {streamState === "error" && <p role="alert">Source lookup failed. <button onClick={() => void loadSources(sourcesFor.name, sourcesFor.id, sourcesFor.kind)}>Retry</button></p>}
-                      {streamState === "idle" && streams && streams.length === 0 && <p>No authorized playable sources available.</p>}
-                      {streams?.map((s, i) => (
-                        <div className="source-row" key={i}>
-                          <div><b>{s.provider}</b><span>{s.name}{s.detail ? " · " + s.detail : ""}</span></div>
-                          {s.kind === "https" && s.url && /^https:\/\//.test(s.url) ? <button className="primary" onClick={() => void play(s.url!)}>Play</button> : <small>{s.kind}</small>}
+                      {streamState === "loading" && (
+                        <p role="status">Resolving configured providers…</p>
+                      )}
+                      {streamState === "error" && (
+                        <p role="alert">
+                          Source lookup failed.{" "}
+                          <button
+                            onClick={() =>
+                              void loadSources(
+                                sourcesFor.name,
+                                sourcesFor.id,
+                                sourcesFor.kind,
+                                sourcesFor,
+                              )
+                            }
+                          >
+                            Retry
+                          </button>
+                        </p>
+                      )}
+                      {streamState === "idle" && streams && streams.length === 0 && (
+                        <p>No authorized playable sources available.</p>
+                      )}
+                      {streams?.map((s, index) => (
+                        <div className="source-row" key={index}>
+                          <div>
+                            <b>{s.provider}</b>
+                            <span>
+                              {s.name}
+                              {s.detail ? " · " + s.detail : ""}
+                              {" · "}
+                              {sourceTypeLabel(s)}
+                            </span>
+                          </div>
+                          {s.kind === "https" && s.url && /^https:\/\//.test(s.url) ? (
+                            <button className="primary" onClick={() => void play(s.url!, s)}>
+                              Play
+                            </button>
+                          ) : (
+                            <small>{s.kind}</small>
+                          )}
                         </div>
                       ))}
                       {playMsg && <p role="status">{playMsg}</p>}
@@ -557,11 +840,8 @@ export default function Discovery({
               !query &&
               selected
                 .slice(1)
-                .map(([title, query]) => (
-                  <Shelf
-                    key={title}
-                    {...{ api, profile, query, title, open }}
-                  />
+                .map(([title, shelfQuery]) => (
+                  <Shelf key={title} {...{ api, profile, query: shelfQuery, title, open }} />
                 ))}
           </>
         )
@@ -572,6 +852,15 @@ export default function Discovery({
           <Strip items={recent} open={open} />
         </section>
       )}
+      {trailer && hero?.Trailers?.length ? (
+        <FloatingTrailer
+          trailer={trailer}
+          trailers={hero.Trailers}
+          title={hero.Name}
+          onSelect={setTrailer}
+          onClose={closeTrailer}
+        />
+      ) : null}
     </div>
   );
 }

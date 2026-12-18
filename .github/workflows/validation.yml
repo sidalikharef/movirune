@@ -37,6 +37,8 @@ jobs:
           pnpm exec playwright install --with-deps chromium
           node tests/desktop.mjs
           node tests/posters.mjs
+          node tests/cinematic.mjs
+          node tests/trailer.mjs
           node tests/website.mjs
           export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
           echo "::add-mask::$POSTGRES_PASSWORD"
