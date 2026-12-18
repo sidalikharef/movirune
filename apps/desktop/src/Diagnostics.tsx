@@ -40,15 +40,35 @@ export function Diagnostics() {
       renderer?: string;
     }>("diagnostics")
       .then(({ version, os, arch, session, renderer }) =>
-        setSystem({
+        setSystem((current) => ({
+          ...current,
           ...(version ? { Version: version } : {}),
           ...(os ? { "Operating system": os } : { Runtime: "Diagnostics unavailable" }),
           ...(arch ? { Architecture: arch } : {}),
           ...(session ? { "Desktop session": session } : {}),
           ...(renderer ? { "Rendering adapter": renderer } : {}),
-        }),
+        })),
       )
       .catch(() => setSystem({ Runtime: "Diagnostics unavailable" }));
+    invoke<string>("account_environment_command")
+      .then((environment) =>
+        invoke<string>("account_origin")
+          .then((origin) =>
+            setSystem((current) => ({
+              ...current,
+              "Account environment": environment,
+              "Account service": origin,
+            })),
+          )
+          .catch(() =>
+            setSystem((current) => ({
+              ...current,
+              "Account environment": environment,
+              "Account service": "Not configured",
+            })),
+          ),
+      )
+      .catch(() => undefined);
     invoke<Record<string, boolean>>("playback_capabilities")
       .then((caps) =>
         setEngine(
@@ -59,6 +79,16 @@ export function Diagnostics() {
         ),
       )
       .catch(() => setEngine({ "Engine capabilities": "Unavailable" }));
+  }, []);
+  useEffect(() => {
+    if (isTauri()) return;
+    const configured = import.meta.env.VITE_MOVIRUNE_API;
+    if (configured)
+      setSystem((current) => ({
+        ...current,
+        "Account environment": "browser",
+        "Account service": configured,
+      }));
   }, []);
   return (
     <>

@@ -11,6 +11,14 @@ pnpm install --frozen-lockfile
 bash scripts/rpm-alpha.sh
 ```
 
+To build an alpha package whose native account client defaults to the live alpha service without hardcoding it into ordinary stable builds:
+
+```sh
+MOVIRUNE_ALPHA_ACCOUNT_ORIGIN=https://movirune-server.sidalikharef.cc bash scripts/rpm-alpha.sh
+```
+
+`MOVIRUNE_ACCOUNT_ORIGIN` still overrides that default at runtime. Diagnostics display the active account environment and service, and the Profiles screen shows the environment next to the service. A build without either setting remains guest-only until launched with a valid runtime origin.
+
 Use the exact file printed by the script. Inspect the digest, requirements and payload first. The following runs the unpacked executable without installing it or overriding system package policies.
 
 ```sh
