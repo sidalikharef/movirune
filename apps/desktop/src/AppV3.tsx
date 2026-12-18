@@ -189,7 +189,7 @@ function Hero({ media, onDetails, onPlay, saved, onWatchlist }: {
       <div className="mv-hero-shade" />
       <div className="mv-hero-copy">
         <span className="mv-eyebrow">{mediaKind(media.id) === "tv" ? "Series" : "Film"} · {media.Date?.slice(0, 4) || "Featured"}</span>
-        {artwork(media.Logo, "logo") ? <img className="mv-hero-logo" src={artwork(media.Logo, "logo")} alt={media.Name} /> : <h1>{media.Name}</h1>}
+        {artwork(media.Logo, "logo") ? <><img className="mv-hero-logo" src={artwork(media.Logo, "logo")} alt={media.Name} /><h1 className="sr-only">{media.Name}</h1></> : <h1>{media.Name}</h1>}
         <div className="mv-meta">
           {media.Rating != null && <span className="mv-rating">★ {media.Rating.toFixed(1)} · TMDB</span>}
           {media.Runtime > 0 && <span>{media.Runtime} min</span>}
@@ -275,7 +275,7 @@ function DetailsView({ api, profile, id, history, saved, onToggleSaved, onClose,
         <div className="mv-hero-shade" />
         <div className="mv-hero-copy">
           <span className="mv-eyebrow">{kind === "tv" ? "Series" : "Film"}</span>
-          {artwork(media.Logo, "logo") ? <img className="mv-hero-logo" src={artwork(media.Logo, "logo")} alt={media.Name} /> : <h1>{media.Name}</h1>}
+          {artwork(media.Logo, "logo") ? <><img className="mv-hero-logo" src={artwork(media.Logo, "logo")} alt={media.Name} /><h1 className="sr-only">{media.Name}</h1></> : <h1>{media.Name}</h1>}
           <div className="mv-meta">
             {media.Date && <span>{media.Date}</span>}
             {media.Rating != null && <span className="mv-rating">★ {media.Rating.toFixed(1)} · TMDB</span>}
