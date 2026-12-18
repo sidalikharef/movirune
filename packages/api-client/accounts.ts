@@ -228,6 +228,15 @@ export class Accounts {
       signal,
     );
   }
+  person(id: string, personId: string, signal?: AbortSignal) {
+    return this.request<PersonDetails>(
+      "profiles/" + encodeURIComponent(id) + "/person/" + encodeURIComponent(personId),
+      undefined,
+      "GET",
+      true,
+      signal,
+    );
+  }
   streams(id: string, type: "movie" | "series", item: string) {
     return this.request<ResolvedSource[]>(
       "profiles/" + encodeURIComponent(id) + "/community",
@@ -291,7 +300,33 @@ export type Chapter = {
   Still?: string;
   Date?: string;
 };
-export type Credit = { Name: string; Role: string; Profile?: string };
+export type Credit = { ID?: number; Name: string; Role: string; Profile?: string };
+export type PersonCredit = {
+  id: string;
+  name: string;
+  date: string;
+  poster: string;
+  backdrop: string;
+  mediaType: "movie" | "tv";
+  character?: string;
+  job?: string;
+  department?: string;
+  language?: string;
+  overview?: string;
+  popularity: number;
+  rating: number | null;
+};
+export type PersonDetails = {
+  id: string;
+  name: string;
+  biography: string;
+  birthday?: string;
+  deathday?: string;
+  placeOfBirth?: string;
+  knownForDepartment?: string;
+  profile?: string;
+  credits: PersonCredit[];
+};
 export type Trailer = { Name: string; Key: string; Site: string };
 export type MediaRecord = {
   id: string;
