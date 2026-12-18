@@ -12,9 +12,40 @@ function Details({ info: m }: { info: ManifestInfo }) {
         {m.name} · {m.version}
       </h3>
       <p>{m.description}</p>
+      <small>
+        {m.author ? m.author + " · " : ""}
+        Manifest v{m.manifestVersion ?? 1}
+      </small>
+      {m.homepage ? (
+        <p>
+          <a href={m.homepage} target="_blank" rel="noreferrer">
+            Provider homepage
+          </a>
+        </p>
+      ) : null}
       <p>
         {m.types.join(", ")} · {m.resources.join(", ")}
       </p>
+      {m.permissions?.length ? (
+        <p>Permissions declared: {m.permissions.join(", ")}</p>
+      ) : null}
+      {m.platforms?.length ? (
+        <p>Platforms: {m.platforms.join(", ")}</p>
+      ) : null}
+      {m.configSchema?.length ? (
+        <details>
+          <summary>Configuration fields · {m.configSchema.length}</summary>
+          {m.configSchema.map((field) => (
+            <p key={field.key}>
+              <b>{field.label}</b> · {field.type}
+              {field.required ? " · required" : ""}
+              {field.secret ? " · secret" : ""}
+              {field.options?.length ? " · " + field.options.join(", ") : ""}
+              {field.description ? " — " + field.description : ""}
+            </p>
+          ))}
+        </details>
+      ) : null}
       {m.catalogs?.map((c) => (
         <p key={c.type + c.id}>
           {c.type} · {c.name || c.id}

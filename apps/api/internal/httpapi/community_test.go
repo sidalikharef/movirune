@@ -44,3 +44,25 @@ func TestCommunityBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestV2Declarations(t *testing.T) {
+	manifest := `{"id":"org.example","name":"Example","version":"1.0.0","manifestVersion":2,"author":"Example author","homepage":"https://catalog.example/provider","types":["movie"],"resources":["catalog"],"catalogs":[{"type":"movie","id":"films"}],"permissions":["metadata.read","catalog.read"],"platforms":["linux","web"],"configSchema":[{"key":"api_url","label":"API URL","type":"url","required":true},{"key":"region","label":"Region","type":"select","options":["eu","us"]},{"key":"token","label":"Token","type":"secret","secret":true}]}`
+	m, err := parseManifest([]byte(manifest))
+	if err != nil || m.ManifestVersion != 2 || m.Author != "Example author" || len(m.Permissions) != 2 || len(m.Platforms) != 2 || len(m.ConfigSchema) != 3 || m.ConfigSchema[2].Type != "secret" {
+		t.Fatalf("valid v2 manifest rejected: %#v %v", m, err)
+	}
+	for _, bad := range []string{
+		strings.Replace(manifest, `"https://catalog.example/provider"`, `"http://catalog.example/provider"`, 1),
+		strings.Replace(manifest, `"https://catalog.example/provider"`, `"https://127.0.0.1/provider"`, 1),
+		strings.Replace(manifest, `"linux"`, `"unknown"`, 1),
+		strings.Replace(manifest, `"metadata.read"`, `"filesystem.write"`, 1),
+		strings.Replace(manifest, `"url"`, `"script"`, 1),
+		strings.Replace(manifest, `"manifestVersion":2`, `"manifestVersion":3`, 1),
+		strings.Replace(manifest, `"key":"region"`, `"key":"api_url"`, 1),
+		strings.Replace(manifest, `"options":["eu","us"]`, `"options":[""]`, 1),
+	} {
+		if _, err := parseManifest([]byte(bad)); err == nil {
+			t.Fatalf("invalid v2 manifest accepted: %s", bad)
+		}
+	}
+}
