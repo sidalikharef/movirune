@@ -67,6 +67,24 @@ class Driver:
             time.sleep(0.2)
         raise RuntimeError("missing accessible control: " + name)
 
+    def activity(self):
+        try:
+            Atspi.generate_mouse_event(400, 300, "abs")
+        except GLib.Error:
+            pass
+        time.sleep(0.2)
+
+    def stop_playback(self):
+        self.activity()
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            if self.find("Stop"):
+                self.click("Stop")
+                return
+            time.sleep(0.1)
+        Atspi.generate_keyboard_event(65307, None, Atspi.KeySynthType.PRESSRELEASE)
+        time.sleep(0.5)
+
     def click(self, name):
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
@@ -186,9 +204,8 @@ def main():
         result["playing_initial"] = driver.has_mpv()
         if not result["playing_initial"]:
             raise RuntimeError("mpv did not start")
-        time.sleep(5)
         driver.screenshot("02-playing.png")
-        driver.click("Stop")
+        driver.stop_playback()
         time.sleep(1.5)
         result["stopped"] = not driver.has_mpv()
         with sqlite3.connect(db) as conn:
@@ -214,8 +231,8 @@ def main():
         driver.click("Resume")
         time.sleep(4)
         result["resumed"] = driver.has_mpv()
-        time.sleep(4)
-        driver.click("Stop")
+        driver.screenshot("06-resumed.png")
+        driver.stop_playback()
         time.sleep(1.5)
         with sqlite3.connect(db) as conn:
             result["position_after_resume"] = conn.execute(
