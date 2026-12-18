@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-local-media-set-watched"
+description = "Enables the local_media_set_watched command without any pre-configured scope."
+commands.allow = ["local_media_set_watched"]
+
+[[permission]]
+identifier = "deny-local-media-set-watched"
+description = "Denies the local_media_set_watched command without any pre-configured scope."
+commands.deny = ["local_media_set_watched"]

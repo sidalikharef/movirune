@@ -1,6 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(not(dev))]
 use tauri::Manager;
 #[cfg(target_os = "linux")]
 mod account;
@@ -279,7 +278,6 @@ fn play_stream(_url: String, _start: Option<u32>) -> Result<bool, ()> {
     Err(())
 }
 
-#[cfg(not(dev))]
 fn allow_window_commands(
     mut capability: tauri::ipc::CapabilityBuilder,
 ) -> tauri::ipc::CapabilityBuilder {

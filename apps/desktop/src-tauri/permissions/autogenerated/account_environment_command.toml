@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-account-environment-command"
+description = "Enables the account_environment_command command without any pre-configured scope."
+commands.allow = ["account_environment_command"]
+
+[[permission]]
+identifier = "deny-account-environment-command"
+description = "Denies the account_environment_command command without any pre-configured scope."
+commands.deny = ["account_environment_command"]
