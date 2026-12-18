@@ -1,0 +1,67 @@
+name: movirune-develop
+
+x-log: &log
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "3"
+
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: movirune
+      POSTGRES_DB: movirune
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U movirune -d movirune"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    logging: *log
+    mem_limit: 768m
+    cpus: 1.0
+    networks:
+      - internal
+
+  api:
+    image: ${API_IMAGE:-movirune-api:local}
+    build:
+      context: ./api
+      args:
+        GO_BUILDER: ${GO_BUILDER:-golang:1.27.5-alpine}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://movirune@db/movirune?sslmode=disable
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      TMDB_READ_TOKEN: ${TMDB_READ_TOKEN:-}
+      COMMUNITY_MANIFESTS: ${COMMUNITY_MANIFESTS:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      GOMEMLIMIT: 256MiB
+      LISTEN_ADDR: ":8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${API_PORT:-17642}:8080"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    stop_grace_period: 15s
+    logging: *log
+    mem_limit: 384m
+    cpus: 1.0
+    networks:
+      - internal
+
+volumes:
+  data:
+
+networks:
+  internal:
+    driver: bridge
