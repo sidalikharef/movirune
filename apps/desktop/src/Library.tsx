@@ -24,6 +24,18 @@ type Track = {
 };
 type Playback = {
   embedded: boolean;
+  session?: number;
+  state?: string;
+  transport?: string | null;
+  video_codec?: string | null;
+  pixel_format?: string | null;
+  primaries?: string | null;
+  gamma?: string | null;
+  color_matrix?: string | null;
+  display_fps?: number | null;
+  audio_channels?: number | null;
+  audio_rate?: number | null;
+  audio_layout?: string | null;
   tracks?: Track[];
   subtitle_delay: number | null;
   audio_delay: number | null;
@@ -54,6 +66,7 @@ type Control =
   | { subtitleColor: number }
   | { subtitlePosition: number }
   | { aspect: number }
+  | { hwdec: number }
   | "status"
   | "pause"
   | "mute"
@@ -997,7 +1010,12 @@ export function Library({
                       {label}
                     </button>
                   ))}
-                  <p className="player-note">Aspect override is applied by the native player.</p>
+                  <p>
+                    Hardware decoding{" "}
+                    <button onClick={() => void command({ hwdec: 0 })}>Hardware auto</button>
+                    <button onClick={() => void command({ hwdec: 1 })}>Software decode</button>
+                  </p>
+                  <p className="player-note">Aspect override and decoder preference are applied by the native player.</p>
                 </details>
                 <details onToggle={toggleMenus}>
                   <summary>Captions</summary>
@@ -1115,16 +1133,28 @@ export function Library({
                       ...(episode ? { Episode: episode } : {}),
                       Source: sourceLabel,
                       ...(stream?.quality ? { Quality: stream.quality } : {}),
+                      ...(state.session ? { Session: String(state.session) } : {}),
+                      State: state.state || "unknown",
+                      Transport: state.transport || (stream ? "https-loopback" : "local-file"),
                       "Audio output": state.ao || "Unknown",
                       Buffered: formatClock(buffered),
                       Video: state.video || "Unknown",
+                      "Video codec": state.video_codec || "Unknown",
+                      "Pixel format": state.pixel_format || "Unknown",
+                      "Color primaries": state.primaries || "Unknown",
+                      "Transfer function": state.gamma || "Unknown",
+                      "Color matrix": state.color_matrix || "Unknown",
                       Audio: state.audio || "Unknown",
+                      "Audio channels": state.audio_channels ? String(state.audio_channels) : "Unknown",
+                      "Audio sample rate": state.audio_rate ? state.audio_rate + " Hz" : "Unknown",
+                      "Audio layout": state.audio_layout || "Unknown",
                       Acceleration: state.hw || "Unknown",
                       Resolution:
                         state.width && state.height
                           ? state.width + " × " + state.height
                           : "Unknown",
-                      FPS: String(state.fps ?? "Unknown"),
+                      "Frame rate": String(state.fps ?? "Unknown"),
+                      "Display FPS": String(state.display_fps ?? "Unknown"),
                       "Dropped frames": String(state.dropped ?? "Unknown"),
                     }}
                   />

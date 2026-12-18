@@ -1,12 +1,15 @@
 use super::ACTIVE;
+use super::lifecycle::{Event, PlaybackState, next};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     os::{fd::OwnedFd, unix::net::UnixStream},
     process::{Child, Command, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
+static SESSION: AtomicU64 = AtomicU64::new(1);
 
 /// Closed command vocabulary. No file paths, options or IPC strings from the UI.
 #[derive(Deserialize)]
@@ -31,6 +34,8 @@ pub enum Action {
     SubtitlePosition(u8),
     SubtitleColor(u8),
     Aspect(u8),
+    Hwdec(u8),
+    StopSession(u64),
 }
 impl Action {
     fn command(self) -> io::Result<Value> {
@@ -51,6 +56,9 @@ impl Action {
                 "video-aspect-override",
                 ([-2., 16. / 9., 4. / 3., 2.39][v as usize])
             ]),
+            Self::Hwdec(0) => json!(["set_property", "hwdec", "auto-safe"]),
+            Self::Hwdec(1) => json!(["set_property", "hwdec", "no"]),
+            Self::StopSession(_) => return Err(io::ErrorKind::InvalidInput.into()),
             Self::Pause => json!(["cycle", "pause"]),
             Self::Mute => json!(["cycle", "mute"]),
             Self::Fullscreen => json!(["cycle", "fullscreen"]),
@@ -126,6 +134,18 @@ fn tracks(list: Value) -> Vec<Track> {
 #[derive(Serialize, Default)]
 pub struct Snapshot {
     pub embedded: bool,
+    pub session: u64,
+    pub state: PlaybackState,
+    transport: String,
+    video_codec: String,
+    pixel_format: String,
+    primaries: String,
+    gamma: String,
+    color_matrix: String,
+    display_fps: Option<f64>,
+    audio_channels: Option<u64>,
+    audio_rate: Option<u64>,
+    audio_layout: String,
     tracks: Vec<Track>,
     subtitle_delay: Option<f64>,
     audio_delay: Option<f64>,
@@ -148,6 +168,8 @@ pub struct Snapshot {
 }
 pub(super) struct Player {
     pub(super) output: super::Output,
+    session: u64,
+    state: PlaybackState,
     child: Child,
     stream: Option<super::remote::Stream>,
     subtitles: Vec<super::subtitle::Subtitle>,
@@ -179,6 +201,8 @@ impl Player {
             .spawn()?;
         Ok(Self {
             child,
+            session: SESSION.fetch_add(1, Ordering::Relaxed),
+            state: PlaybackState::Initializing,
             output: super::Output::External,
             stream: None,
             subtitles: Vec::new(),
@@ -241,7 +265,10 @@ impl Player {
             }
             let response: Value = serde_json::from_slice(&line)?;
             if response["request_id"] == self.seq {
-                if response["error"] == "property unavailable" {
+                if matches!(
+                    response["error"].as_str(),
+                    Some("property unavailable" | "property not found")
+                ) {
                     return Ok(Value::Null);
                 }
                 if response["error"] != "success" {
@@ -254,9 +281,28 @@ impl Player {
     }
     fn snapshot(&mut self) -> io::Result<Snapshot> {
         let embedded = matches!(self.output, super::Output::X11 { .. });
+        let session = self.session;
+        let state = self.state;
+        let transport = if self.stream.is_some() {
+            "https-loopback"
+        } else {
+            "local-file"
+        };
         let mut get = |name: &str| self.request(json!(["get_property", name]));
         Ok(Snapshot {
             embedded,
+            session,
+            state,
+            transport: transport.into(),
+            video_codec: label(&get("video-codec")?),
+            pixel_format: label(&get("video-params/pixelformat")?),
+            primaries: label(&get("video-params/primaries")?),
+            gamma: label(&get("video-params/gamma")?),
+            color_matrix: label(&get("video-params/colormatrix")?),
+            display_fps: get("display-fps")?.as_f64(),
+            audio_channels: get("audio-params/channel-count")?.as_u64(),
+            audio_rate: get("audio-params/samplerate")?.as_u64(),
+            audio_layout: label(&get("audio-params/channel-layout")?),
             tracks: tracks(get("track-list")?),
             subtitle_delay: get("sub-delay")?.as_f64(),
             audio_delay: get("audio-delay")?.as_f64(),
@@ -294,14 +340,32 @@ pub fn control(action: Action) -> io::Result<Option<Snapshot>> {
         None
     };
     let mut slot = ACTIVE.lock().map_err(|_| io::Error::other("player lock"))?;
+    if let Action::StopSession(id) = &action {
+        let Some(player) = slot.as_mut() else {
+            return Ok(None);
+        };
+        if player.session == *id {
+            *slot = None;
+            return Ok(None);
+        }
+        let mut snapshot = player.snapshot()?;
+        snapshot.state = player.state;
+        return Ok(Some(snapshot));
+    }
     let Some(player) = slot.as_mut() else {
         return Ok(None);
     };
     if matches!(action, Action::Stop) {
+        player.state = PlaybackState::Cancelled;
         *slot = None;
         return Ok(None);
     }
     if let Some(status) = player.child.try_wait()? {
+        player.state = if status.success() {
+            PlaybackState::Ended
+        } else {
+            PlaybackState::Failed
+        };
         *slot = None;
         return if status.success() {
             Ok(None)
@@ -310,9 +374,9 @@ pub fn control(action: Action) -> io::Result<Option<Snapshot>> {
         };
     }
     player.deadline = Instant::now() + Duration::from_secs(if player.seq == 0 { 5 } else { 2 });
-    if matches!(action, Action::Fullscreen) && matches!(player.output, super::Output::X11 { .. }) {
-        return player.snapshot().map(Some);
-    }
+    let seek = matches!(action, Action::Seek(_));
+    let fullscreen =
+        matches!(action, Action::Fullscreen) && matches!(player.output, super::Output::X11 { .. });
     if let Some((id, file)) = picked {
         if player.pid() != id {
             return Err(io::ErrorKind::Interrupted.into());
@@ -320,11 +384,27 @@ pub fn control(action: Action) -> io::Result<Option<Snapshot>> {
         if let Some(file) = file {
             player.add_subtitle(file)?
         }
-    } else if !matches!(action, Action::Status) {
+    } else if !matches!(action, Action::Status) && !fullscreen {
         player.request(action.command()?)?;
+        if seek {
+            player.state = PlaybackState::Seeking;
+        }
     }
-    player.snapshot().map(Some)
+    let mut snapshot = player.snapshot()?;
+    if !seek {
+        player.state = next(
+            player.state,
+            Event::Observed {
+                paused: snapshot.paused,
+                buffering: snapshot.buffering,
+                ready: snapshot.position.is_some() || snapshot.duration.is_some(),
+            },
+        );
+    }
+    snapshot.state = player.state;
+    Ok(Some(snapshot))
 }
+
 #[test]
 fn command_limits() {
     assert!(Action::FontSize(0).command().is_err());
@@ -337,6 +417,16 @@ fn command_limits() {
     assert!(Action::Volume(101).command().is_err());
     assert!(Action::Speed(f32::NAN).command().is_err());
     assert!(Action::Seek(u32::MAX).command().is_err());
+    assert!(Action::Hwdec(2).command().is_err());
+    assert!(Action::StopSession(1).command().is_err());
+    assert_eq!(
+        Action::Hwdec(0).command().unwrap(),
+        json!(["set_property", "hwdec", "auto-safe"])
+    );
+    assert_eq!(
+        Action::Hwdec(1).command().unwrap(),
+        json!(["set_property", "hwdec", "no"])
+    );
     assert!(serde_json::from_str::<Action>(r#"{"run":"anything"}"#).is_err());
 }
 #[test]
@@ -360,6 +450,9 @@ fn native_mp4_controls() {
         std::thread::sleep(Duration::from_millis(50))
     }
     let status = control(Action::Volume(35)).unwrap().unwrap();
+    assert!(status.session > 0);
+    assert_eq!(status.state, PlaybackState::Paused);
+    assert_eq!(status.transport, "local-file");
     assert!(status.paused && status.duration.is_some());
     assert_eq!(status.volume, Some(35.0));
     assert!(control(Action::Mute).unwrap().unwrap().muted);
@@ -367,9 +460,24 @@ fn native_mp4_controls() {
         control(Action::Speed(1.25)).unwrap().unwrap().speed,
         Some(1.25)
     );
-    control(Action::Seek(1)).unwrap();
+    let stale = control(Action::StopSession(status.session.wrapping_add(1)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(stale.session, status.session);
+    assert_eq!(
+        control(Action::Hwdec(1)).unwrap().unwrap().state,
+        PlaybackState::Paused
+    );
+    assert_eq!(
+        control(Action::Seek(1)).unwrap().unwrap().state,
+        PlaybackState::Seeking
+    );
     assert!(!control(Action::Pause).unwrap().unwrap().paused);
-    assert!(control(Action::Stop).unwrap().is_none());
+    assert!(
+        control(Action::StopSession(status.session))
+            .unwrap()
+            .is_none()
+    );
     assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
 }
 
