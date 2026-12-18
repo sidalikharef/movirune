@@ -20,6 +20,43 @@ mod account {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn should_disable_dmabuf(wayland: bool, nvidia: bool, already_configured: bool) -> bool {
+    wayland && nvidia && !already_configured
+}
+
+#[cfg(target_os = "linux")]
+fn nvidia_present() -> bool {
+    std::path::Path::new("/proc/driver/nvidia/version").exists()
+        || std::path::Path::new("/dev/nvidiactl").exists()
+}
+
+#[cfg(target_os = "linux")]
+fn configure_graphics_compat() {
+    let configured = std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some();
+    if should_disable_dmabuf(
+        std::env::var_os("WAYLAND_DISPLAY").is_some(),
+        nvidia_present(),
+        configured,
+    ) {
+        // WebKitGTK's DMA-BUF renderer can fail to allocate GBM buffers on NVIDIA Wayland.
+        unsafe {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn configure_graphics_compat() {}
+
+fn graphics_compat_mode() -> &'static str {
+    match std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER") {
+        Ok(value) if value == "1" => "webkit-dmabuf-disabled",
+        Ok(_) => "user-configured",
+        Err(_) => "default",
+    }
+}
+
 #[derive(serde::Serialize)]
 struct Diagnostics {
     version: &'static str,
@@ -27,6 +64,7 @@ struct Diagnostics {
     arch: &'static str,
     session: &'static str,
     renderer: &'static str,
+    graphics_compat: &'static str,
 }
 
 #[tauri::command]
@@ -47,6 +85,7 @@ fn diagnostics(window: tauri::WebviewWindow) -> Diagnostics {
         arch: std::env::consts::ARCH,
         session,
         renderer,
+        graphics_compat: graphics_compat_mode(),
     }
 }
 
@@ -238,6 +277,7 @@ fn play_stream(_url: String, _start: Option<u32>) -> Result<bool, ()> {
 }
 
 fn main() {
+    configure_graphics_compat();
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             diagnostics,
@@ -270,4 +310,17 @@ fn main() {
                 let _ = movirune_mpv::control(movirune_mpv::Action::Stop);
             }
         });
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::should_disable_dmabuf;
+
+    #[test]
+    fn graphics_compat_only_disables_unconfigured_nvidia_wayland_dmabuf() {
+        assert!(should_disable_dmabuf(true, true, false));
+        assert!(!should_disable_dmabuf(true, true, true));
+        assert!(!should_disable_dmabuf(false, true, false));
+        assert!(!should_disable_dmabuf(true, false, false));
+    }
 }

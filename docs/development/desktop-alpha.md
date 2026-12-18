@@ -80,3 +80,7 @@ pnpm desktop:run:guest          # guest-only release executable
 ```
 
 `MOVIRUNE_DESKTOP_ENV_FILE` can point to another trusted local file; only `MOVIRUNE_ACCOUNT_ORIGIN`, `MOVIRUNE_ALPHA_ACCOUNT_ORIGIN`, `VITE_MOVIRUNE_API` and `MOVIRUNE_DISABLE_ACCOUNT` are accepted. `--dry-run` prints the resolved command without launching. Runtime `MOVIRUNE_ACCOUNT_ORIGIN` overrides the alpha compile-time default. `MOVIRUNE_DISABLE_ACCOUNT=1` explicitly forces guest-only mode even in an alpha build. Credentials remain scoped by backend origin in Secret Service and local profile storage, so changing origins cannot send stored tokens to another service.
+
+## NVIDIA Wayland graphics compatibility
+
+On Linux when the session uses Wayland and an NVIDIA driver device is present, the desktop executable sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` before Tauri/WebKitGTK initializes if the variable is unset. This avoids the known WebKitGTK GBM/DMA-BUF blank-window failure on NVIDIA Wayland without changing global desktop or driver configuration. An explicit `WEBKIT_DISABLE_DMABUF_RENDERER` value supplied by the user is preserved. Diagnostics reports the active `Graphics compatibility` value (`webkit-dmabuf-disabled`, `user-configured` or `default`). Use `GDK_BACKEND=x11` or `pnpm desktop:dev:alpha:x11` when XWayland embedding is desired.

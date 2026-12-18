@@ -38,8 +38,9 @@ export function Diagnostics() {
       arch?: string;
       session?: string;
       renderer?: string;
+      graphics_compat?: string;
     }>("diagnostics")
-      .then(({ version, os, arch, session, renderer }) =>
+      .then(({ version, os, arch, session, renderer, graphics_compat }) =>
         setSystem((current) => ({
           ...current,
           ...(version ? { Version: version } : {}),
@@ -47,6 +48,7 @@ export function Diagnostics() {
           ...(arch ? { Architecture: arch } : {}),
           ...(session ? { "Desktop session": session } : {}),
           ...(renderer ? { "Rendering adapter": renderer } : {}),
+          ...(graphics_compat ? { "Graphics compatibility": graphics_compat } : {}),
         })),
       )
       .catch(() => setSystem({ Runtime: "Diagnostics unavailable" }));
