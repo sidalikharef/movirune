@@ -299,11 +299,21 @@ fn real_rotation() {
             .unwrap()
             .as_nanos();
         let data = json!({"email":format!("alpha{nonce}@example.org"),"password":format!("Test!{nonce}"),"device":"Native test"});
+        let mut wrong = data.clone();
+        wrong["password"] = json!("An-invalid-password");
         let auth = session
             .dispatch(&host, "POST", "register", data.clone(), 0, false)
             .await
             .unwrap();
         assert!(auth.get("access").is_none() && auth.get("refresh").is_none());
+        let mut invalid = Session::default();
+        assert_eq!(
+            invalid
+                .dispatch(&host, "POST", "login", wrong, 0, false)
+                .await,
+            Err(401)
+        );
+        assert!(invalid.access.is_empty());
         let g = session.generation;
         let original = session.refresh.clone();
         session.access = "expired".into();
@@ -353,7 +363,7 @@ fn real_rotation() {
             .unwrap();
         assert!(session.access.is_empty() && session.refresh.is_empty());
         session
-            .dispatch(&host, "POST", "login", data, 0, false)
+            .dispatch(&host, "POST", "login", data.clone(), 0, false)
             .await
             .unwrap();
         assert_eq!(
@@ -369,5 +379,109 @@ fn real_rotation() {
                 .await,
             Err(403)
         );
+        let me = session
+            .dispatch(&host, "GET", "me", Value::Null, next, false)
+            .await
+            .unwrap();
+        let mut second = Session::default();
+        second
+            .dispatch(&host, "POST", "login", data, 0, false)
+            .await
+            .unwrap();
+        let revoke = format!("sessions/{}", me["session"].as_str().unwrap());
+        second
+            .dispatch(
+                &host,
+                "DELETE",
+                &revoke,
+                Value::Null,
+                second.generation,
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            session
+                .dispatch(&host, "GET", "me", Value::Null, next, false)
+                .await,
+            Err(401)
+        );
+        assert!(session.access.is_empty() && session.refresh.is_empty());
+        assert_eq!(
+            second
+                .dispatch(
+                    "http://127.0.0.1:0",
+                    "GET",
+                    "me",
+                    Value::Null,
+                    second.generation,
+                    false
+                )
+                .await,
+            Err(503)
+        );
+    });
+}
+#[test]
+#[ignore = "only in a disposable D-Bus session with an isolated Secret Service"]
+fn remembered_session() {
+    assert_eq!(
+        std::env::var("MOVIRUNE_ISOLATED_KEYRING").as_deref(),
+        Ok("1")
+    );
+    let host = origin(&std::env::var("MOVIRUNE_TEST_API").unwrap()).unwrap();
+    assert!(host.starts_with("http://127.0.0.1:"));
+    tauri::async_runtime::block_on(async {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let data = json!({"email":format!("key{nonce}@example.org"),"password":format!("Test!{nonce}"),"device":"Keyring test"});
+        let mut first = Session::default();
+        first
+            .dispatch(&host, "POST", "register", data, 0, true)
+            .await
+            .unwrap();
+        let old = first.refresh.clone();
+        drop(first);
+        let mut restored = Session::default();
+        restored
+            .dispatch(&host, "POST", "restore", Value::Null, 0, true)
+            .await
+            .unwrap();
+        assert!(old != restored.refresh);
+        assert!(keyring(&host, "lookup", None).await.unwrap() == restored.refresh);
+        let generation = restored.generation;
+        restored
+            .dispatch(&host, "GET", "me", Value::Null, generation, false)
+            .await
+            .unwrap();
+        restored
+            .dispatch(&host, "POST", "logout", json!({}), generation, false)
+            .await
+            .unwrap();
+        assert!(keyring(&host, "lookup", None).await.is_err());
+    });
+}
+#[test]
+#[ignore = "requires explicitly unavailable Secret Service"]
+fn keyring_unavailable() {
+    assert_eq!(
+        std::env::var("DBUS_SESSION_BUS_ADDRESS").as_deref(),
+        Ok("unix:path=/dev/null")
+    );
+    tauri::async_runtime::block_on(async {
+        let mut session = Session::default();
+        assert_eq!(
+            session
+                .accept(
+                    "http://127.0.0.1:0",
+                    json!({"access":"x".repeat(43),"refresh":"y".repeat(43)}),
+                    true
+                )
+                .await,
+            Err(507)
+        );
+        assert!(session.access.is_empty() && session.refresh.is_empty());
     });
 }

@@ -99,7 +99,8 @@ export function Account({
     const api = native
       ? nativeAccount(endpoint, remember).api
       : new Accounts(endpoint);
-    form.reset();
+    const password = form.elements.namedItem("password");
+    if (password instanceof HTMLInputElement) password.value = "";
     await api.signIn(
       action,
       String(data.get("email")),
@@ -482,8 +483,11 @@ export function Account({
               <button
                 onClick={() =>
                   void perform(async () => {
+                    if (!confirm("Import guest watchlist and progress IDs into this profile? Files and paths stay on this device.")) return;
                     const guest = await loadGuest();
+                    if (guest.error) throw Error("Guest storage unavailable");
                     await store.importGuest(guest);
+                    select({ ...identity });
                     say("Guest data imported.");
                   })
                 }
