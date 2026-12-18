@@ -257,10 +257,55 @@ pub fn choose_and_play() -> io::Result<bool> {
 }
 
 mod control;
+mod lifecycle;
 mod remote;
 mod subtitle;
 use control::Player;
 pub use control::{Action, Snapshot, control};
+pub use lifecycle::PlaybackState;
+
+#[derive(serde::Serialize)]
+pub struct Capabilities {
+    pub local_media: bool,
+    pub progressive_https: bool,
+    pub hls: bool,
+    pub dash: bool,
+    pub seeking: bool,
+    pub audio_tracks: bool,
+    pub subtitle_tracks: bool,
+    pub external_subtitles: bool,
+    pub speed: bool,
+    pub aspect_ratio: bool,
+    pub hwdec_auto_safe: bool,
+    pub hwdec_software: bool,
+    pub fullscreen: bool,
+    pub chapters: bool,
+    pub picture_in_picture: bool,
+    pub hdr_metadata: bool,
+    pub wayland_embedded: bool,
+}
+
+pub fn capabilities() -> Capabilities {
+    Capabilities {
+        local_media: true,
+        progressive_https: true,
+        hls: false,
+        dash: false,
+        seeking: true,
+        audio_tracks: true,
+        subtitle_tracks: true,
+        external_subtitles: true,
+        speed: true,
+        aspect_ratio: true,
+        hwdec_auto_safe: true,
+        hwdec_software: true,
+        fullscreen: true,
+        chapters: false,
+        picture_in_picture: false,
+        hdr_metadata: true,
+        wayland_embedded: false,
+    }
+}
 use std::sync::Mutex;
 static ACTIVE: Mutex<Option<Player>> = Mutex::new(None);
 static PICKER: Mutex<()> = Mutex::new(());

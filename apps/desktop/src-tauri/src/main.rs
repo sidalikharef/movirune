@@ -21,14 +21,98 @@ struct Diagnostics {
     version: &'static str,
     os: &'static str,
     arch: &'static str,
+    session: &'static str,
+    renderer: &'static str,
 }
 
 #[tauri::command]
-fn diagnostics() -> Diagnostics {
+fn diagnostics(window: tauri::WebviewWindow) -> Diagnostics {
+    let _ = &window;
+    let session = match std::env::var("XDG_SESSION_TYPE") {
+        Ok(value) if value.eq_ignore_ascii_case("wayland") => "wayland",
+        Ok(value) if value.eq_ignore_ascii_case("x11") => "x11",
+        _ => "unknown",
+    };
+    #[cfg(target_os = "linux")]
+    let renderer = surface::render_mode(&window);
+    #[cfg(not(target_os = "linux"))]
+    let renderer = "external-window";
     Diagnostics {
         version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
+        session,
+        renderer,
+    }
+}
+
+#[derive(serde::Serialize)]
+struct PlaybackCapabilities {
+    local_media: bool,
+    progressive_https: bool,
+    hls: bool,
+    dash: bool,
+    seeking: bool,
+    audio_tracks: bool,
+    subtitle_tracks: bool,
+    external_subtitles: bool,
+    speed: bool,
+    aspect_ratio: bool,
+    hwdec_auto_safe: bool,
+    hwdec_software: bool,
+    fullscreen: bool,
+    chapters: bool,
+    picture_in_picture: bool,
+    hdr_metadata: bool,
+    wayland_embedded: bool,
+}
+
+#[tauri::command]
+fn playback_capabilities() -> PlaybackCapabilities {
+    #[cfg(target_os = "linux")]
+    {
+        let c = movirune_mpv::capabilities();
+        PlaybackCapabilities {
+            local_media: c.local_media,
+            progressive_https: c.progressive_https,
+            hls: c.hls,
+            dash: c.dash,
+            seeking: c.seeking,
+            audio_tracks: c.audio_tracks,
+            subtitle_tracks: c.subtitle_tracks,
+            external_subtitles: c.external_subtitles,
+            speed: c.speed,
+            aspect_ratio: c.aspect_ratio,
+            hwdec_auto_safe: c.hwdec_auto_safe,
+            hwdec_software: c.hwdec_software,
+            fullscreen: c.fullscreen,
+            chapters: c.chapters,
+            picture_in_picture: c.picture_in_picture,
+            hdr_metadata: c.hdr_metadata,
+            wayland_embedded: c.wayland_embedded,
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        PlaybackCapabilities {
+            local_media: false,
+            progressive_https: false,
+            hls: false,
+            dash: false,
+            seeking: false,
+            audio_tracks: false,
+            subtitle_tracks: false,
+            external_subtitles: false,
+            speed: false,
+            aspect_ratio: false,
+            hwdec_auto_safe: false,
+            hwdec_software: false,
+            fullscreen: false,
+            chapters: false,
+            picture_in_picture: false,
+            hdr_metadata: false,
+            wayland_embedded: false,
+        }
     }
 }
 
@@ -153,6 +237,7 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             diagnostics,
+            playback_capabilities,
             account::account_origin,
             account::account_request,
             guest::guest_state,

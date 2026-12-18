@@ -57,3 +57,17 @@ pub fn output(window: WebviewWindow) -> Output {
         .flatten()
         .unwrap_or(Output::External)
 }
+
+pub fn render_mode(window: &WebviewWindow) -> &'static str {
+    let parent = window
+        .default_vbox()
+        .ok()
+        .and_then(|container| container.window());
+    if parent.as_ref().is_some_and(|w| w.is::<gdkx11::X11Window>()) {
+        "native-x11-embedded"
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        "external-mpv-wayland-fallback"
+    } else {
+        "external-mpv-window"
+    }
+}

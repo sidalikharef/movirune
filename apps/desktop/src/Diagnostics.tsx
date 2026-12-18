@@ -5,21 +5,60 @@ import { capabilities } from "@movirune/player";
 
 export { Library } from "./Library";
 
+const capabilityLabels: Record<string, string> = {
+  local_media: "Local media",
+  progressive_https: "Progressive HTTPS",
+  hls: "HLS",
+  dash: "DASH",
+  seeking: "Seeking",
+  audio_tracks: "Audio tracks",
+  subtitle_tracks: "Subtitle tracks",
+  external_subtitles: "External subtitles",
+  speed: "Playback speed",
+  aspect_ratio: "Aspect ratio",
+  hwdec_auto_safe: "Hardware decoding (auto-safe)",
+  hwdec_software: "Software decoding",
+  fullscreen: "Fullscreen",
+  chapters: "Chapter navigation",
+  picture_in_picture: "Picture-in-picture",
+  hdr_metadata: "HDR metadata reporting",
+  wayland_embedded: "Native Wayland embedding",
+};
+
 export function Diagnostics() {
   const [system, setSystem] = useState<Record<string, string>>({
     Runtime: "Browser preview",
   });
+  const [engine, setEngine] = useState<Record<string, string>>();
   useEffect(() => {
-    if (isTauri())
-      invoke<{ version: string; os: string; arch: string }>("diagnostics")
-        .then(({ version, os, arch }) =>
-          setSystem({
-            Version: version,
-            "Operating system": os,
-            Architecture: arch,
-          }),
-        )
-        .catch(() => setSystem({ Runtime: "Diagnostics unavailable" }));
+    if (!isTauri()) return;
+    invoke<{
+      version?: string;
+      os?: string;
+      arch?: string;
+      session?: string;
+      renderer?: string;
+    }>("diagnostics")
+      .then(({ version, os, arch, session, renderer }) =>
+        setSystem({
+          ...(version ? { Version: version } : {}),
+          ...(os ? { "Operating system": os } : { Runtime: "Diagnostics unavailable" }),
+          ...(arch ? { Architecture: arch } : {}),
+          ...(session ? { "Desktop session": session } : {}),
+          ...(renderer ? { "Rendering adapter": renderer } : {}),
+        }),
+      )
+      .catch(() => setSystem({ Runtime: "Diagnostics unavailable" }));
+    invoke<Record<string, boolean>>("playback_capabilities")
+      .then((caps) =>
+        setEngine(
+          Object.keys(caps).reduce<Record<string, string>>((result, key) => {
+            result[capabilityLabels[key] ?? key] = caps[key] ? "Available" : "Unavailable";
+            return result;
+          }, {}),
+        ),
+      )
+      .catch(() => setEngine({ "Engine capabilities": "Unavailable" }));
   }, []);
   return (
     <>
@@ -27,6 +66,12 @@ export function Diagnostics() {
         values={{ ...system, ...capabilities(document.createElement("video")) }}
       />
       <p>WebView codec hints only. Linux Library reports the active mpv backend.</p>
+      {engine ? (
+        <>
+          <h2>Playback engine</h2>
+          <Details values={engine} />
+        </>
+      ) : null}
     </>
   );
 }
