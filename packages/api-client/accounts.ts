@@ -13,11 +13,12 @@ export type Progress = {
   completed: boolean;
   series?: string;
 };
-export type RecordKind = "watchlist" | "preferences" | "progress";
+export type CollectionPayload = { name: string; items: string[] };
+export type RecordKind = "watchlist" | "favorite" | "collection" | "preferences" | "progress";
 export type Entry = {
   item: string;
   kind: RecordKind;
-  value: true | Preferences | Progress | null;
+  value: true | Preferences | Progress | CollectionPayload | null;
   revision: number;
   updated: string;
 };
@@ -28,6 +29,7 @@ export type Change = {
   kind: RecordKind;
   delete?: boolean;
   preferences?: Preferences;
+  collection?: CollectionPayload;
 } & Partial<Progress>;
 export type Profile = {
   id: string;

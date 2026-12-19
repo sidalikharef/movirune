@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,16 +17,21 @@ import (
 )
 
 type mutation struct {
-	Key         string       `json:"key"`
-	Kind        string       `json:"kind"`
-	Item        string       `json:"item"`
-	Base        int64        `json:"base"`
-	Delete      bool         `json:"delete"`
-	Position    int64        `json:"position,omitempty"`
-	Duration    int64        `json:"duration,omitempty"`
-	Completed   bool         `json:"completed,omitempty"`
-	Series      string       `json:"series,omitempty"`
-	Preferences *preferences `json:"preferences,omitempty"`
+	Key         string             `json:"key"`
+	Kind        string             `json:"kind"`
+	Item        string             `json:"item"`
+	Base        int64              `json:"base"`
+	Delete      bool               `json:"delete"`
+	Position    int64              `json:"position,omitempty"`
+	Duration    int64              `json:"duration,omitempty"`
+	Completed   bool               `json:"completed,omitempty"`
+	Series      string             `json:"series,omitempty"`
+	Preferences *preferences       `json:"preferences,omitempty"`
+	Collection  *collectionPayload `json:"collection,omitempty"`
+}
+type collectionPayload struct {
+	Name  string   `json:"name"`
+	Items []string `json:"items"`
 }
 type preferences struct {
 	Language          string   `json:"language"`
@@ -47,10 +54,28 @@ func (m mutation) value() (any, error) {
 		return nil, bad
 	}
 	switch m.Kind {
-	case "watchlist":
+	case "watchlist", "favorite":
 		if !m.Delete {
 			return true, nil
 		}
+	case "collection":
+		if m.Delete {
+			return nil, nil
+		}
+		c := m.Collection
+		if c == nil || strings.TrimSpace(c.Name) == "" || len(strings.TrimSpace(c.Name)) > 80 || len(c.Items) > 200 {
+			return nil, bad
+		}
+		items := make([]string, 0, len(c.Items))
+		seen := map[string]bool{}
+		for _, item := range c.Items {
+			if len(item) == 0 || len(item) > 90 || !collectionItem.MatchString(item) || seen[item] {
+				return nil, bad
+			}
+			seen[item] = true
+			items = append(items, item)
+		}
+		return collectionPayload{Name: strings.TrimSpace(c.Name), Items: items}, nil
 	case "preferences":
 		if m.Item != "home" {
 			return nil, bad
@@ -144,6 +169,8 @@ func (a *api) sync(r *http.Request, u db.AuthenticateRow) (any, error) {
 	})
 	return map[string][]int64{"revisions": revs}, err
 }
+
+var collectionItem = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:._-]{0,89}$`)
 
 type entry struct {
 	Kind     string          `json:"kind"`

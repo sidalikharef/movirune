@@ -15,7 +15,7 @@ A feature is not complete because UI exists; native acceptance requires the pack
 | Trailers | Native YouTube playback without Error 153 | Blocked / native acceptance pending | Production localhost HTTP origin, origin/widget_referrer parameters, fullscreen and teardown exist; real packaged WebKitGTK playback/audio teardown has not been verified. |
 | Library | Watchlist real metadata/posters/no raw IDs | Implemented; automated tests pending; native acceptance pending | Known catalogue summaries cached on add; existing ID-only records resolve with max 3 concurrent detail requests; local metadata cache bounded to 200 entries and isolated by account/profile; unavailable cards offer Retry/Remove. UI never prints raw IDs. Needs packaged persistence test. |
 | Library | Search/filter/sort watchlist | Implemented; automated tests pending | Search, type filter and recently-added/title/year sort added using shared PosterCard. |
-| Library | Favorites, viewing history, custom collections | Not started | Only watchlist and progress exist in sync schema/storage. Need persistence/API kinds, UI tabs and migration. |
+| Library | Favorites, viewing history, custom collections | Implemented; automated tests pending; native acceptance pending | Added synced favorite/collection kinds with validation, guest local persistence, metadata resolution union, Favorites/History/Collections tabs with PosterCard items, resume/remove/clear, collection create/rename/delete/add/remove and cover from actual items. Native packaged persistence/profile isolation acceptance pending. |
 | Library | Local media presentation, toolbar, folders, search/sort/grid/list | Implemented; native acceptance pending | New AppV3 LocalMediaPanel uses native choose file/folder, scan/list/status/progress commands, toolbar search/sort/view, folder chips and card/list layouts. Preserved files; folder removal only unregisters. Separate-window setting still in legacy playback path. |
 | Library | Asynchronous folder scanning and actual resume persistence | In progress | Uses native scan status with bounded polling while running; playback invokes native `play_local` and refreshes, but full restart-resume acceptance and progress update verification remain. |
 | Settings/About | About portrait, links, credits, build copy | Implemented; native acceptance pending | Local WebP portrait bundled; verified README Discord link; actual diagnostics copied safely; external links use HTTPS anchors. |
@@ -27,5 +27,5 @@ A feature is not complete because UI exists; native acceptance requires the pack
 
 1. Add-on configuration/credential vault and local-first guest provider execution/integration.
 2. Native YouTube trailer playback verification.
-3. Library Favorites/History/Collections persistence and full Profile/Settings completion.
+3. Full Profile/Settings completion and physical native acceptance for new Library Favorites/History/Collections surfaces.
 4. Physical packaged Fedora acceptance on Wayland and X11, including NVIDIA performance and player lifecycle.
