@@ -104,6 +104,7 @@ function errorMessage(error: unknown) {
       manifest_unreachable: "The manifest could not be reached. Check HTTPS, the host and its Content-Type: application/json response.",
       provider_disabled: "Enable the metadata provider for this profile first.",
       provider_unavailable: "The provider is temporarily unavailable. Try again shortly.",
+      kids_content_blocked: "This content or action is not available in Kids mode. Ask a parent to leave Kids mode.",
     };
     if (error.code && byCode[error.code]) return byCode[error.code];
     if (error.code === "rate_limited") return "Too many requests. Wait a moment and try again.";
@@ -2057,6 +2058,8 @@ export default function AppV3() {
             onProgress={(id, entry) => handleProgress(id, entry)}
             onPlayerActive={() => undefined}
           />
+        ) : kidsMode && !["Home", "Discover", "Movies", "Series", "Anime"].includes(page as string) ? (
+          <div className="mv-page"><div className="mv-empty-compact"><div><h3>Not available in Kids mode</h3><p>Search, library administration, add-ons and settings are disabled for Kids profiles. Ask a parent to exit Kids mode.</p><button type="button" className="mv-btn" onClick={() => { setParentalOpen(true); setParentalPassword(""); setParentalError(""); }}>Exit Kids mode</button></div></div></div>
         ) : personId && discoveryApi ? (
           <PersonDetailsPage api={discoveryApi} profile={profileId} personId={personId} initial={personInitial} onBack={goBack} onOpenMedia={(id) => { pushView(); setPersonId(undefined); setPersonInitial(undefined); setDetailSummary(undefined); setDetailId(id); }} />
         ) : detailId && discoveryApi ? (

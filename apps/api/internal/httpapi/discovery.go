@@ -22,6 +22,12 @@ type catalogue struct {
 	client *http.Client
 	mu     sync.Mutex
 	cache  map[string]cachedPage
+	certMu sync.Mutex
+	certs  map[string]certEntry
+}
+type certEntry struct {
+	allowed bool
+	expires time.Time
 }
 type cachedPage struct {
 	expires time.Time
@@ -273,6 +279,222 @@ func clean(s string, n int) string {
 	}
 	return strings.TrimSpace(s)
 }
+
+var kidsMovieRatings = map[string]bool{"G": true, "PG": true}
+var kidsTVRatings = map[string]bool{"TV-Y": true, "TV-Y7": true, "TV-Y7-FV": true, "TV-G": true, "TV-PG": true}
+
+func (c *catalogue) kidsAllowed(ctx context.Context, mediaID string) bool {
+	parts := strings.Split(mediaID, ":")
+	if len(parts) != 3 || parts[0] != "tmdb" || (parts[1] != "movie" && parts[1] != "tv") || !keyPattern.MatchString(mediaID) {
+		return false
+	}
+	num, err := strconv.Atoi(parts[2])
+	if err != nil || num <= 0 || num > 2147483647 {
+		return false
+	}
+	c.certMu.Lock()
+	if entry, ok := c.certs[mediaID]; ok && time.Now().Before(entry.expires) {
+		c.certMu.Unlock()
+		return entry.allowed
+	}
+	c.certMu.Unlock()
+	allowed := false
+	if c.token != "" {
+		path := "/movie/" + strconv.Itoa(num) + "?append_to_response=release_dates"
+		if parts[1] == "tv" {
+			path = "/tv/" + strconv.Itoa(num) + "?append_to_response=content_ratings"
+		}
+		req, reqErr := http.NewRequestWithContext(ctx, "GET", "https://api.themoviedb.org/3"+path, nil)
+		if reqErr == nil {
+			req.Header.Set("Authorization", "Bearer "+c.token)
+			if res, doErr := c.client.Do(req); doErr == nil {
+				defer res.Body.Close()
+				if res.StatusCode == 200 {
+					body, readErr := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
+					if readErr == nil && len(body) <= 1<<20 {
+						allowed = parseKidsCertification(parts[1], body)
+					}
+				}
+			}
+		}
+	}
+	c.certMu.Lock()
+	if c.certs == nil || len(c.certs) >= 4096 {
+		c.certs = make(map[string]certEntry)
+	}
+	c.certs[mediaID] = certEntry{allowed: allowed, expires: time.Now().Add(6 * time.Hour)}
+	c.certMu.Unlock()
+	return allowed
+}
+
+func parseKidsCertification(kind string, body []byte) bool {
+	countries := map[string]bool{"US": true, "GB": true, "CA": true}
+	allowed := kidsMovieRatings
+	if kind == "tv" {
+		allowed = kidsTVRatings
+	}
+	found := false
+	if kind == "movie" {
+		var raw struct {
+			ReleaseDates struct {
+				Results []struct {
+					Country string                           `json:"iso_3166_1"`
+					Dates   []struct{ Certification string } `json:"release_dates"`
+				} `json:"results"`
+			} `json:"release_dates"`
+		}
+		if json.Unmarshal(body, &raw) != nil {
+			return false
+		}
+		for _, country := range raw.ReleaseDates.Results {
+			if !countries[country.Country] {
+				continue
+			}
+			for _, release := range country.Dates {
+				cert := strings.ToUpper(strings.TrimSpace(release.Certification))
+				if cert == "" {
+					continue
+				}
+				found = true
+				if !allowed[cert] {
+					return false
+				}
+			}
+		}
+	} else {
+		var raw struct {
+			Results []struct {
+				Country string `json:"iso_3166_1"`
+				Rating  string `json:"rating"`
+			} `json:"results"`
+		}
+		if json.Unmarshal(body, &raw) != nil {
+			return false
+		}
+		for _, result := range raw.Results {
+			if !countries[result.Country] {
+				continue
+			}
+			cert := strings.ToUpper(strings.TrimSpace(result.Rating))
+			if cert == "" {
+				continue
+			}
+			found = true
+			if !allowed[cert] {
+				return false
+			}
+		}
+	}
+	return found
+}
+
+func (c *catalogue) kidsFilter(ctx context.Context, items []media) []media {
+	if len(items) == 0 {
+		return items
+	}
+	ids := map[string]bool{}
+	add := func(list []media) {
+		for _, item := range list {
+			ids[item.ID] = true
+			for _, related := range item.Related {
+				ids[related.ID] = true
+			}
+		}
+	}
+	add(items)
+	allowed := make(map[string]bool, len(ids))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	for id := range ids {
+		id := id
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-ctx.Done():
+				return
+			}
+			allowed[id] = c.kidsAllowed(ctx, id)
+		}()
+	}
+	wg.Wait()
+	out := make([]media, 0, len(items))
+	for _, item := range items {
+		if !allowed[item.ID] {
+			continue
+		}
+		if len(item.Related) > 0 {
+			related := make([]media, 0, len(item.Related))
+			for _, entry := range item.Related {
+				if allowed[entry.ID] {
+					related = append(related, entry)
+				}
+			}
+			item.Related = related
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func profileSystemKind(ctx context.Context, tx pgx.Tx, account, profile string) (string, error) {
+	var kind string
+	err := tx.QueryRow(ctx, "SELECT system_kind FROM profiles WHERE id::text=$1 AND account_id=$2", profile, account).Scan(&kind)
+	return kind, err
+}
+
+func (c *catalogue) fetchKidsPage(ctx context.Context, q lookup) (resultPage, error) {
+	if q.Feed == "details" {
+		if !c.kidsAllowed(ctx, "tmdb:"+q.Kind+":"+strconv.Itoa(q.ID)) {
+			return resultPage{}, failure{403, "kids_content_blocked"}
+		}
+		path, err := q.path()
+		if err != nil {
+			return resultPage{}, err
+		}
+		page, err := c.fetch(ctx, path, q)
+		if err != nil {
+			return page, err
+		}
+		page.Items = c.kidsFilter(ctx, page.Items)
+		return page, nil
+	}
+	result := resultPage{Items: []media{}}
+	seen := map[string]bool{}
+	more := false
+	for offset := 0; offset < 3; offset++ {
+		next := q
+		next.Page += offset
+		if next.Page > 500 {
+			break
+		}
+		path, err := next.path()
+		if err != nil {
+			return resultPage{}, err
+		}
+		page, err := c.fetch(ctx, path, next)
+		if err != nil {
+			return resultPage{}, err
+		}
+		if offset == 0 {
+			more = page.More
+		}
+		for _, item := range c.kidsFilter(ctx, page.Items) {
+			if !seen[item.ID] {
+				seen[item.ID] = true
+				result.Items = append(result.Items, item)
+			}
+		}
+		if len(result.Items) >= 8 || !page.More {
+			break
+		}
+	}
+	result.More = more
+	return result, nil
+}
+
 func normalize(t rawTitle, kind string, detail bool, preferred string) (media, bool) {
 	name, date := t.Title, t.Release
 	if kind == "tv" {
@@ -626,6 +848,7 @@ func (a *api) person(r *http.Request, u db.AuthenticateRow) (any, error) {
 		return nil, bad
 	}
 	ctx := r.Context()
+	kids := false
 	if err = pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
 		if err := authorize(ctx, tx, u, r.PathValue("profile")); err != nil {
 			return err
@@ -633,14 +856,22 @@ func (a *api) person(r *http.Request, u db.AuthenticateRow) (any, error) {
 		if err := ensureBuiltinProviders(ctx, tx, r.PathValue("profile")); err != nil {
 			return err
 		}
+		kind, err := profileSystemKind(ctx, tx, u.Account, r.PathValue("profile"))
+		if err != nil {
+			return err
+		}
+		kids = kind == "kids"
 		var enabled bool
-		err := tx.QueryRow(ctx, "SELECT enabled AND NOT removed FROM profile_providers WHERE profile_id=$1 AND provider='tmdb'", r.PathValue("profile")).Scan(&enabled)
+		err = tx.QueryRow(ctx, "SELECT enabled AND NOT removed FROM profile_providers WHERE profile_id=$1 AND provider='tmdb'", r.PathValue("profile")).Scan(&enabled)
 		if err == nil && !enabled {
 			return failure{403, "provider_disabled"}
 		}
 		return nil
 	}); err != nil {
 		return nil, err
+	}
+	if kids {
+		return nil, failure{403, "kids_content_blocked"}
 	}
 	if a.tmdb.token == "" {
 		return nil, failure{503, "metadata_unconfigured"}
@@ -780,6 +1011,7 @@ func (a *api) discovery(r *http.Request, u db.AuthenticateRow) (any, error) {
 		return nil, err
 	}
 	ctx := r.Context()
+	kids := false
 	if err = pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
 		if err := authorize(ctx, tx, u, r.PathValue("profile")); err != nil {
 			return err
@@ -787,8 +1019,13 @@ func (a *api) discovery(r *http.Request, u db.AuthenticateRow) (any, error) {
 		if err := ensureBuiltinProviders(ctx, tx, r.PathValue("profile")); err != nil {
 			return err
 		}
+		kind, err := profileSystemKind(ctx, tx, u.Account, r.PathValue("profile"))
+		if err != nil {
+			return err
+		}
+		kids = kind == "kids"
 		var enabled bool
-		err := tx.QueryRow(ctx, "SELECT enabled AND NOT removed FROM profile_providers WHERE profile_id=$1 AND provider='tmdb'", r.PathValue("profile")).Scan(&enabled)
+		err = tx.QueryRow(ctx, "SELECT enabled AND NOT removed FROM profile_providers WHERE profile_id=$1 AND provider='tmdb'", r.PathValue("profile")).Scan(&enabled)
 		if err == nil && !enabled {
 			return failure{403, "provider_disabled"}
 		}
@@ -802,6 +1039,9 @@ func (a *api) discovery(r *http.Request, u db.AuthenticateRow) (any, error) {
 	}
 	if !a.allow("tmdb:"+u.Account, 60) || !a.allow("tmdb", 180) {
 		return nil, busy
+	}
+	if kids {
+		return c.fetchKidsPage(ctx, q)
 	}
 	return c.fetch(ctx, path, q)
 }
