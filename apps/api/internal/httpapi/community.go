@@ -376,9 +376,18 @@ func (a *api) communityAction(r *http.Request, u db.AuthenticateRow) (any, error
 	}
 	var row installed
 	var list = []installed{}
+	kids := false
 	err := pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
 		if err := authorize(ctx, tx, u, id); err != nil {
 			return err
+		}
+		kind, err := profileSystemKind(ctx, tx, u.Account, id)
+		if err != nil {
+			return err
+		}
+		if kind == "kids" {
+			kids = true
+			return nil
 		}
 		switch input.Action {
 		case "preview", "install":
@@ -426,6 +435,9 @@ func (a *api) communityAction(r *http.Request, u db.AuthenticateRow) (any, error
 	})
 	if err != nil {
 		return nil, err
+	}
+	if kids {
+		return nil, failure{403, "kids_content_blocked"}
 	}
 	if input.Action == "list" {
 		return list, nil
