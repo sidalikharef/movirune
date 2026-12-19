@@ -11,5 +11,5 @@ SELECT id::text AS id, device, expires_at FROM sessions WHERE account_id=sqlc.ar
 AND NOT revoked AND expires_at>now() ORDER BY expires_at DESC;
 
 -- name: Profiles :many
-SELECT id::text AS id,name,avatar,max_age,pin_hash<>'' AS locked
+SELECT id::text AS id,name,avatar,max_age,pin_hash<>'' AS locked,system_kind
 FROM profiles WHERE account_id=sqlc.arg(owner)::text::uuid ORDER BY name,id;

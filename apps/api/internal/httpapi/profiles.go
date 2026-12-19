@@ -10,7 +10,8 @@ import (
 	"strings"
 )
 
-var pinPattern = regexp.MustCompile("^[0-9]{4,10}$")
+var pinPattern = regexp.MustCompile("^[0-9]{4}$")
+var legacyPinPattern = regexp.MustCompile("^[0-9]{4,10}$")
 var keyPattern = regexp.MustCompile("^[a-zA-Z0-9._:-]{1,128}$")
 
 // Every read and write resolves both the authenticated account and profile.
@@ -29,6 +30,44 @@ FROM profiles p WHERE p.account_id=$1 AND p.id::text=$2 FOR UPDATE`, u.Account, 
 		return failure{403, "pin_required"}
 	}
 	return nil
+}
+func ensureKidsProfile(ctx context.Context, tx pgx.Tx, account string) error {
+	var id string
+	err := tx.QueryRow(ctx, `INSERT INTO profiles(account_id,name,avatar,pin_hash,max_age,system_kind)
+SELECT $1,'Kids','kids-owl','',7,'kids'
+WHERE NOT EXISTS (SELECT 1 FROM profiles WHERE account_id=$1 AND system_kind='kids')
+RETURNING id::text`, account).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err = tx.QueryRow(ctx, "SELECT id::text FROM profiles WHERE account_id=$1 AND system_kind='kids'", account).Scan(&id); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	return ensureBuiltinProviders(ctx, tx, id)
+}
+func (a *api) parental(r *http.Request, u db.AuthenticateRow) (any, error) {
+	var b struct{ Password string }
+	if decode(r, &b) != nil || len(b.Password) < 12 || len(b.Password) > 256 {
+		return nil, bad
+	}
+	if !a.allow("parental:"+u.Account, 8) || !a.admit(r) {
+		return nil, busy
+	}
+	defer func() { <-a.slots }()
+	id := r.PathValue("profile")
+	var allowed bool
+	if err := a.pool.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM profiles WHERE id::text=$2 AND account_id=$1 AND system_kind='kids')", u.Account, id).Scan(&allowed); err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return nil, missing
+	}
+	stored, err := db.New(a.pool).Password(r.Context(), u.Email)
+	if err != nil || !matches(b.Password, stored.PasswordHash) {
+		return nil, denied
+	}
+	return map[string]bool{"ok": true}, nil
 }
 func (a *api) profile(r *http.Request, u db.AuthenticateRow) (any, error) {
 	id := r.PathValue("profile")
@@ -69,7 +108,32 @@ func (a *api) profile(r *http.Request, u db.AuthenticateRow) (any, error) {
 			return err
 		}
 		if r.Method == "DELETE" {
+			var kind string
+			if err := tx.QueryRow(ctx, "SELECT system_kind FROM profiles WHERE id=$1 AND account_id=$2 FOR UPDATE", id, u.Account).Scan(&kind); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return missing
+				}
+				return err
+			}
+			if kind == "kids" {
+				return failure{403, "system_profile"}
+			}
 			_, err := tx.Exec(ctx, "DELETE FROM profiles WHERE id=$1 AND account_id=$2", id, u.Account)
+			return err
+		}
+		var kind, currentName string
+		var currentMaxAge int
+		if err := tx.QueryRow(ctx, "SELECT system_kind,name,max_age FROM profiles WHERE id=$1 AND account_id=$2 FOR UPDATE", id, u.Account).Scan(&kind, &currentName, &currentMaxAge); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return missing
+			}
+			return err
+		}
+		if kind == "kids" {
+			if b.Name != currentName || b.MaxAge != currentMaxAge || (b.PIN != nil && *b.PIN != "") {
+				return failure{403, "system_profile"}
+			}
+			_, err := tx.Exec(ctx, "UPDATE profiles SET avatar=$1 WHERE id=$2 AND account_id=$3", b.Avatar, id, u.Account)
 			return err
 		}
 		if encoded != nil {
@@ -84,7 +148,7 @@ func (a *api) profile(r *http.Request, u db.AuthenticateRow) (any, error) {
 }
 func (a *api) unlock(r *http.Request, u db.AuthenticateRow) (any, error) {
 	var b struct{ PIN string }
-	if decode(r, &b) != nil || !pinPattern.MatchString(b.PIN) {
+	if decode(r, &b) != nil || !legacyPinPattern.MatchString(b.PIN) {
 		return nil, bad
 	}
 	id := r.PathValue("profile")

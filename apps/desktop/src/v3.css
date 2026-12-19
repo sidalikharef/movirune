@@ -963,3 +963,42 @@ button { -webkit-appearance: none; appearance: none; }
 .mv-explore-filters { padding-top: 14px; border-top: 1px solid var(--mvs-border); }
 .mv-discover-page .mv-hero { border-radius: 16px; margin-top: 8px; border: 1px solid var(--mvs-border); }
 .mv-discover-page .mv-row { padding: 0; }
+
+/* Alpha 53: shared IconButton geometry, PIN cells, real avatar gallery, profile editor */
+button.mv-icon-btn, .mv-toast-close { display: inline-flex !important; align-items: center; justify-content: center; width: 38px; height: 38px; min-width: 38px; min-height: 38px; padding: 0 !important; margin: 0; line-height: 0; box-sizing: border-box; border-radius: 10px; flex: none; text-indent: 0; }
+button.mv-icon-btn svg, .mv-toast-close svg, .mv-btn svg, .mv-sidebar-toggle svg, .mv-poster-quick-btn svg, .mv-rail-arrow svg { display: block; flex: none; margin: 0; width: 18px; height: 18px; }
+.mv-dialog > header h2 { flex: 1; min-width: 0; margin: 0; }
+.mv-dialog > header { align-items: center; }
+.mv-dialog > header .mv-icon-btn { margin-inline-start: auto; }
+.mv-actions.end { justify-content: flex-end; align-items: center; }
+.mv-actions { align-items: center; }
+
+.mv-pin-field { display: flex; flex-direction: column; gap: 7px; }
+.mv-pin-head { display: flex; align-items: center; justify-content: space-between; color: #d7d4e6; font-size: .875rem; font-weight: 500; }
+.mv-pin-reveal { border: 0; background: transparent; color: #b9a5ff; font-size: .8rem; padding: 2px 4px; border-radius: 6px; }
+.mv-pin-reveal:hover { background: #8b5cf61a; }
+.mv-pin-input { display: flex; gap: 10px; }
+.mv-pin-input input { width: 52px; height: 54px; padding: 0; border: 1px solid #ffffff2b; border-radius: 11px; background: #0a0a12; color: #fff; font-size: 1.35rem; font-weight: 600; line-height: 1; text-align: center; letter-spacing: 0; caret-color: #b9a5ff; }
+.mv-pin-input input:focus { outline: none; border-color: #a78bfa; box-shadow: 0 0 0 3px #8b5cf633; }
+.mv-pin-input input:disabled { opacity: .5; }
+.mv-pin-input input[type="password"] { font-family: inherit; }
+
+.mv-avatar-art { padding: 0 !important; overflow: hidden; background: #141520; }
+.mv-avatar-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.mv-avatar-gallery { display: flex; flex-direction: column; gap: 14px; }
+.mv-avatar-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 12px; max-height: min(54vh, 430px); overflow-y: auto; padding: 2px 4px 4px 2px; }
+.mv-avatar-choice { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 6px; border: 1px solid transparent; border-radius: 14px; background: transparent; color: #c9c6da; font-size: .78rem; min-width: 0; }
+.mv-avatar-choice img { width: 76px; height: 76px; aspect-ratio: 1; border-radius: 20px; object-fit: cover; display: block; box-shadow: 0 6px 14px #0006; transition: transform .15s ease-out; }
+.mv-avatar-choice span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-avatar-choice:hover { background: #ffffff0a; color: #fff; }
+.mv-avatar-choice:hover img { transform: scale(1.03); }
+.mv-avatar-choice.selected { background: #8b5cf61c; border-color: #a78bfa99; color: #fff; }
+.mv-avatar-choice:focus-visible { outline: 2px solid #c4b5fd; outline-offset: 2px; }
+
+.mv-profile-editor-preview { display: flex; align-items: center; gap: 16px; padding: 12px; border: 1px solid var(--mvs-border); border-radius: 14px; background: #0d0e17; }
+.mv-profile-editor-preview > div { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.mv-profile-editor-preview b { font-size: 1.06rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.mv-profile-editor-preview small { color: #a7a3b8; font-size: .82rem; }
+.mv-profile-avatar-large { width: 104px !important; height: 104px !important; min-width: 104px; border-radius: 24px !important; font-size: 2.2rem !important; }
+.mv-profile-card .mv-profile-avatar { overflow: hidden; }
+.mv-profile-card .mv-avatar-art img { width: 100%; height: 100%; object-fit: cover; display: block; }

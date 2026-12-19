@@ -105,7 +105,7 @@ fn valid_route(method: &str, path: &str) -> bool {
             [
                 "profiles",
                 id,
-                "unlock" | "sync" | "community" | "discovery",
+                "unlock" | "sync" | "community" | "discovery" | "parental",
             ],
         )
         | ("GET" | "POST", ["profiles", id, "providers"])

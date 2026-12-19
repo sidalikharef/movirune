@@ -37,6 +37,7 @@ export type Profile = {
   avatar: string;
   locked: boolean;
   max_age: number;
+  system_kind?: "" | "kids";
 };
 export type DeviceSession = { id: string; device: string; expires_at: string };
 export type Installation = { installed: boolean; enabled: boolean };
@@ -278,6 +279,9 @@ export class Accounts {
     return this.request("profiles/" + encodeURIComponent(id) + "/unlock", {
       pin,
     });
+  }
+  parental(id: string, password: string) {
+    return this.request<{ ok: boolean }>("profiles/" + encodeURIComponent(id) + "/parental", { password });
   }
   pull(id: string, after: number) {
     return this.request<{ entries: Entry[]; more: boolean; cursor: number }>(

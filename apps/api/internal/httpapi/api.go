@@ -179,6 +179,7 @@ func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Ha
 	route("PUT /v1/profiles/{profile}", true, a.profile)
 	route("DELETE /v1/profiles/{profile}", true, a.profile)
 	route("POST /v1/profiles/{profile}/unlock", true, a.unlock)
+	route("POST /v1/profiles/{profile}/parental", true, a.parental)
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		route(method+" /v1/profiles/{profile}/addons/tvmaze", true, a.tvmaze)
 	}
