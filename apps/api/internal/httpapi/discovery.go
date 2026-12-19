@@ -31,6 +31,12 @@ type lookup struct {
 	Kind, Feed, Query, Language string
 	Page, Genre, Year, ID       int
 	Season                      *int
+	Sort                        string `json:"sort,omitempty"`
+	Status                      *int   `json:"status,omitempty"`
+	VoteMin                     *int   `json:"voteMin,omitempty"`
+	From                        string `json:"from,omitempty"`
+	To                          string `json:"to,omitempty"`
+	ExtraGenre                  int    `json:"extraGenre,omitempty"`
 }
 
 var lang = regexp.MustCompile("^[a-z]{2}$")
@@ -58,7 +64,17 @@ func (q lookup) path() (string, error) {
 	case "filter":
 		path = "discover/" + q.Kind
 		if q.Genre != 0 {
-			values.Set("with_genres", strconv.Itoa(q.Genre))
+			genres := strconv.Itoa(q.Genre)
+			if q.ExtraGenre != 0 {
+				genres += "," + strconv.Itoa(q.ExtraGenre)
+			}
+			values.Set("with_genres", genres)
+		}
+		if q.ExtraGenre != 0 && q.Genre == 0 {
+			values.Set("with_genres", strconv.Itoa(q.ExtraGenre))
+		}
+		if q.ExtraGenre < 0 || q.ExtraGenre > 99999 {
+			return "", bad
 		}
 		if q.Language != "" {
 			values.Set("with_original_language", q.Language)
@@ -69,6 +85,44 @@ func (q lookup) path() (string, error) {
 				key = "first_air_date_year"
 			}
 			values.Set(key, strconv.Itoa(q.Year))
+		}
+		if q.Sort != "" {
+			allowed := map[string]bool{"popularity.desc": true, "vote_average.desc": true, "primary_release_date.desc": true, "first_air_date.desc": true, "release_date.desc": true}
+			if !allowed[q.Sort] {
+				return "", bad
+			}
+			values.Set("sort_by", q.Sort)
+		}
+		if q.Status != nil {
+			if *q.Status < 0 || *q.Status > 5 {
+				return "", bad
+			}
+			values.Set("with_status", strconv.Itoa(*q.Status))
+		}
+		if q.VoteMin != nil {
+			if *q.VoteMin < 0 || *q.VoteMin > 100000 {
+				return "", bad
+			}
+			values.Set("vote_count.gte", strconv.Itoa(*q.VoteMin))
+		}
+		for _, date := range []string{q.From, q.To} {
+			if date != "" && !regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`).MatchString(date) {
+				return "", bad
+			}
+		}
+		if q.From != "" {
+			key := "primary_release_date.gte"
+			if q.Kind == "tv" {
+				key = "first_air_date.gte"
+			}
+			values.Set(key, q.From)
+		}
+		if q.To != "" {
+			key := "primary_release_date.lte"
+			if q.Kind == "tv" {
+				key = "first_air_date.lte"
+			}
+			values.Set(key, q.To)
 		}
 	case "search":
 		if strings.TrimSpace(q.Query) == "" {
