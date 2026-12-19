@@ -1045,3 +1045,7 @@ button.mv-icon-btn svg, .mv-toast-close svg, .mv-btn svg, .mv-sidebar-toggle svg
   .mv-person-header { grid-template-columns: 280px minmax(0, 900px); }
   .mv-person-summary h1 { font-size: 44px; }
 }
+
+.mv-section-note { color: #918da5; font-size: .8rem; font-weight: 400; margin-inline-start: auto; }
+.mv-provider-row { grid-template-columns: 42px minmax(0, 1fr) auto auto auto; }
+@media (max-width: 900px) { .mv-section-note { display: none; } }

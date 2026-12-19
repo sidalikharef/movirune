@@ -126,8 +126,9 @@ func TestIntegration(t *testing.T) {
 	call("POST", communityPath, access, `{"action":"preview","url":"https://localhost/manifest.json"}`, 422)
 	call("POST", communityPath, access, `{"action":"preview","url":"https://catalog.example/manifest.json"}`, 200)
 	call("POST", communityPath, access, `{"action":"install","url":"https://catalog.example/manifest.json","id":"org.example"}`, 200)
-	if len(call("POST", other+"/community", access, getList, 200)["list"].([]obj)) != 0 {
-		t.Fatal("profile leak")
+	shared := call("POST", other+"/community", access, getList, 200)["list"].([]obj)
+	if len(shared) != 1 || shared[0]["enabled"] != false {
+		t.Fatal("account add-on not shared disabled with other profile")
 	}
 	for _, action := range []string{"enable", "disable", "enable", "refresh", "remove"} {
 		call("POST", communityPath, access, `{"action":"`+action+`","id":"org.example"}`, 200)
@@ -149,6 +150,23 @@ func TestIntegration(t *testing.T) {
 		} else if len(entries) != 1 || entries[0]["enabled"] != (action == "enable") {
 			t.Fatal(action)
 		}
+	}
+	call("POST", communityPath, access, `{"action":"install","url":"https://catalog.example/manifest.json","id":"org.example"}`, 200)
+	call("POST", communityPath, access, `{"action":"enable","id":"org.example"}`, 200)
+	if entries := call("POST", other+"/community", access, getList, 200)["list"].([]obj); len(entries) != 1 || entries[0]["enabled"] != false {
+		t.Fatal("enable leaked across profiles")
+	}
+	call("POST", other+"/community", access, `{"action":"enable","id":"org.example"}`, 200)
+	if entries := call("POST", communityPath, access, getList, 200)["list"].([]obj); len(entries) != 1 || entries[0]["enabled"] != true {
+		t.Fatal("profile A enable lost")
+	}
+	call("POST", other+"/community", access, `{"action":"disable","id":"org.example"}`, 200)
+	if entries := call("POST", communityPath, access, getList, 200)["list"].([]obj); len(entries) != 1 || entries[0]["enabled"] != true {
+		t.Fatal("profile B disable affected profile A")
+	}
+	call("POST", communityPath, access, `{"action":"remove","id":"org.example"}`, 200)
+	if entries := call("POST", other+"/community", access, getList, 200)["list"].([]obj); len(entries) != 0 {
+		t.Fatal("account uninstall did not remove shared add-on")
 	}
 	call("PUT", addon, foreign, `{"enabled":true}`, 404)
 	call("PUT", addon, second, `{"enabled":true}`, 403)

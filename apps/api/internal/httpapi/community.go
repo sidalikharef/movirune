@@ -394,7 +394,11 @@ func (a *api) communityAction(r *http.Request, u db.AuthenticateRow) (any, error
 			row.Origin = input.URL
 			return nil
 		case "list":
-			rows, err := tx.Query(ctx, "SELECT manifest,enabled,checked_at,origin FROM community_addons WHERE profile_id=$1 ORDER BY addon", id)
+			rows, err := tx.Query(ctx, `SELECT a.manifest,coalesce(pref.enabled,false),a.checked_at,a.origin
+FROM account_addons a
+JOIN profiles p ON p.id=$2 AND p.account_id=$1
+LEFT JOIN profile_addon_preferences pref ON pref.profile_id=p.id AND pref.addon=a.addon
+WHERE a.account_id=$1 ORDER BY a.addon`, u.Account, id)
 			if err != nil {
 				return err
 			}
@@ -408,12 +412,19 @@ func (a *api) communityAction(r *http.Request, u db.AuthenticateRow) (any, error
 			}
 			return rows.Err()
 		case "remove":
-			_, err := tx.Exec(ctx, "DELETE FROM community_addons WHERE profile_id=$1 AND addon=$2", id, input.ID)
+			if _, err := tx.Exec(ctx, `DELETE FROM profile_addon_preferences WHERE addon=$2 AND profile_id IN (SELECT id FROM profiles WHERE account_id=$1)`, u.Account, input.ID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, "DELETE FROM account_addons WHERE account_id=$1 AND addon=$2", u.Account, input.ID)
 			return err
 		case "streams":
 			return nil
 		case "refresh", "enable", "disable", "catalog":
-			err := tx.QueryRow(ctx, "SELECT manifest,enabled,checked_at,origin FROM community_addons WHERE profile_id=$1 AND addon=$2", id, input.ID).Scan(&row.Manifest, &row.Enabled, &row.Checked, &row.Origin)
+			err := tx.QueryRow(ctx, `SELECT a.manifest,coalesce(pref.enabled,false),a.checked_at,a.origin
+FROM account_addons a
+JOIN profiles p ON p.id=$2 AND p.account_id=$1
+LEFT JOIN profile_addon_preferences pref ON pref.profile_id=p.id AND pref.addon=a.addon
+WHERE a.account_id=$1 AND a.addon=$3`, u.Account, id, input.ID).Scan(&row.Manifest, &row.Enabled, &row.Checked, &row.Origin)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return missing
 			}
@@ -427,7 +438,8 @@ func (a *api) communityAction(r *http.Request, u db.AuthenticateRow) (any, error
 			if enable && (row.Manifest.NeedsConfig || !approved(row.Origin, a.community.allowed)) {
 				return bad
 			}
-			_, err = tx.Exec(ctx, "UPDATE community_addons SET enabled=$1 WHERE profile_id=$2 AND addon=$3", enable, id, input.ID)
+			_, err = tx.Exec(ctx, `INSERT INTO profile_addon_preferences(profile_id,addon,enabled,updated_at) VALUES($1,$2,$3,now())
+ON CONFLICT(profile_id,addon) DO UPDATE SET enabled=EXCLUDED.enabled,updated_at=now()`, id, input.ID, enable)
 			return err
 		default:
 			return bad
@@ -452,7 +464,11 @@ func (a *api) communityAction(r *http.Request, u db.AuthenticateRow) (any, error
 				if err := authorize(ctx, tx, u, id); err != nil {
 					return err
 				}
-				rs, err := tx.Query(ctx, "SELECT manifest,enabled,checked_at,origin FROM community_addons WHERE profile_id=$1 AND enabled=true ORDER BY addon", id)
+				rs, err := tx.Query(ctx, `SELECT a.manifest,true,a.checked_at,a.origin
+FROM account_addons a
+JOIN profiles p ON p.id=$2 AND p.account_id=$1
+JOIN profile_addon_preferences pref ON pref.profile_id=p.id AND pref.addon=a.addon
+WHERE a.account_id=$1 AND pref.enabled=true ORDER BY a.addon`, u.Account, id)
 				if err != nil {
 					return err
 				}
@@ -504,19 +520,25 @@ func (a *api) communityAction(r *http.Request, u db.AuthenticateRow) (any, error
 	if m.ID != input.ID {
 		return nil, conflict
 	}
-	// Never hold a database connection across network I/O. Refresh resets consent.
+	// Never hold a database connection across network I/O. Refresh resets consent for all profiles.
 	err = pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
 		if err := authorize(ctx, tx, u, id); err != nil {
 			return err
 		}
 		if input.Action == "refresh" {
-			tag, err := tx.Exec(ctx, "UPDATE community_addons SET manifest=$1,enabled=false,checked_at=now() WHERE profile_id=$2 AND addon=$3 AND origin=$4", m, id, m.ID, row.Origin)
+			tag, err := tx.Exec(ctx, `UPDATE account_addons SET manifest=$1,checked_at=now() WHERE account_id=$2 AND addon=$3 AND origin=$4`, m, u.Account, m.ID, row.Origin)
 			if err == nil && tag.RowsAffected() == 0 {
 				return missing
 			}
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, `UPDATE profile_addon_preferences SET enabled=false,updated_at=now() WHERE addon=$2 AND profile_id IN (SELECT id FROM profiles WHERE account_id=$1)`, u.Account, m.ID)
 			return err
 		}
-		tag, err := tx.Exec(ctx, "INSERT INTO community_addons(profile_id,addon,origin,manifest) SELECT $1::uuid,$2,$3,$4 WHERE (SELECT count(*) FROM community_addons WHERE profile_id=$1)<16 ON CONFLICT DO NOTHING", id, m.ID, row.Origin, m)
+		tag, err := tx.Exec(ctx, `INSERT INTO account_addons(account_id,addon,origin,manifest)
+SELECT $1::uuid,$2,$3,$4 WHERE (SELECT count(*) FROM account_addons WHERE account_id=$1::uuid)<16
+ON CONFLICT DO NOTHING`, u.Account, m.ID, row.Origin, m)
 		if err == nil && tag.RowsAffected() == 0 {
 			return conflict
 		}

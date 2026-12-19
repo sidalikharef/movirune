@@ -1160,7 +1160,7 @@ function AddonsView({ api, profile, onToast }: { api: Accounts; profile: string;
       const answer = await api.community<import("@movirune/api-client").ManifestInfo>(profile, { action, id, ...extra });
       if (action === "preview") { setPreview(answer); return true; }
       await refresh();
-      onToast(action === "install" ? "Add-on installed." : action === "remove" ? "Add-on removed." : "Add-on updated.");
+      onToast(action === "install" ? "Add-on installed for this account. Enable it on the profiles that should use it." : action === "remove" ? "Add-on removed from the account." : "Add-on updated.");
       return true;
     } catch (e) { setError(errorMessage(e)); return false; }
     finally { setBusy(false); }
@@ -1191,7 +1191,7 @@ function AddonsView({ api, profile, onToast }: { api: Accounts; profile: string;
         <button className="mv-btn primary" onClick={() => { setInstallOpen(true); setPreview(undefined); setUrl(""); setError(""); }}><Icon name="Plus" size={16} /> Install add-on</button></div>
       {error && <div className="mv-inline-error" role="alert">{error}</div>}
       <section className="mv-section">
-        <div className="mv-section-head"><h2>Installed</h2></div>
+        <div className="mv-section-head"><h2>Installed</h2><span className="mv-section-note">Installed once for this account · enable separately per profile</span></div>
         {loading ? <SkeletonCards count={3} /> : (
           <div className="mv-provider-list">
             {registry?.providers.map((p) => {
@@ -1218,7 +1218,7 @@ function AddonsView({ api, profile, onToast }: { api: Accounts; profile: string;
                   <span className="mv-provider-icon category-community"><Icon name={entry.manifest.resources.includes("catalog") ? "Movies" : meta.icon} size={20} /></span>
                   <div className="mv-provider-copy"><h3>{entry.manifest.name}</h3><p>{entry.manifest.description || meta.blurb}</p><small>{category} · v{entry.manifest.version} · {entry.manifest.author || "Community"}{entry.manifest.needsConfig ? " · Configuration required" : ""}</small></div>
                   <span className={"mv-badge " + (entry.enabled ? "ok" : "muted")}>{entry.enabled ? "Enabled" : entry.manifest.needsConfig ? "Needs setup" : "Disabled"}</span>
-                  <button type="button" role="switch" aria-checked={entry.enabled} aria-label={(entry.enabled ? "Disable " : "Enable ") + entry.manifest.name} className={"mv-provider-switch" + (entry.enabled ? " on" : "")} disabled={busy} onClick={() => void toggleCommunity(entry)}><span /></button>
+                  <button type="button" role="switch" aria-checked={entry.enabled} aria-label={(entry.enabled ? "Disable on this profile " : "Enable on this profile ") + entry.manifest.name} className={"mv-provider-switch" + (entry.enabled ? " on" : "")} disabled={busy} onClick={() => void toggleCommunity(entry)}><span /></button>
                   <details className="mv-provider-menu"><summary aria-label={"Actions for " + entry.manifest.name} title="Provider actions"><Icon name="More" size={18} /></summary><div className="mv-provider-menu-list">
                     <button type="button" onClick={() => { setDetails({ type: "community", id: entry.manifest.id }); setTestMessage(""); }}>View details</button>
                     <button type="button" onClick={() => void testConnection(entry)}>Test connection</button>
@@ -1268,8 +1268,8 @@ function AddonsView({ api, profile, onToast }: { api: Accounts; profile: string;
         </Modal>
       )}
       {removeTarget && (
-        <Modal title={"Uninstall " + removeTarget.manifest.name + "?"} onClose={() => setRemoveTarget(undefined)}>
-          <div className="mv-form"><p>This removes the provider from this profile and stops its catalogue or source actions. No files or account data are deleted.</p><div className="mv-actions"><button type="button" className="mv-btn danger" disabled={busy} onClick={() => { const target = removeTarget; setRemoveTarget(undefined); void act("remove", target.manifest.id); }}>Uninstall</button><button type="button" className="mv-btn" onClick={() => setRemoveTarget(undefined)}>Cancel</button></div></div>
+        <Modal title={"Uninstall " + removeTarget.manifest.name + " for the whole account?"} onClose={() => setRemoveTarget(undefined)}>
+          <div className="mv-form"><p>This removes the provider for every profile on this account and stops its catalogue or source actions. Per-profile enable choices are cleared. No files or account data are deleted.</p><div className="mv-actions"><button type="button" className="mv-btn danger" disabled={busy} onClick={() => { const target = removeTarget; setRemoveTarget(undefined); void act("remove", target.manifest.id); }}>Uninstall</button><button type="button" className="mv-btn" onClick={() => setRemoveTarget(undefined)}>Cancel</button></div></div>
         </Modal>
       )}
     </div>
