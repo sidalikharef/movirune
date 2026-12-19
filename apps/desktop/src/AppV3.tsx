@@ -173,7 +173,6 @@ const Poster = React.memo(function Poster({ media, onOpen, progress, saved = fal
         </button>
         <div className="mv-poster-quick">
           {onPlay && <button type="button" className="mv-poster-quick-btn primary" aria-label={"Play " + media.Name} title="Play" onClick={() => onPlay(media)}><Icon name="Play" size={17} /></button>}
-          <button type="button" className="mv-poster-quick-btn" aria-label={"Details for " + media.Name} title="View details" onClick={() => onOpen(media)}><Icon name="Info" size={17} /></button>
           {onToggleSaved ? <button type="button" className="mv-poster-quick-btn" aria-label={(saved ? "Remove " : "Add ") + media.Name + (saved ? " from watchlist" : " to watchlist")} title={saved ? "Remove from watchlist" : "Add to watchlist"} onClick={() => onToggleSaved(media.id, media)}><Icon name={saved ? "Check" : "Plus"} size={17} /></button> : onToggleFavorite ? <button type="button" className={"mv-poster-quick-btn" + (favorite ? " favorite" : "")} aria-label={(favorite ? "Remove " : "Add ") + media.Name + (favorite ? " from favorites" : " to favorites")} title={favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => onToggleFavorite(media.id, media)}><Icon name="Heart" size={17} /></button> : null}
         </div>
         {progress !== undefined && progress > 0 ? <span className="mv-progress"><span style={{ width: Math.min(100, progress) + "%" }} /></span> : null}
@@ -285,8 +284,8 @@ function AuthRequired({ title, description, onSignIn, local }: { title: string; 
   );
 }
 
-function MediaRow({ title, query, api, profile, onOpen, saved = [], onToggleSaved }: {
-  title: string; query: Browse; api: Accounts; profile?: string; onOpen: (m: MediaRecord) => void; saved?: string[]; onToggleSaved?: (id: string, media?: MediaRecord) => void;
+function MediaRow({ title, query, api, profile, onOpen, onViewAll, saved = [], onToggleSaved }: {
+  title: string; query: Browse; api: Accounts; profile?: string; onOpen: (m: MediaRecord) => void; onViewAll?: (title: string, query: Browse) => void; saved?: string[]; onToggleSaved?: (id: string, media?: MediaRecord) => void;
 }) {
   const row = useRef<HTMLElement>(null);
   const [near, setNear] = useState(false);
@@ -302,7 +301,7 @@ function MediaRow({ title, query, api, profile, onOpen, saved = [], onToggleSave
   return (
     <section ref={row} className="mv-row">
       {!near || loading ? <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><SkeletonCards count={6} /></> : error ? <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><div className="mv-inline-error">{error}</div></> : data?.Items.length ? (
-        <ContentShelf label={title} header={<h2>{title}</h2>}>{data.Items.map((m) => <Poster key={m.id} media={m} onOpen={onOpen} saved={saved.includes(m.id)} onToggleSaved={onToggleSaved} />)}</ContentShelf>
+        <ContentShelf label={title} header={<div className="mv-shelf-title"><h2>{title}</h2>{onViewAll && <button type="button" className="mv-view-all" onClick={() => onViewAll(title, query)}>View all</button>}</div>}>{data.Items.map((m) => <Poster key={m.id} media={m} onOpen={onOpen} saved={saved.includes(m.id)} onToggleSaved={onToggleSaved} />)}</ContentShelf>
       ) : <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><p className="mv-empty">No titles available right now.</p></>}
     </section>
   );
@@ -687,6 +686,116 @@ function CollectionsPanel({ collections, mediaCache, availableIds, onOpen, onSav
   );
 }
 
+type CatalogueCache = { items: MediaRecord[]; page: number; more: boolean };
+const catalogueCache = new WeakMap<Accounts, Map<string, CatalogueCache>>();
+function CatalogueView({ api, profile, title, query, saved, onOpen, onToggleSaved, onBack }: {
+  api: Accounts; profile?: string; title: string; query: Browse; saved: string[];
+  onOpen: (media: MediaRecord) => void; onToggleSaved?: (id: string, media?: MediaRecord) => void; onBack: () => void;
+}) {
+  const key = (profile ?? "public") + ":" + JSON.stringify(query);
+  const [items, setItems] = useState<MediaRecord[]>([]);
+  const [page, setPage] = useState(0);
+  const [more, setMore] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const requestRef = useRef(0);
+  const abortRef = useRef<AbortController>();
+  const cache = useCallback(() => {
+    let map = catalogueCache.get(api);
+    if (!map) { map = new Map(); catalogueCache.set(api, map); }
+    return map;
+  }, [api]);
+  const loadPage = useCallback(async (nextPage: number, replace: boolean) => {
+    const request = ++requestRef.current;
+    abortRef.current?.abort();
+    const control = new AbortController();
+    abortRef.current = control;
+    setLoading(true); setError("");
+    try {
+      const requestQuery: Browse = { ...query, page: nextPage };
+      const result = profile ? await api.discovery(profile, requestQuery, control.signal) : await api.publicDiscovery(requestQuery, control.signal);
+      if (control.signal.aborted || request !== requestRef.current) return;
+      const map = cache();
+      const previous = replace ? [] : (map.get(key)?.items ?? items);
+      const seen = new Set(previous.map((item) => item.id));
+      const merged = [...previous];
+      for (const item of result.Items) if (!seen.has(item.id)) { seen.add(item.id); merged.push(item); }
+      map.set(key, { items: merged, page: nextPage, more: result.More });
+      setItems(merged); setPage(nextPage); setMore(result.More); setLoading(false);
+    } catch (failure) {
+      if (control.signal.aborted || request !== requestRef.current) return;
+      setError(errorMessage(failure)); setLoading(false);
+    }
+  }, [api, profile, query, key, items, cache]);
+  useEffect(() => {
+    const cached = cache().get(key);
+    if (cached) { setItems(cached.items); setPage(cached.page); setMore(cached.more); setLoading(false); return; }
+    setItems([]); setPage(0); setMore(true);
+    void loadPage(1, true);
+    return () => { requestRef.current++; abortRef.current?.abort(); };
+  }, [key]);
+  return (
+    <div className="mv-catalogue-page">
+      <PageBackButton onClick={onBack} />
+      <div className="mv-page">
+        <div className="mv-page-head"><div><h1>{title}</h1><p>Browse the full category with live provider pagination.</p></div></div>
+        {error && <div className="mv-inline-error" role="alert">{error} <button type="button" className="mv-btn compact" onClick={() => void loadPage(Math.max(1, page || 1), page === 0)}>Retry</button></div>}
+        {items.length ? <div className="mv-grid">{items.map((media) => <Poster key={media.id} media={media} onOpen={onOpen} saved={saved.includes(media.id)} onToggleSaved={onToggleSaved} />)}</div> : loading ? <SkeletonCards count={12} /> : !error ? <div className="mv-empty-compact"><div><h3>No titles available</h3><p>This category has no results from the metadata provider.</p></div></div> : null}
+        {loading && items.length > 0 && <div className="mv-grid mv-load-more-grid"><SkeletonCards count={4} /></div>}
+        {!loading && items.length > 0 && <div className="mv-pagination">{more ? <button type="button" className="mv-btn primary" onClick={() => void loadPage(page + 1, false)}>Load more</button> : <span>End of results</span>}</div>}
+      </div>
+    </div>
+  );
+}
+
+function DiscoverView({ api, profile, saved, onOpen, onToggleSaved, onViewAll, language }: {
+  api: Accounts; profile?: string; saved: string[];
+  onOpen: (media: MediaRecord) => void; onToggleSaved?: (id: string, media?: MediaRecord) => void; onViewAll: (title: string, query: Browse) => void; language: string;
+}) {
+  const [tab, setTab] = useState<"for-you" | "movies" | "series" | "anime" | "upcoming">("for-you");
+  const [genre, setGenre] = useState(0);
+  const [originalLanguage, setOriginalLanguage] = useState("");
+  const [decade, setDecade] = useState(0);
+  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const featuredQuery: Browse = { kind: "movie", feed: "recent", page: 1, language };
+  const featured = useDiscovery(api, profile, tab === "for-you" ? featuredQuery : undefined);
+  const row = (title: string, query: Browse) => <MediaRow title={title} query={{ ...query, language }} api={api} profile={profile} onOpen={onOpen} onViewAll={onViewAll} saved={saved} onToggleSaved={onToggleSaved} />;
+  const filterKind: "movie" | "tv" = tab === "series" || tab === "anime" ? "tv" : "movie";
+  const exploreQuery: Browse = { kind: filterKind, feed: "filter", page: 1, sort: "popularity.desc", ...(genre ? { genre } : {}), ...(originalLanguage ? { originalLanguage } : {}), ...(decade ? { from: decade + "-01-01", to: (decade + 9) + "-12-31" } : {}) };
+  return (
+    <div className="mv-page mv-discover-page">
+      <div className="mv-page-head"><div><h1>Discover</h1><p>Explore new releases, trends, upcoming titles and genres from live metadata.</p></div></div>
+      <div className="mv-tabs mv-discover-tabs">{(["for-you", "movies", "series", "anime", "upcoming"] as const).map((item) => <button type="button" key={item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item === "for-you" ? "For you" : item === "movies" ? "Movies" : item === "series" ? "Series" : item === "anime" ? "Anime" : "Upcoming"}</button>)}</div>
+      {tab === "for-you" && <><Hero media={featured.data?.Items[0]} saved={featured.data?.Items[0] ? saved.includes(featured.data.Items[0].id) : false} onDetails={() => featured.data?.Items[0] && onOpen(featured.data.Items[0])} onPlay={() => featured.data?.Items[0] && onOpen(featured.data.Items[0])} onWatchlist={() => featured.data?.Items[0] && onToggleSaved?.(featured.data.Items[0].id, featured.data.Items[0])} />
+        {row("What's new", { kind: "movie", feed: "recent", page: 1 })}
+        {row("Trending today", { kind: "movie", feed: "trending_day", page: 1 })}
+        {row("Trending this week", { kind: "movie", feed: "trending", page: 1 })}
+        {row("Recently premiered series", { kind: "tv", feed: "filter", sort: "first_air_date.desc", page: 1 })}
+        {row("New anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", sort: "first_air_date.desc", page: 1 })}
+        {row("Currently airing series", { kind: "tv", feed: "filter", status: 0, to: today, sort: "popularity.desc", page: 1 })}
+        {row("Currently airing anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", status: 0, to: today, sort: "popularity.desc", page: 1 })}
+        {row("Upcoming movies", { kind: "movie", feed: "upcoming", page: 1 })}
+        {row("Upcoming television", { kind: "tv", feed: "filter", from: today, sort: "popularity.desc", page: 1 })}
+        {row("Upcoming anime", { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", from: today, sort: "popularity.desc", page: 1 })}
+      </>}
+      {tab === "movies" && <>{row("Trending movies", { kind: "movie", feed: "trending", page: 1 })}{row("Popular movies", { kind: "movie", feed: "popular", page: 1 })}{row("Top rated movies", { kind: "movie", feed: "filter", sort: "vote_average.desc", voteMin: 200, page: 1 })}{row("Now playing", { kind: "movie", feed: "recent", page: 1 })}{row("Upcoming movies", { kind: "movie", feed: "upcoming", page: 1 })}</>}
+      {tab === "series" && <>{row("Trending series", { kind: "tv", feed: "trending", page: 1 })}{row("Popular series", { kind: "tv", feed: "popular", page: 1 })}{row("Top rated series", { kind: "tv", feed: "filter", sort: "vote_average.desc", voteMin: 200, page: 1 })}{row("Currently airing", { kind: "tv", feed: "filter", status: 0, to: today, sort: "popularity.desc", page: 1 })}{row("Recently released series", { kind: "tv", feed: "filter", sort: "first_air_date.desc", page: 1 })}</>}
+      {tab === "anime" && <>{row("Trending anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", sort: "popularity.desc", voteMin: 20, page: 1 })}{row("Popular anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", sort: "popularity.desc", voteMin: 300, page: 1 })}{row("Top rated anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", sort: "vote_average.desc", voteMin: 150, page: 1 })}{row("Currently airing anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", status: 0, to: today, sort: "popularity.desc", page: 1 })}{row("Anime movies", { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", sort: "popularity.desc", page: 1 })}</>}
+      {tab === "upcoming" && <>{row("Upcoming movies", { kind: "movie", feed: "upcoming", page: 1 })}{row("Upcoming television", { kind: "tv", feed: "filter", from: today, sort: "popularity.desc", page: 1 })}{row("Upcoming anime", { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", from: today, sort: "popularity.desc", page: 1 })}</>}
+      <section className="mv-section mv-explore-filters">
+        <div className="mv-section-head"><h2>Explore by genre, language and decade</h2></div>
+        <div className="mv-filter-row">
+          <div className="mv-result-tabs"><button type="button" className={filterKind === "movie" ? "active" : ""} onClick={() => setTab("movies")}>Movies</button><button type="button" className={filterKind === "tv" ? "active" : ""} onClick={() => setTab("series")}>Series</button></div>
+          <label className="mv-field inline">Genre<select value={genre} onChange={(e) => setGenre(Number(e.currentTarget.value))}><option value={0}>All genres</option><option value={28}>Action</option><option value={12}>Adventure</option><option value={35}>Comedy</option><option value={18}>Drama</option><option value={14}>Fantasy</option><option value={27}>Horror</option><option value={9648}>Mystery</option><option value={10749}>Romance</option><option value={878}>Science Fiction</option><option value={53}>Thriller</option></select></label>
+          <label className="mv-field inline">Original language<select value={originalLanguage} onChange={(e) => setOriginalLanguage(e.currentTarget.value)}><option value="">Any language</option><option value="en">English</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="fr">French</option><option value="ar">Arabic</option><option value="es">Spanish</option><option value="hi">Hindi</option></select></label>
+          <label className="mv-field inline">Decade<select value={decade} onChange={(e) => setDecade(Number(e.currentTarget.value))}><option value={0}>Any decade</option>{[2020, 2010, 2000, 1990, 1980, 1970, 1960].map((year) => <option key={year} value={year}>{year}s</option>)}</select></label>
+        </div>
+        {row("Matching titles", exploreQuery)}
+      </section>
+    </div>
+  );
+}
+
 function ContinueWatching({ store, guest, api, profile, onOpen }: { store: ProfileStore | null; guest: Guest; api?: Accounts; profile?: string; onOpen: (id: string) => void }) {
   const entries = useMemo(() => {
     if (store) return Array.from(store.view.history, ([id, p]) => ({ id, ...p, name: id })).filter((e) => e.position > 0 && !e.completed);
@@ -785,8 +894,8 @@ function PersonView({ api, profile, personId, initial, onBack, onOpenMedia }: {
   );
 }
 
-function AnimeView({ api, profile, saved, language, onOpen, onToggleSaved }: {
-  api: Accounts; profile?: string; saved: string[]; language: string; onOpen: (m: MediaRecord) => void; onToggleSaved: (id: string, media?: MediaRecord) => void;
+function AnimeView({ api, profile, saved, language, onOpen, onToggleSaved, onViewAll }: {
+  api: Accounts; profile?: string; saved: string[]; language: string; onOpen: (m: MediaRecord) => void; onToggleSaved: (id: string, media?: MediaRecord) => void; onViewAll: (title: string, query: Browse) => void;
 }) {
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const [kind, setKind] = useState<"tv" | "movie">("tv");
@@ -800,7 +909,7 @@ function AnimeView({ api, profile, saved, language, onOpen, onToggleSaved }: {
   const chooseKind = (next: "tv" | "movie") => { setKind(next); setPage(1); };
   const chooseGenre = (next: number) => { setGenre(next); setPage(1); };
   const chooseYear = (next: number) => { setYear(next); setPage(1); };
-  const row = (title: string, query: Browse) => <MediaRow title={title} query={query} api={api} profile={profile} onOpen={onOpen} saved={saved} onToggleSaved={onToggleSaved} />;
+  const row = (title: string, query: Browse) => <MediaRow title={title} query={query} api={api} profile={profile} onOpen={onOpen} onViewAll={onViewAll} saved={saved} onToggleSaved={onToggleSaved} />;
   return (
     <div className="mv-anime-page">
       <Hero media={featured} saved={featured ? saved.includes(featured.id) : false} onDetails={() => featured && onOpen(featured)} onPlay={() => featured && onOpen(featured)} onWatchlist={() => featured && onToggleSaved(featured.id)} />
@@ -1132,6 +1241,7 @@ export default function AppV3() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [page, setPage] = useState<Page>("Home");
+  const [catalogueView, setCatalogueView] = useState<{ title: string; query: Browse }>();
   const [detailId, setDetailId] = useState<string>();
   const [detailSummary, setDetailSummary] = useState<MediaRecord>();
   const [personId, setPersonId] = useState<string>();
@@ -1178,7 +1288,7 @@ export default function AppV3() {
   const scrollMemory = useRef(new Map<string, number>());
   const lastScroll = useRef(0);
   const previousView = useRef<string>();
-  const mainViewKey = playing ? "player" : personId ? "person:" + personId : detailId ? "detail:" + detailId : page;
+  const mainViewKey = playing ? "player" : personId ? "person:" + personId : detailId ? "detail:" + detailId : catalogueView ? "catalogue:" + JSON.stringify(catalogueView.query) : page;
   useEffect(() => {
     if (stage !== "main") return;
     const main = document.getElementById("movirune-main");
@@ -1252,7 +1362,6 @@ export default function AppV3() {
       if (!active) return;
       if (storedGuest) setGuest(storedGuest);
       setEndpoint(origin); setEnvironment(env);
-      if (active) { setBoot(false); setStage((current) => current === "profiles" ? current : "auth"); }
       if (origin && isTauri() && env !== "guest") {
         try {
           const client = nativeAccount(origin, true);
@@ -1260,8 +1369,9 @@ export default function AppV3() {
           const me = await client.api.me();
           const profiles = await client.api.profiles();
           if (active) { setSession({ api: client.api, account: me.account, current: me.session, profiles }); setStage("profiles"); }
-        } catch { /* no remembered session; stay on login */ }
+        } catch { /* no remembered session, expired session or unavailable service */ }
       }
+      if (active) { setBoot(false); setStage((current) => current === "profiles" ? current : "auth"); }
     }
     void init();
     const onKey = (event: KeyboardEvent) => {
@@ -1654,24 +1764,25 @@ export default function AppV3() {
     </div>
   );
 
-  const [viewStack, setViewStack] = useState<Array<{ page: Page; detailId?: string; detailSummary?: MediaRecord; personId?: string; personInitial?: { name: string; profile?: string } }>>([]);
-  const snapshot = () => ({ page, detailId, detailSummary, personId, personInitial });
+  const [viewStack, setViewStack] = useState<Array<{ page: Page; catalogueView?: { title: string; query: Browse }; detailId?: string; detailSummary?: MediaRecord; personId?: string; personInitial?: { name: string; profile?: string } }>>([]);
+  const snapshot = () => ({ page, catalogueView, detailId, detailSummary, personId, personInitial });
   function pushView() { setViewStack((stack) => [...stack.slice(-40), snapshot()]); }
   function goBack() {
-    if (!viewStack.length) { setPage("Home"); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); return; }
+    if (!viewStack.length) { setPage("Home"); setCatalogueView(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); return; }
     const previous = viewStack[viewStack.length - 1];
     setViewStack(viewStack.slice(0, -1));
-    setPage(previous.page); setDetailId(previous.detailId); setDetailSummary(previous.detailSummary); setPersonId(previous.personId); setPersonInitial(previous.personInitial);
+    setPage(previous.page); setCatalogueView(previous.catalogueView); setDetailId(previous.detailId); setDetailSummary(previous.detailSummary); setPersonId(previous.personId); setPersonInitial(previous.personInitial);
   }
   function navigatePage(item: Page) {
     if (item === page && !detailId && !personId) return;
-    pushView(); setPage(item); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined);
+    pushView(); setPage(item); setCatalogueView(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined);
   }
   useEffect(() => {
     const onBack = (event: KeyboardEvent) => { if (event.altKey && event.key === "ArrowLeft" && stage === "main") { event.preventDefault(); goBack(); } };
     window.addEventListener("keydown", onBack);
     return () => window.removeEventListener("keydown", onBack);
   });
+  const openCatalogue = (title: string, query: Browse) => { pushView(); setCatalogueView({ title, query: { ...query, page: 1 } }); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); };
   const openDetails = (media: MediaRecord) => { pushView(); setDetailSummary(media); setDetailId(media.id); setPersonId(undefined); };
   const openById = (id: string) => { pushView(); setDetailSummary(undefined); setDetailId(id); setPersonId(undefined); };
   const featured = trending.data?.Items?.[0];
@@ -1708,25 +1819,20 @@ export default function AppV3() {
           <PersonView api={discoveryApi} profile={profileId} personId={personId} initial={personInitial} onBack={goBack} onOpenMedia={(id) => { pushView(); setPersonId(undefined); setPersonInitial(undefined); setDetailSummary(undefined); setDetailId(id); }} />
         ) : detailId && discoveryApi ? (
           <DetailsView api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={(id, media) => void toggleSaved(id, media)} onToggleFavorite={(id, media) => void toggleFavorite(id, media)} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onClose={goBack} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
+        ) : catalogueView && discoveryApi ? (
+          <CatalogueView api={discoveryApi} profile={profileId} title={catalogueView.title} query={catalogueView.query} saved={saved} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} onBack={goBack} />
         ) : page === "Home" ? (
           <>
             {!profileId && <div className="mv-inline-signin"><span>Browsing live metadata as a guest. Sign in to sync watchlists, profiles and progress across devices.</span><button className="mv-btn" onClick={() => { setStage("auth"); setGuestMode(false); }}>Sign in</button></div>}
             <Hero media={featured} saved={featured ? saved.includes(featured.id) : false} onDetails={() => featured && openDetails(featured)} onPlay={() => featured && openDetails(featured)} onWatchlist={() => featured && void toggleSaved(featured.id, featured)} />
             {trending.error && <div className="mv-inline-error">{trending.error}</div>}
             <ContinueWatching store={store} guest={guest} api={discoveryApi} profile={profileId} onOpen={openById} />
-            {discoveryApi && <><MediaRow title="Trending movies" query={{ kind: "movie", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
-            <MediaRow title="Popular movies" query={{ kind: "movie", feed: "popular", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
-            <MediaRow title="Trending series" query={{ kind: "tv", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} /></>}
+            {discoveryApi && <><MediaRow title="Trending movies" query={{ kind: "movie", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
+            <MediaRow title="Popular movies" query={{ kind: "movie", feed: "popular", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
+            <MediaRow title="Trending series" query={{ kind: "tv", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} /></>}
           </>
         ) : page === "Discover" ? (
-          !discoveryApi ? <AuthRequired title="Discover films and series" description="Connect to the Movirune service to browse live metadata." onSignIn={() => setStage("auth")} /> :
-          <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Discover</span><h1>Find something to watch</h1><p>Curated shelves from enabled metadata providers.</p></div></div>
-            <MediaRow title="Trending this week" query={{ kind: "movie", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
-            <MediaRow title="Popular films" query={{ kind: "movie", feed: "popular", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
-            <MediaRow title="Trending series" query={{ kind: "tv", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
-            <MediaRow title="New releases" query={{ kind: "movie", feed: "recent", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
-            <MediaRow title="Upcoming movies" query={{ kind: "movie", feed: "upcoming", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
-          </div>
+          !discoveryApi ? <AuthRequired title="Discover films and series" description="Connect to the Movirune service to browse live metadata." onSignIn={() => setStage("auth")} /> : <DiscoverView api={discoveryApi} profile={profileId} saved={saved} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} onViewAll={openCatalogue} language={preferredLanguage} />
         ) : page === "Search" ? (
           <div className={"mv-search-page" + (debounced ? " has-query" : "") + (documentHidden ? " is-paused" : "")}>
             {!discoveryApi && <div className="mv-search-inner"><AuthRequired title="Search movies and series" description="Connect to the Movirune service to search live metadata." onSignIn={() => setStage("auth")} /></div>}
@@ -1751,11 +1857,11 @@ export default function AppV3() {
             </div>}
           </div>
         ) : page === "Movies" ? (
-          !discoveryApi ? <AuthRequired title="Browse movies" description="Connect to the Movirune service to browse live movie metadata." onSignIn={() => setStage("auth")} /> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Movies</span><h1>Films</h1><p>Popular and trending movies from enabled metadata providers.</p></div></div>{movies.loading ? <SkeletonCards count={12} /> : movies.error ? <div className="mv-inline-error">{movies.error}</div> : <div className="mv-grid">{movies.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Upcoming" query={{ kind: "movie", feed: "upcoming", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} /></div>
+          !discoveryApi ? <AuthRequired title="Browse movies" description="Connect to the Movirune service to browse live movie metadata." onSignIn={() => setStage("auth")} /> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Movies</span><h1>Films</h1><p>Popular and trending movies from enabled metadata providers.</p></div></div>{movies.loading ? <SkeletonCards count={12} /> : movies.error ? <div className="mv-inline-error">{movies.error}</div> : <div className="mv-grid">{movies.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Upcoming" query={{ kind: "movie", feed: "upcoming", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} /></div>
         ) : page === "Series" ? (
-          !discoveryApi ? <AuthRequired title="Browse series" description="Connect to the Movirune service to browse live series metadata." onSignIn={() => setStage("auth")} /> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Series</span><h1>Television</h1><p>Trending and popular series from enabled metadata providers.</p></div></div>{series.loading ? <SkeletonCards count={12} /> : series.error ? <div className="mv-inline-error">{series.error}</div> : <div className="mv-grid">{series.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Popular series" query={{ kind: "tv", feed: "popular", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} /></div>
+          !discoveryApi ? <AuthRequired title="Browse series" description="Connect to the Movirune service to browse live series metadata." onSignIn={() => setStage("auth")} /> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Series</span><h1>Television</h1><p>Trending and popular series from enabled metadata providers.</p></div></div>{series.loading ? <SkeletonCards count={12} /> : series.error ? <div className="mv-inline-error">{series.error}</div> : <div className="mv-grid">{series.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Popular series" query={{ kind: "tv", feed: "popular", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} /></div>
         ) : page === "Anime" ? (
-          discoveryApi ? <AnimeView api={discoveryApi} profile={profileId} saved={saved} language={preferredLanguage} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} /> : <AuthRequired title="Explore anime" description="Connect to the Movirune service to browse live anime metadata." onSignIn={() => setStage("auth")} />
+          discoveryApi ? <AnimeView api={discoveryApi} profile={profileId} saved={saved} language={preferredLanguage} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} onViewAll={openCatalogue} /> : <AuthRequired title="Explore anime" description="Connect to the Movirune service to browse live anime metadata." onSignIn={() => setStage("auth")} />
         ) : page === "My Library" ? (
           <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">My Library</span><h1>Your library</h1><p>Continue Watching, Watchlist and local media on this device.</p></div></div>
             <div className="mv-tabs mv-library-tabs" role="tablist" aria-label="Library sections">

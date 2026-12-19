@@ -57,6 +57,8 @@ func (q lookup) path() (string, error) {
 		path = q.Kind + "/popular"
 	case "trending":
 		path = "trending/" + q.Kind + "/week"
+	case "trending_day":
+		path = "trending/" + q.Kind + "/day"
 	case "recent", "upcoming":
 		if q.Kind != "movie" {
 			return "", bad
