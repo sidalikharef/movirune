@@ -151,7 +151,7 @@ func (q lookup) path() (string, error) {
 		if q.Language != "" {
 			logoLanguages = q.Language + ",en,null"
 		}
-		values = url.Values{"append_to_response": {"credits,recommendations,images,videos"}, "include_image_language": {logoLanguages}}
+		values = url.Values{"append_to_response": {"credits,recommendations,images,videos,external_ids"}, "include_image_language": {logoLanguages}}
 		if q.Language != "" {
 			values.Set("language", q.Language)
 		}
@@ -222,12 +222,16 @@ type rawTitle struct {
 	Rating                float64 `json:"vote_average"`
 	Votes                 int     `json:"vote_count"`
 	Times                 []int   `json:"episode_run_time"`
-	Genres                []struct{ Name string }
-	Seasons, Episodes     []part
-	Credits               struct{ Cast, Crew []person }
-	Recommendations       struct{ Results []rawTitle }
-	Images                struct{ Logos []image }   `json:"images"`
-	Videos                struct{ Results []video } `json:"videos"`
+	IMDB                  string  `json:"imdb_id"`
+	ExternalIDs           struct {
+		IMDB string `json:"imdb_id"`
+	} `json:"external_ids"`
+	Genres            []struct{ Name string }
+	Seasons, Episodes []part
+	Credits           struct{ Cast, Crew []person }
+	Recommendations   struct{ Results []rawTitle }
+	Images            struct{ Logos []image }   `json:"images"`
+	Videos            struct{ Results []video } `json:"videos"`
 }
 type credit struct {
 	ID      int    `json:"ID,omitempty"`
@@ -258,6 +262,7 @@ type media struct {
 	OriginalTitle                                    string `json:"OriginalTitle,omitempty"`
 	Anime                                            bool   `json:"Anime,omitempty"`
 	Logo                                             string `json:"Logo,omitempty"`
+	IMDB                                             string `json:"IMDB,omitempty"`
 	Runtime                                          int
 	Rating                                           *float64
 	Genres                                           []string
@@ -519,6 +524,13 @@ func normalize(t rawTitle, kind string, detail bool, preferred string) (media, b
 	}
 	if m.Runtime == 0 && len(t.Times) > 0 {
 		m.Runtime = t.Times[0]
+	}
+	imdb := clean(t.IMDB, 20)
+	if imdb == "" {
+		imdb = clean(t.ExternalIDs.IMDB, 20)
+	}
+	if regexp.MustCompile(`^tt[0-9]{6,12}$`).MatchString(imdb) {
+		m.IMDB = imdb
 	}
 	if imagePath.MatchString(t.Poster) {
 		m.Poster = t.Poster

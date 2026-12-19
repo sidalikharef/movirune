@@ -297,7 +297,7 @@ async fn play_stream(
 }
 #[cfg(not(target_os = "linux"))]
 #[tauri::command]
-fn play_stream(_url: String, _start: Option<u32>) -> Result<bool, ()> {
+fn play_stream(_url: String, _start: Option<u32>, _external: Option<bool>) -> Result<bool, ()> {
     Err(())
 }
 

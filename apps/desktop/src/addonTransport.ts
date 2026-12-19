@@ -1,24 +1,49 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { ManifestInfo, ProviderConfigField, ResolvedSource } from "@movirune/api-client";
+import type { ManifestCatalog, ManifestInfo, ManifestResourceSpec, ProviderConfigField, ResolvedSource } from "@movirune/api-client";
 
 export type LocalAddon = { origin: string; manifest: ManifestInfo; enabled: boolean };
 export type AddonConfigValues = Record<string, string | boolean | string[]>;
+export type AddonVideo = { id: string; title: string; season: number; episode: number; released?: string; thumbnail?: string; overview?: string; runtime?: string };
+export type AddonMeta = {
+  addonId: string; origin: string; provider: string; id: string; originalId: string; type: "movie" | "series";
+  name: string; poster: string; background: string; logo: string; description: string; year: string; releaseInfo: string;
+  rating: number | null; genres: string[]; runtime: string; videos: AddonVideo[]; raw: Record<string, unknown>;
+};
+export type AddonCatalogResult = { metas: AddonMeta[]; hasMore: boolean; addonId: string; origin: string; provider: string; catalogId: string; type: "movie" | "series" };
+export type AddonSubtitle = { addonId: string; origin: string; id: string; lang: string; url: string };
+export type AddonDiagnostic = { manifest: string; compatibility: string; supported: string[]; unsupported: string[]; configuration: string; catalog: string; metadata: string; streams: string; subtitles: string; addonCatalog: string };
+export type AddonCatalogIndex = { addonId: string; name: string; version: string; description: string; transportUrl?: string };
 
 const keyPattern = /^[A-Za-z0-9._:-]{1,128}$/;
 const semver = /^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-[a-zA-Z0-9.-]{1,32})?$/;
+const safeName = /^[a-z0-9._-]{1,32}$/;
+const safeExtraName = /^[A-Za-z0-9._-]{1,48}$/;
 const allowedPermissions = new Set(["metadata.read", "catalog.read", "stream.read", "subtitles.read"]);
 const allowedPlatforms = new Set(["linux", "windows", "macos", "android", "ios", "androidtv", "googletv", "vidaa", "webos", "web", "tvos"]);
 const allowedConfigTypes = new Set(["text", "url", "number", "boolean", "select", "multiselect", "secret"]);
+const supportedResources = new Set(["catalog", "meta", "stream", "subtitles", "addon_catalog"]);
+const supportedTypes = new Set(["movie", "series"]);
 
 export function validPublicManifestUrl(raw: string): boolean {
-  if (!raw || raw.length > 300 || /[?#\\\s]/.test(raw)) return false;
+  if (!raw || raw.length > 600 || /[?#\\\s]/.test(raw)) return false;
   try {
     const url = new URL(raw);
-    if (url.protocol !== "https:" || raw.includes("@") || url.port || url.pathname !== "/manifest.json") return false;
+    if (url.protocol !== "https:" || raw.includes("@") || url.port || !url.pathname.endsWith("/manifest.json")) return false;
     if (url.origin + url.pathname !== raw) return false;
+    const segments = url.pathname.split("/").filter(Boolean);
+    if (!segments.length || segments.length > 12 || segments[segments.length - 1] !== "manifest.json" || segments.some((segment) => !/^[A-Za-z0-9._~-]{1,80}$/.test(segment))) return false;
     const host = url.hostname.toLowerCase();
     return Boolean(host) && host.includes(".") && !host.endsWith(".local") && !host.endsWith(".internal") && !/^\d+\.\d+\.\d+\.\d+$/.test(host);
   } catch { return false; }
+}
+
+function imageUrl(value: unknown): string {
+  if (typeof value !== "string" || value.length > 500 || value.startsWith("data:")) return "";
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || value.includes("@")) return "";
+    return url.href;
+  } catch { return ""; }
 }
 
 export function validateManifest(value: unknown): ManifestInfo {
@@ -34,31 +59,67 @@ export function validateManifest(value: unknown): ManifestInfo {
   const rawVersion = typeof raw.manifestVersion === "number" ? raw.manifestVersion : 0;
   if (![0, 1, 2].includes(rawVersion)) throw Error("Only manifest versions 1 and 2 are supported.");
   const types = arr("types").map((item) => typeof item === "string" ? item : "");
-  if (!types.length || types.length > 8 || types.some((item) => item !== "movie" && item !== "series")) throw Error("Manifest types must be movie and/or series.");
+  if (!types.length || types.length > 16 || types.some((item) => !safeName.test(item))) throw Error("Manifest types are invalid.");
+  if (!types.some((item) => supportedTypes.has(item))) throw Error("Provider incompatible with Movirune: manifest declares no movie or series type.");
   const rawResources = arr("resources");
-  if (!rawResources.length || rawResources.length > 16) throw Error("Manifest must declare 1–16 resources.");
+  if (!rawResources.length || rawResources.length > 32) throw Error("Manifest must declare 1–32 resources.");
   const resources: string[] = [];
+  const resourceSpecs: ManifestResourceSpec[] = [];
+  const unsupportedResources: string[] = [];
   for (const item of rawResources) {
-    const resourceName = typeof item === "string" ? item : (item && typeof item === "object" && typeof (item as { name?: unknown }).name === "string" ? (item as { name: string }).name : "");
-    if (!["catalog", "meta", "stream", "subtitles"].includes(resourceName)) throw Error("Manifest declares an unsupported resource: " + (resourceName || "unknown"));
+    let resourceName = "";
+    let spec: ManifestResourceSpec;
+    if (typeof item === "string") { resourceName = item; spec = { name: item }; }
+    else if (item && typeof item === "object") {
+      const object = item as Record<string, unknown>;
+      resourceName = typeof object.name === "string" ? object.name : "";
+      const specTypes = Array.isArray(object.types) ? object.types.filter((entry): entry is string => typeof entry === "string") : [];
+      const specPrefixes = Array.isArray(object.idPrefixes) ? object.idPrefixes.filter((entry): entry is string => typeof entry === "string") : [];
+      if (specTypes.length > 8 || specPrefixes.length > 16 || specTypes.some((entry) => !safeName.test(entry)) || specPrefixes.some((entry) => !keyPattern.test(entry) || entry.length > 32)) throw Error("Manifest contains an invalid resource declaration.");
+      spec = { name: resourceName, ...(specTypes.length ? { types: specTypes } : {}), ...(specPrefixes.length ? { idPrefixes: specPrefixes } : {}) };
+    } else spec = { name: "" };
+    if (!safeName.test(resourceName)) throw Error("Manifest declares an invalid resource name.");
     if (!resources.includes(resourceName)) resources.push(resourceName);
+    if (!supportedResources.has(resourceName) && !unsupportedResources.includes(resourceName)) unsupportedResources.push(resourceName);
+    resourceSpecs.push(spec);
   }
+  const idPrefixes = arr("idPrefixes").map((item) => typeof item === "string" ? item : "");
+  if (idPrefixes.length > 16 || idPrefixes.some((item) => !keyPattern.test(item) || item.length > 32)) throw Error("Manifest idPrefixes are invalid.");
   const rawCatalogs = arr("catalogs");
   if (rawCatalogs.length > 32) throw Error("Manifest has too many catalogs.");
-  const catalogs: ManifestInfo["catalogs"] = [];
-  for (const item of rawCatalogs) {
+  const normalizeCatalogs = (items: unknown[], allowAll = false): ManifestCatalog[] => items.map((item) => {
     const catalog = (item ?? {}) as Record<string, unknown>;
     const catalogId = typeof catalog.id === "string" ? catalog.id : "";
     const catalogType = typeof catalog.type === "string" ? catalog.type : "";
-    if (!keyPattern.test(catalogId) || !types.includes(catalogType) || (typeof catalog.name === "string" && catalog.name.length > 120)) throw Error("Manifest contains an invalid catalog declaration.");
-    catalogs.push({ id: catalogId, type: catalogType, name: typeof catalog.name === "string" ? catalog.name : "" });
-  }
+    if (!keyPattern.test(catalogId) || (!types.includes(catalogType) && !(allowAll && /^[A-Za-z0-9._-]{1,32}$/.test(catalogType))) || (typeof catalog.name === "string" && catalog.name.length > 120)) throw Error("Manifest contains an invalid catalog declaration.");
+    const rawExtra = Array.isArray(catalog.extra) ? catalog.extra as unknown[] : [];
+    if (rawExtra.length > 16) throw Error("Catalog has too many extra parameters.");
+    const extra = rawExtra.map((entry) => {
+      const field = (entry ?? {}) as Record<string, unknown>;
+      const fieldName = typeof field.name === "string" ? field.name : "";
+      const options = Array.isArray(field.options) ? field.options : [];
+      if (!safeExtraName.test(fieldName) || options.length > 256 || options.some((option) => typeof option !== "string" || !option.trim() || option.length > 120)) throw Error("Catalog extra parameter is invalid.");
+      return { name: fieldName, isRequired: Boolean(field.isRequired), ...(options.length ? { options: options as string[] } : {}) };
+    });
+    return { id: catalogId, type: catalogType, name: typeof catalog.name === "string" ? catalog.name : "", ...(extra.length ? { extra } : {}) };
+  });
+  const catalogs = normalizeCatalogs(rawCatalogs);
   if (resources.includes("catalog") !== (catalogs.length > 0)) throw Error("Manifest catalog resource and catalog declarations must match.");
+  const addonCatalogs = normalizeCatalogs(arr("addonCatalogs"), true);
   const permissions = arr("permissions") as string[];
   if (permissions.length > 16 || permissions.some((item) => !allowedPermissions.has(item))) throw Error("Manifest requests an unsupported permission.");
   const platforms = arr("platforms") as string[];
   if (platforms.length > 12 || platforms.some((item) => !allowedPlatforms.has(item))) throw Error("Manifest declares an unsupported platform.");
-  const configSchema = arr("configSchema") as ProviderConfigField[];
+  let configSchema = arr("configSchema") as ProviderConfigField[];
+  if (!configSchema.length && Array.isArray(raw.config)) {
+    configSchema = (raw.config as unknown[]).map((entry) => {
+      const field = (entry ?? {}) as Record<string, unknown>;
+      const rawType = typeof field.type === "string" ? field.type.toLowerCase() : "text";
+      const type = rawType === "password" ? "secret" : rawType === "string" ? "text" : rawType === "bool" ? "boolean" : rawType === "enum" ? "select" : rawType;
+      const options = Array.isArray(field.options) ? field.options.map((option) => typeof option === "string" ? option : option && typeof option === "object" && "value" in option ? String((option as { value: unknown }).value) : "") : [];
+      return { key: typeof field.key === "string" ? field.key : "", label: typeof field.title === "string" ? field.title : typeof field.key === "string" ? field.key : "", type: type as ProviderConfigField["type"], description: typeof field.description === "string" ? field.description : "", required: Boolean(field.required), secret: type === "secret", options: options.length ? options : undefined };
+    });
+  }
   if (configSchema.length > 24) throw Error("Manifest has too many configuration fields.");
   const seenKeys = new Set<string>();
   for (const field of configSchema) {
@@ -72,9 +133,33 @@ export function validateManifest(value: unknown): ManifestInfo {
   return {
     id, name, description, version, manifestVersion: rawVersion || 1, author,
     homepage: typeof raw.homepage === "string" ? raw.homepage : undefined,
-    types, resources, catalogs, permissions, platforms, configSchema,
-    needsConfig: Boolean(hints.configurationRequired),
+    logo: imageUrl(raw.logo) || undefined,
+    background: imageUrl(raw.background) || undefined,
+    types, resources, unsupportedResources, resourceSpecs, idPrefixes: idPrefixes.length ? idPrefixes : undefined,
+    catalogs, addonCatalogs: addonCatalogs.length ? addonCatalogs : undefined, permissions, platforms, configSchema,
+    needsConfig: Boolean(hints.configurationRequired) || configSchema.some((field) => field.required),
   };
+}
+
+function nativeError(error: unknown): Error {
+  const code = typeof error === "number" ? error : 0;
+  if (code === 400 || code === 467) return Error("Invalid manifest URL. Use a public HTTPS host without credentials, fragments or a custom port.");
+  if (code === 460) return Error("Provider unreachable. DNS failed or the HTTPS connection could not be established.");
+  if (code === 461) return Error("Connection timed out while contacting the provider.");
+  if (code === 462) return Error("The provider's HTTPS certificate could not be verified.");
+  if (code === 463) return Error("The provider returned an invalid response (expected HTTP 200 JSON).");
+  if (code === 465) return Error("The provider response is larger than the allowed 512 KB limit.");
+  if (code === 466) return Error("The provider attempted an unsupported redirect.");
+  if (code === 469) return Error("Manifest not found (HTTP 404). Check the URL path.");
+  if (code === 468) return Error("The native provider client could not be initialized.");
+  return Error("Native add-on command is unavailable on this platform or build.");
+}
+
+async function fetchJsonNative(url: string): Promise<unknown> {
+  let body: string;
+  try { body = await invoke<string>("addon_fetch", { url }); }
+  catch (error) { throw nativeError(error); }
+  try { return JSON.parse(body); } catch { throw Error("The provider did not return valid JSON."); }
 }
 
 export async function fetchManifestNative(url: string): Promise<ManifestInfo> {
@@ -82,19 +167,7 @@ export async function fetchManifestNative(url: string): Promise<ManifestInfo> {
   if (!isTauri()) throw Error("Installing add-ons requires the Movirune desktop application.");
   let body: string;
   try { body = await invoke<string>("addon_fetch", { url }); }
-  catch (error) {
-    const code = typeof error === "number" ? error : 0;
-    if (code === 400 || code === 467) throw Error("Invalid manifest URL. Use a public HTTPS host without credentials, fragments or a custom port.");
-    if (code === 460) throw Error("Provider unreachable. DNS failed or the HTTPS connection could not be established.");
-    if (code === 461) throw Error("Connection timed out while contacting the provider.");
-    if (code === 462) throw Error("The provider's HTTPS certificate could not be verified.");
-    if (code === 463) throw Error("The provider returned an invalid response (expected HTTP 200 JSON).");
-    if (code === 465) throw Error("The provider response is larger than the allowed 512 KB limit.");
-    if (code === 466) throw Error("The provider attempted an unsupported redirect.");
-    if (code === 469) throw Error("Manifest not found (HTTP 404). Check the URL path.");
-    if (code === 468) throw Error("The native provider client could not be initialized.");
-    throw Error("Native add-on command is unavailable on this platform or build.");
-  }
+  catch (error) { throw nativeError(error); }
   if (body.length > 256 * 1024) throw Error("The manifest is larger than the 256 KB limit.");
   let parsed: unknown;
   try { parsed = JSON.parse(body); } catch { throw Error("The provider did not return valid JSON."); }
@@ -156,33 +229,262 @@ async function addonQuery(manifest: ManifestInfo, account: string | undefined, o
   return params;
 }
 
-export async function resolveAddonStreams(addons: LocalAddon[], kind: "movie" | "series", id: string, account?: string): Promise<ResolvedSource[]> {
+export function addonSourceId(manifestId: string, mediaType: string, originalId: string) {
+  return "addon:" + manifestId.replace(/:/g, "~") + ":" + mediaType + ":" + originalId;
+}
+export function parseAddonSourceId(id: string): { manifestId: string; type: "movie" | "series"; originalId: string } | undefined {
+  if (!id.startsWith("addon:")) return undefined;
+  const parts = id.split(":");
+  if (parts.length < 4) return undefined;
+  const manifestId = parts[1].replace(/~/g, ":");
+  const type = parts[2];
+  if (type !== "movie" && type !== "series") return undefined;
+  return { manifestId, type, originalId: parts.slice(3).join(":") };
+}
+
+export function addonSupports(manifest: ManifestInfo, resource: string, type?: string, id?: string): boolean {
+  if (!manifest.resources.includes(resource)) return false;
+  const specs = (manifest.resourceSpecs ?? []).filter((spec) => spec.name === resource);
+  if (!specs.length) return !type || supportedTypes.has(type);
+  return specs.some((spec) => {
+    if (type && spec.types?.length && !spec.types.includes(type)) return false;
+    if (id && spec.idPrefixes?.length && !spec.idPrefixes.some((prefix) => id.startsWith(prefix))) return false;
+    return true;
+  });
+}
+
+function addonBase(origin: string) { return origin.slice(0, -"/manifest.json".length); }
+
+async function resourceUrl(addon: LocalAddon, path: string, account?: string) {
+  const query = await addonQuery(addon.manifest, account, addon.origin);
+  const suffix = query.toString();
+  return addonBase(addon.origin) + path + (suffix ? "?" + suffix : "");
+}
+
+function normalizeMeta(raw: Record<string, unknown>, addon: LocalAddon, fallbackType: "movie" | "series"): AddonMeta {
+  const originalId = typeof raw.id === "string" ? raw.id.slice(0, 200) : "";
+  if (!originalId || typeof raw.name !== "string" || !raw.name.trim()) throw Error("Provider returned metadata without an id or name.");
+  const type = raw.type === "series" ? "series" : raw.type === "movie" ? "movie" : fallbackType;
+  const year = typeof raw.year === "string" || typeof raw.year === "number" ? String(raw.year) : typeof raw.releaseInfo === "string" ? raw.releaseInfo.split("-")[0] : typeof raw.releaseInfo === "string" ? raw.releaseInfo : "";
+  const ratingValue = typeof raw.imdbRating === "string" || typeof raw.imdbRating === "number" ? Number(raw.imdbRating) : typeof raw.rating === "number" ? raw.rating : null;
+  const videos = (Array.isArray(raw.videos) ? raw.videos as Array<Record<string, unknown>> : []).slice(0, 500).map((video) => ({
+    id: typeof video.id === "string" ? video.id.slice(0, 200) : "",
+    title: typeof video.title === "string" ? video.title.slice(0, 300) : typeof video.name === "string" ? video.name.slice(0, 300) : "Episode",
+    season: typeof video.season === "number" ? video.season : 0,
+    episode: typeof video.episode === "number" ? video.episode : typeof video.number === "number" ? video.number : 0,
+    released: typeof video.released === "string" ? video.released.slice(0, 40) : typeof video.firstAired === "string" ? video.firstAired.slice(0, 40) : undefined,
+    thumbnail: imageUrl(video.thumbnail) || undefined,
+    overview: typeof video.overview === "string" ? video.overview.slice(0, 4000) : typeof video.description === "string" ? video.description.slice(0, 4000) : undefined,
+    runtime: typeof video.runtime === "string" ? video.runtime : undefined,
+  })).filter((video) => video.id);
+  const genres = Array.isArray(raw.genres) ? raw.genres.filter((genre): genre is string => typeof genre === "string").slice(0, 20).map((genre) => genre.slice(0, 80)) : [];
+  return {
+    addonId: addon.manifest.id, origin: addon.origin, provider: addon.manifest.name,
+    id: addonSourceId(addon.manifest.id, type, originalId), originalId, type,
+    name: raw.name.trim().slice(0, 300),
+    poster: imageUrl(raw.poster), background: imageUrl(raw.background), logo: imageUrl(raw.logo),
+    description: typeof raw.description === "string" ? raw.description.slice(0, 6000) : "",
+    year: year.slice(0, 20), releaseInfo: typeof raw.releaseInfo === "string" ? raw.releaseInfo.slice(0, 60) : "",
+    rating: ratingValue !== null && Number.isFinite(ratingValue) && ratingValue >= 0 && ratingValue <= 10 ? ratingValue : null,
+    genres, runtime: typeof raw.runtime === "string" ? raw.runtime.slice(0, 40) : "", videos,
+    raw,
+  };
+}
+
+export async function fetchAddonCatalog(addon: LocalAddon, type: "movie" | "series", catalog: ManifestCatalog, extras: Record<string, string | number> = {}, account?: string): Promise<AddonCatalogResult> {
+  if (!isTauri()) throw Error("Provider catalogues require the Movirune desktop application.");
+  if (!addonSupports(addon.manifest, "catalog", type)) throw Error("This provider does not support " + type + " catalogues.");
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(extras)) {
+    if (value === undefined || value === null || value === "") continue;
+    if (!safeName.test(key)) continue;
+    parts.push(key + "=" + encodeURIComponent(String(value)));
+  }
+  const extraPath = parts.length ? "/" + parts.join("&") : "";
+  const url = await resourceUrl(addon, "/catalog/" + type + "/" + encodeURIComponent(catalog.id) + extraPath + ".json", account);
+  const reply = await fetchJsonNative(url) as Record<string, unknown>;
+  const rawMetas = Array.isArray(reply.metas) ? reply.metas as unknown[] : null;
+  if (!rawMetas || rawMetas.length > 250) throw Error("Provider catalogue response is invalid.");
+  const metas: AddonMeta[] = [];
+  const seen = new Set<string>();
+  for (const entry of rawMetas) {
+    try {
+      const meta = normalizeMeta((entry ?? {}) as Record<string, unknown>, addon, type);
+      if (!seen.has(meta.id)) { seen.add(meta.id); metas.push(meta); }
+    } catch { /* skip malformed item, isolate provider errors */ }
+  }
+  const hasMore = rawMetas.length >= 20;
+  return { metas, hasMore, addonId: addon.manifest.id, origin: addon.origin, provider: addon.manifest.name, catalogId: catalog.id, type };
+}
+
+export async function fetchAddonMeta(addon: LocalAddon, type: "movie" | "series", id: string, account?: string): Promise<AddonMeta> {
+  if (!isTauri()) throw Error("Provider metadata requires the Movirune desktop application.");
+  if (!addonSupports(addon.manifest, "meta", type, id)) throw Error("This provider does not support metadata for this kind of item.");
+  const url = await resourceUrl(addon, "/meta/" + type + "/" + encodeURIComponent(id) + ".json", account);
+  const reply = await fetchJsonNative(url) as Record<string, unknown>;
+  if (!reply.meta || typeof reply.meta !== "object") throw Error("Provider metadata response is invalid.");
+  return normalizeMeta(reply.meta as Record<string, unknown>, addon, type);
+}
+
+function mediaUrlSupported(raw: string): { url?: string; reason?: string } {
+  if (!raw) return { reason: "Source has no playback URL." };
+  let url: URL;
+  try { url = new URL(raw); } catch { return { reason: "Source URL is invalid." }; }
+  if (url.protocol !== "https:") return { reason: "Insecure HTTP source blocked; only HTTPS is supported." };
+  if (raw.includes("@") || (url.port && url.port !== "443")) return { reason: "Source URL uses unsupported credentials or port." };
+  const host = url.hostname.toLowerCase();
+  if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal") || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return { reason: "Private or local source hosts are blocked." };
+  if (/\.(m3u8|mpd)$/i.test(url.pathname)) return { reason: "HLS/DASH transport is not supported in this alpha." };
+  return { url: url.href };
+}
+
+export async function fetchAddonStreams(addon: LocalAddon, type: "movie" | "series", id: string, account?: string): Promise<ResolvedSource[]> {
+  if (!isTauri()) return [];
+  if (!addonSupports(addon.manifest, "stream", type, id)) return [];
+  const url = await resourceUrl(addon, "/stream/" + type + "/" + encodeURIComponent(id) + ".json", account);
+  const reply = await fetchJsonNative(url) as { streams?: Array<Record<string, unknown>> };
+  if (!reply || !Array.isArray(reply.streams) || reply.streams.length > 100) throw Error("Provider stream response is invalid.");
+  const out: ResolvedSource[] = [];
+  for (const stream of reply.streams) {
+    const name = String(stream.name || addon.manifest.name).slice(0, 120);
+    const detail = String(stream.title || stream.description || "").replace(/\n/g, " · ").slice(0, 260);
+    const behavior = (stream.behaviorHints ?? {}) as Record<string, unknown>;
+    const hints = [typeof behavior.filename === "string" ? behavior.filename.slice(0, 100) : "", behavior.notWebReady === true ? "not marked web-ready" : ""].filter(Boolean).join(" · ");
+    const combined = [detail, hints].filter(Boolean).join(" · ");
+    if (typeof stream.url === "string" && stream.url) {
+      const checked = mediaUrlSupported(stream.url);
+      if (checked.url) out.push({ provider: addon.manifest.name, name, url: checked.url, kind: "https", detail: combined });
+      else out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, checked.reason].filter(Boolean).join(" · ") });
+    } else if (stream.infoHash) {
+      out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, "P2P/torrent stream is not supported"].filter(Boolean).join(" · ") });
+    } else if (stream.externalUrl) {
+      out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, "External link is not a native playback source"].filter(Boolean).join(" · ") });
+    } else if (stream.ytId) {
+      out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, "YouTube stream sources are not supported"].filter(Boolean).join(" · ") });
+    } else if (combined) {
+      out.push({ provider: addon.manifest.name, name, kind: "info", detail: combined });
+    }
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+
+export async function fetchAddonSubtitles(addon: LocalAddon, type: "movie" | "series", id: string, account?: string): Promise<AddonSubtitle[]> {
+  if (!isTauri()) return [];
+  if (!addonSupports(addon.manifest, "subtitles", type, id)) return [];
+  const url = await resourceUrl(addon, "/subtitles/" + type + "/" + encodeURIComponent(id) + ".json", account);
+  const reply = await fetchJsonNative(url) as { subtitles?: Array<Record<string, unknown>> };
+  if (!reply || !Array.isArray(reply.subtitles) || reply.subtitles.length > 100) throw Error("Provider subtitle response is invalid.");
+  const out: AddonSubtitle[] = [];
+  for (const entry of reply.subtitles) {
+    const rawUrl = typeof entry.url === "string" ? entry.url : "";
+    const checked = mediaUrlSupported(rawUrl);
+    if (!checked.url) continue;
+    out.push({ addonId: addon.manifest.id, origin: addon.origin, id: String(entry.id || "").slice(0, 120), lang: String(entry.lang || "").slice(0, 24), url: checked.url });
+  }
+  return out;
+}
+
+export async function fetchAddonCatalogIndex(addon: LocalAddon, type: string, id: string, account?: string): Promise<AddonCatalogIndex[]> {
+  if (!isTauri()) return [];
+  if (!addonSupports(addon.manifest, "addon_catalog")) return [];
+  const url = await resourceUrl(addon, "/addon_catalog/" + encodeURIComponent(type) + "/" + encodeURIComponent(id) + ".json", account);
+  const reply = await fetchJsonNative(url) as { addons?: unknown[] };
+  if (!reply || !Array.isArray(reply.addons) || reply.addons.length > 100) throw Error("Provider addon catalogue response is invalid.");
+  const out: AddonCatalogIndex[] = [];
+  for (const rawEntry of reply.addons) {
+    const entry = (rawEntry ?? {}) as Record<string, unknown>;
+    const manifest = entry.manifest && typeof entry.manifest === "object" ? entry.manifest as Record<string, unknown> : entry;
+    const entryId = typeof manifest.id === "string" ? manifest.id : typeof entry.id === "string" ? entry.id : "";
+    if (!entryId) continue;
+    out.push({
+      addonId: entryId.slice(0, 128),
+      name: String(manifest.name || entry.transportName || entryId).slice(0, 120),
+      version: String(manifest.version || "").slice(0, 40),
+      description: String(manifest.description || "").slice(0, 400),
+      transportUrl: typeof entry.transportUrl === "string" && entry.transportUrl.startsWith("https://") ? entry.transportUrl.slice(0, 500) : undefined,
+    });
+  }
+  return out;
+}
+
+export async function resolveAddonStreams(addons: LocalAddon[], kind: "movie" | "series", id: string, account?: string, options: { imdbId?: string; season?: number; episode?: number } = {}): Promise<ResolvedSource[]> {
   if (!isTauri()) return [];
   const out: ResolvedSource[] = [];
   for (const addon of addons) {
     if (!addon.enabled || !addon.manifest.resources.includes("stream")) continue;
     try {
-      const base = addon.origin.slice(0, -"/manifest.json".length);
-      const query = await addonQuery(addon.manifest, account, addon.origin);
-      const suffix = query.toString();
-      const url = base + "/stream/" + kind + "/" + encodeURIComponent(id) + ".json" + (suffix ? "?" + suffix : "");
-      const body = await invoke<string>("addon_fetch", { url });
-      const reply = JSON.parse(body) as { streams?: Array<{ name?: string; title?: string; url?: string; description?: string }> };
-      if (!reply || !Array.isArray(reply.streams) || reply.streams.length > 50) continue;
-      for (const stream of reply.streams) {
-        const name = String(stream.name || addon.manifest.name).slice(0, 120);
-        const detail = String(stream.title || stream.description || "").replace(/\n/g, " · ").slice(0, 200);
-        const rawUrl = String(stream.url || "");
-        try {
-          const mediaUrl = new URL(rawUrl);
-          if (mediaUrl.protocol !== "https:" || mediaUrl.username || mediaUrl.password || mediaUrl.port && mediaUrl.port !== "443") continue;
-          const host = mediaUrl.hostname.toLowerCase();
-          if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) continue;
-          out.push({ provider: addon.manifest.name, name, url: mediaUrl.href, kind: "https", detail });
-        } catch { if (detail) out.push({ provider: addon.manifest.name, name, kind: "info", detail }); }
-        if (out.length >= 20) return out;
+      const candidates: string[] = [];
+      if (id.startsWith("tt")) candidates.push(id);
+      if (options.imdbId) candidates.push(options.imdbId);
+      if (!id.startsWith("addon:")) candidates.push(id.startsWith("tmdb:") ? id : "tmdb:" + kind + ":" + id);
+      else candidates.push(id);
+      let requestId = "";
+      for (const candidate of candidates) {
+        const withEpisode = kind === "series" && options.season !== undefined && options.episode !== undefined && !candidate.endsWith(`:${options.season}:${options.episode}`) ? candidate + ":" + options.season + ":" + options.episode : candidate;
+        if (addonSupports(addon.manifest, "stream", kind, withEpisode)) { requestId = withEpisode; break; }
       }
-    } catch { /* provider failure is isolated */ }
+      if (!requestId) continue;
+      const sources = await fetchAddonStreams(addon, kind, requestId, account);
+      out.push(...sources);
+      if (out.length >= 40) return out.slice(0, 40);
+    } catch { /* isolate provider failure */ }
   }
   return out;
+}
+
+export async function testAddon(addon: LocalAddon, account?: string, values: AddonConfigValues = loadAddonConfig(account, addon.origin), secrets: Record<string, string> = {}): Promise<AddonDiagnostic> {
+  const result: AddonDiagnostic = {
+    manifest: "Not checked", compatibility: addon.manifest.resources.filter((resource) => supportedResources.has(resource)).length ? "Compatible" : "Incompatible",
+    supported: addon.manifest.resources.filter((resource) => supportedResources.has(resource)),
+    unsupported: addon.manifest.unsupportedResources ?? addon.manifest.resources.filter((resource) => !supportedResources.has(resource)),
+    configuration: "Not required", catalog: "Not checked", metadata: "Not checked", streams: "Not checked", subtitles: "Not checked", addonCatalog: "Not checked",
+  };
+  if (!isTauri()) return { ...result, manifest: "Desktop app required" };
+  try {
+    const manifest = await fetchManifestNative(addon.origin);
+    addon = { ...addon, manifest };
+    result.manifest = "Accessible · " + manifest.name + " v" + manifest.version;
+    result.compatibility = "Compatible";
+    result.supported = manifest.resources.filter((resource) => supportedResources.has(resource));
+    result.unsupported = manifest.unsupportedResources ?? manifest.resources.filter((resource) => !supportedResources.has(resource));
+  } catch (error) { result.manifest = "Failed: " + (error instanceof Error ? error.message : "unknown error"); result.compatibility = "Manifest unavailable"; }
+  if ((addon.manifest.configSchema ?? []).length) {
+    const issue = await validateAddonConfig(addon.manifest, account, addon.origin, values, secrets);
+    result.configuration = issue ? "Invalid: " + issue : "Valid";
+  }
+  try {
+    const catalog = (addon.manifest.catalogs ?? []).find((entry) => (entry.type === "movie" || entry.type === "series") && addonSupports(addon.manifest, "catalog", entry.type));
+    if (catalog && (catalog.type === "movie" || catalog.type === "series")) {
+      const page = await fetchAddonCatalog(addon, catalog.type, catalog, {}, account);
+      result.catalog = page.metas.length + " item(s)";
+      const first = page.metas[0];
+      if (first && addonSupports(addon.manifest, "meta", first.type, first.originalId)) {
+        try {
+          const meta = await fetchAddonMeta(addon, first.type, first.originalId, account);
+          result.metadata = "Resolved · " + meta.name.slice(0, 60);
+          if (addonSupports(addon.manifest, "stream", meta.type, meta.originalId)) {
+            try {
+              const streams = await fetchAddonStreams(addon, meta.type, meta.originalId, account);
+              result.streams = streams.length ? streams.length + " source(s)" : "No sources returned";
+            } catch (error) { result.streams = "Failed: " + (error instanceof Error ? error.message : "unknown error"); }
+          } else result.streams = "Unsupported";
+          if (addonSupports(addon.manifest, "subtitles", meta.type, meta.originalId)) {
+            try {
+              const subtitles = await fetchAddonSubtitles(addon, meta.type, meta.originalId, account);
+              result.subtitles = subtitles.length ? subtitles.length + " subtitle(s)" : "No subtitles returned";
+            } catch (error) { result.subtitles = "Failed: " + (error instanceof Error ? error.message : "unknown error"); }
+          } else result.subtitles = "Unsupported";
+        } catch (error) { result.metadata = "Failed: " + (error instanceof Error ? error.message : "unknown error"); }
+      } else result.metadata = first ? "Unsupported id prefix or type" : "No catalogue item to probe";
+    } else result.catalog = "No supported catalogue declared";
+  } catch (error) { result.catalog = "Failed: " + (error instanceof Error ? error.message : "unknown error"); }
+  const addonCatalog = (addon.manifest.addonCatalogs ?? [])[0];
+  if (addonCatalog && addonSupports(addon.manifest, "addon_catalog")) {
+    try {
+      const entries = await fetchAddonCatalogIndex(addon, addonCatalog.type, addonCatalog.id, account);
+      result.addonCatalog = entries.length + " addon(s)";
+    } catch (error) { result.addonCatalog = "Failed: " + (error instanceof Error ? error.message : "unknown error"); }
+  } else result.addonCatalog = "Unsupported";
+  return result;
 }

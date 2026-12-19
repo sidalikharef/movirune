@@ -3,6 +3,7 @@ package httpapi
 import (
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -22,7 +23,7 @@ func fixtureCommunity(status int) *community {
 	return c
 }
 func TestCommunityBoundary(t *testing.T) {
-	for _, badURL := range []string{"https://localhost/manifest.json", "https://127.0.0.1/manifest.json", "https://user@catalog.example/manifest.json", approvedURL + "?secret=x", approvedURL + "#token", "http://catalog.example/manifest.json", "https://catalog.example/private/manifest.json"} {
+	for _, badURL := range []string{"https://localhost/manifest.json", "https://127.0.0.1/manifest.json", "https://user@catalog.example/manifest.json", approvedURL + "?secret=x", approvedURL + "#token", "http://catalog.example/manifest.json"} {
 		if approved(badURL, []string{badURL}) {
 			t.Fatal("unsafe origin")
 		}
@@ -30,10 +31,16 @@ func TestCommunityBoundary(t *testing.T) {
 	if !approved(approvedURL, nil) {
 		t.Fatal("public HTTPS manifest URL should be accepted without central allowlist")
 	}
+	if !approved("https://catalog.example/configured/path/manifest.json", nil) {
+		t.Fatal("nested Stremio manifests are rejected")
+	}
+	if accepted, err := parseManifest([]byte(strings.Replace(sampleManifest, "stream", "script", 1))); err != nil || !slices.Contains(accepted.UnsupportedResources, "script") {
+		t.Fatalf("unknown optional resource rejected: %#v %v", accepted, err)
+	}
 	if _, err := fixtureCommunity(302).fetch(t.Context(), approvedURL); err == nil {
 		t.Fatal("redirect")
 	}
-	for _, bad := range []string{"{}", sampleManifest + strings.Repeat(" ", 256<<10), strings.Replace(sampleManifest, "stream", "script", 1), strings.Replace(sampleManifest, "films", "../", 1), strings.Replace(sampleManifest, "1.0.0", "latest", 1)} {
+	for _, bad := range []string{"{}", sampleManifest + strings.Repeat(" ", 256<<10), strings.Replace(sampleManifest, "catalog", "bad/name", 1), strings.Replace(sampleManifest, "films", "../", 1), strings.Replace(sampleManifest, "1.0.0", "latest", 1)} {
 		if _, err := parseManifest([]byte(bad)); err == nil {
 			t.Fatal("unsafe declaration")
 		}
@@ -64,5 +71,16 @@ func TestManifestV2Declarations(t *testing.T) {
 		if _, err := parseManifest([]byte(bad)); err == nil {
 			t.Fatalf("invalid v2 manifest accepted: %s", bad)
 		}
+	}
+}
+
+func TestStremioManifestCompatibility(t *testing.T) {
+	manifest := `{"id":"org.example.stremio","version":"2.1.0","name":"Stremio Compatible","description":"test","types":["movie","series"],"idPrefixes":["tt"],"resources":["catalog","meta","stream","subtitles","addon_catalog",{"name":"stream","types":["movie"],"idPrefixes":["tt"]},"optional_x"],"catalogs":[{"type":"movie","id":"top","name":"Top","extra":[{"name":"search","isRequired":false},{"name":"skip","isRequired":false}]}],"addonCatalogs":[{"type":"all","id":"official","name":"Official"}],"config":[{"key":"token","type":"password","title":"Token"},{"key":"mode","type":"enum","title":"Mode","options":["a","b"]}]}`
+	m, err := parseManifest([]byte(manifest))
+	if err != nil {
+		t.Fatalf("compatible manifest rejected: %v", err)
+	}
+	if !slices.Contains(m.Resources, "addon_catalog") || !slices.Contains(m.UnsupportedResources, "optional_x") || len(m.IDPrefixes) != 1 || len(m.AddonCatalogs) != 1 || len(m.Catalogs[0].Extra) != 2 || len(m.ConfigSchema) != 2 || m.ConfigSchema[0].Type != "secret" || m.ConfigSchema[1].Type != "select" || len(m.ResourceSpecs) < 6 {
+		t.Fatalf("stremio declarations lost: %#v", m)
 	}
 }
