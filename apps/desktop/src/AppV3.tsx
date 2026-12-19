@@ -111,14 +111,18 @@ function errorMessage(error: unknown) {
     };
     if (error.code && byCode[error.code]) return byCode[error.code];
     if (error.code === "rate_limited") return "Too many requests. Wait a moment and try again.";
+    if (error.status === 401) return "Invalid email or password, or the session expired. Sign in again.";
     return ({
-      401: "Email or password is incorrect.",
-      403: "That profile is locked or access was denied.",
-      409: "An account with that email already exists.",
+      400: "The request was rejected because its input is invalid.",
+      403: "Access was denied for this profile or operation.",
+      404: "The requested manifest or resource was not found.",
+      409: "This item already exists or conflicts with an existing change.",
       429: "Too many attempts. Please wait a moment and try again.",
+      502: "Provider or account service could not be reached. Check the URL and connection.",
       503: "The account service is temporarily unavailable.",
-      507: "Secure credential storage is unavailable. Sign in without remembering this session or check your system keyring.",
-    } as Record<number, string>)[error.status] ?? "The request could not be completed.";
+      504: "The request timed out. Check the provider URL and try again.",
+      507: "Secure credential storage is unavailable. Check your system keyring.",
+    } as Record<number, string>)[error.status] ?? "The request failed with status " + error.status + ". Check connectivity and try again.";
   }
   return error instanceof Error && error.message ? error.message : "Something went wrong. Check your connection and try again.";
 }
@@ -150,10 +154,10 @@ function PageBackButton({ onClick, label = "Back" }: { onClick: () => void; labe
   return <button type="button" className="mv-page-back" onClick={onClick} aria-label={label}><Icon name="Back" size={18} /><span>{label}</span></button>;
 }
 
-function IconButton({ label, onClick, children, className = "", disabled = false, title, type = "button" }: {
-  label: string; onClick?: () => void; children: React.ReactNode; className?: string; disabled?: boolean; title?: string; type?: "button" | "submit";
+function IconButton({ label, onClick, children, className = "", disabled = false, title, type = "button", expanded }: {
+  label: string; onClick?: () => void; children: React.ReactNode; className?: string; disabled?: boolean; title?: string; type?: "button" | "submit"; expanded?: boolean;
 }) {
-  return <button type={type} className={"mv-icon-btn " + className} aria-label={label} title={title ?? label} disabled={disabled} onClick={onClick}>{children}</button>;
+  return <button type={type} className={"mv-icon-btn " + className} aria-label={label} title={title ?? label} aria-expanded={expanded} disabled={disabled} onClick={onClick}>{children}</button>;
 }
 
 function ProfileAvatar({ id, name, className = "" }: { id?: string; name: string; className?: string }) {
@@ -165,49 +169,43 @@ function ProfileAvatar({ id, name, className = "" }: { id?: string; name: string
 function PinInput({ value, onChange, label = "Profile PIN", autoFocus = false, disabled = false, onComplete, confirm = false }: {
   value: string; onChange: (value: string) => void; label?: string; autoFocus?: boolean; disabled?: boolean; onComplete?: (value: string) => void; confirm?: boolean;
 }) {
-  const refs = useRef<Array<HTMLInputElement | null>>([]);
-  const [cells, setCells] = useState<string[]>(() => [0, 1, 2, 3].map((index) => value[index] ?? ""));
+  const inputRef = useRef<HTMLInputElement>(null);
   const [revealed, setRevealed] = useState(false);
   const completed = useRef(false);
   useEffect(() => {
-    if (value === "" && cells.some(Boolean)) setCells(["", "", "", ""]);
-    else if (value.length === 4 && value !== cells.join("") && !cells.some(Boolean)) setCells([0, 1, 2, 3].map((index) => value[index] ?? ""));
-  }, [value]);
-  useEffect(() => { if (autoFocus) refs.current[0]?.focus(); }, [autoFocus]);
-  const emit = (next: string[], focus?: number) => {
-    setCells(next);
-    const digits = next.filter(Boolean).join("").slice(0, 4);
-    onChange(digits);
-    if (focus !== undefined) requestAnimationFrame(() => refs.current[focus]?.focus());
-    if (digits.length === 4 && next.every(Boolean)) {
-      if (!completed.current) { completed.current = true; onComplete?.(digits); }
-    } else {
-      completed.current = false;
+    if (!autoFocus) return;
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [autoFocus]);
+  useEffect(() => {
+    if (value.length < 4) { completed.current = false; return; }
+    if (value.length === 4 && /^[0-9]{4}$/.test(value) && !completed.current) {
+      completed.current = true;
+      onComplete?.(value);
     }
-  };
-  const fill = (index: number, raw: string) => {
-    const digits = raw.replace(/\D/g, "");
-    if (!digits) { const next = cells.slice(); next[index] = ""; emit(next); return; }
-    if (digits.length > 1) {
-      const next = cells.slice();
-      let position = index;
-      for (const digit of digits) { if (position < 4) { next[position] = digit; position += 1; } }
-      emit(next, Math.min(3, position));
-      return;
-    }
-    const next = cells.slice(); next[index] = digits.slice(-1);
-    emit(next, index < 3 ? index + 1 : index);
-  };
+  }, [value, onComplete]);
+  const update = (raw: string) => onChange(raw.replace(/\D/g, "").slice(0, 4));
   return (
     <div className="mv-pin-field">
-      <div className="mv-pin-head"><span>{label}</span><button type="button" className="mv-pin-reveal" onClick={() => setRevealed((current) => !current)} aria-pressed={revealed}>{revealed ? "Hide" : "Show"}</button></div>
-      <div className="mv-pin-input" role="group" aria-label={label + (confirm ? " confirmation" : "")} onPaste={(event) => { const pasted = event.clipboardData.getData("text").replace(/\D/g, "").slice(0, 4); if (!pasted) return; event.preventDefault(); const next = ["", "", "", ""]; for (let index = 0; index < 4; index += 1) next[index] = pasted[index] ?? ""; emit(next, Math.min(3, pasted.length - 1)); }}>
+      <div className="mv-pin-head"><span>{label}{confirm ? " confirmation" : ""}</span><button type="button" className="mv-pin-reveal" onMouseDown={(event) => event.preventDefault()} onClick={() => { setRevealed((current) => !current); inputRef.current?.focus(); }} aria-pressed={revealed}>{revealed ? "Hide" : "Show"}</button></div>
+      <div className="mv-pin-cells" onMouseDown={(event) => { if (event.target !== inputRef.current) { event.preventDefault(); inputRef.current?.focus(); } }}>
+        <input
+          ref={inputRef}
+          className="mv-pin-real"
+          type={revealed ? "text" : "password"}
+          inputMode="numeric"
+          pattern="[0-9]*"
+          autoComplete="one-time-code"
+          aria-label={label + (confirm ? " confirmation" : "")}
+          value={value}
+          maxLength={4}
+          disabled={disabled}
+          onChange={(event) => update(event.currentTarget.value)}
+          onPaste={(event) => { event.preventDefault(); update(event.clipboardData.getData("text")); }}
+          onKeyDown={(event) => { if (event.key === " ") event.preventDefault(); }}
+        />
         {[0, 1, 2, 3].map((index) => (
-          <input key={index} ref={(node) => { refs.current[index] = node; }} type={revealed ? "text" : "password"} inputMode="numeric" pattern="[0-9]*" autoComplete="off" maxLength={1} disabled={disabled} aria-label={label + " digit " + (index + 1)} value={cells[index]} onChange={(event) => fill(index, event.currentTarget.value)} onFocus={(event) => event.currentTarget.select()} onKeyDown={(event) => {
-            if (event.key === "Backspace" && !cells[index]) { event.preventDefault(); const previous = Math.max(0, index - 1); const next = cells.slice(); next[previous] = ""; emit(next, previous); }
-            else if (event.key === "ArrowLeft") { event.preventDefault(); refs.current[Math.max(0, index - 1)]?.focus(); }
-            else if (event.key === "ArrowRight") { event.preventDefault(); refs.current[Math.min(3, index + 1)]?.focus(); }
-          }} />
+          <span key={index} className={"mv-pin-cell" + (value.length === index ? " active" : "") + (value.length > index ? " filled" : "")} aria-hidden="true">{value[index] ? (revealed ? value[index] : "•") : ""}</span>
         ))}
       </div>
     </div>
@@ -232,18 +230,23 @@ function AvatarGallery({ selected, onSave, onClose }: { selected: string; onSave
 
 function Modal({ title, children, onClose, wide = false }: { title: string; children: React.ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
+    const frame = requestAnimationFrame(() => {
+      if (ref.current && !ref.current.contains(document.activeElement)) ref.current.focus();
+    });
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", key);
     return () => {
+      cancelAnimationFrame(frame);
       window.removeEventListener("keydown", key);
       previous?.focus?.();
     };
-  }, [onClose]);
+  }, []);
   return (
     <div className="mv-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={"mv-dialog" + (wide ? " wide" : "")}>
@@ -265,8 +268,8 @@ const Poster = React.memo(function Poster({ media, onOpen, progress, saved = fal
           {src ? <img loading="lazy" decoding="async" fetchPriority="low" referrerPolicy="no-referrer" src={src} alt="" /> : <span className="mv-art-fallback"><Icon name="Movies" size={30} /></span>}
         </button>
         <div className="mv-poster-quick">
-          {onPlay && <button type="button" className="mv-poster-quick-btn primary" aria-label={"Play " + media.Name} title="Play" onClick={() => onPlay(media)}><Icon name="Play" size={17} /></button>}
-          {onToggleSaved ? <button type="button" className="mv-poster-quick-btn" aria-label={(saved ? "Remove " : "Add ") + media.Name + (saved ? " from watchlist" : " to watchlist")} title={saved ? "Remove from watchlist" : "Add to watchlist"} onClick={() => onToggleSaved(media.id, media)}><Icon name={saved ? "Check" : "Plus"} size={17} /></button> : onToggleFavorite ? <button type="button" className={"mv-poster-quick-btn" + (favorite ? " favorite" : "")} aria-label={(favorite ? "Remove " : "Add ") + media.Name + (favorite ? " from favorites" : " to favorites")} title={favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => onToggleFavorite(media.id, media)}><Icon name="Heart" size={17} /></button> : null}
+          {onPlay && <IconButton label={"Play " + media.Name} title="Play" className="mv-poster-quick-btn primary" onClick={() => onPlay(media)}><Icon name="Play" size={18} /></IconButton>}
+          {onToggleSaved ? <IconButton label={(saved ? "Remove " : "Add ") + media.Name + (saved ? " from watchlist" : " to watchlist")} title={saved ? "Remove from watchlist" : "Add to watchlist"} className="mv-poster-quick-btn" onClick={() => onToggleSaved(media.id, media)}><Icon name={saved ? "Check" : "Plus"} size={18} /></IconButton> : onToggleFavorite ? <IconButton label={(favorite ? "Remove " : "Add ") + media.Name + (favorite ? " from favorites" : " to favorites")} title={favorite ? "Remove from favorites" : "Add to favorites"} className={"mv-poster-quick-btn" + (favorite ? " favorite" : "")} onClick={() => onToggleFavorite(media.id, media)}><Icon name="Heart" size={18} /></IconButton> : null}
         </div>
         {progress !== undefined && progress > 0 ? <span className="mv-progress"><span style={{ width: Math.min(100, progress) + "%" }} /></span> : null}
       </div>
@@ -315,8 +318,8 @@ function ContentShelf({ children, header, className = "", label = "shelf" }: { c
   const previousDisabled = document.dir === "rtl" ? edges.end : edges.start;
   const nextDisabled = document.dir === "rtl" ? edges.start : edges.end;
   const controls = <div className="mv-shelf-nav">
-    <button type="button" className="mv-rail-arrow previous" aria-label={"Scroll " + label + " backward"} disabled={previousDisabled} onClick={() => scroll(-1)}><Icon name="Chevron" size={18} /></button>
-    <button type="button" className="mv-rail-arrow next" aria-label={"Scroll " + label + " forward"} disabled={nextDisabled} onClick={() => scroll(1)}><Icon name="Chevron" size={18} /></button>
+    <IconButton label={"Scroll " + label + " backward"} className="mv-rail-arrow previous" disabled={previousDisabled} onClick={() => scroll(-1)}><Icon name="Chevron" size={18} /></IconButton>
+    <IconButton label={"Scroll " + label + " forward"} className="mv-rail-arrow next" disabled={nextDisabled} onClick={() => scroll(1)}><Icon name="Chevron" size={18} /></IconButton>
   </div>;
   return (
     <div className={"mv-rail-shell " + className}>
@@ -404,7 +407,7 @@ function Hero({ media, onDetails, onPlay, saved, onWatchlist }: {
   media?: MediaRecord; onDetails: () => void; onPlay: () => void; saved: boolean; onWatchlist: () => void;
 }) {
   if (!media) return <div className="mv-hero mv-hero-loading"><div className="mv-startup-mark"><Logo /><span>Preparing your library…</span></div></div>;
-  const backdrop = artwork(media.Backdrop, "backdrop") || artwork(media.Poster, "poster");
+  const backdrop = artwork(media.Backdrop, "backdrop");
   return (
     <section className="mv-hero">
       <CinematicBackdrop key={media.id} path={backdrop} priority />
@@ -530,7 +533,7 @@ function DetailsView({ api, profile, id, initial, account, guestAddons, history,
   const progress = history.get(id);
   if (loading && !media) return <div className="mv-detail-page"><PageBackButton onClick={onClose ?? onBack ?? (() => undefined)} /><div className="mv-detail-hero mv-detail-loading-hero"><div className="mv-hero-copy"><span className="mv-skeleton-line short" /><span className="mv-skeleton-line title" /><span className="mv-skeleton-line" /><div className="mv-skeleton-actions"><span /><span /><span /></div></div></div><section className="mv-section"><SkeletonCards count={8} /></section></div>;
   if (error || !media) return <div className="mv-detail-page"><button className="mv-btn" onClick={onClose ?? onBack}><Icon name="Back" /> Back</button><div className="mv-empty-state"><h2>Could not load title</h2><p>{error || "This title is no longer available."}</p></div></div>;
-  const backdrop = artwork(media.Backdrop, "backdrop") || artwork(media.Poster);
+  const backdrop = artwork(media.Backdrop, "backdrop");
   const episodes = seasonItems[0]?.Episodes ?? [];
   const sortedSources = sources ? [...sources].sort((a, b) => sourceOrder === "name" ? a.name.localeCompare(b.name) : sourceOrder === "provider" ? (a.provider + a.name).localeCompare(b.provider + b.name) : 0) : sources;
   return (
@@ -1254,7 +1257,7 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast }: {
     if (!value) return;
     setBusy(true); setError("");
     try {
-      const manifest = localMode ? await fetchManifestNative(value) : await api!.community<ManifestInfo>(profile!, { action: "preview", url: value });
+      const manifest = isTauri() ? await fetchManifestNative(value) : await api!.community<ManifestInfo>(profile!, { action: "preview", url: value });
       setPreview(manifest); initConfig(manifest, value);
       if (!localMode && manifest.id) setUrl(value);
     } catch (e) { setError(errorMessage(e)); }
@@ -1309,7 +1312,7 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast }: {
   async function testConnection(entry: CommunityEntry) {
     setBusy(true); setError(""); setTestMessage("");
     try {
-      const checked = localMode ? await fetchManifestNative(entry.origin) : await api!.community<ManifestInfo>(profile!, { action: "preview", url: entry.origin });
+      const checked = isTauri() ? await fetchManifestNative(entry.origin) : await api!.community<ManifestInfo>(profile!, { action: "preview", url: entry.origin });
       setTestMessage("Connection successful · " + checked.name + " v" + checked.version);
     } catch (e) { setTestMessage("Connection failed: " + errorMessage(e)); }
     finally { setBusy(false); }
@@ -1572,6 +1575,7 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
 
 export default function AppV3() {
   const [bootState, setBootState] = useState<"booting" | "checking" | "restoring" | "recoverable" | "ready">("booting");
+  const [buildInfo, setBuildInfo] = useState<{ version?: string; revision?: string }>({});
   const [bootError, setBootError] = useState("");
   const [bootRetry, setBootRetry] = useState(0);
   const [stage, setStage] = useState<"auth" | "profiles" | "main">("auth");
@@ -1710,6 +1714,12 @@ export default function AppV3() {
     let active = true;
     async function init() {
       if (active) { setBootState("checking"); setBootError(""); }
+      if (isTauri()) {
+        try {
+          const info = await invoke<Record<string, string>>("diagnostics");
+          if (active) setBuildInfo({ version: info.version, revision: info.revision });
+        } catch { /* diagnostics are optional during startup */ }
+      }
       let origin = isTauri() ? "" : browserEndpoint;
       let env = isTauri() ? "browser" : "browser";
       if (isTauri()) {
@@ -2061,6 +2071,7 @@ export default function AppV3() {
     <div className="mv-startup" role="status" aria-live="polite">
       <div className="mv-startup-mark"><Logo /><span className="mv-startup-line" /></div>
       <p>{bootState === "restoring" ? "Restoring your session…" : bootState === "checking" ? "Checking your account service…" : bootState === "recoverable" ? "Account service unavailable" : "Starting Movirune…"}</p>
+      {(buildInfo.version || buildInfo.revision) && <p className="mv-startup-version">{[buildInfo.version ? "Version " + buildInfo.version : "", buildInfo.revision ? "revision " + buildInfo.revision : ""].filter(Boolean).join(" · ")}</p>}
       {bootState === "recoverable" && <>
         <p className="mv-startup-detail">{bootError}</p>
         <div className="mv-actions"><button type="button" className="mv-btn primary" onClick={() => setBootRetry((value) => value + 1)}>Retry</button><button type="button" className="mv-btn ghost" onClick={() => { setBootState("ready"); setStage("auth"); }}>Continue to sign in</button></div>
@@ -2096,6 +2107,22 @@ export default function AppV3() {
     </div>
   );
 
+  if (stage === "profiles" && selectedProfile) return (
+    <div className="mv-unlock-screen">
+      <main className="mv-unlock-card" aria-label={"Unlock " + selectedProfile.name}>
+        <ProfileAvatar id={selectedProfile.avatar} name={selectedProfile.name} className="mv-profile-avatar-large" />
+        <h1>{selectedProfile.name}</h1>
+        <p>Enter your PIN</p>
+        <form className="mv-form" onSubmit={(e) => { e.preventDefault(); if (/^[0-9]{4}$/.test(pin)) void enterProfile(selectedProfile, pin); else setError("Enter the four-digit PIN."); }}>
+          <PinInput value={pin} onChange={(value) => { setPin(value); setError(""); }} label="Profile PIN" autoFocus onComplete={(value) => { if (!busy) void enterProfile(selectedProfile, value); }} />
+          {error && <div className="mv-inline-error" role="alert">{error}</div>}
+          <button className="mv-btn primary wide" disabled={busy || pin.length !== 4}>{busy ? "Unlocking…" : "Unlock"}</button>
+        </form>
+        <button type="button" className="mv-btn ghost wide" onClick={() => { setSelectedProfile(undefined); setPin(""); setError(""); }}>Back to profiles</button>
+      </main>
+    </div>
+  );
+
   if (stage === "profiles") return (
     <div className="mv-profiles">
       <header className="mv-profiles-head"><Logo /><div><button className="mv-btn" onClick={() => void logout()}>Sign out</button></div></header>
@@ -2122,15 +2149,6 @@ export default function AppV3() {
           <button className="mv-profile-card add" onClick={() => { setShowNewProfile(true); setError(""); }}><span className="mv-profile-avatar add"><Icon name="Plus" size={30} /></span><b>Add profile</b><small>Create a new space</small></button>
         </div>
         <div className="mv-actions center"><button className="mv-btn" onClick={() => setManageProfiles((v) => !v)}>{manageProfiles ? "Done managing" : "Manage profiles"}</button><button className="mv-btn" onClick={() => void continueGuest()}>Continue as guest</button><button className="mv-btn" onClick={() => setStage("auth")}>Use another account</button></div>
-        {selectedProfile && (
-          <Modal title={"Enter PIN for " + selectedProfile.name} onClose={() => { setSelectedProfile(undefined); setError(""); setPin(""); }}>
-            <form className="mv-form" onSubmit={(e) => { e.preventDefault(); if (/^[0-9]{4}$/.test(pin)) void enterProfile(selectedProfile, pin); else setError("Enter the profile's PIN."); }}>
-              <PinInput value={pin} onChange={(value) => { setPin(value); setError(""); }} label="Profile PIN" autoFocus onComplete={(value) => { if (!busy) void enterProfile(selectedProfile, value); }} />
-              {error && <div className="mv-inline-error" role="alert">{error}</div>}
-              <div className="mv-actions end"><button type="button" className="mv-btn" onClick={() => { setSelectedProfile(undefined); setError(""); }}>Cancel</button><button className="mv-btn primary" disabled={busy || pin.length !== 4}>{busy ? "Unlocking…" : "Unlock and watch"}</button></div>
-            </form>
-          </Modal>
-        )}
         {showNewProfile && (
           <Modal title="Create a profile" onClose={() => { setShowNewProfile(false); setError(""); }}>
             <form className="mv-form" onSubmit={(e) => { e.preventDefault(); void createProfile(); }}>
@@ -2215,7 +2233,7 @@ export default function AppV3() {
       <aside className={"mv-sidebar" + (sidebarOpen ? " expanded" : "")} aria-label="Primary navigation">
         <div className="mv-sidebar-top">
           <button type="button" className="mv-sidebar-brand" aria-label="Movirune home" onClick={() => navigatePage("Home")}><Logo compact={!sidebarOpen} /></button>
-          <button type="button" className="mv-sidebar-toggle" aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"} aria-expanded={sidebarOpen} title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"} onClick={toggleSidebar}><Icon name="Panel" size={19} /></button>
+          <IconButton label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"} title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"} className="mv-sidebar-toggle" expanded={sidebarOpen} onClick={toggleSidebar}><Icon name="Panel" size={18} /></IconButton>
         </div>
         <nav>
           {navItems.map((item) => <button key={item} aria-label={item} title={sidebarOpen ? undefined : item} className={page === item && !detailId && !personId ? "active" : ""} onClick={() => navigatePage(item)}><Icon name={item} /><span>{item}</span></button>)}
@@ -2264,7 +2282,7 @@ export default function AppV3() {
             {!discoveryApi && <div className="mv-search-inner"><AuthRequired title="Search movies and series" description="Connect to the Movirune service to search live metadata." onSignIn={() => setStage("auth")} /></div>}
             {discoveryApi && !debounced && <div className="mv-poster-wall" aria-hidden="true">{[0, 1, 2].map((row) => <div className={"mv-wall-row row-" + row} key={row}>{Array.from({ length: 12 }, (_, i) => { const item = posterWall.data?.Items[(i + row * 3) % Math.max(posterWall.data.Items.length, 1)]; const src = artwork(item?.Poster); return src ? <img key={i} src={src} alt="" loading="lazy" /> : <span key={i} className="mv-art-fallback" />; })}</div>)}</div>}
             {discoveryApi && <div className="mv-search-inner">
-              <div className="mv-search-box"><Icon name="Search" size={22} /><input ref={searchRef} type="text" inputMode="search" autoFocus={false} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search movies, series or people…" aria-label="Search movies, series and people" /><kbd>Ctrl K</kbd>{search && <button className="mv-icon-btn" aria-label="Clear search" onClick={() => setSearch("")}><Icon name="Close" /></button>}</div>
+              <div className="mv-search-box"><Icon name="Search" size={22} /><input ref={searchRef} type="text" inputMode="search" autoFocus={false} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search movies, series or people…" aria-label="Search movies, series and people" /><kbd>Ctrl K</kbd>{search && <IconButton label="Clear search" title="Clear search" onClick={() => setSearch("")}><Icon name="Close" size={18} /></IconButton>}</div>
               {!debounced ? <div className="mv-search-empty"><h2>Search movies, series, anime and people</h2><p>Type a title or a person's name to search live metadata.</p>{localStorage.getItem("movirune:recent-searches") ? <div className="mv-chip-row">{JSON.parse(localStorage.getItem("movirune:recent-searches") || "[]").slice(0, 5).map((q: string) => <button key={q} className="mv-chip" onClick={() => setSearch(q)}>{q}</button>)}</div> : null}</div> : (
                 <div className="mv-results">
                   <div className="mv-result-tabs">{(["all", "movie", "tv", "anime", "people"] as const).map((t) => <button key={t} className={searchType === t ? "active" : ""} onClick={() => setSearchType(t)}>{t === "all" ? "All" : t === "movie" ? "Movies" : t === "tv" ? "Series" : t === "anime" ? "Anime" : "People"}</button>)}</div>

@@ -36,7 +36,7 @@ try {
       const method = route.request().method();
       if (url.pathname === "/v1/login" && method === "POST") return route.fulfill({ json: { access: "a", refresh: "r" } });
       if (url.pathname === "/v1/me") return route.fulfill({ json: { account: "a1", session: "s1", verified: true, email: "owner@example.org" } });
-      if (url.pathname === "/v1/profiles" && method === "GET") return route.fulfill({ json: [{ id: "p1", name: "Alex", avatar: "orbit", max_age: 21, locked: false }] });
+      if (url.pathname === "/v1/profiles" && method === "GET") return route.fulfill({ json: [{ id: "p1", name: "Alex", avatar: "orbit", max_age: 21, locked: true }] });
       if (url.pathname.endsWith("/sync")) return route.fulfill({ json: { entries: [], more: false, cursor: 0 } });
       if ((url.pathname === "/v1/public/discovery" || url.pathname.endsWith("/discovery")) && method === "POST") {
         const body = route.request().postDataJSON();
@@ -62,6 +62,18 @@ try {
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByRole("heading", { name: "Who's watching?" }).waitFor();
     await page.getByRole("button", { name: /Alex/ }).click();
+    await page.getByText("Enter your PIN", { exact: true }).waitFor();
+    assert.equal(await page.locator(".mv-pin-real").count(), 1, "unlock uses one real PIN input");
+    assert.equal(await page.locator(".mv-pin-cells input").count(), 1, "visual cells are not editable inputs");
+    const pinInput = page.locator(".mv-pin-real");
+    await pinInput.focus();
+    await page.keyboard.type("7");
+    await page.keyboard.type("0");
+    await page.keyboard.press("Backspace");
+    const activeTagAfterBackspace = await page.evaluate(() => document.activeElement?.classList.contains("mv-pin-real"));
+    assert.ok(activeTagAfterBackspace, "PIN input keeps focus across typing and backspace");
+    assert.equal(await pinInput.inputValue(), "7", "PIN backspace edits the single input");
+    await page.keyboard.type("458");
     await page.getByRole("button", { name: "View details", exact: true }).waitFor();
     await page.getByRole("button", { name: "View details", exact: true }).click();
     await page.getByRole("heading", { name: "Cast", exact: true }).waitFor();
@@ -117,7 +129,7 @@ try {
       const rect = img.getBoundingClientRect();
       const natural = img.naturalWidth / img.naturalHeight;
       const rendered = rect.width / rect.height;
-      return { ok: Math.abs(natural - rendered) < 0.06, natural, rendered };
+      return { ok: Math.abs(natural - rendered) < 0.06 && !img.src.includes("/poster.jpg"), natural, rendered, src: img.src };
     });
     assert.ok(backdropCheck.ok, "cinematic backdrop preserves image aspect ratio");
     const alignment = await page.evaluate(() => {
@@ -177,7 +189,7 @@ try {
     const url = new URL(route.request().url());
     if (url.pathname === "/v1/public/discovery") {
       const body = route.request().postDataJSON();
-      return route.fulfill({ json: { Items: [body.feed === "details" ? details : media(1, "Moonlight")], More: false } });
+      return route.fulfill({ json: { Items: body.feed === "details" ? [details] : [media(1, "Moonlight"), media(2, "Afterlight"), media(3, "Horizon"), media(4, "Signal"), media(5, "Nightfall"), media(6, "Tomorrow")], More: false } });
     }
     if (url.pathname.startsWith("/v1/public/person/")) return route.fulfill({ json: {
       id: "tmdb:person:11", name: "Adaeze Okoye", profile: "/actor1.jpg", birthday: "1980-04-12", placeOfBirth: "Lagos, Nigeria", knownForDepartment: "Acting",
@@ -194,6 +206,14 @@ try {
   await guest.goto("https://app.test/");
   await guest.getByRole("button", { name: /Continue as guest/ }).click();
   await guest.getByRole("button", { name: "View details", exact: true }).waitFor();
+  await guest.waitForFunction(() => document.querySelectorAll(".mv-poster-quick-btn").length > 2);
+  const iconGeometry = await guest.evaluate(() => [...document.querySelectorAll(".mv-sidebar-toggle, .mv-icon-btn, .mv-shelf-nav .mv-rail-arrow, .mv-poster-quick-btn")].filter((node) => { const rect = node.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 && getComputedStyle(node).display !== "none"; }).map((node) => { const box = node.getBoundingClientRect(); const svg = node.querySelector("svg"); const icon = svg?.getBoundingClientRect(); return { cls: node.className, bw: box.width, bh: box.height, sw: icon?.width ?? 0, sh: icon?.height ?? 0, dx: icon ? Math.abs((box.left + box.width / 2) - (icon.left + icon.width / 2)) : 99, dy: icon ? Math.abs((box.top + box.height / 2) - (icon.top + icon.height / 2)) : 99 }; }));
+  assert.ok(iconGeometry.length >= 3, "icon controls rendered for geometry audit");
+  for (const item of iconGeometry) {
+    assert.ok(Math.abs(item.bw - 36) <= 0.5 && Math.abs(item.bh - 36) <= 0.5, "icon control is exactly 36x36: " + item.cls + " " + item.bw + "x" + item.bh);
+    assert.ok(Math.abs(item.sw - 18) <= 0.5 && Math.abs(item.sh - 18) <= 0.5, "icon SVG is exactly 18x18: " + item.cls + " " + item.sw + "x" + item.sh);
+    assert.ok(item.dx <= 0.5 && item.dy <= 0.5, "icon center stays within 0.5px of button center: " + item.cls + " dx=" + item.dx + " dy=" + item.dy);
+  }
   await guest.getByRole("button", { name: "View details", exact: true }).click();
   await guest.getByRole("heading", { name: "Cast", exact: true }).waitFor();
   await guest.getByRole("button", { name: "Add to watchlist", exact: true }).click();
@@ -220,8 +240,8 @@ try {
     const icon = button.querySelector("svg").getBoundingClientRect();
     return { dx: Math.abs((box.left + box.width / 2) - (icon.left + icon.width / 2)), dy: Math.abs((box.top + box.height / 2) - (icon.top + icon.height / 2)), size: Math.min(box.width, box.height) };
   });
-  assert.ok(clearCenter.dx < 1.2 && clearCenter.dy < 1.2, "icon button SVG stays centered");
-  assert.ok(clearCenter.size >= 32, "icon button keeps accessible interaction target");
+  assert.ok(clearCenter.dx <= 0.5 && clearCenter.dy <= 0.5, "icon button SVG stays within 0.5px of center");
+  assert.ok(Math.abs(clearCenter.size - 36) <= 0.5, "icon button is exactly 36x36");
   await guest.close();
   console.log("V3 shell, cast, shelf, responsive and guest metadata flow assertions passed");
 } finally {
