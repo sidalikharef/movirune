@@ -87,6 +87,9 @@ func (a *api) credentials(r *http.Request, _ db.AuthenticateRow) (any, error) {
 				return denied
 			}
 		}
+		if err := ensureKidsProfile(ctx, tx, u.ID); err != nil {
+			return err
+		}
 		var sid string
 		if err := tx.QueryRow(ctx, "INSERT INTO sessions(account_id,device,access_hash) VALUES($1,$2,$3) RETURNING id::text", u.ID, b.Device, hash(p.Access)).Scan(&sid); err != nil {
 			return err

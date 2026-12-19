@@ -53,16 +53,17 @@ func (q *Queries) Password(ctx context.Context, email string) (PasswordRow, erro
 }
 
 const profiles = `-- name: Profiles :many
-SELECT id::text AS id,name,avatar,max_age,pin_hash<>'' AS locked
+SELECT id::text AS id,name,avatar,max_age,pin_hash<>'' AS locked,system_kind
 FROM profiles WHERE account_id=$1::text::uuid ORDER BY name,id
 `
 
 type ProfilesRow struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Avatar string `json:"avatar"`
-	MaxAge int16  `json:"max_age"`
-	Locked bool   `json:"locked"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Avatar     string `json:"avatar"`
+	MaxAge     int16  `json:"max_age"`
+	Locked     bool   `json:"locked"`
+	SystemKind string `json:"system_kind"`
 }
 
 func (q *Queries) Profiles(ctx context.Context, owner string) ([]ProfilesRow, error) {
@@ -80,6 +81,7 @@ func (q *Queries) Profiles(ctx context.Context, owner string) ([]ProfilesRow, er
 			&i.Avatar,
 			&i.MaxAge,
 			&i.Locked,
+			&i.SystemKind,
 		); err != nil {
 			return nil, err
 		}

@@ -31,6 +31,14 @@ const languages = [
   ["de", "Deutsch"], ["ja", "日本語"], ["ko", "한국어"], ["pt", "Português"], ["ru", "Русский"],
 ] as const;
 const avatars = ["orbit", "ember", "aurora", "tide", "meadow", "violet"] as const;
+const avatarModules = import.meta.glob("./assets/avatars/*.webp", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
+const avatarCategories: Record<string, string> = { space: "Space", animals: "Animals", robots: "Robots", fantasy: "Fantasy", cartoon: "Cartoon", abstract: "Abstract", nature: "Nature", kids: "Kids" };
+const avatarEntries = Object.entries(avatarModules).map(([path, url]) => {
+  const id = path.split("/").pop()!.replace(".webp", "");
+  return { id, url, category: avatarCategories[id.split("-")[0]] ?? "Abstract" };
+}).sort((a, b) => a.id.localeCompare(b.id));
+function avatarSrc(id?: string) { return avatarEntries.find((entry) => entry.id === id)?.url; }
+function avatarLabel(id: string) { return id.split("-").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" "); }
 type Page = "Home" | "Discover" | "Search" | "Movies" | "Series" | "Anime" | "My Library" | "Add-ons" | "Settings";
 const iconPaths: Record<string, string> = {
   Home: "M3 10L12 3l9 7v11h-6v-7H9v7H3z",
@@ -137,6 +145,86 @@ function PageBackButton({ onClick, label = "Back" }: { onClick: () => void; labe
   return <button type="button" className="mv-page-back" onClick={onClick} aria-label={label}><Icon name="Back" size={18} /><span>{label}</span></button>;
 }
 
+function IconButton({ label, onClick, children, className = "", disabled = false, title, type = "button" }: {
+  label: string; onClick?: () => void; children: React.ReactNode; className?: string; disabled?: boolean; title?: string; type?: "button" | "submit";
+}) {
+  return <button type={type} className={"mv-icon-btn " + className} aria-label={label} title={title ?? label} disabled={disabled} onClick={onClick}>{children}</button>;
+}
+
+function ProfileAvatar({ id, name, className = "" }: { id?: string; name: string; className?: string }) {
+  const src = avatarSrc(id);
+  if (src) return <span className={"mv-profile-avatar mv-avatar-art " + className}><img src={src} alt="" /></span>;
+  return <span className={"mv-profile-avatar avatar-" + (id || avatars[0]) + " " + className}>{name.slice(0, 1).toUpperCase()}</span>;
+}
+
+function PinInput({ value, onChange, label = "Profile PIN", autoFocus = false, disabled = false, onComplete, confirm = false }: {
+  value: string; onChange: (value: string) => void; label?: string; autoFocus?: boolean; disabled?: boolean; onComplete?: (value: string) => void; confirm?: boolean;
+}) {
+  const refs = useRef<Array<HTMLInputElement | null>>([]);
+  const [cells, setCells] = useState<string[]>(() => [0, 1, 2, 3].map((index) => value[index] ?? ""));
+  const [revealed, setRevealed] = useState(false);
+  const completed = useRef(false);
+  useEffect(() => {
+    if (value === "" && cells.some(Boolean)) setCells(["", "", "", ""]);
+    else if (value.length === 4 && value !== cells.join("") && !cells.some(Boolean)) setCells([0, 1, 2, 3].map((index) => value[index] ?? ""));
+  }, [value]);
+  useEffect(() => { if (autoFocus) refs.current[0]?.focus(); }, [autoFocus]);
+  const emit = (next: string[], focus?: number) => {
+    setCells(next);
+    const digits = next.filter(Boolean).join("").slice(0, 4);
+    onChange(digits);
+    if (focus !== undefined) requestAnimationFrame(() => refs.current[focus]?.focus());
+    if (digits.length === 4 && next.every(Boolean)) {
+      if (!completed.current) { completed.current = true; onComplete?.(digits); }
+    } else {
+      completed.current = false;
+    }
+  };
+  const fill = (index: number, raw: string) => {
+    const digits = raw.replace(/\D/g, "");
+    if (!digits) { const next = cells.slice(); next[index] = ""; emit(next); return; }
+    if (digits.length > 1) {
+      const next = cells.slice();
+      let position = index;
+      for (const digit of digits) { if (position < 4) { next[position] = digit; position += 1; } }
+      emit(next, Math.min(3, position));
+      return;
+    }
+    const next = cells.slice(); next[index] = digits.slice(-1);
+    emit(next, index < 3 ? index + 1 : index);
+  };
+  return (
+    <div className="mv-pin-field">
+      <div className="mv-pin-head"><span>{label}</span><button type="button" className="mv-pin-reveal" onClick={() => setRevealed((current) => !current)} aria-pressed={revealed}>{revealed ? "Hide" : "Show"}</button></div>
+      <div className="mv-pin-input" role="group" aria-label={label + (confirm ? " confirmation" : "")} onPaste={(event) => { const pasted = event.clipboardData.getData("text").replace(/\D/g, "").slice(0, 4); if (!pasted) return; event.preventDefault(); const next = ["", "", "", ""]; for (let index = 0; index < 4; index += 1) next[index] = pasted[index] ?? ""; emit(next, Math.min(3, pasted.length - 1)); }}>
+        {[0, 1, 2, 3].map((index) => (
+          <input key={index} ref={(node) => { refs.current[index] = node; }} type={revealed ? "text" : "password"} inputMode="numeric" pattern="[0-9]*" autoComplete="off" maxLength={1} disabled={disabled} aria-label={label + " digit " + (index + 1)} value={cells[index]} onChange={(event) => fill(index, event.currentTarget.value)} onFocus={(event) => event.currentTarget.select()} onKeyDown={(event) => {
+            if (event.key === "Backspace" && !cells[index]) { event.preventDefault(); const previous = Math.max(0, index - 1); const next = cells.slice(); next[previous] = ""; emit(next, previous); }
+            else if (event.key === "ArrowLeft") { event.preventDefault(); refs.current[Math.max(0, index - 1)]?.focus(); }
+            else if (event.key === "ArrowRight") { event.preventDefault(); refs.current[Math.min(3, index + 1)]?.focus(); }
+          }} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AvatarGallery({ selected, onSave, onClose }: { selected: string; onSave: (id: string) => void; onClose: () => void }) {
+  const [category, setCategory] = useState("All");
+  const [choice, setChoice] = useState(selected);
+  const categories = useMemo(() => ["All", ...Array.from(new Set(avatarEntries.map((entry) => entry.category)))], []);
+  const visible = category === "All" ? avatarEntries : avatarEntries.filter((entry) => entry.category === category);
+  return (
+    <Modal title="Choose avatar" onClose={onClose} wide>
+      <div className="mv-avatar-gallery">
+        <div className="mv-result-tabs">{categories.map((name) => <button type="button" key={name} className={category === name ? "active" : ""} onClick={() => setCategory(name)}>{name}</button>)}</div>
+        <div className="mv-avatar-grid">{visible.map((entry) => <button type="button" key={entry.id} className={"mv-avatar-choice" + (choice === entry.id ? " selected" : "")} aria-label={avatarLabel(entry.id)} aria-pressed={choice === entry.id} title={avatarLabel(entry.id)} onClick={() => setChoice(entry.id)}><img loading="lazy" decoding="async" src={entry.url} alt="" /><span>{avatarLabel(entry.id)}</span></button>)}</div>
+        <div className="mv-actions"><button type="button" className="mv-btn primary" disabled={!choice} onClick={() => onSave(choice)}>Save avatar</button><button type="button" className="mv-btn" onClick={onClose}>Cancel</button></div>
+      </div>
+    </Modal>
+  );
+}
+
 function Modal({ title, children, onClose, wide = false }: { title: string; children: React.ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -154,7 +242,7 @@ function Modal({ title, children, onClose, wide = false }: { title: string; chil
   return (
     <div className="mv-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={"mv-dialog" + (wide ? " wide" : "")}>
-        <header><h2>{title}</h2><button className="mv-icon-btn" aria-label="Close dialog" onClick={onClose}><Icon name="Close" /></button></header>
+        <header><h2>{title}</h2><IconButton label="Close dialog" title="Close" onClick={onClose}><Icon name="Close" size={18} /></IconButton></header>
         <div className="mv-dialog-body">{children}</div>
       </section>
     </div>
@@ -1260,13 +1348,21 @@ export default function AppV3() {
   const [watchlistSort, setWatchlistSort] = useState<"recent" | "title" | "year">("recent");
   const [newName, setNewName] = useState("");
   const [newPin, setNewPin] = useState("");
-  const [newAvatar, setNewAvatar] = useState<string>(avatars[0]);
+  const [newPinConfirm, setNewPinConfirm] = useState("");
+  const [newPinEnabled, setNewPinEnabled] = useState(false);
+  const [newAvatar, setNewAvatar] = useState<string>(avatarEntries[0]?.id ?? avatars[0]);
+  const [avatarGalleryTarget, setAvatarGalleryTarget] = useState<"new" | "edit">();
+  const [parentalOpen, setParentalOpen] = useState(false);
+  const [parentalPassword, setParentalPassword] = useState("");
+  const [parentalError, setParentalError] = useState("");
+  const [parentalBusy, setParentalBusy] = useState(false);
   const [interfaceLanguage, setInterfaceLanguage] = useState(() => (typeof localStorage !== "undefined" && localStorage.getItem("movirune:interface-language")) || "en");
   const [editingProfile, setEditingProfile] = useState<Profile>();
   const [editName, setEditName] = useState("");
   const [editAvatar, setEditAvatar] = useState<string>(avatars[0]);
   const [editPin, setEditPin] = useState("");
-  const [editRemovePin, setEditRemovePin] = useState(false);
+  const [editPinConfirm, setEditPinConfirm] = useState("");
+  const [editProtect, setEditProtect] = useState(false);
   const [removingProfile, setRemovingProfile] = useState<Profile>();
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     const stored = typeof localStorage !== "undefined" ? localStorage.getItem("movirune:sidebar-expanded") : null;
@@ -1477,41 +1573,50 @@ export default function AppV3() {
     if (p.locked) { setSelectedProfile(p); setPin(""); return; }
     await enterProfile(p);
   }
-  async function enterProfile(p: Profile) {
-    if (!session) return;
+  async function enterProfile(p: Profile, pinOverride?: string) {
+    if (!session || busy) return;
+    const enteredPin = pinOverride ?? pin;
     setBusy(true); setError("");
     try {
-      if (p.locked) await session.api.unlock(p.id, pin);
+      if (p.locked) await session.api.unlock(p.id, enteredPin);
       const next = new ProfileStore(session.api, session.account, p.id);
       await next.start();
-      setProfile(p); setStore(next); setGuestMode(false); setSelectedProfile(undefined); setPin(""); setStage("main"); setPage("Home"); setDetailId(undefined);
-    } catch (e) { setError(errorMessage(e)); }
+      setProfile(p); setStore(next); setGuestMode(false); setSelectedProfile(undefined); setPin(""); setParentalPassword(""); setStage("main"); setPage("Home"); setDetailId(undefined); setPersonId(undefined);
+    } catch (e) { setError(errorMessage(e)); if (p.locked) setPin(""); }
     finally { setBusy(false); }
   }
   async function createProfile() {
     if (!session || !newName.trim()) return;
+    if (newPinEnabled && (!/^[0-9]{4}$/.test(newPin) || newPin !== newPinConfirm)) { setError(newPin.length !== 4 ? "Enter a four-digit PIN." : "PIN confirmation does not match."); return; }
     setBusy(true); setError("");
     try {
-      await session.api.create(newName.trim(), newPin, newAvatar);
+      await session.api.create(newName.trim(), newPinEnabled ? newPin : "", newAvatar);
       const profiles = await session.api.profiles();
       setSession({ ...session, profiles });
-      setShowNewProfile(false); setNewName(""); setNewPin(""); setNewAvatar(avatars[0]);
+      setShowNewProfile(false); setNewName(""); setNewPin(""); setNewPinConfirm(""); setNewPinEnabled(false); setNewAvatar(avatarEntries[0]?.id ?? avatars[0]);
       setToast("Profile created. Select it to start watching.");
     } catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
   }
   function beginEditProfile(p: Profile) {
-    setEditingProfile(p); setEditName(p.name); setEditAvatar(p.avatar); setEditPin(""); setEditRemovePin(false); setError("");
+    setEditingProfile(p); setEditName(p.name); setEditAvatar(p.avatar); setEditPin(""); setEditPinConfirm(""); setEditProtect(p.locked); setError("");
   }
   async function saveProfileEdit() {
     if (!session || !editingProfile || !editName.trim()) return;
+    let pin: string | undefined;
+    if (editingProfile.system_kind !== "kids") {
+      if (!editProtect) pin = "";
+      else if (editPin) {
+        if (!/^[0-9]{4}$/.test(editPin) || editPin !== editPinConfirm) { setError(!/^[0-9]{4}$/.test(editPin) ? "Enter a four-digit PIN." : "PIN confirmation does not match."); return; }
+        pin = editPin;
+      } else if (!editingProfile.locked) { setError("Enter a four-digit PIN or turn off profile protection."); return; }
+    }
     setBusy(true); setError("");
     try {
-      const pin = editRemovePin ? "" : editPin.trim() ? editPin.trim() : undefined;
-      await session.api.edit(editingProfile, editName.trim(), pin, editAvatar, editingProfile.max_age);
+      await session.api.edit(editingProfile, editingProfile.system_kind === "kids" ? editingProfile.name : editName.trim(), pin, editAvatar, editingProfile.max_age);
       const profiles = await session.api.profiles();
       setSession({ ...session, profiles });
-      setEditingProfile(undefined); setEditPin("");
+      setEditingProfile(undefined); setEditPin(""); setEditPinConfirm("");
       setToast("Profile updated.");
     } catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
@@ -1527,6 +1632,19 @@ export default function AppV3() {
       setToast("Profile removed.");
     } catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
+  }
+  async function exitKids() {
+    if (!session || !profile) return;
+    setParentalBusy(true); setParentalError("");
+    try {
+      await session.api.parental(profile.id, parentalPassword);
+      const profiles = await session.api.profiles();
+      setSession({ ...session, profiles });
+      store?.stop(); setStore(null); setProfile(undefined); setParentalOpen(false); setParentalPassword(""); setStage("profiles"); setPage("Home");
+      setToast("Kids mode locked. Choose a profile to continue.");
+    } catch (e) {
+      setParentalError(e instanceof AccountError && e.status === 401 ? "Parent password is incorrect." : errorMessage(e));
+    } finally { setParentalBusy(false); }
   }
   function passwordChanged() {
     store?.stop();
@@ -1704,59 +1822,81 @@ export default function AppV3() {
         <span className="mv-eyebrow">Movirune</span><h1>Who's watching?</h1><p>Choose a profile to continue. Protected profiles ask for a PIN.</p>
         {error && <div className="mv-inline-error" role="alert">{error}</div>}
         <div className="mv-profile-grid">
-          {session?.profiles.map((p) => (
-            <div className="mv-profile-card-wrap" key={p.id}>
-              <button className="mv-profile-card" onClick={() => void chooseProfile(p)}>
-                <span className={"mv-profile-avatar avatar-" + p.avatar}>{p.name.slice(0, 1).toUpperCase()}{p.locked && <span className="mv-lock"><Icon name="Lock" size={16} /></span>}</span>
-                <b>{p.name}</b><small>{p.locked ? "PIN protected" : p.max_age < 18 ? "Restricted profile" : "Profile"}</small>
-              </button>
-              {manageProfiles && <div className="mv-profile-card-actions">
-                <button type="button" className="mv-btn compact" aria-label={"Edit " + p.name} onClick={() => beginEditProfile(p)}>Edit</button>
-                <button type="button" className="mv-btn compact" aria-label={"Delete " + p.name} onClick={() => { setError(""); setRemovingProfile(p); }}><Icon name="Trash" size={16} /></button>
-              </div>}
-            </div>
-          ))}
-          <button className="mv-profile-card add" onClick={() => setShowNewProfile(true)}><span className="mv-profile-avatar add"><Icon name="Plus" size={30} /></span><b>Add profile</b><small>Create a new space</small></button>
+          {session?.profiles.map((p) => {
+            const kids = p.system_kind === "kids";
+            return (
+              <div className="mv-profile-card-wrap" key={p.id}>
+                <button className="mv-profile-card" onClick={() => void chooseProfile(p)} aria-label={(kids ? "Kids profile " : "Profile ") + p.name}>
+                  <ProfileAvatar id={p.avatar} name={p.name} />
+                  {p.locked && <span className="mv-lock"><Icon name="Lock" size={16} /></span>}
+                  <b>{p.name}</b><small>{kids ? "Kids profile" : p.locked ? "PIN protected" : p.max_age < 18 ? "Restricted profile" : "Profile"}</small>
+                </button>
+                {manageProfiles && <div className="mv-profile-card-actions">
+                  <button type="button" className="mv-btn compact" aria-label={(kids ? "Change avatar for " : "Edit ") + p.name} onClick={() => beginEditProfile(p)}>{kids ? "Avatar" : "Edit"}</button>
+                  {!kids && <button type="button" className="mv-btn compact" aria-label={"Delete " + p.name} onClick={() => { setError(""); setRemovingProfile(p); }}><Icon name="Trash" size={16} /></button>}
+                </div>}
+              </div>
+            );
+          })}
+          <button className="mv-profile-card add" onClick={() => { setShowNewProfile(true); setError(""); }}><span className="mv-profile-avatar add"><Icon name="Plus" size={30} /></span><b>Add profile</b><small>Create a new space</small></button>
         </div>
         <div className="mv-actions center"><button className="mv-btn" onClick={() => setManageProfiles((v) => !v)}>{manageProfiles ? "Done managing" : "Manage profiles"}</button><button className="mv-btn" onClick={() => void continueGuest()}>Continue as guest</button><button className="mv-btn" onClick={() => setStage("auth")}>Use another account</button></div>
         {selectedProfile && (
-          <Modal title={"Enter PIN for " + selectedProfile.name} onClose={() => setSelectedProfile(undefined)}>
-            <form className="mv-form" onSubmit={(e) => { e.preventDefault(); void enterProfile(selectedProfile); }}>
-              <label className="mv-field">Profile PIN<input autoFocus type="password" inputMode="numeric" pattern="[0-9]{4,10}" value={pin} onChange={(e) => setPin(e.target.value)} required /></label>
+          <Modal title={"Enter PIN for " + selectedProfile.name} onClose={() => { setSelectedProfile(undefined); setError(""); setPin(""); }}>
+            <form className="mv-form" onSubmit={(e) => { e.preventDefault(); if (/^[0-9]{4}$/.test(pin)) void enterProfile(selectedProfile, pin); else setError("Enter the profile's PIN."); }}>
+              <PinInput value={pin} onChange={(value) => { setPin(value); setError(""); }} label="Profile PIN" autoFocus onComplete={(value) => { if (!busy) void enterProfile(selectedProfile, value); }} />
               {error && <div className="mv-inline-error" role="alert">{error}</div>}
-              <div className="mv-actions"><button className="mv-btn primary" disabled={busy}>Unlock and watch</button><button type="button" className="mv-btn" onClick={() => setSelectedProfile(undefined)}>Cancel</button></div>
+              <div className="mv-actions end"><button type="button" className="mv-btn" onClick={() => { setSelectedProfile(undefined); setError(""); }}>Cancel</button><button className="mv-btn primary" disabled={busy || pin.length !== 4}>{busy ? "Unlocking…" : "Unlock and watch"}</button></div>
             </form>
           </Modal>
         )}
         {showNewProfile && (
-          <Modal title="Create a profile" onClose={() => setShowNewProfile(false)}>
+          <Modal title="Create a profile" onClose={() => { setShowNewProfile(false); setError(""); }}>
             <form className="mv-form" onSubmit={(e) => { e.preventDefault(); void createProfile(); }}>
-              <label className="mv-field">Display name<input autoFocus required maxLength={60} value={newName} onChange={(e) => setNewName(e.target.value)} /></label>
-              <label className="mv-field">Avatar color<div className="mv-avatar-picker">{avatars.map((a) => <button type="button" key={a} aria-label={a} aria-pressed={newAvatar === a} className={"mv-profile-avatar avatar-" + a + (newAvatar === a ? " selected" : "")} onClick={() => setNewAvatar(a)}>{newName.slice(0, 1).toUpperCase() || "M"}</button>)}</div></label>
-              <label className="mv-field">Optional PIN<input type="password" inputMode="numeric" pattern="[0-9]{4,10}" value={newPin} onChange={(e) => setNewPin(e.target.value)} placeholder="4–10 digits" /></label>
+              <div className="mv-profile-editor-preview"><ProfileAvatar id={newAvatar} name={newName || "New profile"} className="mv-profile-avatar-large" /><div><b>{newName || "New profile"}</b><button type="button" className="mv-btn compact" onClick={() => setAvatarGalleryTarget("new")}>Change avatar</button></div></div>
+              <label className="mv-field">Display name<input autoFocus required maxLength={60} value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Profile name" /></label>
+              <label className="mv-switch-row"><span>Profile protection with a four-digit PIN</span><input type="checkbox" checked={newPinEnabled} onChange={(e) => { setNewPinEnabled(e.currentTarget.checked); if (!e.currentTarget.checked) { setNewPin(""); setNewPinConfirm(""); } }} /></label>
+              {newPinEnabled && <><PinInput value={newPin} onChange={setNewPin} label="New PIN" confirm /><PinInput value={newPinConfirm} onChange={setNewPinConfirm} label="Confirm PIN" confirm /></>}
               {error && <div className="mv-inline-error" role="alert">{error}</div>}
-              <div className="mv-actions"><button className="mv-btn primary" disabled={busy || !newName.trim()}>Create profile</button><button type="button" className="mv-btn" onClick={() => setShowNewProfile(false)}>Cancel</button></div>
+              <div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => { setShowNewProfile(false); setError(""); }}>Cancel</button><button className="mv-btn primary" disabled={busy || !newName.trim()}>{busy ? "Creating…" : "Create profile"}</button></div>
             </form>
           </Modal>
         )}
         {editingProfile && (
-          <Modal title={"Edit " + editingProfile.name} onClose={() => setEditingProfile(undefined)}>
+          <Modal title={editingProfile.system_kind === "kids" ? "Kids profile avatar" : "Edit profile"} onClose={() => { setEditingProfile(undefined); setError(""); }}>
             <form className="mv-form" onSubmit={(e) => { e.preventDefault(); void saveProfileEdit(); }}>
-              <label className="mv-field">Display name<input autoFocus required maxLength={60} value={editName} onChange={(e) => setEditName(e.target.value)} /></label>
-              <label className="mv-field">Avatar color<div className="mv-avatar-picker">{avatars.map((a) => <button type="button" key={a} aria-label={a} aria-pressed={editAvatar === a} className={"mv-profile-avatar avatar-" + a + (editAvatar === a ? " selected" : "")} onClick={() => setEditAvatar(a)}>{editName.slice(0, 1).toUpperCase() || "M"}</button>)}</div></label>
-              <label className="mv-field">New PIN<input type="password" inputMode="numeric" pattern="[0-9]{4,10}" value={editPin} disabled={editRemovePin} onChange={(e) => setEditPin(e.target.value)} placeholder="Leave blank to keep current PIN" /></label>
-              {editingProfile.locked && <label className="mv-switch-row"><span>Remove profile PIN</span><input type="checkbox" checked={editRemovePin} onChange={(e) => setEditRemovePin(e.currentTarget.checked)} /></label>}
+              {editingProfile.system_kind === "kids" ? (
+                <>
+                  <div className="mv-profile-editor-preview"><ProfileAvatar id={editAvatar} name={editingProfile.name} className="mv-profile-avatar-large" /><div><b>Kids</b><small>Permanent protected profile</small><button type="button" className="mv-btn compact" onClick={() => setAvatarGalleryTarget("edit")}>Change avatar</button></div></div>
+                  <p className="mv-muted">Kids is a permanent system profile with mandatory maturity restrictions. Only its avatar can be changed.</p>
+                </>
+              ) : (
+                <>
+                  <div className="mv-profile-editor-preview"><ProfileAvatar id={editAvatar} name={editName} className="mv-profile-avatar-large" /><div><b>{editName || editingProfile.name}</b><button type="button" className="mv-btn compact" onClick={() => setAvatarGalleryTarget("edit")}>Change avatar</button></div></div>
+                  <label className="mv-field">Display name<input autoFocus required maxLength={60} value={editName} onChange={(e) => setEditName(e.target.value)} /></label>
+                  <label className="mv-switch-row"><span>Profile protection with a four-digit PIN</span><input type="checkbox" checked={editProtect} onChange={(e) => { setEditProtect(e.currentTarget.checked); if (e.currentTarget.checked && !editingProfile.locked) { setEditPin(""); setEditPinConfirm(""); } }} /></label>
+                  {editProtect && (!editingProfile.locked || editPin.length > 0) && <><PinInput value={editPin} onChange={setEditPin} label={editingProfile.locked ? "New PIN (optional)" : "New PIN"} confirm /><PinInput value={editPinConfirm} onChange={setEditPinConfirm} label="Confirm PIN" confirm /></>}
+                  {editingProfile.locked && editProtect && <p className="mv-muted">Leave PIN fields empty to keep the current PIN.</p>}
+                </>
+              )}
               {error && <div className="mv-inline-error" role="alert">{error}</div>}
-              <div className="mv-actions"><button className="mv-btn primary" disabled={busy || !editName.trim()}>Save changes</button><button type="button" className="mv-btn" onClick={() => setEditingProfile(undefined)}>Cancel</button></div>
+              <div className="mv-actions end">
+                {editingProfile.system_kind !== "kids" && <button type="button" className="mv-btn danger" onClick={() => { const target = editingProfile; setEditingProfile(undefined); setRemovingProfile(target); }}>Delete profile</button>}
+                <button type="button" className="mv-btn ghost" onClick={() => { setEditingProfile(undefined); setError(""); }}>Cancel</button>
+                <button className="mv-btn primary" disabled={busy || (editingProfile.system_kind !== "kids" && !editName.trim())}>{busy ? "Saving…" : "Save changes"}</button>
+              </div>
             </form>
           </Modal>
+        )}
+        {avatarGalleryTarget && (
+          <AvatarGallery selected={avatarGalleryTarget === "new" ? newAvatar : editAvatar} onClose={() => setAvatarGalleryTarget(undefined)} onSave={(id) => { if (avatarGalleryTarget === "new") setNewAvatar(id); else setEditAvatar(id); setAvatarGalleryTarget(undefined); }} />
         )}
         {removingProfile && (
           <Modal title={"Delete " + removingProfile.name + "?"} onClose={() => setRemovingProfile(undefined)}>
             <div className="mv-form">
               <p>This permanently removes this profile, its watchlist and synced progress from this account. This cannot be undone.</p>
               {error && <div className="mv-inline-error" role="alert">{error}</div>}
-              <div className="mv-actions"><button type="button" className="mv-btn danger" disabled={busy} onClick={() => void removeProfile()}>Delete profile</button><button type="button" className="mv-btn" onClick={() => setRemovingProfile(undefined)}>Cancel</button></div>
+              <div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => setRemovingProfile(undefined)}>Cancel</button><button type="button" className="mv-btn danger" disabled={busy} onClick={() => void removeProfile()}>Delete profile</button></div>
             </div>
           </Modal>
         )}
@@ -1786,7 +1926,8 @@ export default function AppV3() {
   const openDetails = (media: MediaRecord) => { pushView(); setDetailSummary(media); setDetailId(media.id); setPersonId(undefined); };
   const openById = (id: string) => { pushView(); setDetailSummary(undefined); setDetailId(id); setPersonId(undefined); };
   const featured = trending.data?.Items?.[0];
-  const navItems: Page[] = ["Home", "Discover", "Search", "Movies", "Series", "Anime", "My Library", "Add-ons"];
+  const kidsMode = profile?.system_kind === "kids";
+  const navItems: Page[] = kidsMode ? ["Home", "Discover", "Movies", "Series", "Anime"] : ["Home", "Discover", "Search", "Movies", "Series", "Anime", "My Library", "Add-ons"];
 
   return (
     <div className={"mv-app " + (sidebarOpen ? "sidebar-expanded" : "sidebar-collapsed")}>
@@ -1799,8 +1940,10 @@ export default function AppV3() {
           {navItems.map((item) => <button key={item} aria-label={item} title={sidebarOpen ? undefined : item} className={page === item && !detailId && !personId ? "active" : ""} onClick={() => navigatePage(item)}><Icon name={item} /><span>{item}</span></button>)}
         </nav>
         <div className="mv-sidebar-bottom">
-          <button aria-label="Settings" title={sidebarOpen ? undefined : "Settings"} className={page === "Settings" && !detailId && !personId ? "active" : ""} onClick={() => navigatePage("Settings")}><Icon name="Settings" /><span>Settings</span></button>
-          {profile ? (
+          {!kidsMode && <button aria-label="Settings" title={sidebarOpen ? undefined : "Settings"} className={page === "Settings" && !detailId && !personId ? "active" : ""} onClick={() => navigatePage("Settings")}><Icon name="Settings" /><span>Settings</span></button>}
+          {kidsMode ? (
+            <button className="mv-avatar-menu" aria-label="Exit Kids mode" title={sidebarOpen ? undefined : "Exit Kids mode"} onClick={() => { setParentalOpen(true); setParentalPassword(""); setParentalError(""); }}><span className={"mv-avatar avatar-" + (profile?.avatar ?? avatars[0])}>{(profile?.name ?? "K").slice(0, 1).toUpperCase()}</span><span>Exit Kids</span></button>
+          ) : profile ? (
             <button className="mv-avatar-menu" aria-label="Profile menu" title={sidebarOpen ? undefined : profile.name} onClick={() => { setStage("profiles"); setDetailId(undefined); setPersonId(undefined); }}><span className={"mv-avatar avatar-" + profile.avatar}>{profile.name.slice(0, 1).toUpperCase()}</span><span>{profile.name}</span></button>
           ) : (
             <button className="mv-avatar-menu" aria-label="Sign in or create account" title={sidebarOpen ? undefined : "Sign in"} onClick={() => { setStage("auth"); setGuestMode(false); setDetailId(undefined); setPersonId(undefined); }}><span className={"mv-avatar avatar-" + avatars[0]}>G</span><span>Sign in</span></button>
@@ -1808,7 +1951,7 @@ export default function AppV3() {
         </div>
       </aside>
       <main className="mv-main" id="movirune-main">
-        {toast && <div className="mv-toast" role="status">{toast}<button aria-label="Dismiss notification" title="Dismiss" onClick={() => setToast("")}><Icon name="Close" size={16} /></button></div>}
+        {toast && <div className="mv-toast" role="status">{toast}<IconButton label="Dismiss notification" title="Dismiss" className="mv-toast-close" onClick={() => setToast("")}><Icon name="Close" size={16} /></IconButton></div>}
         {playing ? (
           <Library
             stream={{ id: playing.id, name: playing.title, title: playing.title, source: playing.source, close: () => setPlaying(undefined) }}
@@ -1924,6 +2067,16 @@ export default function AppV3() {
           <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} />
         ) : null}
       </main>
+      {parentalOpen && (
+        <Modal title="Exit Kids mode" onClose={() => { setParentalOpen(false); setParentalPassword(""); setParentalError(""); }}>
+          <form className="mv-form" onSubmit={(e) => { e.preventDefault(); void exitKids(); }}>
+            <p>Enter the account owner's password to leave Kids mode.</p>
+            <label className="mv-field">Parent password<input autoFocus type="password" autoComplete="current-password" required minLength={12} value={parentalPassword} onChange={(e) => { setParentalPassword(e.currentTarget.value); setParentalError(""); }} /></label>
+            {parentalError && <div className="mv-inline-error" role="alert">{parentalError}</div>}
+            <div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => { setParentalOpen(false); setParentalPassword(""); setParentalError(""); }}>Stay in Kids</button><button className="mv-btn primary" disabled={parentalBusy || parentalPassword.length < 12}>{parentalBusy ? "Checking…" : "Exit Kids mode"}</button></div>
+          </form>
+        </Modal>
+      )}
       {trailerPlayback && <FloatingTrailer trailer={trailerPlayback.current} trailers={trailerPlayback.list} title={trailerPlayback.title} onSelect={(t) => setTrailerPlayback((current) => current ? { ...current, current: t } : current)} onClose={() => setTrailerPlayback(undefined)} />}
     </div>
   );
