@@ -53,6 +53,7 @@ const iconPaths: Record<string, string> = {
   Check: "M5 12l4 4L19 6",
   Trash: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13",
   Info: "M12 8h.01M11 12h1v5h1M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
+  More: "M5 12h.01M12 12h.01M19 12h.01",
 };
 function Icon({ name, size = 20 }: { name: string; size?: number }) {
   return (
@@ -173,8 +174,7 @@ const Poster = React.memo(function Poster({ media, onOpen, progress, saved = fal
         <div className="mv-poster-quick">
           {onPlay && <button type="button" className="mv-poster-quick-btn primary" aria-label={"Play " + media.Name} title="Play" onClick={() => onPlay(media)}><Icon name="Play" size={17} /></button>}
           <button type="button" className="mv-poster-quick-btn" aria-label={"Details for " + media.Name} title="View details" onClick={() => onOpen(media)}><Icon name="Info" size={17} /></button>
-          {onToggleSaved && <button type="button" className="mv-poster-quick-btn" aria-label={(saved ? "Remove " : "Add ") + media.Name + (saved ? " from watchlist" : " to watchlist")} title={saved ? "Remove from watchlist" : "Add to watchlist"} onClick={() => onToggleSaved(media.id, media)}><Icon name={saved ? "Check" : "Plus"} size={17} /></button>}
-          {onToggleFavorite && <button type="button" className={"mv-poster-quick-btn" + (favorite ? " favorite" : "")} aria-label={(favorite ? "Remove " : "Add ") + media.Name + (favorite ? " from favorites" : " to favorites")} title={favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => onToggleFavorite(media.id, media)}><Icon name="Heart" size={17} /></button>}
+          {onToggleSaved ? <button type="button" className="mv-poster-quick-btn" aria-label={(saved ? "Remove " : "Add ") + media.Name + (saved ? " from watchlist" : " to watchlist")} title={saved ? "Remove from watchlist" : "Add to watchlist"} onClick={() => onToggleSaved(media.id, media)}><Icon name={saved ? "Check" : "Plus"} size={17} /></button> : onToggleFavorite ? <button type="button" className={"mv-poster-quick-btn" + (favorite ? " favorite" : "")} aria-label={(favorite ? "Remove " : "Add ") + media.Name + (favorite ? " from favorites" : " to favorites")} title={favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => onToggleFavorite(media.id, media)}><Icon name="Heart" size={17} /></button> : null}
         </div>
         {progress !== undefined && progress > 0 ? <span className="mv-progress"><span style={{ width: Math.min(100, progress) + "%" }} /></span> : null}
       </div>
@@ -186,7 +186,7 @@ const Poster = React.memo(function Poster({ media, onOpen, progress, saved = fal
   );
 });
 
-function ContentShelf({ children, className = "", label = "shelf" }: { children: React.ReactNode; className?: string; label?: string }) {
+function ContentShelf({ children, header, className = "", label = "shelf" }: { children: React.ReactNode; header?: React.ReactNode; className?: string; label?: string }) {
   const track = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ start: true, end: false });
   const measure = useCallback(() => {
@@ -222,11 +222,14 @@ function ContentShelf({ children, className = "", label = "shelf" }: { children:
   };
   const previousDisabled = document.dir === "rtl" ? edges.end : edges.start;
   const nextDisabled = document.dir === "rtl" ? edges.start : edges.end;
+  const controls = <div className="mv-shelf-nav">
+    <button type="button" className="mv-rail-arrow previous" aria-label={"Scroll " + label + " backward"} disabled={previousDisabled} onClick={() => scroll(-1)}><Icon name="Chevron" size={18} /></button>
+    <button type="button" className="mv-rail-arrow next" aria-label={"Scroll " + label + " forward"} disabled={nextDisabled} onClick={() => scroll(1)}><Icon name="Chevron" size={18} /></button>
+  </div>;
   return (
     <div className={"mv-rail-shell " + className}>
-      <button type="button" className="mv-rail-arrow previous" aria-label={"Scroll " + label + " backward"} disabled={previousDisabled} onClick={() => scroll(-1)}><Icon name="Chevron" size={20} /></button>
+      {header ? <div className="mv-shelf-head">{header}{controls}</div> : controls}
       <div className={"mv-rail mv-rail-track " + className} ref={track}>{children}</div>
-      <button type="button" className="mv-rail-arrow next" aria-label={"Scroll " + label + " forward"} disabled={nextDisabled} onClick={() => scroll(1)}><Icon name="Chevron" size={20} /></button>
     </div>
   );
 }
@@ -298,10 +301,9 @@ function MediaRow({ title, query, api, profile, onOpen, saved = [], onToggleSave
   const { data, loading, error } = useDiscovery(api, profile, near ? query : undefined);
   return (
     <section ref={row} className="mv-row">
-      <header><h2>{title}</h2></header>
-      {!near || loading ? <SkeletonCards count={6} /> : error ? <div className="mv-inline-error">{error}</div> : data?.Items.length ? (
-        <ContentShelf label={title}>{data.Items.map((m) => <Poster key={m.id} media={m} onOpen={onOpen} saved={saved.includes(m.id)} onToggleSaved={onToggleSaved} />)}</ContentShelf>
-      ) : <p className="mv-empty">No titles available right now.</p>}
+      {!near || loading ? <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><SkeletonCards count={6} /></> : error ? <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><div className="mv-inline-error">{error}</div></> : data?.Items.length ? (
+        <ContentShelf label={title} header={<h2>{title}</h2>}>{data.Items.map((m) => <Poster key={m.id} media={m} onOpen={onOpen} saved={saved.includes(m.id)} onToggleSaved={onToggleSaved} />)}</ContentShelf>
+      ) : <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><p className="mv-empty">No titles available right now.</p></>}
     </section>
   );
 }
@@ -489,8 +491,7 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
       ) : null}
       {media.Cast?.length ? (
         <section className="mv-section mv-cast-section">
-          <div className="mv-section-head"><h2>Cast</h2><span className="mv-section-count">{media.Cast.length} members</span></div>
-          <ContentShelf className="mv-cast" label="cast">{media.Cast.map((c) => (
+          <ContentShelf className="mv-cast" label="cast" header={<h2>Cast</h2>}>{media.Cast.map((c) => (
             <button type="button" className="mv-person" key={c.Name} disabled={!c.ID} onClick={() => c.ID && onPerson?.(String(c.ID), c.Name, c.Profile)} aria-label={"View " + c.Name + (c.Role ? " as " + c.Role : "")}>
               <span className="mv-person-art">
                 {artwork(c.Profile, "poster") ? <img className="mv-person-photo" loading="lazy" decoding="async" referrerPolicy="no-referrer" src={artwork(c.Profile, "poster")} alt={c.Name} /> : <span className="mv-person-placeholder" aria-hidden="true">{c.Name.slice(0, 1)}</span>}
@@ -502,8 +503,7 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
       ) : null}
       {media.CrewCredits?.length ? (
         <section className="mv-section mv-cast-section">
-          <div className="mv-section-head"><h2>Key crew</h2><span className="mv-section-count">{media.CrewCredits.length} members</span></div>
-          <ContentShelf className="mv-cast mv-crew" label="crew">{media.CrewCredits.map((c) => (
+          <ContentShelf className="mv-cast mv-crew" label="crew" header={<h2>Key crew</h2>}>{media.CrewCredits.map((c) => (
             <button type="button" className="mv-person" key={(c.ID || c.Name) + "-" + c.Role} disabled={!c.ID} onClick={() => c.ID && onPerson?.(String(c.ID), c.Name, c.Profile)} aria-label={"View " + c.Name + (c.Role ? " · " + c.Role : "")}>
               <span className="mv-person-art">
                 {artwork(c.Profile, "poster") ? <img className="mv-person-photo" loading="lazy" decoding="async" referrerPolicy="no-referrer" src={artwork(c.Profile, "poster")} alt={c.Name} /> : <span className="mv-person-placeholder" aria-hidden="true">{c.Name.slice(0, 1)}</span>}
@@ -517,8 +517,7 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
       ) : null}
       {media.Trailers?.length ? (
         <section className="mv-section mv-trailer-section">
-          <div className="mv-section-head"><h2>Trailers</h2><span className="mv-section-count">{media.Trailers.length} official clips</span></div>
-          <ContentShelf className="mv-trailer-rail" label="trailers">{media.Trailers.map((t) => (
+          <ContentShelf className="mv-trailer-rail" label="trailers" header={<h2>Trailers</h2>}>{media.Trailers.map((t) => (
             <button type="button" key={t.Key} className="mv-trailer-card" onClick={() => onPlayTrailer?.(t, media.Trailers ?? [t], media.Name)} aria-label={"Play trailer " + t.Name}>
               <span className="mv-trailer-thumb">
                 <img loading="lazy" decoding="async" referrerPolicy="no-referrer" src={"https://i.ytimg.com/vi/" + encodeURIComponent(t.Key) + "/hqdefault.jpg"} alt="" />
@@ -531,8 +530,7 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
       ) : null}
       {media.Related?.length ? (
         <section className="mv-section mv-related-section">
-          <div className="mv-section-head"><h2>More like this</h2></div>
-          <ContentShelf label="related titles">{media.Related.map((m) => <Poster key={m.id} media={m} onOpen={() => onOpenRelated?.(m.id)} />)}</ContentShelf>
+          <ContentShelf label="related titles" header={<h2>More like this</h2>}>{media.Related.map((m) => <Poster key={m.id} media={m} onOpen={() => onOpenRelated?.(m.id)} />)}</ContentShelf>
         </section>
       ) : null}
     </div>
@@ -710,8 +708,7 @@ function ContinueWatching({ store, guest, api, profile, onOpen }: { store: Profi
   if (!entries.length) return null;
   return (
     <section className="mv-row">
-      <header><h2>Continue Watching</h2><span>{entries.length} in progress</span></header>
-      <ContentShelf label="Continue Watching">
+      <ContentShelf label="Continue Watching" header={<h2>Continue Watching</h2>}>
         {entries.map((entry) => {
           const media = names[entry.id];
           const percent = Math.round((entry.position / entry.duration) * 100);
@@ -832,14 +829,25 @@ function AnimeView({ api, profile, saved, language, onOpen, onToggleSaved }: {
   );
 }
 
+function howProvider(p: { id: string; name: string }): { icon: string; blurb: string } {
+  if (p.id === "tmdb") return { icon: "Movies", blurb: "Movies, series, cast and artwork." };
+  if (p.id === "tvmaze") return { icon: "Series", blurb: "Television and episode metadata." };
+  if (p.id === "local-media") return { icon: "My Library", blurb: "Browse and play your local files." };
+  return { icon: "Add-ons", blurb: "Declarative metadata or authorized source provider." };
+}
+
 function AddonsView({ api, profile, onToast }: { api: Accounts; profile: string; onToast: (message: string) => void }) {
   const [registry, setRegistry] = useState<ProviderRegistry>();
   const [entries, setEntries] = useState<CommunityEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [preview, setPreview] = useState<import("@movirune/api-client").ManifestInfo>();
-  const [busy, setBusy] = useState(false);
+  const [details, setDetails] = useState<{ type: "builtin" | "community"; id: string }>();
+  const [removeTarget, setRemoveTarget] = useState<CommunityEntry>();
+  const [testMessage, setTestMessage] = useState("");
   const refresh = useCallback(async () => {
     setLoading(true); setError("");
     try {
@@ -849,71 +857,124 @@ function AddonsView({ api, profile, onToast }: { api: Accounts; profile: string;
     finally { setLoading(false); }
   }, [api, profile]);
   useEffect(() => { void refresh(); }, [refresh]);
-  async function act(action: string, id?: string, extra: Record<string, unknown> = {}) {
-    setBusy(true); setError(""); onToast("");
+  async function act(action: string, id?: string, extra: Record<string, unknown> = {}): Promise<boolean> {
+    setBusy(true); setError("");
     try {
       const answer = await api.community<import("@movirune/api-client").ManifestInfo>(profile, { action, id, ...extra });
-      if (action === "preview") { setPreview(answer); return; }
-      if (action === "install" && answer?.id) setPreview(answer);
+      if (action === "preview") { setPreview(answer); return true; }
       await refresh();
-      onToast(action === "install" ? "Add-on installed. Review configuration before enabling." : "Add-on updated.");
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally { setBusy(false); }
+      onToast(action === "install" ? "Add-on installed." : action === "remove" ? "Add-on removed." : "Add-on updated.");
+      return true;
+    } catch (e) { setError(errorMessage(e)); return false; }
+    finally { setBusy(false); }
   }
   async function toggleBuiltin(id: string, enabled: boolean) {
     setBusy(true); setError("");
-    try { await api.setProvider(profile, id, { enabled }); await refresh(); }
+    try { await api.setProvider(profile, id, { enabled }); await refresh(); onToast(enabled ? "Provider enabled." : "Provider disabled."); }
     catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
   }
+  async function toggleCommunity(entry: CommunityEntry) {
+    if (!entry.enabled && entry.manifest.needsConfig) { setDetails({ type: "community", id: entry.manifest.id }); setError("This provider requires configuration before it can be enabled. Secure provider configuration is not available in this build."); return; }
+    await act(entry.enabled ? "disable" : "enable", entry.manifest.id);
+  }
+  async function testConnection(entry: CommunityEntry) {
+    setBusy(true); setError(""); setTestMessage("");
+    try {
+      const checked = await api.community<import("@movirune/api-client").ManifestInfo>(profile, { action: "preview", url: entry.origin });
+      setTestMessage("Connection successful · " + checked.name + " v" + checked.version);
+    } catch (e) { setTestMessage("Connection failed: " + errorMessage(e)); }
+    finally { setBusy(false); }
+  }
+  const selectedBuiltin = details?.type === "builtin" ? registry?.providers.find((p) => p.id === details.id) : undefined;
+  const selectedCommunity = details?.type === "community" ? entries.find((e) => e.manifest.id === details.id) : undefined;
   return (
-    <div className="mv-page">
+    <div className="mv-page mv-addons-view">
       <div className="mv-page-head"><div><h1>Add-ons</h1><p>Manage metadata, catalogue and authorized playback extensions.</p></div>
-        <button className="mv-btn primary" onClick={() => { setPreview(undefined); setUrl(""); }}><Icon name="Plus" /> Install add-on</button></div>
+        <button className="mv-btn primary" onClick={() => { setInstallOpen(true); setPreview(undefined); setUrl(""); setError(""); }}><Icon name="Plus" size={16} /> Install add-on</button></div>
       {error && <div className="mv-inline-error" role="alert">{error}</div>}
-      <div className="mv-tabs"><span className="active">Installed</span></div>
       <section className="mv-section">
-        <h2>Built-in providers</h2>
-        {loading ? <SkeletonCards count={3} /> : <div className="mv-card-grid">{registry?.providers.map((p) => (
-          <article className="mv-card provider-card" key={p.id}>
-            <div className="mv-card-head"><span className="mv-provider-icon"><Icon name="Add-ons" /></span><div><h3>{p.name}</h3><small>{p.kind} · v{p.version}{p.builtin ? " · Built-in" : ""}</small></div><span className={"mv-badge " + (p.enabled ? "ok" : "muted")}>{p.removed ? "Removed" : p.enabled ? "Enabled" : "Disabled"}</span></div>
-            <p>{p.description}</p>
-            <div className="mv-actions">
-              {!p.removed ? <button className="mv-btn" disabled={busy} onClick={() => void toggleBuiltin(p.id, !p.enabled)}>{p.enabled ? "Disable" : "Enable"}</button> : <button className="mv-btn" disabled={busy} onClick={() => void toggleBuiltin(p.id, true)}>Restore</button>}
-            </div>
-          </article>
-        ))}</div>}
-      </section>
-      <section className="mv-section">
-        <div className="mv-section-head"><h2>Community manifests</h2><button className="mv-btn" onClick={() => void refresh()}>Refresh</button></div>
-        {entries.length === 0 ? <div className="mv-empty-state"><h3>No add-ons installed</h3><p>Install a reviewed declarative manifest to add catalogues or authorized metadata.</p></div> : <div className="mv-card-grid">{entries.map((entry) => (
-          <article className="mv-card provider-card" key={entry.origin}>
-            <div className="mv-card-head"><span className="mv-provider-icon"><Icon name="Add-ons" /></span><div><h3>{entry.manifest.name}</h3><small>v{entry.manifest.version}{entry.manifest.author ? " · " + entry.manifest.author : ""}</small></div><span className={"mv-badge " + (entry.enabled ? "ok" : "muted")}>{entry.enabled ? "Enabled" : "Disabled"}</span></div>
-            <p>{entry.manifest.description}</p>
-            <div className="mv-actions">
-              <button className="mv-btn" disabled={busy} onClick={() => void act(entry.enabled ? "disable" : "enable", entry.manifest.id)}>{entry.enabled ? "Disable" : "Enable"}</button>
-              <button className="mv-btn" disabled={busy} onClick={() => void act("remove", entry.manifest.id)}>Remove</button>
-            </div>
-          </article>
-        ))}</div>}
-      </section>
-      <section className="mv-section">
-        <h2>Install add-on</h2>
-        <div className="mv-install-grid">
-          <label className="mv-field">Manifest URL<input type="url" value={url} placeholder="https://provider.example/manifest.json" onChange={(e) => { setUrl(e.target.value); setPreview(undefined); }} /></label>
-          <button className="mv-btn" disabled={!url || busy} onClick={() => void act("preview", undefined, { url })}>Review manifest</button>
-        </div>
-        {preview && (
-          <article className="mv-card provider-preview">
-            <div className="mv-card-head"><span className="mv-provider-icon"><Icon name="Add-ons" /></span><div><h3>{preview.name} · {preview.version}</h3><small>{preview.author || "Unknown author"} · Manifest v{preview.manifestVersion ?? 1}</small></div></div>
-            <p>{preview.description}</p>
-            <div className="mv-chip-row">{[...preview.resources, ...(preview.permissions ?? [])].map((tag) => <span className="mv-badge" key={tag}>{tag}</span>)}</div>
-            {preview.configSchema?.length ? <p className="mv-muted">Configuration required: {preview.configSchema.map((f) => f.label).join(", ")}</p> : null}
-            <div className="mv-actions"><button className="mv-btn primary" disabled={busy || (preview.needsConfig ?? false)} onClick={() => void act("install", preview.id, { url })}>Install add-on</button>{preview.needsConfig ? <span className="mv-muted">Configuration support for secret-bearing providers is not enabled yet.</span> : null}</div>
-          </article>
+        <div className="mv-section-head"><h2>Installed</h2></div>
+        {loading ? <SkeletonCards count={3} /> : (
+          <div className="mv-provider-list">
+            {registry?.providers.map((p) => {
+              const meta = howProvider(p);
+              return (
+                <article className="mv-provider-row" key={p.id}>
+                  <span className={"mv-provider-icon category-" + p.category}><Icon name={meta.icon} size={20} /></span>
+                  <div className="mv-provider-copy"><h3>{p.name}</h3><p>{meta.blurb}</p><small>{p.category} · v{p.version} · Built-in{p.removed ? " · Removed" : ""}</small></div>
+                  <span className={"mv-badge " + (p.removed ? "muted" : p.enabled ? "ok" : "muted")}>{p.removed ? "Removed" : p.enabled ? "Enabled" : "Disabled"}</span>
+                  {!p.removed && <button type="button" role="switch" aria-checked={p.enabled} aria-label={(p.enabled ? "Disable " : "Enable ") + p.name} className={"mv-provider-switch" + (p.enabled ? " on" : "")} disabled={busy} onClick={() => void toggleBuiltin(p.id, !p.enabled)}><span /></button>}
+                  <details className="mv-provider-menu"><summary aria-label={"Actions for " + p.name} title="Provider actions"><Icon name="More" size={18} /></summary><div className="mv-provider-menu-list">
+                    <button type="button" onClick={() => { setDetails({ type: "builtin", id: p.id }); setTestMessage(""); }}>View details</button>
+                    {p.removed && <button type="button" onClick={() => void toggleBuiltin(p.id, true)}>Restore</button>}
+                    {!p.removed && !p.builtin && <button type="button" onClick={() => { setRemoveTarget(entries.find((e) => e.manifest.id === p.id)); setDetails(undefined); }}>Uninstall</button>}
+                  </div></details>
+                </article>
+              );
+            })}
+            {entries.map((entry) => {
+              const meta = howProvider({ id: entry.manifest.id, name: entry.manifest.name });
+              const category = entry.manifest.resources.includes("stream") ? "Playback source" : entry.manifest.resources.includes("subtitles") ? "Subtitles" : entry.manifest.resources.includes("catalog") ? "Catalogue" : "Metadata";
+              return (
+                <article className="mv-provider-row" key={entry.manifest.id}>
+                  <span className="mv-provider-icon category-community"><Icon name={entry.manifest.resources.includes("catalog") ? "Movies" : meta.icon} size={20} /></span>
+                  <div className="mv-provider-copy"><h3>{entry.manifest.name}</h3><p>{entry.manifest.description || meta.blurb}</p><small>{category} · v{entry.manifest.version} · {entry.manifest.author || "Community"}{entry.manifest.needsConfig ? " · Configuration required" : ""}</small></div>
+                  <span className={"mv-badge " + (entry.enabled ? "ok" : "muted")}>{entry.enabled ? "Enabled" : entry.manifest.needsConfig ? "Needs setup" : "Disabled"}</span>
+                  <button type="button" role="switch" aria-checked={entry.enabled} aria-label={(entry.enabled ? "Disable " : "Enable ") + entry.manifest.name} className={"mv-provider-switch" + (entry.enabled ? " on" : "")} disabled={busy} onClick={() => void toggleCommunity(entry)}><span /></button>
+                  <details className="mv-provider-menu"><summary aria-label={"Actions for " + entry.manifest.name} title="Provider actions"><Icon name="More" size={18} /></summary><div className="mv-provider-menu-list">
+                    <button type="button" onClick={() => { setDetails({ type: "community", id: entry.manifest.id }); setTestMessage(""); }}>View details</button>
+                    <button type="button" onClick={() => void testConnection(entry)}>Test connection</button>
+                    <button type="button" className="danger" onClick={() => { setRemoveTarget(entry); setDetails(undefined); }}>Uninstall</button>
+                  </div></details>
+                </article>
+              );
+            })}
+          </div>
+        )}
+        {!loading && entries.length === 0 && (
+          <div className="mv-empty-compact mv-addons-empty"><div><h3>Extend Movirune</h3><p>Install a compatible declarative provider from a public HTTPS manifest URL.</p><button type="button" className="mv-btn primary" onClick={() => { setInstallOpen(true); setPreview(undefined); setUrl(""); }}><Icon name="Plus" size={16} /> Install add-on</button></div></div>
         )}
       </section>
+
+      {installOpen && (
+        <Modal title="Install add-on" onClose={() => { setInstallOpen(false); setError(""); }}>
+          {!preview ? (
+            <form className="mv-form" onSubmit={(e) => { e.preventDefault(); if (url.trim()) void act("preview", undefined, { url: url.trim() }); }}>
+              <label className="mv-field">Manifest URL<input autoFocus type="url" required value={url} placeholder="https://provider.example/manifest.json" onChange={(e) => setUrl(e.currentTarget.value)} /></label>
+              <p className="mv-muted">Enter a direct HTTPS URL ending in /manifest.json. Movirune checks public network access, certificate, size and schema before showing capabilities.</p>
+              {error && <div className="mv-inline-error" role="alert">{error}</div>}
+              <div className="mv-actions"><button className="mv-btn primary" disabled={busy || !url.trim()}>{busy ? "Reviewing…" : "Review manifest"}</button><button type="button" className="mv-btn" onClick={() => setInstallOpen(false)}>Cancel</button></div>
+            </form>
+          ) : (
+            <div className="mv-form">
+              <div className="mv-provider-review-head"><span className="mv-provider-icon category-community"><Icon name="Add-ons" size={20} /></span><div><h3>{preview.name} <small>v{preview.version}</small></h3><p>{preview.author || "Unknown author"} · Manifest v{preview.manifestVersion ?? 1}</p></div></div>
+              <p>{preview.description}</p>
+              <dl className="mv-details"><div><dt>Media types</dt><dd>{preview.types.join(", ")}</dd></div><div><dt>Resources</dt><dd>{preview.resources.join(", ")}</dd></div><div><dt>Permissions</dt><dd>{(preview.permissions ?? []).length ? preview.permissions!.join(", ") : "No extra permissions"}</dd></div><div><dt>Platforms</dt><dd>{(preview.platforms ?? []).length ? preview.platforms!.join(", ") : "Default"}</dd></div><div><dt>Origin</dt><dd>{url}</dd></div></dl>
+              {preview.configSchema?.length ? <div className="mv-inline-error">Configuration required ({preview.configSchema.map((f) => f.label).join(", ")}). Secure configuration and OS credential storage are not available in this build, so this provider cannot be enabled yet.</div> : null}
+              {error && <div className="mv-inline-error" role="alert">{error}</div>}
+              <div className="mv-actions"><button type="button" className="mv-btn" onClick={() => { setPreview(undefined); setError(""); }}>Back</button><button type="button" className="mv-btn primary" disabled={busy || preview.needsConfig} onClick={() => void act("install", preview.id, { url: url.trim() }).then((ok) => { if (ok) { setInstallOpen(false); setPreview(undefined); } })}>Install add-on</button><button type="button" className="mv-btn ghost" onClick={() => setInstallOpen(false)}>Cancel</button></div>
+            </div>
+          )}
+        </Modal>
+      )}
+      {details && (selectedBuiltin || selectedCommunity) && (
+        <Modal title={(selectedBuiltin?.name ?? selectedCommunity?.manifest.name) + " details"} onClose={() => { setDetails(undefined); setTestMessage(""); }}>
+          {selectedBuiltin ? (
+            <div className="mv-form"><p>{selectedBuiltin.description}</p><dl className="mv-details"><div><dt>Category</dt><dd>{selectedBuiltin.category}</dd></div><div><dt>Version</dt><dd>{selectedBuiltin.version}</dd></div><div><dt>Type</dt><dd>Built-in provider</dd></div><div><dt>Status</dt><dd>{selectedBuiltin.removed ? "Removed" : selectedBuiltin.enabled ? "Enabled" : "Disabled"}</dd></div></dl></div>
+          ) : selectedCommunity ? (
+            <div className="mv-form"><p>{selectedCommunity.manifest.description}</p><dl className="mv-details"><div><dt>Version</dt><dd>{selectedCommunity.manifest.version}</dd></div><div><dt>Author</dt><dd>{selectedCommunity.manifest.author || "Community"}</dd></div><div><dt>Resources</dt><dd>{selectedCommunity.manifest.resources.join(", ")}</dd></div><div><dt>Permissions</dt><dd>{(selectedCommunity.manifest.permissions ?? []).join(", ") || "None"}</dd></div><div><dt>Manifest URL</dt><dd>{selectedCommunity.origin}</dd></div><div><dt>Last checked</dt><dd>{selectedCommunity.checked ? new Date(selectedCommunity.checked).toLocaleString() : "Not checked"}</dd></div><div><dt>Configuration</dt><dd>{selectedCommunity.manifest.needsConfig ? "Required — secure configuration unavailable in this build" : "Not required"}</dd></div></dl>
+              {testMessage && <p role="status" className="mv-muted">{testMessage}</p>}
+              <div className="mv-actions"><button type="button" className="mv-btn" disabled={busy} onClick={() => void testConnection(selectedCommunity)}>Test connection</button><button type="button" className="mv-btn danger" disabled={busy} onClick={() => { setRemoveTarget(selectedCommunity); setDetails(undefined); }}>Uninstall</button></div>
+            </div>
+          ) : null}
+        </Modal>
+      )}
+      {removeTarget && (
+        <Modal title={"Uninstall " + removeTarget.manifest.name + "?"} onClose={() => setRemoveTarget(undefined)}>
+          <div className="mv-form"><p>This removes the provider from this profile and stops its catalogue or source actions. No files or account data are deleted.</p><div className="mv-actions"><button type="button" className="mv-btn danger" disabled={busy} onClick={() => { const target = removeTarget; setRemoveTarget(undefined); void act("remove", target.manifest.id); }}>Uninstall</button><button type="button" className="mv-btn" onClick={() => setRemoveTarget(undefined)}>Cancel</button></div></div>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -1724,7 +1785,7 @@ export default function AppV3() {
               <div className="mv-section-head"><h2>Favorites</h2></div>
               {favorites.length === 0 ? <div className="mv-empty-compact"><div><h3>No favorite titles yet</h3><p>Mark movies and series you love from their details page or quick actions.</p><button className="mv-btn primary" onClick={() => navigatePage("Movies")}>Browse movies</button></div></div> : <div className="mv-grid">{favorites.map((id) => {
                 const media = mediaCache[id];
-                return media ? <Poster key={id} media={media} onOpen={openDetails} saved={saved.includes(id)} onToggleSaved={(itemId, known) => void toggleSaved(itemId, known)} favorite onToggleFavorite={(itemId, known) => void toggleFavorite(itemId, known)} onPlay={(item) => openDetails(item)} /> : (
+                return media ? <Poster key={id} media={media} onOpen={openDetails} favorite onToggleFavorite={(itemId, known) => void toggleFavorite(itemId, known)} onPlay={(item) => openDetails(item)} /> : (
                   <article className="mv-poster mv-poster-unavailable" key={id}>
                     <div className="mv-poster-art mv-art-fallback"><Icon name="Heart" size={28} /></div><b>{savedFailures[id] ? "Title unavailable" : "Loading title…"}</b><small>{savedFailures[id] ? "Metadata could not be loaded." : "Resolving favorite…"}</small>
                     <div className="mv-actions"><button type="button" className="mv-btn compact" onClick={() => setSavedRetryTick((tick) => tick + 1)}>Retry</button><button type="button" className="mv-btn compact ghost" onClick={() => void toggleFavorite(id)}>Remove</button></div>
