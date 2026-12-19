@@ -792,3 +792,42 @@ button.mv-person { display: grid; grid-template-rows: auto 2.7em 2.6em; align-co
 .mv-about-build summary { cursor: pointer; font-weight: 600; }
 .mv-about-build .mv-details { margin: 12px 0; }
 @media (max-width: 800px) { .mv-about-creator { flex-direction: column; } .mv-about-grid { grid-template-columns: 1fr; } }
+
+/* Alpha 49 watchlist metadata and modern local media */
+.mv-library-tabs { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--mvs-border); margin: 10px 0 22px; }
+.mv-library-tabs button { min-height: 40px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: #a6a2b8; font-size: .9rem; font-weight: 550; outline: none; box-shadow: none; }
+.mv-library-tabs button:hover { color: #fff; }
+.mv-library-tabs button.active { color: #fff; border-bottom-color: #a78bfa; background: transparent; }
+.mv-library-tabs button:focus-visible { outline: none; box-shadow: inset 0 -2px 0 #c4b5fd; }
+.mv-watchlist-toolbar, .mv-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 18px; }
+.mv-search-inline { display: flex; align-items: center; gap: 8px; min-height: 40px; min-width: min(280px, 100%); flex: 1; padding: 0 12px; border: 1px solid #ffffff1f; border-radius: 10px; background: #0c0c14; color: #9b97ae; }
+.mv-search-inline input { flex: 1; min-width: 0; height: 38px; border: 0; outline: none; background: transparent; color: #fff; font: inherit; }
+.mv-search-inline:focus-within { border-color: #a78bfa99; }
+.mv-watchlist-toolbar .mv-result-tabs { margin: 0; }
+.mv-poster-unavailable .mv-poster-art { display: grid; place-items: center; border: 1px solid var(--mvs-border); }
+.mv-poster-unavailable b { min-height: 2.6em; font-size: .92rem; font-weight: 550; line-height: 1.3; }
+.mv-poster-unavailable small { color: #9f9bb2; font-size: .8rem; min-height: 2.5em; }
+.mv-poster-unavailable .mv-actions { margin: 0; gap: 6px; }
+.mv-poster-unavailable .mv-btn { min-height: 34px; padding: 0 10px; font-size: .78rem; }
+.mv-empty-compact { display: flex; align-items: center; justify-content: center; text-align: center; padding: 30px 20px; border: 1px solid var(--mvs-border); border-radius: 14px; background: #0d0e16; }
+.mv-empty-compact h3 { margin: 0 0 6px; font-size: 1.05rem; }
+.mv-empty-compact p { margin: 0 0 14px; color: #a8a4b8; font-size: .9rem; }
+.mv-empty-compact .mv-actions { justify-content: center; margin: 0; }
+.mv-local-media { display: flex; flex-direction: column; gap: 14px; }
+.mv-toolbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mv-folder-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.mv-folder-chips .mv-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px 5px 11px; }
+.mv-folder-chips .mv-chip button { display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 50%; background: transparent; color: #b6b2c8; }
+.mv-folder-chips .mv-chip button:hover { background: #ffffff12; color: #fff; }
+.mv-local-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 18px 16px; }
+.mv-local-card { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.mv-local-thumb { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: #14151e; color: #fff; }
+.mv-local-thumb .mv-progress { position: absolute; left: 8px; right: 8px; bottom: 7px; margin: 0; }
+.mv-local-card b, .mv-local-row b { font-size: .92rem; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-local-card small, .mv-local-row small { color: #9e9aaf; font-size: .8rem; }
+.mv-local-card .mv-actions { margin: 2px 0 0; gap: 6px; }
+.mv-local-list { display: flex; flex-direction: column; gap: 8px; }
+.mv-local-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 14px; border: 1px solid var(--mvs-border); border-radius: 12px; background: #0e0f18; min-width: 0; }
+.mv-local-row > div:first-child { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.mv-local-row .mv-actions { margin: 0; flex: none; }
+@media (max-width: 700px) { .mv-toolbar-actions { width: 100%; } .mv-toolbar-actions .mv-btn { flex: 1; } .mv-local-row { align-items: flex-start; flex-direction: column; } }
