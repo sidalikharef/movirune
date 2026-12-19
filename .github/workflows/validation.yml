@@ -41,6 +41,7 @@ jobs:
           node tests/v3-layout.mjs
           node tests/addon-dialog.mjs
           node tests/native-guest-addon.mjs
+          node tests/watch-ui.mjs
           node tools/reference-addon/test.mjs
           node --import tsx tools/reference-addon/transport.test.mjs
           node tests/desktop.mjs

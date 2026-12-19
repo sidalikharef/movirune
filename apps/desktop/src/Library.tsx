@@ -107,6 +107,9 @@ export type PlayerStream = {
   backdrop?: string;
   provider?: string;
   quality?: string;
+  nextEpisode?: () => void;
+  previousEpisode?: () => void;
+  changeSource?: () => void;
 };
 
 const icons = {

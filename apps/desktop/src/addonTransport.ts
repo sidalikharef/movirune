@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { ManifestCatalog, ManifestInfo, ManifestResourceSpec, ProviderConfigField, ResolvedSource } from "@movirune/api-client";
+import type { ManifestCatalog, ManifestInfo, ManifestResourceSpec, ProviderConfigField, ResolvedSource, SourceAudioFlags } from "@movirune/api-client";
 
 export type LocalAddon = { origin: string; manifest: ManifestInfo; enabled: boolean };
 export type AddonConfigValues = Record<string, string | boolean | string[]>;
@@ -368,6 +368,195 @@ export async function fetchAddonMeta(addon: LocalAddon, type: "movie" | "series"
   return normalizeMeta(reply.meta as Record<string, unknown>, addon, type);
 }
 
+const languageNameToCode: Record<string, string> = {
+  english: "en", eng: "en", japanese: "ja", jpn: "ja", arabic: "ar", ara: "ar", french: "fr", fra: "fr", fre: "fr",
+  spanish: "es", spa: "es", german: "de", deu: "de", ger: "de", italian: "it", ita: "it", portuguese: "pt", por: "pt",
+  russian: "ru", rus: "ru", korean: "ko", kor: "ko", chinese: "zh", zho: "zh", chi: "zh", mandarin: "zh", cantonese: "yue",
+  hindi: "hi", hin: "hi", turkish: "tr", tur: "tr", dutch: "nl", nld: "nl", dut: "nl", polish: "pl", pol: "pl",
+  swedish: "sv", swe: "sv", norwegian: "no", nor: "no", danish: "da", dan: "da", finnish: "fi", fin: "fi",
+  thai: "th", tha: "th", vietnamese: "vi", vie: "vi", indonesian: "id", ind: "id", czech: "cs", ces: "cs", cze: "cs",
+  greek: "el", ell: "el", gre: "el", hebrew: "he", heb: "he", hungarian: "hu", hun: "hu", romanian: "ro", ron: "ro", rum: "ro",
+  ukrainian: "uk", ukr: "uk", persian: "fa", farsi: "fa", fas: "fa", per: "fa", urdu: "ur", urd: "ur",
+  bengali: "bn", ben: "bn", tamil: "ta", tam: "ta", telugu: "te", tel: "te", malayalam: "ml", mal: "ml",
+  kannada: "kn", kan: "kn", marathi: "mr", mar: "mr", punjabi: "pa", pan: "pa", tagalog: "tl", filipino: "tl", fil: "tl",
+  malay: "ms", msa: "ms", may: "ms", norwegian_bokmal: "nb", swahili: "sw", swa: "sw", afrikaans: "af", afr: "af",
+};
+const languageCodeNames: Record<string, string> = {
+  en: "English", ja: "Japanese", ar: "Arabic", fr: "French", es: "Spanish", de: "German", it: "Italian", pt: "Portuguese",
+  ru: "Russian", ko: "Korean", zh: "Chinese", yue: "Cantonese", hi: "Hindi", tr: "Turkish", nl: "Dutch", pl: "Polish",
+  sv: "Swedish", no: "Norwegian", nb: "Norwegian Bokmål", da: "Danish", fi: "Finnish", th: "Thai", vi: "Vietnamese",
+  id: "Indonesian", cs: "Czech", el: "Greek", he: "Hebrew", hu: "Hungarian", ro: "Romanian", uk: "Ukrainian", fa: "Persian",
+  ur: "Urdu", bn: "Bengali", ta: "Tamil", te: "Telugu", ml: "Malayalam", kn: "Kannada", mr: "Marathi", pa: "Punjabi",
+  tl: "Tagalog", ms: "Malay", sw: "Swahili", af: "Afrikaans",
+};
+export function canonicalLanguage(raw: string): string {
+  const value = raw.trim().replace(/^["']|["']$/g, "");
+  if (!value || value.length > 40) return "";
+  const locale = /^([A-Za-z]{2,3})[-_]([A-Za-z]{2})$/.exec(value);
+  if (locale) return locale[1].toLowerCase() + "-" + locale[2].toUpperCase();
+  const lower = value.toLowerCase();
+  if (/^[a-z]{2}$/.test(lower)) return lower;
+  const mapped = languageNameToCode[lower];
+  if (mapped) return mapped;
+  if (/^[a-z]{3}$/.test(lower)) return lower;
+  return value.slice(0, 40);
+}
+export function languageDisplayName(raw: string): string {
+  if (!raw) return "Unknown";
+  const match = /^([A-Za-z]{2,3})(?:-([A-Za-z]{2}))?$/.exec(raw);
+  if (!match) return raw;
+  const base = match[1].toLowerCase();
+  const known = languageCodeNames[base] || (match[2] ? base.toUpperCase() : raw.toUpperCase());
+  return match[2] ? known + " (" + match[2].toUpperCase() + ")" : known;
+}
+export function languageFlag(raw: string): string {
+  const match = /^[A-Za-z]{2,3}-([A-Za-z]{2})$/.exec(raw);
+  if (!match) return "";
+  const region = match[1].toUpperCase();
+  if (!/^[A-Z]{2}$/.test(region) || region === "UN") return "";
+  return String.fromCodePoint(...[...region].map((character) => 0x1f1e6 + character.charCodeAt(0) - 65));
+}
+export function languageKey(raw: string): string {
+  const canonical = canonicalLanguage(raw);
+  const base = canonical.split("-")[0].toLowerCase();
+  return languageNameToCode[base] || base;
+}
+function languageList(value: unknown): string[] {
+  const parts: string[] = [];
+  const push = (item: string) => {
+    const text = item.trim().replace(/^["']|["']$/g, "");
+    if (!text || /^(multi|dual|unknown|und|original)$/i.test(text)) return;
+    const canonical = canonicalLanguage(text);
+    if (canonical) parts.push(canonical);
+  };
+  if (Array.isArray(value)) {
+    for (const item of value.slice(0, 16)) if (typeof item === "string") for (const piece of item.split(/[,;/|]/)) push(piece);
+  } else if (typeof value === "string") {
+    for (const piece of value.split(/[,;/|]/)) push(piece);
+  }
+  return Array.from(new Set(parts)).slice(0, 16);
+}
+
+export type SourceMetadata = Pick<ResolvedSource, "resolution" | "hdr" | "videoCodec" | "audioCodec" | "audioChannels" | "size" | "sizeBytes" | "audioLanguages" | "subtitleLanguages" | "flags">;
+function streamField(stream: Record<string, unknown>, keys: string[]): unknown {
+  for (const key of keys) if (stream[key] !== undefined && stream[key] !== null && stream[key] !== "") return stream[key];
+  return undefined;
+}
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) { value /= 1024; index += 1; }
+  return (value >= 10 || index === 0 ? value.toFixed(0) : value.toFixed(1)) + " " + units[index];
+}
+export function sourceMetadata(stream: Record<string, unknown>): SourceMetadata {
+  const behavior = (stream.behaviorHints ?? {}) as Record<string, unknown>;
+  const text = [stream.name, stream.title, stream.description, stream.quality, stream.resolution, behavior.filename, behavior.quality, stream.sourceType]
+    .filter((value): value is string => typeof value === "string").join(" ");
+  const lower = text.toLowerCase();
+  let resolution = "";
+  const explicitResolution = streamField(stream, ["resolution", "quality", "videoQuality"]);
+  if (typeof explicitResolution === "string" || typeof explicitResolution === "number") {
+    const raw = String(explicitResolution).trim();
+    if (/^(2160|4k|uhd)$/i.test(raw)) resolution = "4K";
+    else if (/^\d{3,4}$/.test(raw)) resolution = Number(raw) >= 2160 ? "4K" : raw + "p";
+    else if (/^(4k|uhd|2160p|1440p|1080p|720p|576p|480p|360p)$/i.test(raw)) resolution = /^(4k|uhd|2160p)$/i.test(raw) ? "4K" : raw.toLowerCase();
+  }
+  if (!resolution) {
+    const match = /\b(2160p|4k|uhd|1440p|1080p|720p|576p|480p|360p)\b/i.exec(lower);
+    if (match) resolution = /2160p|4k|uhd/i.test(match[1]) ? "4K" : match[1].toLowerCase();
+  }
+  const hdr: string[] = [];
+  const rawHdr = streamField(stream, ["hdr", "hdrFormat", "dynamicRange"]);
+  let hdrText = text + " " + (Array.isArray(rawHdr) ? rawHdr.join(" ") : typeof rawHdr === "string" ? rawHdr : "");
+  if (/dolby\s*vision|\bdv\b/i.test(hdrText)) hdr.push("Dolby Vision");
+  hdrText = hdrText.replace(/dolby\s*vision|\bdv\b/ig, " ");
+  if (/hdr10\+/i.test(hdrText)) hdr.push("HDR10+");
+  hdrText = hdrText.replace(/hdr10\+/ig, " ");
+  if (/hdr10\b/i.test(hdrText)) hdr.push("HDR10");
+  hdrText = hdrText.replace(/hdr10\b/ig, " ");
+  if (/\bhdr\b/i.test(hdrText)) hdr.push("HDR");
+  let videoCodec = "";
+  const rawVideoCodec = streamField(stream, ["videoCodec", "video_codec"]);
+  if (typeof rawVideoCodec === "string") videoCodec = rawVideoCodec.trim().slice(0, 24);
+  if (!videoCodec) {
+    if (/hevc|x\.?265|\bh\.?265\b/i.test(text)) videoCodec = "HEVC";
+    else if (/\bav1\b/i.test(text)) videoCodec = "AV1";
+    else if (/\bvp9\b/i.test(text)) videoCodec = "VP9";
+    else if (/\bvp8\b/i.test(text)) videoCodec = "VP8";
+    else if (/h\.?264|x\.?264|\bavc\b/i.test(text)) videoCodec = "H.264";
+    else if (/mpeg-?2/i.test(text)) videoCodec = "MPEG-2";
+  }
+  let audioCodec = "";
+  const rawAudioCodec = streamField(stream, ["audioCodec", "audio_codec"]);
+  if (typeof rawAudioCodec === "string") audioCodec = rawAudioCodec.trim().slice(0, 24);
+  if (!audioCodec) {
+    if (/dts-hd|xet|dts:x/i.test(text)) audioCodec = "DTS-HD";
+    else if (/\bdts\b/i.test(text)) audioCodec = "DTS";
+    else if (/e-?ac-?3|eac3|\bdd\+\b/i.test(text)) audioCodec = "E-AC-3";
+    else if (/ac-?3\b/i.test(text)) audioCodec = "AC-3";
+    else if (/\baac\b/i.test(text)) audioCodec = "AAC";
+    else if (/\bopus\b/i.test(text)) audioCodec = "Opus";
+    else if (/\bflac\b/i.test(text)) audioCodec = "FLAC";
+    else if (/\bmp3\b/i.test(text)) audioCodec = "MP3";
+  }
+  let audioChannels = "";
+  const rawChannels = streamField(stream, ["audioChannels", "audio_channels", "channels"]);
+  if (typeof rawChannels === "string" || typeof rawChannels === "number") audioChannels = String(rawChannels).trim().slice(0, 16);
+  if (!audioChannels) {
+    const channels = /\b(7\.1|5\.1|2\.0|1\.0)\b/.exec(text);
+    if (channels) audioChannels = channels[1];
+  }
+  const rawSize = streamField(stream, ["videoSize", "fileSize", "size"]) ?? behavior.videoSize ?? behavior.fileSize;
+  let size = "";
+  let sizeBytes: number | undefined;
+  if (typeof rawSize === "number" && Number.isFinite(rawSize) && rawSize > 0) sizeBytes = rawSize;
+  if (!sizeBytes) {
+    const sizeMatch = /\b(\d+(?:\.\d+)?)\s*([KMGT]i?B)\b/i.exec(text);
+    if (sizeMatch) {
+      const multiplier: Record<string, number> = { B: 1, KB: 1024, KIB: 1024, MB: 1024 ** 2, MIB: 1024 ** 2, GB: 1024 ** 3, GIB: 1024 ** 3, TB: 1024 ** 4, TIB: 1024 ** 4 };
+      sizeBytes = Math.round(Number(sizeMatch[1]) * (multiplier[sizeMatch[2].toUpperCase()] || 1));
+    }
+  }
+  if (sizeBytes) size = formatBytes(sizeBytes);
+  if (sizeBytes === 0) sizeBytes = undefined;
+  const explicitAudio = streamField(stream, ["audioLanguages", "audio_languages", "audioLang", "audioLanguage", "audio"]);
+  const explicitSubs = streamField(stream, ["subtitleLanguages", "subtitle_languages", "subs", "subtitles", "subLang", "subtitleLanguage"]);
+  let audioLanguages = languageList(explicitAudio);
+  let subtitleLanguages = languageList(explicitSubs);
+  const audioMatch = /(?:audio|language)\s*[:\-]\s*([^·|;()]+)/i.exec(text);
+  if (!audioLanguages.length && audioMatch) audioLanguages = languageList(audioMatch[1]);
+  const subMatch = /(?:subtitles?|subs?)\s*[:\-]\s*([^·|;()]+)/i.exec(text);
+  if (!subtitleLanguages.length && subMatch) subtitleLanguages = languageList(subMatch[1]);
+  const flags = new Set<SourceAudioFlags>();
+  if (typeof explicitSubs === "boolean" && explicitSubs) flags.add("subtitles");
+  if (/dual[\s-]?audio|dual[\s-]?lang/i.test(text)) flags.add("dual");
+  if (/multi[\s-]?audio|multi[\s-]?lang/i.test(text)) flags.add("multi");
+  if (/\bdubbed\b|\bdub\b/i.test(text)) flags.add("dub");
+  if (/\bsubbed\b|\bsubs?\b/i.test(text)) flags.add("sub");
+  if (/original[\s-]?audio/i.test(text)) flags.add("original");
+  if (subtitleLanguages.length) flags.add("subtitles");
+  return {
+    ...(resolution ? { resolution } : {}), ...(hdr.length ? { hdr } : {}), ...(videoCodec ? { videoCodec } : {}),
+    ...(audioCodec ? { audioCodec } : {}), ...(audioChannels ? { audioChannels } : {}), ...(size ? { size } : {}),
+    ...(sizeBytes ? { sizeBytes } : {}), ...(audioLanguages.length ? { audioLanguages } : {}),
+    ...(subtitleLanguages.length ? { subtitleLanguages } : {}), ...(flags.size ? { flags: Array.from(flags) } : {}),
+  };
+}
+export function addonStreamRequestId(addon: LocalAddon, type: "movie" | "series", id: string, options: { imdbId?: string; season?: number; episode?: number } = {}): string | undefined {
+  const candidates: string[] = [];
+  if (id.startsWith("tt")) candidates.push(id);
+  if (options.imdbId) candidates.push(options.imdbId);
+  if (id.startsWith("addon:")) candidates.push(id);
+  else candidates.push(id.startsWith("tmdb:") ? id : "tmdb:" + type + ":" + id);
+  for (const candidate of candidates) {
+    const withEpisode = type === "series" && options.season !== undefined && options.episode !== undefined && !candidate.endsWith(`:${options.season}:${options.episode}`) ? candidate + ":" + options.season + ":" + options.episode : candidate;
+    if (addonSupports(addon.manifest, "stream", type, withEpisode)) return withEpisode;
+  }
+  return undefined;
+}
+
 function mediaUrlSupported(raw: string): { url?: string; reason?: string } {
   if (!raw) return { reason: "Source has no playback URL." };
   let url: URL;
@@ -393,18 +582,19 @@ export async function fetchAddonStreams(addon: LocalAddon, type: "movie" | "seri
     const behavior = (stream.behaviorHints ?? {}) as Record<string, unknown>;
     const hints = [typeof behavior.filename === "string" ? behavior.filename.slice(0, 100) : "", behavior.notWebReady === true ? "not marked web-ready" : ""].filter(Boolean).join(" · ");
     const combined = [detail, hints].filter(Boolean).join(" · ");
+    const meta = { providerId: addon.manifest.id, metadataSource: "provider" as const, ...sourceMetadata(stream) };
     if (typeof stream.url === "string" && stream.url) {
       const checked = mediaUrlSupported(stream.url);
-      if (checked.url) out.push({ provider: addon.manifest.name, name, url: checked.url, kind: "https", detail: combined });
-      else out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, checked.reason].filter(Boolean).join(" · ") });
+      if (checked.url) out.push({ provider: addon.manifest.name, name, url: checked.url, kind: "https", detail: combined, ...meta });
+      else out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, checked.reason].filter(Boolean).join(" · "), ...meta });
     } else if (stream.infoHash) {
-      out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, "P2P/torrent stream is not supported"].filter(Boolean).join(" · ") });
+      out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, "P2P/torrent stream is not supported"].filter(Boolean).join(" · "), ...meta });
     } else if (stream.externalUrl) {
-      out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, "External link is not a native playback source"].filter(Boolean).join(" · ") });
+      out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, "External link is not a native playback source"].filter(Boolean).join(" · "), ...meta });
     } else if (stream.ytId) {
-      out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, "YouTube stream sources are not supported"].filter(Boolean).join(" · ") });
+      out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, "YouTube stream sources are not supported"].filter(Boolean).join(" · "), ...meta });
     } else if (combined) {
-      out.push({ provider: addon.manifest.name, name, kind: "info", detail: combined });
+      out.push({ provider: addon.manifest.name, name, kind: "info", detail: combined, ...meta });
     }
     if (out.length >= 40) break;
   }
@@ -456,16 +646,7 @@ export async function resolveAddonStreams(addons: LocalAddon[], kind: "movie" | 
   for (const addon of addons) {
     if (!addon.enabled || !addon.manifest.resources.includes("stream")) continue;
     try {
-      const candidates: string[] = [];
-      if (id.startsWith("tt")) candidates.push(id);
-      if (options.imdbId) candidates.push(options.imdbId);
-      if (!id.startsWith("addon:")) candidates.push(id.startsWith("tmdb:") ? id : "tmdb:" + kind + ":" + id);
-      else candidates.push(id);
-      let requestId = "";
-      for (const candidate of candidates) {
-        const withEpisode = kind === "series" && options.season !== undefined && options.episode !== undefined && !candidate.endsWith(`:${options.season}:${options.episode}`) ? candidate + ":" + options.season + ":" + options.episode : candidate;
-        if (addonSupports(addon.manifest, "stream", kind, withEpisode)) { requestId = withEpisode; break; }
-      }
+      const requestId = addonStreamRequestId(addon, kind, id, options);
       if (!requestId) continue;
       const sources = await fetchAddonStreams(addon, kind, requestId, account);
       out.push(...sources);

@@ -45,16 +45,16 @@ func TestDiscovery(t *testing.T) {
 		t.Fatal("cache")
 	}
 	q = lookup{Kind: "tv", Feed: "details", ID: 9, Page: 1, Language: "fr"}
-	body = `{"id":9,"name":"Rain","episode_run_time":[42],"credits":{"cast":[{"name":"Sky","character":"Pilot","profile_path":"/person.jpg"}],"crew":[{"name":"Lee","job":"Director"}]},"seasons":[{"season_number":1}],"images":{"logos":[{"file_path":"/logo.png","iso_639_1":"en"}]},"videos":{"results":[{"site":"Vimeo","key":"x","name":"Bad","type":"Trailer"},{"site":"YouTube","key":"zzzzzzzz","name":"Teaser","type":"Teaser","iso_639_1":"en"},{"site":"YouTube","key":"abc12345","name":"Trailer","type":"Trailer","iso_639_1":"fr","official":true}]},"recommendations":{"results":[{"id":10,"name":"Snow"}]}}`
+	body = `{"id":9,"name":"Rain","episode_run_time":[42],"credits":{"cast":[{"name":"Sky","character":"Pilot","profile_path":"/person.jpg"}],"crew":[{"name":"Lee","job":"Director"}]},"seasons":[{"season_number":1,"name":"Season 1","poster_path":"/season.jpg","episode_count":8,"air_date":"2024-01-01"}],"images":{"logos":[{"file_path":"/logo.png","iso_639_1":"en"}]},"videos":{"results":[{"site":"Vimeo","key":"x","name":"Bad","type":"Trailer"},{"site":"YouTube","key":"zzzzzzzz","name":"Teaser","type":"Teaser","iso_639_1":"en"},{"site":"YouTube","key":"abc12345","name":"Trailer","type":"Trailer","iso_639_1":"fr","official":true}]},"recommendations":{"results":[{"id":10,"name":"Snow"}]}}`
 	p, err := run(q)
-	if err != nil || p.Items[0].Runtime != 42 || len(p.Items[0].Cast) != 1 || p.Items[0].Cast[0].Name != "Sky" || p.Items[0].Cast[0].Role != "Pilot" || p.Items[0].Cast[0].Profile != "/person.jpg" || p.Items[0].Logo != "/logo.png" || len(p.Items[0].Trailers) != 2 || p.Items[0].Trailers[0].Key != "abc12345" || p.Items[0].Trailers[0].Language != "fr" || !p.Items[0].Trailers[0].Official || p.Items[0].Related[0].ID != "tmdb:tv:10" {
+	if err != nil || p.Items[0].Runtime != 42 || len(p.Items[0].Cast) != 1 || p.Items[0].Cast[0].Name != "Sky" || p.Items[0].Cast[0].Role != "Pilot" || p.Items[0].Cast[0].Profile != "/person.jpg" || p.Items[0].Logo != "/logo.png" || len(p.Items[0].Trailers) != 2 || p.Items[0].Trailers[0].Key != "abc12345" || p.Items[0].Trailers[0].Language != "fr" || !p.Items[0].Trailers[0].Official || p.Items[0].Related[0].ID != "tmdb:tv:10" || p.Items[0].Seasons[0].Poster != "/season.jpg" || p.Items[0].Seasons[0].EpisodeCount != 8 {
 		t.Fatal("details")
 	}
 	n := 1
 	q.Season = &n
-	body = `{"episodes":[{"id":12,"season_number":1,"episode_number":2,"name":"Dawn","overview":"A start","still_path":"/ep.jpg","air_date":"2024-01-01"}]}`
+	body = `{"episodes":[{"id":12,"season_number":1,"episode_number":2,"name":"Dawn","overview":"A start","still_path":"/ep.jpg","air_date":"2024-01-01","vote_average":8.5}]}`
 	p, err = run(q)
-	if err != nil || p.Items[0].Episodes[0].Number != 2 || p.Items[0].Episodes[0].Still != "/ep.jpg" || p.Items[0].Episodes[0].Date != "2024-01-01" {
+	if err != nil || p.Items[0].Episodes[0].Number != 2 || p.Items[0].Episodes[0].Still != "/ep.jpg" || p.Items[0].Episodes[0].Date != "2024-01-01" || p.Items[0].Episodes[0].Rating != 8.5 {
 		t.Fatal("episodes")
 	}
 	q = lookup{Feed: "search", Kind: "tv", Query: "sky & rain", Page: 1}

@@ -331,8 +331,10 @@ export type Chapter = {
   ID: number;
   Runtime: number;
   Still?: string;
+  Poster?: string;
   Date?: string;
   EpisodeCount?: number;
+  Rating?: number;
 };
 export type Credit = { ID?: number; Name: string; Role: string; Profile?: string };
 export type PersonCredit = {
@@ -434,12 +436,25 @@ export interface CommunityEntry {
   checked: string;
   enabled: boolean;
 }
+export type SourceAudioFlags = "sub" | "dub" | "dual" | "multi" | "original" | "subtitles";
 export type ResolvedSource = {
   provider: string;
   name: string;
   url?: string;
   kind: "https" | "info" | "unsupported";
   detail?: string;
+  providerId?: string;
+  resolution?: string;
+  hdr?: string[];
+  videoCodec?: string;
+  audioCodec?: string;
+  audioChannels?: string;
+  size?: string;
+  sizeBytes?: number;
+  audioLanguages?: string[];
+  subtitleLanguages?: string[];
+  flags?: SourceAudioFlags[];
+  metadataSource?: "provider" | "player";
 };
 
 export type ProviderState = {

@@ -190,11 +190,13 @@ type image struct {
 type part struct {
 	ID, Runtime    int
 	Name, Overview string
-	Number         int    `json:"episode_number"`
-	Season         int    `json:"season_number"`
-	Still          string `json:"still_path"`
-	Date           string `json:"air_date"`
-	EpisodeCount   int    `json:"episode_count"`
+	Number         int     `json:"episode_number"`
+	Season         int     `json:"season_number"`
+	Still          string  `json:"still_path"`
+	Poster         string  `json:"poster_path"`
+	Date           string  `json:"air_date"`
+	EpisodeCount   int     `json:"episode_count"`
+	Rating         float64 `json:"vote_average"`
 }
 
 func (p part) MarshalJSON() ([]byte, error) {
@@ -203,8 +205,10 @@ func (p part) MarshalJSON() ([]byte, error) {
 		Name, Overview string
 		Season, Number int
 		Still, Date    string
-		EpisodeCount   int
-	}{p.ID, p.Runtime, p.Name, p.Overview, p.Season, p.Number, p.Still, p.Date, p.EpisodeCount})
+		Poster         string  `json:"Poster,omitempty"`
+		EpisodeCount   int     `json:"EpisodeCount,omitempty"`
+		Rating         float64 `json:"Rating,omitempty"`
+	}{p.ID, p.Runtime, p.Name, p.Overview, p.Season, p.Number, p.Still, p.Date, p.Poster, p.EpisodeCount, p.Rating})
 }
 
 type rawTitle struct {
@@ -574,7 +578,11 @@ func normalize(t rawTitle, kind string, detail bool, preferred string) (media, b
 	}
 	for _, s := range t.Seasons {
 		if s.Season >= 0 && s.Season <= 999 && len(m.Seasons) < 100 {
-			m.Seasons = append(m.Seasons, part{Name: clean(s.Name, 256), Season: s.Season, Date: clean(s.Date, 10), EpisodeCount: s.EpisodeCount})
+			poster := ""
+			if imagePath.MatchString(s.Poster) {
+				poster = s.Poster
+			}
+			m.Seasons = append(m.Seasons, part{Name: clean(s.Name, 256), Season: s.Season, Date: clean(s.Date, 10), Poster: poster, EpisodeCount: s.EpisodeCount})
 		}
 	}
 	videoKey := regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -1110,6 +1118,12 @@ func (c *catalogue) fetch(ctx context.Context, path string, q lookup) (resultPag
 				e.Date = clean(e.Date, 10)
 				if !imagePath.MatchString(e.Still) {
 					e.Still = ""
+				}
+				if !imagePath.MatchString(e.Poster) {
+					e.Poster = ""
+				}
+				if e.Rating < 0 || e.Rating > 10 {
+					e.Rating = 0
 				}
 				m.Episodes = append(m.Episodes, e)
 			}
