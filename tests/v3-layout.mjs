@@ -213,6 +213,15 @@ try {
   await guest.getByRole("tab", { name: /Watchlist/ }).click();
   await guest.getByText("Moonlight", { exact: true }).last().waitFor();
   assert.ok(!(await guest.locator("body").innerText()).includes("tmdb:"), "saved library cards never expose canonical IDs");
+  await guest.locator(".mv-sidebar nav button", { hasText: "Search" }).click();
+  await guest.getByLabel("Search movies, series and people").fill("Solo");
+  const clearCenter = await guest.getByRole("button", { name: "Clear search" }).evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    const icon = button.querySelector("svg").getBoundingClientRect();
+    return { dx: Math.abs((box.left + box.width / 2) - (icon.left + icon.width / 2)), dy: Math.abs((box.top + box.height / 2) - (icon.top + icon.height / 2)), size: Math.min(box.width, box.height) };
+  });
+  assert.ok(clearCenter.dx < 1.2 && clearCenter.dy < 1.2, "icon button SVG stays centered");
+  assert.ok(clearCenter.size >= 32, "icon button keeps accessible interaction target");
   await guest.close();
   console.log("V3 shell, cast, shelf, responsive and guest metadata flow assertions passed");
 } finally {

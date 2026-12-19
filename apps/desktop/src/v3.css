@@ -1049,3 +1049,6 @@ button.mv-icon-btn svg, .mv-toast-close svg, .mv-btn svg, .mv-sidebar-toggle svg
 .mv-section-note { color: #918da5; font-size: .8rem; font-weight: 400; margin-inline-start: auto; }
 .mv-provider-row { grid-template-columns: 42px minmax(0, 1fr) auto auto auto; }
 @media (max-width: 900px) { .mv-section-note { display: none; } }
+
+.mv-startup-detail { max-width: 54ch; text-align: center; color: #aaa6bc; font-size: .9rem; line-height: 1.55; margin: 0; }
+.mv-startup .mv-actions { margin-top: 8px; justify-content: center; }

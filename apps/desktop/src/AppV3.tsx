@@ -1292,6 +1292,22 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
   const [passwordConfirm, setPasswordConfirm] = useState("");
   const [passwordError, setPasswordError] = useState("");
   const [passwordBusy, setPasswordBusy] = useState(false);
+  const [externalPlayer, setExternalPlayer] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem("movirune:external") === "yes");
+  const [storageUsage, setStorageUsage] = useState({ total: 0, mediaCache: 0, recent: 0, other: 0 });
+  useEffect(() => {
+    if (section !== "Storage") return;
+    let total = 0; let mediaCache = 0; let recent = 0;
+    try {
+      for (let index = 0; index < localStorage.length; index += 1) {
+        const key = localStorage.key(index) ?? "";
+        const bytes = new Blob([key + (localStorage.getItem(key) ?? "")]).size;
+        total += bytes;
+        if (key.startsWith("movirune:media-cache:")) mediaCache += bytes;
+        else if (key === "movirune:recent-searches") recent += bytes;
+      }
+    } catch { /* storage unavailable */ }
+    setStorageUsage({ total, mediaCache, recent, other: Math.max(0, total - mediaCache - recent) });
+  }, [section, message]);
   useEffect(() => {
     if (section !== "Devices" || !session) return;
     setSessionsLoading(true);
@@ -1352,7 +1368,7 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
           <section className="mv-settings-section"><h2>Profiles</h2><p>Current profile: <b>{profile?.name ?? "Guest"}</b></p><button className="mv-btn primary" onClick={onProfileSwitch}>Switch or manage profiles</button></section>
         )}
         {section === "Playback" && (
-          <section className="mv-settings-section"><h2>Playback</h2><label className="mv-field">Preferred language<select value={currentPrefs.language ?? "en"} onChange={(e) => void updatePrefs({ language: e.target.value })}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label><label className="mv-switch-row"><span>Autoplay next episode</span><input type="checkbox" checked={currentPrefs.autoplay ?? false} onChange={(e) => void updatePrefs({ autoplay: e.currentTarget.checked })} /></label><label className="mv-field">Source sorting<select value={currentPrefs.sourceSort ?? "best"} onChange={(e) => void updatePrefs({ sourceSort: e.currentTarget.value as "best" | "name" | "provider" })}><option value="best">Provider order</option><option value="name">Source name</option><option value="provider">Provider</option></select></label>
+          <section className="mv-settings-section"><h2>Playback</h2><label className="mv-field">Preferred language<select value={currentPrefs.language ?? "en"} onChange={(e) => void updatePrefs({ language: e.target.value })}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label><label className="mv-switch-row"><span>Autoplay next episode</span><input type="checkbox" checked={currentPrefs.autoplay ?? false} onChange={(e) => void updatePrefs({ autoplay: e.currentTarget.checked })} /></label><label className="mv-switch-row"><span>Open stream playback in a separate player window</span><input type="checkbox" checked={externalPlayer} onChange={(e) => { const next = e.currentTarget.checked; setExternalPlayer(next); localStorage.setItem("movirune:external", next ? "yes" : "no"); onToast("Player window preference saved."); }} /></label><label className="mv-field">Source sorting<select value={currentPrefs.sourceSort ?? "best"} onChange={(e) => void updatePrefs({ sourceSort: e.currentTarget.value as "best" | "name" | "provider" })}><option value="best">Provider order</option><option value="name">Source name</option><option value="provider">Provider</option></select></label>
             <p className="mv-muted">Native hardware decoding and source selection use the active desktop player engine. Cinematic pause timers remain 2.5 s playing and 3 s paused.</p></section>
         )}
         {section === "Audio" && (
@@ -1362,13 +1378,18 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
           <section className="mv-settings-section"><h2>Subtitles</h2><label className="mv-field">Preferred subtitles<select value={currentPrefs.subtitles ?? "off"} onChange={(e) => void updatePrefs({ subtitles: e.target.value })}><option value="off">Off</option><option value="auto">Automatic</option>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label><p className="mv-muted">Preserve external SubRip import and styling controls inside the native player.</p></section>
         )}
         {section === "Storage" && (
-          <section className="mv-settings-section"><h2>Storage</h2><p>Local profile state is stored in local browser/native storage; guest state uses bounded SQLite/local persistence. Clearing account data is available from sign-out.</p><p className="mv-muted">No centralized media or artwork files are stored by Movirune.</p></section>
+          <section className="mv-settings-section"><h2>Storage</h2><p>Local profile state is stored in local browser/native storage; guest state uses bounded SQLite/local persistence. Clearing account data is available from sign-out.</p>
+            <dl className="mv-details"><div><dt>Local storage reported by WebView</dt><dd>{(storageUsage.total / 1024).toFixed(1)} KB</dd></div><div><dt>Saved metadata cache</dt><dd>{(storageUsage.mediaCache / 1024).toFixed(1)} KB</dd></div><div><dt>Recent searches</dt><dd>{(storageUsage.recent / 1024).toFixed(1)} KB</dd></div><div><dt>Other local preferences</dt><dd>{(storageUsage.other / 1024).toFixed(1)} KB</dd></div></dl>
+            <div className="mv-actions"><button type="button" className="mv-btn" disabled={storageUsage.mediaCache === 0 && storageUsage.recent === 0} onClick={() => { if (!window.confirm("Clear cached metadata and recent searches? Saved titles, watchlist, progress and settings are preserved.")) return; for (let index = localStorage.length - 1; index >= 0; index -= 1) { const key = localStorage.key(index) ?? ""; if (key.startsWith("movirune:media-cache:") || key === "movirune:recent-searches") localStorage.removeItem(key); } setMessage("Metadata cache and recent searches cleared."); onToast("Cache cleared."); }}>Clear metadata cache</button></div>
+            <p className="mv-muted">No centralized media or artwork files are stored by Movirune. Local database usage is managed by the native app data directory.</p></section>
         )}
         {section === "Devices" && (
           <section className="mv-settings-section"><h2>Connected devices</h2>{session ? <>{sessionsLoading && <p className="mv-muted">Loading sessions…</p>}{sessions.length === 0 && !sessionsLoading ? <p className="mv-muted">No active sessions were returned.</p> : null}{sessions.map((d) => <article className="mv-card" key={d.id}><b>{d.device}</b><small>{session.current === d.id ? "This device" : d.id} · expires {new Date(d.expires_at).toLocaleString()}</small>{session.current !== d.id && <button className="mv-btn" onClick={() => void api?.revoke(d.id).then(() => { setSessions(sessions.filter((x) => x.id !== d.id)); onToast("Session revoked."); }, () => setMessage("Unable to revoke that session."))}>Revoke</button>}</article>)}<p role="status">{message}</p><button className="mv-btn" onClick={() => { setSessionsLoading(true); api?.sessions().then(setSessions, () => setMessage("Unable to load sessions.")).finally(() => setSessionsLoading(false)); }}>Refresh sessions</button></> : <p>Sign in to manage device sessions.</p>}</section>
         )}
         {section === "Advanced" && (
-          <section className="mv-settings-section"><h2>Advanced</h2><dl className="mv-details"><div><dt>Account environment</dt><dd>{environment}</dd></div><div><dt>Account service</dt><dd>{endpoint || "Not configured"}</dd></div>{Object.entries(diagnostics).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></section>
+          <section className="mv-settings-section"><h2>Advanced</h2><dl className="mv-details"><div><dt>Account environment</dt><dd>{environment}</dd></div><div><dt>Account service</dt><dd>{endpoint || "Not configured"}</dd></div>{Object.entries(diagnostics).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+            <div className="mv-actions"><button type="button" className="mv-btn" onClick={() => { void navigator.clipboard?.writeText(JSON.stringify({ environment, endpoint, diagnostics }, null, 2)).then(() => onToast("Redacted diagnostics copied."), () => onToast("Unable to copy diagnostics.")); }}>Copy redacted diagnostics</button></div>
+            <p className="mv-muted">Diagnostics contain environment, diagnostics, rendering and playback capability fields only. Credentials and tokens are excluded.</p></section>
         )}
         {section === "About" && (
           <section className="mv-settings-section mv-about">
@@ -1410,7 +1431,9 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
 }
 
 export default function AppV3() {
-  const [boot, setBoot] = useState(true);
+  const [bootState, setBootState] = useState<"booting" | "checking" | "restoring" | "recoverable" | "ready">("booting");
+  const [bootError, setBootError] = useState("");
+  const [bootRetry, setBootRetry] = useState(0);
   const [stage, setStage] = useState<"auth" | "profiles" | "main">("auth");
   const [endpoint, setEndpoint] = useState(isTauri() ? "" : browserEndpoint);
   const [environment, setEnvironment] = useState(isTauri() ? "" : "browser");
@@ -1546,6 +1569,7 @@ export default function AppV3() {
   useEffect(() => {
     let active = true;
     async function init() {
+      if (active) { setBootState("checking"); setBootError(""); }
       let origin = isTauri() ? "" : browserEndpoint;
       let env = isTauri() ? "browser" : "browser";
       if (isTauri()) {
@@ -1559,15 +1583,23 @@ export default function AppV3() {
       if (storedGuest) setGuest(storedGuest);
       setEndpoint(origin); setEnvironment(env);
       if (origin && isTauri() && env !== "guest") {
+        setBootState("restoring");
         try {
           const client = nativeAccount(origin, true);
           await client.restore();
           const me = await client.api.me();
           const profiles = await client.api.profiles();
           if (active) { setSession({ api: client.api, account: me.account, current: me.session, profiles }); setStage("profiles"); }
-        } catch { /* no remembered session, expired session or unavailable service */ }
+        } catch (failure) {
+          if (active && failure instanceof AccountError && [502, 503, 507].includes(failure.status)) {
+            setBootError(failure.status === 507 ? "Secure credential storage is unavailable. Retry or continue to sign in without restoring the saved session." : "The account service could not be reached to restore your saved session. Retry, or continue to sign in. Your remembered credential was not erased.");
+            setBootState("recoverable");
+            return;
+          }
+          if (active && failure instanceof AccountError && failure.status === 401) setError("Your saved session expired or was revoked. Sign in again.");
+        }
       }
-      if (active) { setBoot(false); setStage((current) => current === "profiles" ? current : "auth"); }
+      if (active) { setBootState("ready"); setStage((current) => current === "profiles" ? current : "auth"); }
     }
     void init();
     const onKey = (event: KeyboardEvent) => {
@@ -1575,7 +1607,7 @@ export default function AppV3() {
     };
     window.addEventListener("keydown", onKey);
     return () => { active = false; window.removeEventListener("keydown", onKey); };
-  }, []);
+  }, [bootRetry]);
 
   const saveGuest = useCallback((next: Guest) => { setGuest(next); void persistGuest(next); }, []);
   const refreshView = useCallback(() => setTick((n) => n + 1), []);
@@ -1885,7 +1917,16 @@ export default function AppV3() {
   const series = useDiscovery(discoveryApi, profileId, page === "Series" && discoveryApi ? { kind: "tv", feed: "trending", page: 1, language: preferredLanguage } : undefined);
   const posterWall = useDiscovery(discoveryApi, profileId, page === "Search" && !debounced && discoveryApi ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
 
-  if (boot) return <div className="mv-startup"><div className="mv-startup-mark"><Logo /><span className="mv-startup-line" /></div><p>Preparing Movirune…</p></div>;
+  if (bootState !== "ready") return (
+    <div className="mv-startup" role="status" aria-live="polite">
+      <div className="mv-startup-mark"><Logo /><span className="mv-startup-line" /></div>
+      <p>{bootState === "restoring" ? "Restoring your session…" : bootState === "checking" ? "Checking your account service…" : bootState === "recoverable" ? "Account service unavailable" : "Starting Movirune…"}</p>
+      {bootState === "recoverable" && <>
+        <p className="mv-startup-detail">{bootError}</p>
+        <div className="mv-actions"><button type="button" className="mv-btn primary" onClick={() => setBootRetry((value) => value + 1)}>Retry</button><button type="button" className="mv-btn ghost" onClick={() => { setBootState("ready"); setStage("auth"); }}>Continue to sign in</button></div>
+      </>}
+    </div>
+  );
 
   if (stage === "auth") return (
     <div className="mv-auth">

@@ -150,7 +150,7 @@ async fn keyring(host: &str, action: &'static str, secret: Option<String>) -> Re
             .args(["application", "org.movirune.desktop", "origin", &host])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|_| 503u16)?;
         let mut input = child.stdin.take().ok_or(503u16)?;
@@ -158,6 +158,13 @@ async fn keyring(host: &str, action: &'static str, secret: Option<String>) -> Re
         drop(input);
         let output = child.wait_with_output().map_err(|_| 503u16)?;
         if !wrote || !output.status.success() {
+            if action == "lookup" && output.status.code() == Some(1) {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                if stderr.trim().is_empty() {
+                    // No remembered credential exists on this device.
+                    return Err(401);
+                }
+            }
             return Err(503);
         }
         let text = String::from_utf8(output.stdout).map_err(|_| 503u16)?;
