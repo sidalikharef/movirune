@@ -161,7 +161,7 @@ export function addonPlaybackSummary(manifest: ManifestInfo): { declaresStream: 
   }
   return {
     declaresStream: true,
-    text: "Declares playback sources. Native playback supports direct HTTPS progressive media and authorized HLS/DASH adaptive streams after transport validation; torrent/P2P sources, external links and YouTube sources are reported as unsupported.",
+    text: "Declares playback sources. Native playback supports direct HTTPS progressive media and authorized HLS/DASH adaptive streams after transport validation, plus opt-in BitTorrent P2P playback on Linux; external links and YouTube sources are reported as unsupported.",
   };
 }
 
@@ -577,6 +577,25 @@ function mediaUrlSupported(raw: string): { url?: string; reason?: string } {
   return { url: url.href };
 }
 
+export function parseTorrentSource(stream: Record<string, unknown>): { infoHash: string; trackers?: string[]; fileHint?: string; fileIdx?: number } | null {
+  const rawHash = typeof stream.infoHash === "string" ? stream.infoHash.trim().toLowerCase() : "";
+  if (!/^[a-f0-9]{40}$/.test(rawHash)) return null;
+  const behavior = (stream.behaviorHints ?? {}) as Record<string, unknown>;
+  const rawSources = [
+    ...(Array.isArray(stream.sources) ? stream.sources : []),
+    ...(Array.isArray(stream.trackers) ? stream.trackers : []),
+  ];
+  const trackers = rawSources
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.replace(/^tracker:/i, "").trim())
+    .filter((item) => item.length <= 512 && /^(https?|udp):\/\//i.test(item) && !/[\u0000-\u001f]/.test(item))
+    .slice(0, 16);
+  const fileHint = typeof behavior.filename === "string" ? behavior.filename.slice(0, 120) : undefined;
+  const rawIdx = typeof stream.fileIdx === "number" ? stream.fileIdx : typeof stream.file_idx === "number" ? stream.file_idx : undefined;
+  const fileIdx = rawIdx !== undefined && Number.isSafeInteger(rawIdx) && rawIdx >= 0 && rawIdx < 4096 ? rawIdx : undefined;
+  return { infoHash: rawHash, ...(trackers.length ? { trackers } : {}), ...(fileHint ? { fileHint } : {}), ...(fileIdx !== undefined ? { fileIdx } : {}) };
+}
+
 export async function fetchAddonStreams(addon: LocalAddon, type: "movie" | "series", id: string, account?: string): Promise<ResolvedSource[]> {
   if (!isTauri()) return [];
   if (!addonSupports(addon.manifest, "stream", type, id)) return [];
@@ -596,7 +615,9 @@ export async function fetchAddonStreams(addon: LocalAddon, type: "movie" | "seri
       if (checked.url) out.push({ provider: addon.manifest.name, name, url: checked.url, kind: "https", detail: combined, transport: sourceTransport(checked.url), ...meta });
       else out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, checked.reason].filter(Boolean).join(" · "), ...meta });
     } else if (stream.infoHash) {
-      out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, "P2P/torrent stream is not supported"].filter(Boolean).join(" · "), ...meta });
+      const p2p = parseTorrentSource(stream);
+      if (p2p) out.push({ provider: addon.manifest.name, name, kind: "p2p", detail: combined, transport: "p2p", ...p2p, ...meta });
+      else out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, "P2P/torrent stream has an invalid info hash"].filter(Boolean).join(" · "), ...meta });
     } else if (stream.externalUrl) {
       out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, "External link is not a native playback source"].filter(Boolean).join(" · "), ...meta });
     } else if (stream.ytId) {

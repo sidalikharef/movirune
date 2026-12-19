@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import type { Accounts, CommunityEntry, ResolvedSource } from "@movirune/api-client";
-import { addonStreamRequestId, fetchAddonStreams, languageDisplayName, languageFlag, languageKey, type LocalAddon } from "./addonTransport";
+import { addonStreamRequestId, fetchAddonStreams, fetchAddonSubtitles, languageDisplayName, languageFlag, languageKey, type AddonSubtitle, type LocalAddon } from "./addonTransport";
 import { formatClock } from "./cinematic";
 import { resumeSeconds } from "./local";
 
@@ -43,6 +43,7 @@ type ProviderItem = {
   error?: string;
 };
 type WatchSource = ResolvedSource & { providerKey: string };
+type WatchSubtitle = AddonSubtitle & { providerKey: string; providerName: string };
 type AudioMode = "any" | "original" | "dubbed" | "subbed" | "dual" | "multi";
 type SortMode = "recommended" | "quality" | "preferred-audio" | "preferred-subtitle" | "smallest" | "largest" | "provider";
 type WatchProgress = { position: number; duration: number; completed: boolean };
@@ -56,11 +57,13 @@ const iconPaths: Record<string, string> = {
 function Icon({ name, size = 20 }: { name: string; size?: number }) {
   return <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={iconPaths[name] ?? iconPaths.Info} /></svg>;
 }
-function playable(source: { kind: string; url?: string }) {
-  return source.kind === "https" && Boolean(source.url && /^https:\/\//.test(source.url));
+function playable(source: { kind: string; url?: string; infoHash?: string }) {
+  if (source.kind === "https") return Boolean(source.url && /^https:\/\//.test(source.url));
+  return source.kind === "p2p" && Boolean(source.infoHash && /^[a-f0-9]{40}$/i.test(source.infoHash));
 }
 function transportLabel(source: { transport?: string; kind: string }) {
   if (!playable(source)) return source.kind === "info" ? "Information only" : "Unsupported transport";
+  if (source.kind === "p2p" || source.transport === "p2p") return "BitTorrent P2P · opt-in";
   if (source.transport === "hls") return "HLS adaptive · playable";
   if (source.transport === "dash") return "DASH adaptive · playable";
   return "HTTPS progressive · playable";
@@ -146,7 +149,7 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
   preferredAudio?: string;
   preferredSubtitles?: string;
   hidden?: boolean;
-  onPlay: (source: ResolvedSource, start: number) => void;
+  onPlay: (source: ResolvedSource, start: number, subtitle?: { url: string; label: string }) => void;
   onClose: () => void;
   onManageAddons: () => void;
 }) {
@@ -164,11 +167,14 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
   const [sortMode, setSortMode] = useState<SortMode>("recommended");
   const [fromBeginning, setFromBeginning] = useState(false);
   const [selectedKey, setSelectedKey] = useState("");
+  const [p2pOptIn, setP2pOptIn] = useState(false);
+  const [subtitleOptions, setSubtitleOptions] = useState<WatchSubtitle[]>([]);
+  const [subtitleKey, setSubtitleKey] = useState("");
   const [animePreference, setAnimePreference] = useState<"any" | "sub" | "dub">(() => {
     try { const value = localStorage.getItem("movirune:anime-mode"); return value === "sub" || value === "dub" ? value : "any"; } catch { return "any"; }
   });
   const requestId = useRef(0);
-  const sourceKey = (source: WatchSource) => source.providerKey + ":" + (source.url || source.name) + ":" + (source.detail || "");
+  const sourceKey = (source: WatchSource) => source.providerKey + ":" + (source.url || source.infoHash || source.name) + ":" + (source.detail || "");
 
   const streamIdFor = useCallback((addon: LocalAddon) => {
     if (target.sourceKind === "addon") return target.sourceBaseId ?? target.mediaId;
@@ -177,6 +183,7 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
 
   const runProvider = useCallback(async (provider: ProviderItem, generation: number, replace: boolean) => {
     if (!provider.addon && !provider.legacy) return;
+    const subtitleProvider = provider.addon;
     try {
       let list: ResolvedSource[];
       if (provider.addon) {
@@ -191,16 +198,30 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
       const enriched: WatchSource[] = list.map((item) => ({ ...item, providerKey: provider.key, providerId: item.providerId || provider.addon?.manifest.id || provider.key, provider: item.provider || provider.name }));
       setSources((current) => [...(replace ? current.filter((item) => item.providerKey !== provider.key) : current), ...enriched]);
       setProviders((current) => current.map((item) => item.key === provider.key ? { ...item, status: "done", error: undefined } : item));
+      if (subtitleProvider && subtitleProvider.manifest.resources.includes("subtitles")) {
+        const subtitleRequest = provider.addon && addonStreamRequestId(subtitleProvider, target.mediaType, target.mediaId, { imdbId: target.imdbId, season: target.episode?.season, episode: target.episode?.number });
+        if (subtitleRequest) {
+          try {
+            const subtitles = await fetchAddonSubtitles(subtitleProvider, target.mediaType, subtitleRequest, account);
+            if (generation !== requestId.current) return;
+            setSubtitleOptions((current) => [
+              ...current.filter((item) => item.providerKey !== provider.key),
+              ...subtitles.map((item) => ({ ...item, providerKey: provider.key, providerName: provider.name })),
+            ]);
+          } catch { if (generation === requestId.current) setSubtitleOptions((current) => current.filter((item) => item.providerKey !== provider.key)); }
+        }
+      }
     } catch (error) {
       if (generation !== requestId.current) return;
       setSources((current) => current.filter((item) => !replace || item.providerKey !== provider.key));
+      setSubtitleOptions((current) => current.filter((item) => item.providerKey !== provider.key));
       setProviders((current) => current.map((item) => item.key === provider.key ? { ...item, status: "error", error: failureMessage(error) } : item));
     }
   }, [api, profile, account, target, streamIdFor]);
 
   useEffect(() => {
     const generation = ++requestId.current;
-    setSources([]); setProviders([]); setFatal(""); setEmptyReason(""); setLoading(true); setSelectedKey("");
+    setSources([]); setProviders([]); setFatal(""); setEmptyReason(""); setLoading(true); setSelectedKey(""); setP2pOptIn(false); setSubtitleOptions([]); setSubtitleKey("");
     const run = async () => {
       let discovered: ProviderItem[] = [];
       if (target.sourceKind === "addon") {
@@ -299,10 +320,13 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
     void runProvider(provider, requestId.current, true);
   };
   const startPlayback = (source: WatchSource) => {
-    if (!playable(source) || !source.url) return;
+    if (!playable(source)) return;
+    if (source.kind === "p2p" && (!p2pOptIn || !source.infoHash)) return;
+    if (source.kind === "https" && !source.url) return;
     setSelectedKey(sourceKey(source));
     const start = progress && !progress.completed && !fromBeginning ? resumeSeconds(progress) : 0;
-    onPlay(source, start);
+    const chosenSubtitle = subtitleOptions.find((item) => item.providerKey + ":" + item.id + ":" + item.url === subtitleKey);
+    onPlay(source, start, chosenSubtitle ? { url: chosenSubtitle.url, label: [chosenSubtitle.providerName, chosenSubtitle.lang, chosenSubtitle.id].filter(Boolean).join(" · ") } : undefined);
   };
   const artworkUrl = target.episode?.still || target.backdrop || "";
   const isSeries = target.mediaType === "series";
@@ -340,6 +364,8 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
             <label className="mv-watch-filter"><span>Subtitles</span><select aria-label="Subtitle language filter" value={subtitleLanguageFilter} onChange={(event) => setSubtitleLanguageFilter(event.currentTarget.value)}><option value="all">Any subtitles</option>{subtitleLanguageOptions.map((value) => <option key={value} value={value}>{[languageFlag(value), languageDisplayName(value)].filter(Boolean).join(" ")}</option>)}</select></label>
             {target.anime && <label className="mv-watch-filter"><span>Anime preference</span><select aria-label="Anime preference" value={animePreference} onChange={(event) => { const next = event.currentTarget.value as "any" | "sub" | "dub"; setAnimePreference(next); try { if (next === "any") localStorage.removeItem("movirune:anime-mode"); else localStorage.setItem("movirune:anime-mode", next); } catch { /* best effort */ } if (next === "sub") setAudioMode("subbed"); else if (next === "dub") setAudioMode("dubbed"); else setAudioMode("any"); }}><option value="any">Any experience</option><option value="sub">Subtitled</option><option value="dub">Dubbed</option></select></label>}
           </div>
+          {subtitleOptions.length > 0 && <label className="mv-watch-filter mv-watch-subtitle-file"><span>Subtitle file</span><select aria-label="Subtitle file" value={subtitleKey} onChange={(event) => setSubtitleKey(event.currentTarget.value)}><option value="">None</option>{subtitleOptions.map((item) => <option key={item.providerKey + ":" + item.id + ":" + item.url} value={item.providerKey + ":" + item.id + ":" + item.url}>{[item.providerName, item.lang || "Subtitle", item.id].filter(Boolean).join(" · ")}</option>)}</select></label>}
+          {sources.some((source) => source.kind === "p2p") && <div className="mv-watch-p2p"><label><input type="checkbox" checked={p2pOptIn} onChange={(event) => setP2pOptIn(event.currentTarget.checked)} /><span>Allow BitTorrent/P2P playback for this session</span></label><p>Opt-in only. Movirune contacts peers, trackers or DHT directly, other peers can see your IP address, media downloads to the app cache and pieces may be uploaded to peers. Nothing is relayed through Movirune.</p></div>}
           <p className="mv-watch-note">Source details are provider-reported until native playback confirms tracks and decoding.</p>
         </div>
 
@@ -355,6 +381,7 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
             <div className="mv-watch-sources">
               {filtered.map((source, index) => {
                 const supported = playable(source);
+                const allowed = supported && (source.kind !== "p2p" || p2pOptIn);
                 const key = sourceKey(source);
                 const flagLabels = sourceFlagLabels(source, target);
                 const technical = [source.resolution, ...(source.hdr ?? []), source.videoCodec, source.audioCodec ? source.audioCodec + (source.audioChannels ? " " + source.audioChannels : "") : source.audioChannels, source.size].filter(Boolean) as string[];
@@ -363,7 +390,7 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
                   <div className="mv-watch-source-head">
                     <span className="mv-watch-provider-icon">{logo ? <img src={logo} alt="" /> : providerName(source.providerKey).slice(0, 1).toUpperCase()}</span>
                     <div className="mv-watch-source-title"><b>{source.provider || providerName(source.providerKey)}</b><small>{source.name}</small></div>
-                    <span className="mv-watch-source-play">{supported ? <Icon name="Play" size={18} /> : <span>Unsupported</span>}</span>
+                    <span className="mv-watch-source-play">{allowed ? <Icon name="Play" size={18} /> : <span>{supported ? "Enable P2P opt-in" : "Unsupported"}</span>}</span>
                   </div>
                   {technical.length > 0 && <div className="mv-watch-tags">{technical.map((item) => <span key={item}>{item}</span>)}</div>}
                   {flagLabels.length > 0 && <div className="mv-watch-flags">{flagLabels.map((label) => <span key={label}>{label}</span>)}</div>}
@@ -372,7 +399,7 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
                   {!technical.length && !source.detail && <p className="mv-watch-source-detail">Technical details not reported by this provider.</p>}
                   <div className="mv-watch-source-meta"><span>{source.metadataSource === "player" ? "Confirmed by native player" : "Provider-reported"}</span><span>{transportLabel(source)}</span></div>
                 </>;
-                return supported
+                return allowed
                   ? <button type="button" className={"mv-watch-source" + (selectedKey === key ? " selected" : "")} key={key + ":" + index} aria-label={"Play " + source.name + " from " + (source.provider || providerName(source.providerKey)) + (source.resolution ? " " + source.resolution : "")} onClick={() => startPlayback(source)}>{content}</button>
                   : <div className="mv-watch-source is-unsupported" key={key + ":" + index} aria-disabled="true">{content}</div>;
               })}

@@ -48,12 +48,17 @@ fn main() {
             "choose_local_file",
             "play_local",
             "play_stream",
+            "load_subtitle_url",
             "addon_fetch",
             "addon_secret_set",
             "addon_secret_lookup",
             "addon_secret_delete",
             "addon_config_get",
             "addon_config_set",
+            "p2p_play",
+            "p2p_status",
+            "p2p_stop",
+            "p2p_stop_all",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

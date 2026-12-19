@@ -1,0 +1,998 @@
+//! Linux client-side BitTorrent transport. Peers and trackers are contacted only
+//! after explicit per-session opt-in; mpv reads media only from a loopback
+//! capability server backed by librqbit streaming reads.
+use librqbit::{
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, ManagedTorrent, PeerConnectionOptions,
+    Session, SessionOptions, TorrentStatsState,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    io::Read as _,
+    net::{Ipv4Addr, SocketAddr},
+    path::{Component, Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::Semaphore,
+};
+use tokio_util::sync::CancellationToken;
+
+const MAX_MEDIA_FILES: usize = 512;
+const MAX_FILE_NAME: usize = 240;
+const MAX_PEERS: usize = 32;
+const DEFAULT_MAX_BYTES: u64 = 8 << 30;
+const HARD_MAX_BYTES: u64 = 32 << 30;
+const MAX_CONNECTIONS: usize = 8;
+const MAX_REQUEST: usize = 8192;
+const READ_CHUNK: usize = 64 * 1024;
+const MEDIA_EXTENSIONS: &[&str] = &[
+    "mp4", "m4v", "mov", "mkv", "webm", "avi", "ts", "mpeg", "mpg",
+];
+
+#[derive(Default)]
+pub struct P2pManager {
+    sessions: Mutex<HashMap<String, Arc<P2pSession>>>,
+    pending: Mutex<Option<CancellationToken>>,
+}
+struct PendingGuard<'a> {
+    manager: &'a P2pManager,
+}
+impl Drop for PendingGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.manager.pending.lock() {
+            *pending = None;
+        }
+    }
+}
+struct P2pSession {
+    id: String,
+    session: Arc<Session>,
+    handle: Arc<ManagedTorrent>,
+    file_name: String,
+    file_len: u64,
+    local_url: String,
+    cancel: CancellationToken,
+    directory: PathBuf,
+}
+#[derive(Clone, Debug, Default)]
+pub struct StartOptions {
+    pub magnet: Option<String>,
+    pub info_hash: Option<String>,
+    pub name: Option<String>,
+    pub file_hint: Option<String>,
+    pub file_index: Option<usize>,
+    pub trackers: Vec<String>,
+    pub max_bytes: u64,
+    pub initial_peers: Vec<SocketAddr>,
+    pub disable_trackers: bool,
+    pub disable_dht: bool,
+    pub metadata_timeout: Duration,
+}
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct P2pPlayResponse {
+    pub session_id: String,
+    pub file_name: String,
+    pub file_size: u64,
+    pub media_ext: String,
+}
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct P2pStatus {
+    pub session_id: String,
+    pub state: String,
+    pub progress: f64,
+    pub downloaded_bytes: u64,
+    pub uploaded_bytes: u64,
+    pub total_bytes: u64,
+    pub download_speed: f64,
+    pub upload_speed: f64,
+    pub peers: u32,
+    pub file_name: String,
+    pub file_size: u64,
+    pub error: Option<String>,
+}
+
+fn random_hex(bytes: usize) -> Result<String, String> {
+    let mut buffer = vec![0u8; bytes];
+    std::fs::File::open("/dev/urandom")
+        .map_err(|_| "Random source unavailable".to_string())?
+        .read_exact(&mut buffer)
+        .map_err(|_| "Random source unavailable".to_string())?;
+    Ok(buffer.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+fn bounded_text(value: Option<String>, max: usize) -> String {
+    value
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max)
+        .collect()
+}
+fn validate_magnet(options: &StartOptions) -> Result<String, String> {
+    if options.disable_trackers && options.initial_peers.is_empty() && options.disable_dht {
+        return Err("No peer discovery method is available for this torrent.".to_string());
+    }
+    if let Some(magnet) = &options.magnet {
+        let value = magnet.trim();
+        if !value.starts_with("magnet:?")
+            || value.len() > 8192
+            || value.chars().any(|c| c.is_control())
+        {
+            return Err("Invalid magnet URI.".to_string());
+        }
+        return Ok(value.to_owned());
+    }
+    let raw = options.info_hash.as_deref().unwrap_or("").trim();
+    if raw.len() != 40 || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("Invalid BitTorrent info hash.".to_string());
+    }
+    Ok(format!("magnet:?xt=urn:btih:{}", raw.to_ascii_lowercase()))
+}
+fn media_extension(path: &Path) -> Option<String> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    MEDIA_EXTENSIONS
+        .iter()
+        .any(|allowed| *allowed == ext)
+        .then_some(ext)
+}
+fn safe_relative_path(path: &Path) -> bool {
+    let raw = path.as_os_str().to_string_lossy();
+    !raw.is_empty()
+        && raw.len() <= MAX_FILE_NAME
+        && !raw.contains('\0')
+        && path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+}
+fn choose_file(
+    files: &[(usize, PathBuf, u64)],
+    hint: &str,
+    preferred_index: Option<usize>,
+    max_bytes: u64,
+) -> Result<(usize, PathBuf, u64, String), String> {
+    if files.is_empty() || files.len() > MAX_MEDIA_FILES {
+        return Err("Torrent file list is empty or exceeds the safety limit.".to_string());
+    }
+    let total: u64 = files.iter().map(|(_, _, len)| *len).sum();
+    if total == 0 || total > max_bytes {
+        return Err(
+            "Torrent exceeds the configured storage limit or contains no data.".to_string(),
+        );
+    }
+    if let Some(preferred) = preferred_index {
+        let Some((index, path, len)) = files.iter().find(|(index, _, _)| *index == preferred)
+        else {
+            return Err("Selected torrent file does not exist.".to_string());
+        };
+        let ext = media_extension(path)
+            .filter(|_| safe_relative_path(path) && *len > 0)
+            .ok_or_else(|| "Selected torrent file is not a supported media file.".to_string())?;
+        return Ok((*index, path.clone(), *len, ext));
+    }
+    let hint_lower = hint.to_ascii_lowercase();
+    let mut best: Option<(i64, usize, PathBuf, u64, String)> = None;
+    for (index, path, len) in files {
+        if !safe_relative_path(path) || *len == 0 {
+            continue;
+        }
+        let Some(ext) = media_extension(path) else {
+            continue;
+        };
+        let name = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_string();
+        let lower = name.to_ascii_lowercase();
+        let mut score = *len as i64;
+        if !hint_lower.is_empty() {
+            if lower == hint_lower {
+                score += 1_000_000_000_000;
+            } else if lower.contains(&hint_lower)
+                || lower.trim_end_matches(&format!(".{ext}")) == hint_lower
+            {
+                score += 500_000_000_000;
+            }
+        }
+        if lower.contains("sample") || lower.contains("trailer") {
+            score -= 500_000_000_000;
+        }
+        if best
+            .as_ref()
+            .is_none_or(|(current, _, _, _, _)| score > *current)
+        {
+            best = Some((score, *index, path.clone(), *len, ext));
+        }
+    }
+    best.map(|(_, index, path, len, ext)| (index, path, len, ext))
+        .ok_or_else(|| "Torrent contains no supported media file.".to_string())
+}
+
+struct PendingDirectory {
+    path: PathBuf,
+    keep: bool,
+}
+impl PendingDirectory {
+    fn keep(mut self) {
+        self.keep = true;
+    }
+}
+impl Drop for PendingDirectory {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+impl P2pManager {
+    pub fn has_session(&self) -> bool {
+        self.sessions
+            .lock()
+            .map(|map| !map.is_empty())
+            .unwrap_or(false)
+    }
+    pub fn stop_pending(&self) {
+        if let Ok(pending) = self.pending.lock()
+            && let Some(token) = pending.as_ref()
+        {
+            token.cancel();
+        }
+    }
+    pub fn statuses(&self) -> Vec<P2pStatus> {
+        let Ok(map) = self.sessions.lock() else {
+            return vec![];
+        };
+        map.values().map(|session| session.status()).collect()
+    }
+    pub async fn stop(&self, id: &str) {
+        let session = self.sessions.lock().ok().and_then(|mut map| map.remove(id));
+        if let Some(session) = session {
+            session.stop().await;
+        } else {
+            self.stop_pending();
+        }
+    }
+    pub async fn stop_all(&self) {
+        self.stop_pending();
+        let sessions: Vec<_> = self
+            .sessions
+            .lock()
+            .map(|mut map| map.drain().map(|(_, value)| value).collect())
+            .unwrap_or_default();
+        for session in sessions {
+            session.stop().await;
+        }
+    }
+    pub async fn start(
+        &self,
+        options: StartOptions,
+        base_dir: &Path,
+    ) -> Result<(String, String, u64, String), String> {
+        if self.has_session() {
+            return Err(
+                "Another peer-to-peer playback session is active. Stop it first.".to_string(),
+            );
+        }
+        let magnet = validate_magnet(&options)?;
+        let max_bytes = if options.max_bytes == 0 {
+            DEFAULT_MAX_BYTES
+        } else {
+            options.max_bytes.min(HARD_MAX_BYTES)
+        };
+        let timeout = if options.metadata_timeout.is_zero() {
+            Duration::from_secs(25)
+        } else {
+            options.metadata_timeout.min(Duration::from_secs(60))
+        };
+        let id = random_hex(12)?;
+        let directory = base_dir.join(&id);
+        std::fs::create_dir_all(&directory)
+            .map_err(|_| "Torrent cache directory could not be created.".to_string())?;
+        let pending_directory = PendingDirectory {
+            path: directory.clone(),
+            keep: false,
+        };
+        let cancel = CancellationToken::new();
+        {
+            let mut pending = self
+                .pending
+                .lock()
+                .map_err(|_| "Torrent manager unavailable.".to_string())?;
+            if pending.is_some() {
+                return Err(
+                    "Another peer-to-peer playback session is starting. Stop it first.".to_string(),
+                );
+            }
+            *pending = Some(cancel.clone());
+        }
+        let _pending_guard = PendingGuard { manager: self };
+        let session_options = SessionOptions {
+            dht: (!options.disable_dht).then(Default::default),
+            disable_trackers: options.disable_trackers,
+            fastresume: false,
+            persistence: None,
+            peer_limit: Some(MAX_PEERS),
+            cancellation_token: Some(cancel.clone()),
+            disable_local_service_discovery: true,
+            ..Default::default()
+        };
+        let session = Session::new_with_opts(directory.clone(), session_options)
+            .await
+            .map_err(|_| "Torrent session could not start.".to_string())?;
+        let peers = (!options.initial_peers.is_empty()).then(|| options.initial_peers.clone());
+        let peer_opts = PeerConnectionOptions {
+            connect_timeout: Some(Duration::from_secs(8)),
+            read_write_timeout: Some(Duration::from_secs(20)),
+            keep_alive_interval: Some(Duration::from_secs(20)),
+            max_request_window: Some(64),
+        };
+        let trackers: Vec<String> = options
+            .trackers
+            .iter()
+            .filter(|value| value.len() <= 512 && !value.chars().any(char::is_control))
+            .take(16)
+            .cloned()
+            .collect();
+        let list_options = AddTorrentOptions {
+            list_only: true,
+            paused: false,
+            disable_trackers: options.disable_trackers,
+            initial_peers: peers.clone(),
+            trackers: (!trackers.is_empty()).then_some(trackers.clone()),
+            peer_opts: Some(peer_opts),
+            peer_limit: Some(MAX_PEERS),
+            ..Default::default()
+        };
+        let listed = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err("Torrent session was cancelled.".to_string()),
+            result = tokio::time::timeout(
+                timeout,
+                session.add_torrent(AddTorrent::from_url(magnet), Some(list_options)),
+            ) => result
+                .map_err(|_| "Torrent metadata resolution timed out.".to_string())?
+                .map_err(|_| "Torrent metadata could not be resolved.".to_string())?,
+        };
+        if cancel.is_cancelled() {
+            return Err("Torrent session was cancelled.".to_string());
+        }
+        let AddTorrentResponse::ListOnly(listed) = listed else {
+            return Err("Torrent metadata response was invalid.".to_string());
+        };
+        let files: Vec<(usize, PathBuf, u64)> = listed
+            .info
+            .iter_file_details()
+            .enumerate()
+            .map(|(index, details)| (index, details.filename.to_pathbuf(), details.len))
+            .collect();
+        let hint = bounded_text(options.file_hint.or(options.name), 120);
+        let (file_id, selected_path, file_len, media_ext) =
+            choose_file(&files, &hint, options.file_index, max_bytes)?;
+        let file_name = selected_path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("video")
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(120)
+            .collect::<String>();
+        let add_options = AddTorrentOptions {
+            only_files: Some(vec![file_id]),
+            overwrite: false,
+            paused: false,
+            output_folder: Some(directory.to_string_lossy().to_string()),
+            disable_trackers: options.disable_trackers,
+            initial_peers: peers,
+            trackers: (!trackers.is_empty()).then_some(trackers),
+            peer_opts: Some(peer_opts),
+            peer_limit: Some(MAX_PEERS),
+            ..Default::default()
+        };
+        let response = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err("Torrent session was cancelled.".to_string()),
+            result = session.add_torrent(
+                AddTorrent::from_bytes(listed.torrent_bytes),
+                Some(add_options),
+            ) => result.map_err(|_| "Torrent media session could not start.".to_string())?,
+        };
+        let handle = response
+            .into_handle()
+            .ok_or_else(|| "Torrent media session was not created.".to_string())?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .map_err(|_| "Local media capability server could not start.".to_string())?;
+        let address = listener
+            .local_addr()
+            .map_err(|_| "Local media capability server could not start.".to_string())?;
+        let token = random_hex(16)?;
+        let local_url = format!("http://{address}/{token}/video.{media_ext}");
+        let server_cancel = cancel.clone();
+        let server_handle = handle.clone();
+        let server_token = token.clone();
+        let server_ext = media_ext.clone();
+        tokio::spawn(async move {
+            serve_media(
+                listener,
+                server_token,
+                server_handle,
+                file_id,
+                file_len,
+                server_ext,
+                server_cancel,
+            )
+            .await;
+        });
+        let entry = Arc::new(P2pSession {
+            id: id.clone(),
+            session,
+            handle,
+            file_name: file_name.clone(),
+            file_len,
+            local_url,
+            cancel,
+            directory,
+        });
+        self.sessions
+            .lock()
+            .map_err(|_| "Torrent manager unavailable.".to_string())?
+            .insert(id.clone(), entry);
+        pending_directory.keep();
+        Ok((id, file_name, file_len, media_ext))
+    }
+}
+impl P2pSession {
+    fn status(&self) -> P2pStatus {
+        let stats = self.handle.stats();
+        let state = match stats.state {
+            TorrentStatsState::Initializing { .. } => {
+                if stats.progress_bytes > 0 {
+                    "buffering"
+                } else {
+                    "connecting"
+                }
+            }
+            TorrentStatsState::Live => {
+                if stats.finished {
+                    "ready"
+                } else if stats.progress_bytes > 0 {
+                    "playing"
+                } else {
+                    "connecting"
+                }
+            }
+            TorrentStatsState::Paused => "buffering",
+            TorrentStatsState::Error => "failed",
+        };
+        let progress = if stats.total_bytes > 0 {
+            (stats.progress_bytes as f64 / stats.total_bytes as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (download_speed, upload_speed, peers) = stats
+            .live
+            .map(|live| {
+                (
+                    live.download_speed.mbps,
+                    live.upload_speed.mbps,
+                    live.snapshot.peer_stats.live + live.snapshot.peer_stats.connecting,
+                )
+            })
+            .unwrap_or((0.0, 0.0, 0));
+        P2pStatus {
+            session_id: self.id.clone(),
+            state: state.to_string(),
+            progress,
+            downloaded_bytes: stats.progress_bytes,
+            uploaded_bytes: stats.uploaded_bytes,
+            total_bytes: stats.total_bytes,
+            download_speed,
+            upload_speed,
+            peers,
+            file_name: self.file_name.clone(),
+            file_size: self.file_len,
+            error: stats.error,
+        }
+    }
+    async fn stop(&self) {
+        self.cancel.cancel();
+        let _ = self.session.pause(&self.handle).await;
+        let _ = self
+            .session
+            .delete(self.handle.info_hash().into(), false)
+            .await;
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let directory = self.directory.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = std::fs::remove_dir_all(directory);
+        })
+        .await;
+    }
+}
+async fn read_request(stream: &mut TcpStream) -> Result<String, ()> {
+    let mut buffer = vec![0u8; MAX_REQUEST];
+    let mut used = 0usize;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !buffer[..used].ends_with(b"\r\n\r\n") {
+        if used == buffer.len() {
+            return Err(());
+        }
+        let read = tokio::time::timeout_at(deadline, stream.read(&mut buffer[used..]))
+            .await
+            .map_err(|_| ())?
+            .map_err(|_| ())?;
+        if read == 0 {
+            return Err(());
+        }
+        used += read;
+    }
+    String::from_utf8(buffer[..used].to_vec()).map_err(|_| ())
+}
+fn parse_range(value: &str, len: u64) -> Option<(u64, u64)> {
+    let spec = value.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') || len == 0 {
+        return None;
+    }
+    let (start, end) = spec.split_once('-')?;
+    if start.is_empty() {
+        let suffix: u64 = end.trim().parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        return Some((len.saturating_sub(suffix), len - 1));
+    }
+    let begin: u64 = start.trim().parse().ok()?;
+    if begin >= len {
+        return None;
+    }
+    let finish = if end.trim().is_empty() {
+        len - 1
+    } else {
+        end.trim().parse::<u64>().ok()?.min(len - 1)
+    };
+    (finish >= begin).then_some((begin, finish))
+}
+async fn serve_media(
+    listener: TcpListener,
+    token: String,
+    handle: Arc<ManagedTorrent>,
+    file_id: usize,
+    file_len: u64,
+    media_ext: String,
+    cancel: CancellationToken,
+) {
+    let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    loop {
+        tokio::select! {
+            _ = cancel.cancelled() => break,
+            accepted = listener.accept() => {
+                let Ok((mut stream, _)) = accepted else { break; };
+                let Ok(permit) = permits.clone().try_acquire_owned() else { continue; };
+                let token = token.clone();
+                let handle = handle.clone();
+                let cancel = cancel.clone();
+                let ext = media_ext.clone();
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    let Ok(request) = read_request(&mut stream).await else { return; };
+                    let mut lines = request.lines();
+                    let Some(first) = lines.next() else { return; };
+                    let mut parts = first.split_whitespace();
+                    let method = parts.next().unwrap_or("");
+                    let path = parts.next().unwrap_or("");
+                    let expected = format!("/{token}/video.{ext}");
+                    if !(method == "GET" || method == "HEAD") || path != expected || parts.next() != Some("HTTP/1.1") {
+                        let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                        return;
+                    }
+                    let mut range = None;
+                    for line in lines {
+                        if line.is_empty() { break; }
+                        if let Some((key, value)) = line.split_once(':')
+                            && key.trim().eq_ignore_ascii_case("range")
+                        {
+                            range = Some(value.trim().to_owned());
+                        }
+                    }
+                    let (start, end, status) = match range {
+                        None => (0, file_len - 1, "200 OK".to_string()),
+                        Some(value) => match parse_range(&value, file_len) {
+                            Some((start, end)) => (start, end, format!("206 Partial Content\r\nContent-Range: bytes {start}-{end}/{file_len}")),
+                            None => { let _ = stream.write_all(format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{file_len}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await; return; }
+                        },
+                    };
+                    let content_type = match ext.as_str() {
+                        "mkv" => "video/x-matroska", "webm" => "video/webm", "mov" => "video/quicktime", "avi" => "video/x-msvideo", "ts" => "video/mp2t", _ => "video/mp4"
+                    };
+                    if stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", end - start + 1).as_bytes()).await.is_err() { return; }
+                    if method == "HEAD" { return; }
+                    let Ok(mut file_stream) = handle.clone().stream(file_id).await else { return; };
+                    if file_stream.seek(std::io::SeekFrom::Start(start)).await.is_err() { return; }
+                    let mut remaining = end - start + 1;
+                    let mut buffer = vec![0u8; READ_CHUNK];
+                    while remaining > 0 {
+                        let want = remaining.min(READ_CHUNK as u64) as usize;
+                        let read = tokio::select! {
+                            _ = cancel.cancelled() => return,
+                            result = tokio::time::timeout(Duration::from_secs(45), file_stream.read(&mut buffer[..want])) => match result { Ok(Ok(count)) => count, _ => return },
+                        };
+                        if read == 0 { break; }
+                        if stream.write_all(&buffer[..read]).await.is_err() { return; }
+                        remaining -= read as u64;
+                    }
+                });
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct P2pPlayRequest {
+    pub magnet: Option<String>,
+    pub info_hash: Option<String>,
+    pub name: Option<String>,
+    pub file_hint: Option<String>,
+    pub file_index: Option<usize>,
+    pub trackers: Option<Vec<String>>,
+    pub max_bytes: Option<u64>,
+    pub opt_in: bool,
+    pub start: Option<u32>,
+    pub external: Option<bool>,
+}
+#[tauri::command]
+pub async fn p2p_play(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    manager: tauri::State<'_, P2pManager>,
+    request: P2pPlayRequest,
+) -> Result<P2pPlayResponse, String> {
+    use tauri::Manager as _;
+    if !request.opt_in {
+        return Err("Peer-to-peer networking requires explicit opt-in.".to_string());
+    }
+    let base = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| "Torrent cache directory unavailable.".to_string())?
+        .join("p2p");
+    let options = StartOptions {
+        magnet: request.magnet,
+        info_hash: request.info_hash,
+        name: request.name,
+        file_hint: request.file_hint,
+        file_index: request.file_index,
+        trackers: request.trackers.unwrap_or_default(),
+        max_bytes: request.max_bytes.unwrap_or(0),
+        initial_peers: Vec::new(),
+        disable_trackers: false,
+        disable_dht: false,
+        metadata_timeout: Duration::ZERO,
+    };
+    let (session_id, file_name, file_size, media_ext) = manager.start(options, &base).await?;
+    let local_url = manager
+        .sessions
+        .lock()
+        .ok()
+        .and_then(|map| {
+            map.get(&session_id)
+                .map(|session| session.local_url.clone())
+        })
+        .unwrap_or_default();
+    let output = if request.external.unwrap_or(false) {
+        movirune_mpv::Output::External
+    } else {
+        crate::surface::output(window)
+    };
+    if local_url.is_empty()
+        || movirune_mpv::play_local_url(&local_url, &media_ext, request.start.unwrap_or(0), output)
+            .is_err()
+    {
+        manager.stop(&session_id).await;
+        return Err("Torrent started but native playback could not be opened.".to_string());
+    }
+    Ok(P2pPlayResponse {
+        session_id,
+        file_name,
+        file_size,
+        media_ext,
+    })
+}
+#[tauri::command]
+pub fn p2p_status(manager: tauri::State<'_, P2pManager>) -> Vec<P2pStatus> {
+    manager.statuses()
+}
+#[tauri::command]
+pub async fn p2p_stop(
+    manager: tauri::State<'_, P2pManager>,
+    session_id: String,
+) -> Result<(), String> {
+    manager.stop(&session_id).await;
+    Ok(())
+}
+#[tauri::command]
+pub async fn p2p_stop_all(manager: tauri::State<'_, P2pManager>) -> Result<(), String> {
+    manager.stop_all().await;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use librqbit::spawn_utils::BlockingSpawner;
+    use librqbit::{
+        AddTorrent, AddTorrentOptions, CreateTorrentOptions, ListenerOptions, Session,
+        SessionOptions, create_torrent,
+    };
+
+    #[test]
+    fn file_selection_is_bounded_and_rejects_traversal() {
+        let files = vec![
+            (0, PathBuf::from("README.txt"), 10),
+            (1, PathBuf::from("share/video.mp4"), 1024),
+            (2, PathBuf::from("share/sample.mp4"), 99),
+        ];
+        let (index, path, len, ext) = choose_file(&files, "", None, 2048).unwrap();
+        assert_eq!(index, 1);
+        assert_eq!(path, PathBuf::from("share/video.mp4"));
+        assert_eq!(len, 1024);
+        assert_eq!(ext, "mp4");
+        assert!(choose_file(&[(0, PathBuf::from("../escape.mp4"), 10)], "", None, 1000).is_err());
+        assert!(choose_file(&[(0, PathBuf::from("notes.txt"), 10)], "", None, 1000).is_err());
+        assert!(choose_file(&[(0, PathBuf::from("video.mp4"), 5000)], "", None, 1000).is_err());
+        assert_eq!(
+            choose_file(&files, "", Some(2), 2048).unwrap().1,
+            PathBuf::from("share/sample.mp4")
+        );
+        assert!(choose_file(&files, "", Some(9), 2048).is_err());
+        assert!(choose_file(&[(0, PathBuf::from("notes.txt"), 10)], "", Some(0), 1000).is_err());
+        let many = (0..600)
+            .map(|index| (index, PathBuf::from(format!("video-{index}.mp4")), 10))
+            .collect::<Vec<_>>();
+        assert!(choose_file(&many, "", None, 100000).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires ffmpeg-generated MP4 and system mpv"]
+    fn native_p2p_fixture() {
+        let video_path =
+            PathBuf::from(std::env::var_os("MOVIRUNE_TEST_MP4").expect("MOVIRUNE_TEST_MP4"));
+        let root =
+            std::env::temp_dir().join(format!("movirune-p2p-test-{}", random_hex(8).unwrap()));
+        let share = root.join("share");
+        let leech = root.join("leech");
+        std::fs::create_dir_all(&share).unwrap();
+        std::fs::create_dir_all(&leech).unwrap();
+        let media = std::fs::read(&video_path).unwrap();
+        std::fs::write(share.join("video.mp4"), &media).unwrap();
+        std::fs::write(share.join("notes.txt"), b"not a video").unwrap();
+        tauri::async_runtime::block_on(async {
+            let torrent = create_torrent(
+                &share,
+                CreateTorrentOptions {
+                    name: Some("fixture"),
+                    piece_length: Some(64 * 1024),
+                    ..Default::default()
+                },
+                &BlockingSpawner::new(4),
+            )
+            .await
+            .unwrap();
+            let seed = Session::new_with_opts(
+                share.clone(),
+                SessionOptions {
+                    dht: None,
+                    disable_trackers: true,
+                    fastresume: false,
+                    persistence: None,
+                    listen: Some(ListenerOptions {
+                        listen_addr: (Ipv4Addr::LOCALHOST, 0).into(),
+                        ..Default::default()
+                    }),
+                    disable_local_service_discovery: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            let seed_handle = seed
+                .add_torrent(
+                    AddTorrent::from_bytes(torrent.as_bytes().unwrap()),
+                    Some(AddTorrentOptions {
+                        output_folder: Some(share.to_string_lossy().to_string()),
+                        overwrite: true,
+                        paused: false,
+                        disable_trackers: true,
+                        ..Default::default()
+                    }),
+                )
+                .await
+                .unwrap()
+                .into_handle()
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(10), seed_handle.wait_until_completed())
+                .await
+                .unwrap()
+                .unwrap();
+            let peer = seed.listen_addr().unwrap();
+            let manager = P2pManager::default();
+            let options = StartOptions {
+                magnet: Some(torrent.as_magnet().to_string()),
+                info_hash: None,
+                name: None,
+                file_hint: Some("video".into()),
+                file_index: None,
+                trackers: Vec::new(),
+                max_bytes: 16 << 20,
+                initial_peers: vec![peer],
+                disable_trackers: true,
+                disable_dht: true,
+                metadata_timeout: Duration::from_secs(10),
+            };
+            let (id, name, size, ext) = manager.start(options, &leech).await.unwrap();
+            assert_eq!(name, "video.mp4");
+            assert_eq!(size, media.len() as u64);
+            assert_eq!(ext, "mp4");
+            let local_url = manager
+                .sessions
+                .lock()
+                .unwrap()
+                .get(&id)
+                .unwrap()
+                .local_url
+                .clone();
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(20))
+                .build()
+                .unwrap();
+            let response = client.get(&local_url).send().await.unwrap();
+            assert_eq!(response.status(), 200);
+            let full = response.bytes().await.unwrap();
+            assert_eq!(
+                &full[..],
+                &media[..],
+                "streamed torrent bytes match fixture"
+            );
+            let offset = (media.len() / 2) as u64;
+            let range = client
+                .get(&local_url)
+                .header("Range", format!("bytes={offset}-"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(range.status(), 206);
+            assert_eq!(
+                &range.bytes().await.unwrap()[..],
+                &media[offset as usize..],
+                "range seek matches fixture"
+            );
+            let status = manager
+                .statuses()
+                .into_iter()
+                .find(|status| status.session_id == id)
+                .expect("active P2P session status");
+            assert!(!status.state.is_empty());
+            assert_eq!(status.file_size, media.len() as u64);
+            assert!(status.total_bytes >= media.len() as u64);
+            assert!((0.0..=1.0).contains(&status.progress));
+            let url_for_mpv = local_url.clone();
+            let decoded = tokio::task::spawn_blocking(move || {
+                std::process::Command::new("/usr/bin/mpv")
+                    .args([
+                        "--no-config",
+                        "--vo=null",
+                        "--ao=null",
+                        "--frames=2",
+                        "--really-quiet",
+                        &url_for_mpv,
+                    ])
+                    .status()
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(decoded.success(), "native mpv decoded the P2P stream");
+            let seek_url = local_url.clone();
+            let sought = tokio::task::spawn_blocking(move || {
+                std::process::Command::new("/usr/bin/mpv")
+                    .args([
+                        "--no-config",
+                        "--vo=null",
+                        "--ao=null",
+                        "--start=0.2",
+                        "--frames=2",
+                        "--really-quiet",
+                        &seek_url,
+                    ])
+                    .status()
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(
+                sought.success(),
+                "native mpv decoded after seeking in the P2P stream"
+            );
+            let directory = manager
+                .sessions
+                .lock()
+                .unwrap()
+                .get(&id)
+                .unwrap()
+                .directory
+                .clone();
+            manager.stop(&id).await;
+            assert!(!manager.has_session());
+            assert!(!directory.exists(), "session cache cleaned up after stop");
+            let limit_base = root.join("limit");
+            let limited = manager
+                .start(
+                    StartOptions {
+                        magnet: Some(torrent.as_magnet().to_string()),
+                        file_hint: Some("video".into()),
+                        max_bytes: media.len() as u64 - 1,
+                        initial_peers: vec![peer],
+                        disable_trackers: true,
+                        disable_dht: true,
+                        metadata_timeout: Duration::from_secs(10),
+                        ..Default::default()
+                    },
+                    &limit_base,
+                )
+                .await;
+            assert!(
+                limited.is_err(),
+                "configured cache limit rejects oversized media"
+            );
+            assert!(
+                !limit_base.exists() || std::fs::read_dir(&limit_base).unwrap().next().is_none(),
+                "cache-limit rejection cleans the session directory"
+            );
+            let cancel_base = root.join("cancel");
+            let pending_manager = Arc::new(P2pManager::default());
+            let pending_for_task = pending_manager.clone();
+            let pending_dir = cancel_base.clone();
+            let pending = tokio::spawn(async move {
+                pending_for_task
+                    .start(
+                        StartOptions {
+                            magnet: Some(
+                                "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                                    .into(),
+                            ),
+                            initial_peers: vec!["192.0.2.1:6881".parse().unwrap()],
+                            disable_trackers: true,
+                            disable_dht: true,
+                            metadata_timeout: Duration::from_secs(20),
+                            ..Default::default()
+                        },
+                        &pending_dir,
+                    )
+                    .await
+            });
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            assert!(!pending.is_finished(), "metadata lookup remains pending");
+            pending_manager.stop_all().await;
+            let cancelled = tokio::time::timeout(Duration::from_secs(5), pending)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(cancelled.is_err(), "pending metadata lookup cancels");
+            assert!(
+                !cancel_base.exists() || std::fs::read_dir(&cancel_base).unwrap().next().is_none(),
+                "cancelled pending session leaves no cache directory"
+            );
+            seed.delete(torrent.info_hash().into(), false)
+                .await
+                .unwrap();
+        });
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

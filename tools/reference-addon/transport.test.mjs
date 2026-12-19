@@ -69,7 +69,7 @@ try {
   const progressive = movieStreams.find((source) => source.transport === "progressive" && source.url?.startsWith("https://test-videos.co.uk/"));
   assert.ok(progressive && progressive.resolution === "360p" && progressive.audioCodec === "AAC" && progressive.audioLanguages?.[0] === "en-US");
   assert.ok(movieStreams.some((source) => source.kind === "https" && source.transport === "hls" && source.url?.endsWith(".m3u8")), "HLS adaptive streams are classified as supported transports");
-  assert.ok(movieStreams.some((source) => source.kind === "unsupported" && /P2P\/torrent/.test(source.detail ?? "")));
+  assert.ok(movieStreams.some((source) => source.kind === "p2p" && source.transport === "p2p" && source.infoHash === "0123456789abcdef0123456789abcdef01234567"), "BitTorrent streams are classified as opt-in P2P sources");
   assert.ok(movieStreams.some((source) => /configured credential/.test(source.detail ?? "")));
   const episodeStreams = await fetchAddonStreams(addon, "series", "tt9000002:1:2", "acct-test");
   assert.equal(episodeStreams[0].kind, "https");

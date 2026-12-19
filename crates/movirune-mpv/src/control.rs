@@ -325,6 +325,21 @@ impl Player {
         })
     }
 }
+/// Install a validated remote subtitle into the active player without exposing
+/// a filesystem path or raw mpv command to the web view.
+pub fn load_subtitle_text(text: &str) -> io::Result<Option<Snapshot>> {
+    let file = super::subtitle::from_remote(text)?;
+    let mut slot = ACTIVE.lock().map_err(|_| io::Error::other("player lock"))?;
+    let Some(player) = slot.as_mut() else {
+        return Err(io::ErrorKind::NotConnected.into());
+    };
+    player.deadline = Instant::now() + Duration::from_secs(5);
+    player.add_subtitle(file)?;
+    let mut snapshot = player.snapshot()?;
+    snapshot.state = player.state;
+    Ok(Some(snapshot))
+}
+
 /// Apply a typed action and return the current state, or None if closed.
 pub fn control(action: Action) -> io::Result<Option<Snapshot>> {
     // Never block stop or status behind a native file chooser.
@@ -473,11 +488,73 @@ fn native_mp4_controls() {
         PlaybackState::Seeking
     );
     assert!(!control(Action::Pause).unwrap().unwrap().paused);
+    let with_subtitle =
+        load_subtitle_text("1\n00:00:00,100 --> 00:00:01,000\nNative fixture subtitle\n")
+            .unwrap()
+            .unwrap();
+    assert!(
+        with_subtitle
+            .tracks
+            .iter()
+            .any(|track| track.kind == "sub" && track.selected)
+    );
     assert!(
         control(Action::StopSession(status.session))
             .unwrap()
             .is_none()
     );
+    assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+}
+
+#[test]
+#[ignore = "requires isolated HTTPS range fixture and generated MP4"]
+fn remote_subtitle_playback_tls() {
+    let root = std::path::PathBuf::from(std::env::var_os("MOVIRUNE_TLS_FIXTURE").unwrap());
+    let cert =
+        reqwest::Certificate::from_pem(&std::fs::read(root.join("ca.pem")).unwrap()).unwrap();
+    let port = std::fs::read_to_string(root.join("port")).unwrap();
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(8))
+        .connect_timeout(Duration::from_secs(4))
+        .add_root_certificate(cert)
+        .resolve("media.test", format!("127.0.0.1:{port}").parse().unwrap())
+        .build()
+        .unwrap();
+    let mut cmd =
+        super::player(super::selected(&root.join("video.mp4")).unwrap(), 0, "mp4").unwrap();
+    cmd.args(["--vo=null", "--ao=null", "--really-quiet"]);
+    let p = Player::start(cmd).unwrap();
+    let pid = p.child.id();
+    *ACTIVE.lock().unwrap() = Some(p);
+    for _ in 0..100 {
+        if control(Action::Status)
+            .unwrap()
+            .and_then(|state| state.position)
+            .is_some()
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for path in ["subtitle.srt", "subtitle.vtt", "subtitle.ass"] {
+        let body =
+            crate::remote::subtitle_with(client.clone(), &format!("https://media.test/{path}"))
+                .unwrap();
+        let state = load_subtitle_text(&body).unwrap().unwrap();
+        assert!(
+            state
+                .tracks
+                .iter()
+                .any(|track| track.kind == "sub" && track.selected),
+            "{path} selected in active mpv playback"
+        );
+    }
+    let state = control(Action::Status).unwrap().unwrap();
+    assert!(state.position.unwrap_or_default() > 0.0);
+    drop(control(Action::Stop).unwrap());
     assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
 }
 

@@ -2056,7 +2056,7 @@ export default function AppV3() {
   const [searchPeopleLoading, setSearchPeopleLoading] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState("");
-  const [playing, setPlaying] = useState<{ id: string; title: string; source: string; start?: number; episode?: string; overview?: string; logo?: string; backdrop?: string; provider?: string; quality?: string }>();
+  const [playing, setPlaying] = useState<{ id: string; title: string; source?: string; p2p?: { infoHash: string; fileHint?: string; fileIdx?: number; trackers?: string[]; optIn: boolean }; subtitle?: { url: string; label: string }; start?: number; episode?: string; overview?: string; logo?: string; backdrop?: string; provider?: string; quality?: string }>();
   const [watchTarget, setWatchTarget] = useState<WatchTarget>();
   const [, setTick] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -2856,18 +2856,24 @@ export default function AppV3() {
           hidden={Boolean(playing)}
           onClose={() => setWatchTarget(undefined)}
           onManageAddons={() => { setWatchTarget(undefined); navigatePage("Add-ons"); }}
-          onPlay={(source, start) => {
-            if (!source.url) return;
-            if (!isTauri()) { window.open(source.url, "_blank", "noopener,noreferrer"); return; }
+          onPlay={(source, start, subtitle) => {
             const target = watchTarget;
             const ep = target.episode;
-            setPlaying({ id: target.key, title: target.title, source: source.url, start, episode: ep ? "S" + ep.season + " E" + ep.number + " · " + ep.title : undefined, overview: ep?.overview ?? target.overview, logo: target.logo, backdrop: ep?.still || target.backdrop, provider: source.provider, quality: source.resolution });
+            const common = { id: target.key, title: target.title, start, episode: ep ? "S" + ep.season + " E" + ep.number + " · " + ep.title : undefined, overview: ep?.overview ?? target.overview, logo: target.logo, backdrop: ep?.still || target.backdrop, provider: source.provider, quality: source.resolution, subtitle };
+            if (source.kind === "p2p") {
+              if (!source.infoHash || !isTauri()) return;
+              setPlaying({ ...common, p2p: { infoHash: source.infoHash, fileHint: source.fileHint, fileIdx: source.fileIdx, trackers: source.trackers, optIn: true } });
+              return;
+            }
+            if (!source.url) return;
+            if (!isTauri()) { window.open(source.url, "_blank", "noopener,noreferrer"); return; }
+            setPlaying({ ...common, source: source.url });
           }}
         />
       )}
       {playing && (
         <Library
-          stream={{ id: playing.id, name: playing.title, title: playing.title, source: playing.source, start: playing.start, episode: playing.episode, overview: playing.overview, logo: playing.logo, backdrop: playing.backdrop, provider: playing.provider, quality: playing.quality, close: () => setPlaying(undefined) }}
+          stream={{ id: playing.id, name: playing.title, title: playing.title, source: playing.source, p2p: playing.p2p, subtitle: playing.subtitle, start: playing.start, episode: playing.episode, overview: playing.overview, logo: playing.logo, backdrop: playing.backdrop, provider: playing.provider, quality: playing.quality, close: () => setPlaying(undefined) }}
           onProgress={(id, entry) => handleProgress(id, entry)}
           onPlayerActive={() => undefined}
         />

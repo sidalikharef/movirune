@@ -441,9 +441,13 @@ export type ResolvedSource = {
   provider: string;
   name: string;
   url?: string;
-  kind: "https" | "info" | "unsupported";
+  kind: "https" | "p2p" | "info" | "unsupported";
   detail?: string;
   providerId?: string;
+  infoHash?: string;
+  trackers?: string[];
+  fileHint?: string;
+  fileIdx?: number;
   resolution?: string;
   hdr?: string[];
   videoCodec?: string;
@@ -455,7 +459,7 @@ export type ResolvedSource = {
   subtitleLanguages?: string[];
   flags?: SourceAudioFlags[];
   metadataSource?: "provider" | "player";
-  transport?: "progressive" | "hls" | "dash";
+  transport?: "progressive" | "hls" | "dash" | "p2p";
 };
 
 export type ProviderState = {

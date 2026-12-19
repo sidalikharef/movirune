@@ -254,6 +254,21 @@ try {
   await watch.getByLabel("Anime preference").selectOption("any");
   assert.match(await watch.getByText(/Resume from\s+0:42/i).innerText(), /0:42/);
 
+  // BitTorrent sources require explicit opt-in before becoming actionable.
+  sources.push({ provider: "Provider Beta", name: "P2P 1080p MKV", kind: "p2p", transport: "p2p", infoHash: "0123456789abcdef0123456789abcdef01234567", trackers: ["https://tracker.example/announce"], fileHint: "Starlight.S02E01.mkv", detail: "BitTorrent fixture · 1080p", resolution: "1080p", metadataSource: "provider" });
+  await watch.locator(".mv-watch-refresh").click();
+  await watch.getByText("5 sources").waitFor();
+  const p2pOptIn = watch.locator(".mv-watch-p2p input[type=checkbox]");
+  await p2pOptIn.waitFor();
+  assert.equal(await p2pOptIn.isChecked(), false, "P2P opt-in starts unchecked");
+  const gatedP2p = watch.locator(".mv-watch-source.is-unsupported").filter({ hasText: "P2P 1080p MKV" });
+  assert.match(await gatedP2p.innerText(), /Enable P2P opt-in/);
+  assert.match(await gatedP2p.innerText(), /BitTorrent P2P · opt-in/);
+  await p2pOptIn.check();
+  const enabledP2p = watch.locator("button.mv-watch-source").filter({ hasText: "P2P 1080p MKV" });
+  await enabledP2p.waitFor();
+  assert.equal(await enabledP2p.count(), 1, "P2P source becomes playable only after opt-in");
+
   // Playable source selection opens the browser fallback target; native path is covered by packaged tests.
   await page.evaluate(() => { window.__openedMedia = null; window.open = (url) => { window.__openedMedia = String(url); return null; }; });
   await watch.locator("button.mv-watch-source").first().click();
