@@ -5,6 +5,73 @@ use tauri::Manager;
 mod account;
 #[cfg(target_os = "linux")]
 mod addons;
+#[cfg(target_os = "linux")]
+mod p2p;
+#[cfg(not(target_os = "linux"))]
+mod p2p {
+    #[derive(Default)]
+    pub struct P2pManager;
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct P2pPlayResponse {
+        pub session_id: String,
+        pub file_name: String,
+        pub file_size: u64,
+        pub media_ext: String,
+    }
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct P2pStatus {
+        pub session_id: String,
+        pub state: String,
+        pub progress: f64,
+        pub downloaded_bytes: u64,
+        pub uploaded_bytes: u64,
+        pub total_bytes: u64,
+        pub download_speed: f64,
+        pub upload_speed: f64,
+        pub peers: u32,
+        pub file_name: String,
+        pub file_size: u64,
+        pub error: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    pub struct P2pPlayRequest {
+        pub magnet: Option<String>,
+        pub info_hash: Option<String>,
+        pub name: Option<String>,
+        pub file_hint: Option<String>,
+        pub file_index: Option<usize>,
+        pub trackers: Option<Vec<String>>,
+        pub max_bytes: Option<u64>,
+        pub opt_in: bool,
+        pub start: Option<u32>,
+        pub external: Option<bool>,
+    }
+    #[tauri::command]
+    pub async fn p2p_play(
+        _window: tauri::WebviewWindow,
+        _manager: tauri::State<'_, P2pManager>,
+        _request: P2pPlayRequest,
+    ) -> Result<P2pPlayResponse, String> {
+        Err("BitTorrent playback is currently available in the Linux desktop build.".into())
+    }
+    #[tauri::command]
+    pub fn p2p_status(_manager: tauri::State<'_, P2pManager>) -> Vec<P2pStatus> {
+        Vec::new()
+    }
+    #[tauri::command]
+    pub async fn p2p_stop(
+        _manager: tauri::State<'_, P2pManager>,
+        _session_id: String,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    #[tauri::command]
+    pub async fn p2p_stop_all(_manager: tauri::State<'_, P2pManager>) -> Result<(), String> {
+        Ok(())
+    }
+}
 #[cfg(not(target_os = "linux"))]
 mod addons {
     #[tauri::command]
@@ -313,6 +380,23 @@ fn play_stream(_url: String, _start: Option<u32>, _external: Option<bool>) -> Re
     Err(())
 }
 
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn load_subtitle_url(url: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        movirune_mpv::load_remote_subtitle(&url)
+            .map(|snapshot| snapshot.is_some())
+            .map_err(|_| "The remote subtitle could not be loaded.".to_string())
+    })
+    .await
+    .map_err(|_| "The remote subtitle could not be loaded.".to_string())?
+}
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn load_subtitle_url(_url: String) -> Result<bool, String> {
+    Err("Remote subtitles are currently available in the Linux desktop build.".into())
+}
+
 fn allow_window_commands(
     mut capability: tauri::ipc::CapabilityBuilder,
 ) -> tauri::ipc::CapabilityBuilder {
@@ -338,12 +422,17 @@ fn allow_window_commands(
         "allow-choose-local-file",
         "allow-play-local",
         "allow-play-stream",
+        "allow-load-subtitle-url",
         "allow-addon-fetch",
         "allow-addon-secret-set",
         "allow-addon-secret-lookup",
         "allow-addon-secret-delete",
         "allow-addon-config-get",
         "allow-addon-config-set",
+        "allow-p2p-play",
+        "allow-p2p-status",
+        "allow-p2p-stop",
+        "allow-p2p-stop-all",
     ] {
         capability = capability.permission(permission);
     }
@@ -413,19 +502,29 @@ fn main() {
             choose_local_file,
             play_local,
             play_stream,
+            load_subtitle_url,
             addons::addon_fetch,
             addons::addon_secret_set,
             addons::addon_secret_lookup,
             addons::addon_secret_delete,
             addons::addon_config_get,
-            addons::addon_config_set
+            addons::addon_config_set,
+            p2p::p2p_play,
+            p2p::p2p_status,
+            p2p::p2p_stop,
+            p2p::p2p_stop_all
         ])
+        .manage(p2p::P2pManager::default())
         .build(tauri::generate_context!())
         .expect("desktop runtime failed")
-        .run(|_, event| {
+        .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 #[cfg(target_os = "linux")]
-                let _ = movirune_mpv::control(movirune_mpv::Action::Stop);
+                {
+                    let _ = movirune_mpv::control(movirune_mpv::Action::Stop);
+                    let manager = tauri::Manager::state::<p2p::P2pManager>(app);
+                    tauri::async_runtime::block_on(manager.stop_all());
+                }
             }
         });
 }

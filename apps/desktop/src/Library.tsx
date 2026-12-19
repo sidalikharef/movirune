@@ -94,8 +94,13 @@ type ScanState = {
   cancelled: boolean;
   message: string;
 };
+type P2pStream = { infoHash: string; fileHint?: string; fileIdx?: number; trackers?: string[]; optIn: boolean };
+type P2pPlayResponse = { sessionId: string; fileName: string; fileSize: number; mediaExt: string };
+type P2pStatus = { sessionId: string; state: string; progress: number; downloadedBytes: number; uploadedBytes: number; totalBytes: number; downloadSpeed: number; uploadSpeed: number; peers: number; fileName: string; fileSize: number; error: string | null };
 export type PlayerStream = {
   id: string;
+  p2p?: P2pStream;
+  subtitle?: { url: string; label: string };
   start?: number;
   name: string;
   close: () => void;
@@ -170,6 +175,7 @@ export function Library({
   const [state, set] = useState<Playback | null>(null);
   const [seeking, seek] = useState<number>();
   const [subtitleError, subtitleMessage] = useState("");
+  const [p2pStatus, setP2pStatus] = useState<P2pStatus>();
   const [checking, check] = useState(false);
   const [failed, fail] = useState(false);
   const [starting, setStarting] = useState<{ id: string; name: string }>();
@@ -222,16 +228,48 @@ export function Library({
   }, [stream?.id]);
 
   const streamLaunched = useRef<string>();
+  const p2pSession = useRef<string>();
+  function stopPeerSession() {
+    const id = p2pSession.current;
+    p2pSession.current = undefined;
+    if (id) void invoke("p2p_stop", { sessionId: id }).catch(() => {});
+    else void invoke("p2p_stop_all").catch(() => {});
+  }
   useEffect(() => {
-    if (!stream?.source) { streamLaunched.current = undefined; return; }
+    const p2pHash = stream?.p2p?.infoHash;
+    if (!stream?.source && !p2pHash) { streamLaunched.current = undefined; return; }
     if (!isTauri()) return;
-    const launchKey = stream.id + ":" + stream.source;
+    const launchKey = stream.id + ":" + (stream.source ?? "p2p:" + p2pHash + ":" + (stream.p2p?.fileIdx ?? "") + ":" + (stream.p2p?.fileHint ?? ""));
     if (streamLaunched.current === launchKey) return;
     streamLaunched.current = launchKey;
     fail(false);
     setCurrent(stream.id);
+    setP2pStatus(undefined);
     setStarting({ id: stream.id, name: stream.title ?? stream.name });
-    say("Initializing native playback…");
+    say(p2pHash ? "Resolving torrent metadata…" : "Initializing native playback…");
+    if (p2pHash && stream.p2p) {
+      void invoke<P2pPlayResponse>("p2p_play", {
+        request: {
+          info_hash: p2pHash,
+          name: stream.title,
+          file_hint: stream.p2p.fileHint,
+          file_index: stream.p2p.fileIdx,
+          trackers: stream.p2p.trackers ?? [],
+          opt_in: stream.p2p.optIn,
+          start: stream.start ?? 0,
+          external,
+        },
+      }).then((response) => {
+        p2pSession.current = response.sessionId;
+        say("Torrent ready · starting native decoder…");
+        setStarting(undefined);
+      }).catch((error) => {
+        fail(true);
+        say(typeof error === "string" && error ? error.slice(0, 200) : "Unable to start the torrent stream.");
+        setStarting(undefined);
+      });
+      return;
+    }
     void invoke<boolean>("play_stream", {
       url: stream.source,
       start: stream.start ?? 0,
@@ -241,7 +279,7 @@ export function Library({
       say("Unable to start the selected stream.");
       setStarting(undefined);
     });
-  }, [stream?.id, stream?.source, stream?.start, external]);
+  }, [stream?.id, stream?.source, stream?.p2p?.infoHash, stream?.p2p?.fileHint, stream?.p2p?.fileIdx, stream?.start, external]);
 
   useEffect(() => {
     const active = Boolean(state || starting || stream);
@@ -325,9 +363,39 @@ export function Library({
     () => () => {
       clearInactivity();
       if (hadState.current) void invoke("playback", { action: "stop" }).catch(() => {});
+      const id = p2pSession.current;
+      p2pSession.current = undefined;
+      if (id) void invoke("p2p_stop", { sessionId: id }).catch(() => {});
+      else void invoke("p2p_stop_all").catch(() => {});
     },
     [],
   );
+  useEffect(() => {
+    if (!stream?.p2p) { setP2pStatus(undefined); return; }
+    let active = true;
+    const poll = async () => {
+      try {
+        const list = await invoke<P2pStatus[]>("p2p_status");
+        if (!active) return;
+        const next = list.find((item) => item.sessionId === p2pSession.current) ?? list[0];
+        if (next) setP2pStatus(next);
+      } catch { /* status is best-effort while the session starts */ }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 1000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [stream?.p2p?.infoHash]);
+  const subtitleLoaded = useRef<string>();
+  useEffect(() => {
+    if (!stream?.subtitle?.url) { subtitleLoaded.current = undefined; return; }
+    if (!state || !isTauri()) return;
+    const key = stream.id + ":" + stream.subtitle.url;
+    if (subtitleLoaded.current === key) return;
+    subtitleLoaded.current = key;
+    void invoke<Playback | null>("load_subtitle_url", { url: stream.subtitle.url })
+      .then(() => subtitleMessage((stream.subtitle?.label || "Remote subtitle") + " loaded."))
+      .catch(() => subtitleMessage("The remote subtitle could not be loaded. Check the source or choose another subtitle file."));
+  }, [state?.session, stream?.id, stream?.subtitle?.url]);
 
   async function refresh(nextQuery = query) {
     if (!isTauri() || stream) return;
@@ -359,6 +427,7 @@ export function Library({
 
   async function command(action: Control, media = current) {
     check(true);
+    if (action === "stop") stopPeerSession();
     try {
       if (action === "loadSubtitle" || action === "stop") subtitleMessage("");
       const next = await invoke<Playback | null>("playback", { action });
@@ -422,6 +491,7 @@ export function Library({
       }
       if (!next) {
         if (action === "stop" || hadState.current || !stream) {
+          stopPeerSession();
           stream?.close();
           setCurrent(undefined);
           seek(undefined);
@@ -431,6 +501,7 @@ export function Library({
           lastSave.current = undefined;
         } else {
           pollMisses.current += 1;
+          if (pollMisses.current > 8) stopPeerSession();
         }
       }
       if (!next && action !== "status") say("Player closed.");
@@ -666,14 +737,23 @@ export function Library({
     (current ? items.find((item) => item.id === current)?.name : undefined) ??
     "Local video";
   const episode = stream?.episode;
-  const sourceLabel =
-    stream?.source ??
-    stream?.provider ??
-    (stream
-      ? "HTTPS stream"
-      : state?.embedded
-        ? "Movirune · native X11 surface"
-        : "mpv · separate window");
+  const p2pDetail = p2pStatus
+    ? [
+        Math.round(p2pStatus.progress * 100) + "%",
+        p2pStatus.peers + " peer" + (p2pStatus.peers === 1 ? "" : "s"),
+        p2pStatus.downloadSpeed >= 0.005 ? p2pStatus.downloadSpeed.toFixed(2) + " MiB/s" : "",
+        p2pStatus.state === "failed" && p2pStatus.error ? p2pStatus.error : "",
+      ].filter(Boolean).join(" · ")
+    : "";
+  const sourceLabel = stream?.p2p
+    ? "BitTorrent P2P" + (p2pDetail ? " · " + p2pDetail : "")
+    : stream?.source ??
+      stream?.provider ??
+      (stream
+        ? "HTTPS stream"
+        : state?.embedded
+          ? "Movirune · native X11 surface"
+          : "mpv · separate window");
   const overview = stream?.overview;
   const backdrop = stream?.backdrop;
   const logo = stream?.logo;
@@ -709,14 +789,14 @@ export function Library({
                 ? "resolving"
                 : "initializing"
           }
-          detail={status || undefined}
+          detail={status || (stream?.p2p && p2pDetail ? p2pDetail : undefined)}
           onCancel={() => {
             fail(false);
             setStarting(undefined);
             void command("stop");
           }}
           onRetry={
-            playingError
+            playingError && !stream?.p2p
               ? () => {
                   fail(false);
                   void command("status");

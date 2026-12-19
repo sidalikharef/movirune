@@ -301,6 +301,13 @@ impl Drop for Stream {
     }
 }
 impl Stream {
+    pub(super) fn trusted(address: String, ext: &'static str) -> Self {
+        Self {
+            stop: Arc::new(AtomicBool::new(false)),
+            address,
+            ext,
+        }
+    }
     pub fn open(raw: &str) -> io::Result<Self> {
         let lower = Url::parse(raw)
             .map_err(invalid)?
@@ -376,6 +383,81 @@ impl Stream {
         Ok(Self { stop, address, ext })
     }
 }
+
+fn subtitle_url(raw: &str) -> io::Result<Url> {
+    if raw.len() > 16384 || raw.contains('\\') || raw.chars().any(char::is_control) {
+        return Err(invalid(()));
+    }
+    let url = Url::parse(raw).map_err(invalid)?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some_and(|port| port != 443)
+        || url.fragment().is_some()
+    {
+        return Err(invalid(()));
+    }
+    Ok(url)
+}
+
+/// Fetch a user-selected subtitle over pinned public HTTPS. Redirects, private
+/// destinations, credentials, compression and bodies over 1 MiB are rejected.
+pub(super) fn subtitle(raw: &str) -> io::Result<String> {
+    let (url, ips) = pinned(raw)?;
+    let client = builder()
+        .resolve_to_addrs(url.host_str().unwrap(), &ips)
+        .build()
+        .map_err(invalid)?;
+    subtitle_with(client, raw)
+}
+
+pub(super) fn subtitle_with(client: Client, raw: &str) -> io::Result<String> {
+    const LIMIT: u64 = 1024 * 1024;
+    let url = subtitle_url(raw)?;
+    let response = client
+        .get(url)
+        .header(ACCEPT_ENCODING, "identity")
+        .send()
+        .map_err(invalid)?;
+    let headers = response.headers();
+    let allowed_type = headers.get(CONTENT_TYPE).is_none_or(|value| {
+        matches!(
+            value
+                .to_str()
+                .unwrap_or("")
+                .split(';')
+                .next()
+                .map(str::trim),
+            Some(
+                "text/plain"
+                    | "text/vtt"
+                    | "application/x-subrip"
+                    | "application/octet-stream"
+                    | "application/x-ass"
+                    | "text/x-ssa"
+            )
+        )
+    });
+    if response.status() != 200
+        || response
+            .content_length()
+            .is_none_or(|len| len == 0 || len > LIMIT)
+        || headers.contains_key(CONTENT_ENCODING)
+        || !allowed_type
+    {
+        return Err(invalid(()));
+    }
+    let mut data = Vec::new();
+    response
+        .take(LIMIT + 1)
+        .read_to_end(&mut data)
+        .map_err(invalid)?;
+    if data.is_empty() || data.len() as u64 > LIMIT || data.contains(&0) {
+        return Err(invalid(()));
+    }
+    String::from_utf8(data).map_err(invalid)
+}
+
 pub fn is_playlist(body: &[u8]) -> bool {
     for line in body.split(|b: &u8| *b == b'\n') {
         let trimmed = trim(line);
@@ -457,6 +539,20 @@ mod tests {
             assert!(parse_range(bad, 100).is_err(), "{bad}");
         }
         assert!(parse_range("bytes=0-1", 0).is_err());
+    }
+
+    #[test]
+    fn subtitle_rejects_unsafe_or_insecure_urls() {
+        for url in [
+            "http://example.com/sub.srt",
+            "https://127.0.0.1/sub.srt",
+            "https://localhost/sub.srt",
+            "https://user:pass@example.com/sub.srt",
+            "https://example.com:8443/sub.srt",
+            "https://example.com/sub.srt#fragment",
+        ] {
+            assert!(subtitle(url).is_err(), "{url}");
+        }
     }
 
     #[test]
@@ -579,6 +675,37 @@ mod tests {
                 "capability server stopped"
             );
         }
+    }
+
+    #[test]
+    #[ignore = "requires isolated HTTPS range fixture"]
+    fn subtitle_tls() {
+        let root = std::path::PathBuf::from(std::env::var_os("MOVIRUNE_TLS_FIXTURE").unwrap());
+        let cert =
+            reqwest::Certificate::from_pem(&std::fs::read(root.join("ca.pem")).unwrap()).unwrap();
+        let port = std::fs::read_to_string(root.join("port")).unwrap();
+        let client = builder()
+            .add_root_certificate(cert)
+            .resolve("media.test", format!("127.0.0.1:{port}").parse().unwrap())
+            .build()
+            .unwrap();
+        for (path, expected) in [
+            ("subtitle.srt", "00:00:01,000 --> 00:00:02,000"),
+            ("subtitle.vtt", "WEBVTT"),
+            ("subtitle.ass", "[Script Info]"),
+        ] {
+            let body =
+                subtitle_with(client.clone(), &format!("https://media.test/{path}")).unwrap();
+            assert!(body.contains(expected), "{path}");
+            crate::subtitle::from_remote(&body).unwrap();
+        }
+        for bad in ["redirect", "large-subtitle"] {
+            assert!(
+                subtitle_with(client.clone(), &format!("https://media.test/{bad}")).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(subtitle_with(client, "http://media.test/subtitle.srt").is_err());
     }
 
     #[test]

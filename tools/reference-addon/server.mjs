@@ -101,7 +101,7 @@ export function createReferenceAddonServer({ publicOrigin, cert, key, quiet = fa
       if (type === "movie" && id === "tt9000001") return send(200, { streams: [
         { name: "Movirune Reference", title: "HTTPS · Big Buck Bunny · 360p" + configured, url: bunny, behaviorHints: { filename: "BigBuckBunny.mp4" }, audioLanguages: ["en-US"], subtitleLanguages: ["en"], videoCodec: "H264", audioCodec: "AAC", audioChannels: "2.0", videoSize: 991017 },
         { name: "HLS adaptive sample", title: "HTTPS HLS adaptive stream", url: "https://test-videos.co.uk/vids/bigbuckbunny/hls/360/Big_Buck_Bunny_360.m3u8", audioLanguages: ["en-US"] },
-        { name: "P2P sample", title: "Authorized P2P metadata format is not supported yet", infoHash: "0123456789abcdef0123456789abcdef01234567" },
+        { name: "P2P sample", title: "Authorized P2P sample", infoHash: "0123456789abcdef0123456789abcdef01234567" },
       ] });
       if (type === "movie" && id === "tt9000003") return send(200, { streams: [{ name: "Movirune Reference", title: "HTTPS · Sintel trailer" + configured, url: sintel, behaviorHints: { filename: "Sintel.mp4" } }] });
       if (type === "series" && id === "tt9000002:1:1") return send(200, { streams: [{ name: "Movirune Reference", title: "S01E01 · HTTPS · Big Buck Bunny" + configured, url: bunny }] });

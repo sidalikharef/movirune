@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addonPlaybackSummary, addonSourceId, addonStreamRequestId, addonSupports, canonicalLanguage, languageDisplayName, languageFlag, parseAddonSourceId, sourceMetadata, sourceTransport, validPublicManifestUrl, validateManifest } from "../apps/desktop/src/addonTransport.ts";
+import { addonPlaybackSummary, addonSourceId, addonStreamRequestId, addonSupports, canonicalLanguage, languageDisplayName, languageFlag, parseAddonSourceId, parseTorrentSource, sourceMetadata, sourceTransport, validPublicManifestUrl, validateManifest } from "../apps/desktop/src/addonTransport.ts";
 
 test("Stremio manifest compatibility, unknown optional resources and config mapping", () => {
   const manifest = validateManifest({
@@ -50,7 +50,8 @@ test("manifest review sanitizes remote URLs and distinguishes playback compatibi
   const stream = validateManifest({ ...base, resources: ["stream"], catalogs: [] });
   assert.equal(addonPlaybackSummary(stream).declaresStream, true);
   assert.match(addonPlaybackSummary(stream).text, /direct HTTPS progressive media and authorized HLS\/DASH/i);
-  assert.match(addonPlaybackSummary(stream).text, /torrent\/P2P sources, external links and YouTube/i);
+  assert.match(addonPlaybackSummary(stream).text, /opt-in BitTorrent P2P playback on Linux/i);
+  assert.match(addonPlaybackSummary(stream).text, /external links and YouTube/i);
   assert.equal(validPublicManifestUrl("https://provider.example/a/../manifest.json"), false);
 });
 
@@ -105,4 +106,18 @@ test("source transport classification accepts HTTPS adaptive media and rejects n
   assert.equal(sourceTransport("https://cdn.example/master.m3u8?token=1"), "hls");
   assert.equal(sourceTransport("https://cdn.example/manifest.mpd"), "dash");
   assert.equal(sourceTransport("https://cdn.example/video.mkv"), "progressive");
+});
+
+test("torrent stream metadata validates info hashes, tracker schemes and file hints", () => {
+  const hash = "0123456789abcdef0123456789abcdef01234567";
+  const parsed = parseTorrentSource({
+    infoHash: hash.toUpperCase(),
+    sources: ["tracker:https://tracker.example/announce", "tracker:udp://tracker.example:80/announce", "dht:" + hash, "tracker:http://tracker.example/announce", "tracker:javascript:alert(1)"],
+    trackers: ["https://backup.example/announce"],
+    behaviorHints: { filename: "Example.S02E01.1080p.mkv" },
+    fileIdx: 2,
+  });
+  assert.deepEqual(parsed, { infoHash: hash, trackers: ["https://tracker.example/announce", "udp://tracker.example:80/announce", "http://tracker.example/announce", "https://backup.example/announce"], fileHint: "Example.S02E01.1080p.mkv", fileIdx: 2 });
+  assert.equal(parseTorrentSource({ infoHash: "not-a-hash" }), null);
+  assert.equal(parseTorrentSource({ infoHash: hash, sources: ["tracker:file:///etc/passwd"], trackers: ["tracker:" + "a".repeat(600)] })?.trackers, undefined);
 });

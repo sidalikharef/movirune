@@ -1280,9 +1280,6 @@ button.mv-icon-btn > svg, .mv-toast-close > svg, .mv-sidebar-toggle > svg, .mv-s
 .mv-source-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px; border: 1px solid var(--mvs-border); border-radius: 12px; background: #ffffff05; color: #c3bfd3; }
 .mv-source-empty h3 { margin: 0; font-size: 1rem; font-weight: 600; color: #e8e5f3; }
 .mv-source-empty p { margin: 0; color: #a8a4bb; font-size: .87rem; line-height: 1.5; max-width: 68ch; overflow-wrap: anywhere; }
-.mv-source-groups { display: flex; flex-direction: column; gap: 14px; }
-.mv-source-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.mv-source-group h3 { margin: 0; font-size: .82rem; font-weight: 600; letter-spacing: .02em; color: #b7b2ca; text-transform: uppercase; overflow-wrap: anywhere; }
 .mv-source-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
 .mv-source .mv-badge { flex: none; }
 .mv-source-info { min-width: 0; }
@@ -1395,6 +1392,11 @@ button.mv-icon-btn > svg, .mv-toast-close > svg, .mv-sidebar-toggle > svg, .mv-s
 .mv-watch-filter select { width: 100%; min-width: 0; height: 34px; padding: 0 25px 0 9px; border-radius: 9px; border: 1px solid #ffffff18; background: #11111ad9; color: #efedf7; font: inherit; font-size: .76rem; font-weight: 550; letter-spacing: 0; text-transform: none; }
 .mv-watch-filter select:focus-visible { outline: 2px solid #c4b5fd; outline-offset: 1px; }
 .mv-watch-note { margin: 0; color: #8d899f; font-size: .72rem; line-height: 1.4; }
+.mv-watch-subtitle-file { margin-top: 2px; }
+.mv-watch-p2p { display: grid; gap: 5px; padding: 9px 10px; border-radius: 10px; border: 1px solid #f59e0b45; background: #f59e0b12; color: #f2e8d5; font-size: .74rem; line-height: 1.4; }
+.mv-watch-p2p label { display: flex; align-items: center; gap: 7px; font-weight: 650; cursor: pointer; }
+.mv-watch-p2p input { accent-color: #f59e0b; }
+.mv-watch-p2p p { margin: 0; color: #c9bca6; font-size: .7rem; }
 .mv-watch-results { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 4px 14px 22px 16px; display: flex; flex-direction: column; gap: 8px; scrollbar-width: thin; scrollbar-color: #4a4564 transparent; }
 .mv-watch-results > * { min-width: 0; max-width: 100%; }
 .mv-watch-sources { display: flex; flex-direction: column; gap: 8px; min-width: 0; }

@@ -140,6 +140,12 @@ fn remote_command(stream: &remote::Stream, start: u32) -> io::Result<Command> {
     }
     Ok(cmd)
 }
+/// Fetch and install a validated remote subtitle into the active player.
+pub fn load_remote_subtitle(url: &str) -> io::Result<Option<Snapshot>> {
+    let text = remote::subtitle(url)?;
+    control::load_subtitle_text(&text)
+}
+
 /// Open a restricted HTTPS resource. Only the native host selects the surface.
 pub fn play_url(url: &str, start: u32, output: Output) -> io::Result<bool> {
     let _guard = PICKER.try_lock().map_err(|_| io::ErrorKind::WouldBlock)?;
@@ -147,6 +153,35 @@ pub fn play_url(url: &str, start: u32, output: Output) -> io::Result<bool> {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
     let stream = remote::Stream::open(url)?;
+    let cmd = remote_command(&stream, start)?;
+    launch(cmd, output, Some(stream))
+}
+
+/// Play a native-generated loopback capability URL (for example from the local
+/// torrent transport). Only loopback HTTP capability URLs are accepted here.
+pub fn play_local_url(url: &str, ext: &str, start: u32, output: Output) -> io::Result<bool> {
+    let _guard = PICKER.try_lock().map_err(|_| io::ErrorKind::WouldBlock)?;
+    if control(Action::Status)?.is_some() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let parsed = url::Url::parse(url).map_err(|_| io::ErrorKind::InvalidInput)?;
+    if parsed.scheme() != "http"
+        || parsed.host_str() != Some("127.0.0.1")
+        || parsed.port().is_none()
+        || parsed.path().len() < 8
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let ext: &'static str = match ext {
+        "mp4" | "m4v" => "mp4",
+        "mov" => "mov",
+        "mkv" => "mkv",
+        "webm" => "webm",
+        "avi" => "avi",
+        "ts" => "ts",
+        _ => return Err(io::ErrorKind::InvalidInput.into()),
+    };
+    let stream = remote::Stream::trusted(url.to_owned(), ext);
     let cmd = remote_command(&stream, start)?;
     launch(cmd, output, Some(stream))
 }

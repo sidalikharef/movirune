@@ -13,6 +13,33 @@ class RangeServer(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
     def do_GET(self):
+        subtitles = {
+            "/subtitle.srt": ("text/plain; charset=utf-8", b"1\n00:00:01,000 --> 00:00:02,000\nHello from SRT\n"),
+            "/subtitle.vtt": ("text/vtt; charset=utf-8", b"WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello from VTT\n"),
+            "/subtitle.ass": ("text/plain; charset=utf-8", b"[Script Info]\nTitle: fixture\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello from ASS\n"),
+        }
+        if self.path in subtitles:
+            content_type, body = subtitles[self.path]
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+        if self.path == "/large-subtitle":
+            body = b"1\n00:00:01,000 --> 00:00:02,000\n" + b"x" * (1024 * 1024 + 1)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         if self.path.startswith("/hls/") or self.path.startswith("/dash/"):
             requested = (root / self.path.lstrip("/")).resolve()
             if root.resolve() not in requested.parents or not requested.is_file():

@@ -17,3 +17,5 @@ pid=$!
 for _ in {1..50}; do [[ -s "$d/port" ]] && break; sleep .1; done
 cargo test --locked -p movirune-mpv progressive_tls -- --ignored
 cargo test --locked -p movirune-mpv adaptive_tls -- --ignored
+cargo test --locked -p movirune-mpv subtitle_tls -- --ignored
+cargo test --locked -p movirune-mpv remote_subtitle_playback_tls -- --ignored
