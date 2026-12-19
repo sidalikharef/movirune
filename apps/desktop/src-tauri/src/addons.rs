@@ -93,7 +93,7 @@ pub async fn addon_fetch(url: String) -> Result<String> {
     let endpoint = Url::parse(&url).map_err(|_| 400u16)?;
     let addresses = tokio::net::lookup_host((host.as_str(), 443))
         .await
-        .map_err(|_| 502u16)?;
+        .map_err(|_| 460u16)?;
     let mut pinned: Option<SocketAddr> = None;
     for address in addresses {
         if let IpAddr::V4(ip) = address.ip()
@@ -103,7 +103,7 @@ pub async fn addon_fetch(url: String) -> Result<String> {
             break;
         }
     }
-    let pinned = pinned.ok_or(502u16)?;
+    let pinned = pinned.ok_or(460u16)?;
     let client = Client::builder()
         .redirect(Policy::none())
         .no_proxy()
@@ -111,7 +111,7 @@ pub async fn addon_fetch(url: String) -> Result<String> {
         .connect_timeout(Duration::from_secs(3))
         .resolve(&host, pinned)
         .build()
-        .map_err(|_| 503u16)?;
+        .map_err(|_| 468u16)?;
     let response = client
         .get(endpoint)
         .header("Accept", "application/json")
@@ -121,9 +121,28 @@ pub async fn addon_fetch(url: String) -> Result<String> {
         )
         .send()
         .await
-        .map_err(|_| 502u16)?;
+        .map_err(|error| -> u16 {
+            if error.is_timeout() {
+                461
+            } else if error.is_connect() {
+                460
+            } else {
+                let text = format!("{error:?}").to_ascii_lowercase();
+                if text.contains("certificate") || text.contains("tls") || text.contains("ssl") {
+                    462
+                } else {
+                    460
+                }
+            }
+        })?;
+    if response.status().is_redirection() {
+        return Err(466);
+    }
+    if response.status() == 404 || response.status() == 410 {
+        return Err(469);
+    }
     if response.status() != 200 {
-        return Err(502);
+        return Err(463);
     }
     let content_type = response
         .headers()
@@ -132,17 +151,21 @@ pub async fn addon_fetch(url: String) -> Result<String> {
         .unwrap_or("")
         .to_ascii_lowercase();
     if !content_type.starts_with("application/json") {
-        return Err(422);
+        return Err(463);
     }
     let mut body = Vec::new();
     let mut response = response;
-    while let Some(chunk) = response.chunk().await.map_err(|_| 502u16)? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| if error.is_timeout() { 461u16 } else { 463u16 })?
+    {
         if body.len() + chunk.len() > 512 * 1024 {
-            return Err(422);
+            return Err(465);
         }
         body.extend_from_slice(&chunk);
     }
-    String::from_utf8(body).map_err(|_| 422u16)
+    String::from_utf8(body).map_err(|_| 463u16)
 }
 
 // secrets are passed on stdin only; values are never logged or placed in argv.

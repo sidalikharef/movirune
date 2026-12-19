@@ -83,6 +83,7 @@ fn graphics_compat_mode() -> &'static str {
 #[derive(serde::Serialize)]
 struct Diagnostics {
     version: &'static str,
+    revision: &'static str,
     os: &'static str,
     arch: &'static str,
     session: &'static str,
@@ -104,6 +105,7 @@ fn diagnostics(window: tauri::WebviewWindow) -> Diagnostics {
     let renderer = "external-window";
     Diagnostics {
         version: env!("CARGO_PKG_VERSION"),
+        revision: env!("MOVIRUNE_BUILD_REVISION"),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
         session,

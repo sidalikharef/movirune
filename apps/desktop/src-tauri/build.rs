@@ -1,5 +1,30 @@
 fn main() {
     println!("cargo:rerun-if-env-changed=MOVIRUNE_ALPHA_ACCOUNT_ORIGIN");
+    println!("cargo:rerun-if-env-changed=MOVIRUNE_BUILD_REVISION");
+    let revision = std::env::var("MOVIRUNE_BUILD_REVISION")
+        .ok()
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= 64
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+        })
+        .or_else(|| {
+            std::process::Command::new("git")
+                .args(["rev-parse", "--short=12", "HEAD"])
+                .current_dir(std::path::Path::new(
+                    &std::env::var("CARGO_MANIFEST_DIR").ok()?,
+                ))
+                .output()
+                .ok()
+                .filter(|output| output.status.success())
+                .and_then(|output| String::from_utf8(output.stdout).ok())
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_else(|| "unknown".to_owned());
+    println!("cargo:rustc-env=MOVIRUNE_BUILD_REVISION={revision}");
     let attributes =
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
             "diagnostics",
