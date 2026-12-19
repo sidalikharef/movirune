@@ -84,10 +84,16 @@ export async function fetchManifestNative(url: string): Promise<ManifestInfo> {
   try { body = await invoke<string>("addon_fetch", { url }); }
   catch (error) {
     const code = typeof error === "number" ? error : 0;
-    if (code === 400) throw Error("The manifest URL is not allowed. Use a public HTTPS host without credentials or a custom port.");
-    if (code === 422) throw Error("The manifest is too large or is not valid JSON.");
-    if (code === 502) throw Error("The manifest could not be reached. Check HTTPS and the host response.");
-    throw Error("Provider network access is unavailable on this platform.");
+    if (code === 400 || code === 467) throw Error("Invalid manifest URL. Use a public HTTPS host without credentials, fragments or a custom port.");
+    if (code === 460) throw Error("Provider unreachable. DNS failed or the HTTPS connection could not be established.");
+    if (code === 461) throw Error("Connection timed out while contacting the provider.");
+    if (code === 462) throw Error("The provider's HTTPS certificate could not be verified.");
+    if (code === 463) throw Error("The provider returned an invalid response (expected HTTP 200 JSON).");
+    if (code === 465) throw Error("The provider response is larger than the allowed 512 KB limit.");
+    if (code === 466) throw Error("The provider attempted an unsupported redirect.");
+    if (code === 469) throw Error("Manifest not found (HTTP 404). Check the URL path.");
+    if (code === 468) throw Error("The native provider client could not be initialized.");
+    throw Error("Native add-on command is unavailable on this platform or build.");
   }
   if (body.length > 256 * 1024) throw Error("The manifest is larger than the 256 KB limit.");
   let parsed: unknown;
