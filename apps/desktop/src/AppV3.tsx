@@ -8,6 +8,7 @@ import {
   type CommunityEntry,
   type DeviceSession,
   type MediaRecord,
+  type PersonCredit,
   type PersonDetails,
   type PersonSearchResult,
   type Profile,
@@ -925,59 +926,157 @@ function ContinueWatching({ store, guest, api, profile, onOpen }: { store: Profi
   );
 }
 
-function PersonView({ api, profile, personId, initial, onBack, onOpenMedia }: {
+function personAge(birthday?: string, deathday?: string): number | undefined {
+  if (!birthday) return undefined;
+  const birth = new Date(birthday);
+  if (Number.isNaN(birth.getTime())) return undefined;
+  const end = deathday ? new Date(deathday) : new Date();
+  if (Number.isNaN(end.getTime())) return undefined;
+  let age = end.getFullYear() - birth.getFullYear();
+  const month = end.getMonth() - birth.getMonth();
+  if (month < 0 || (month === 0 && end.getDate() < birth.getDate())) age -= 1;
+  return age >= 0 && age < 130 ? age : undefined;
+}
+function formatPersonDate(value?: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+}
+type CreditRole = "acting" | "directing" | "writing" | "production" | "crew";
+function creditRole(credit: PersonCredit): CreditRole {
+  const department = (credit.department ?? "").toLowerCase();
+  const job = (credit.job ?? "").toLowerCase();
+  if (department === "directing" || job.includes("director") || job === "creator") return "directing";
+  if (department === "writing" || job.includes("writer") || job.includes("screenplay") || job === "novel" || job === "story") return "writing";
+  if (department === "production" || job.includes("producer")) return "production";
+  if (credit.character || (credit.character === "" && !credit.job)) return "acting";
+  return "crew";
+}
+function creditToMedia(credit: PersonCredit): MediaRecord {
+  return {
+    id: credit.id, Name: credit.name, Date: credit.date ?? "", Language: credit.language ?? "", Overview: credit.overview ?? "",
+    Rating: credit.rating, Runtime: 0, Poster: credit.poster ?? "", Backdrop: credit.backdrop ?? "", Genres: [], Cast: null,
+    Crew: null, Seasons: null, Episodes: null, Related: null,
+  };
+}
+
+function PersonDetailsPage({ api, profile, personId, initial, onBack, onOpenMedia }: {
   api: Accounts; profile?: string; personId: string; initial?: { name: string; profile?: string }; onBack: () => void; onOpenMedia: (id: string) => void;
 }) {
   const [person, setPerson] = useState<PersonDetails>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [filter, setFilter] = useState<"all" | "movie" | "tv">("all");
-  const [sort, setSort] = useState<"popularity" | "year" | "name">("popularity");
+  const [expanded, setExpanded] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<"all" | "movie" | "tv" | "anime">("all");
+  const [roleFilter, setRoleFilter] = useState<"all" | CreditRole>("all");
+  const [sort, setSort] = useState<"popularity" | "date" | "rating">("popularity");
+  const [limit, setLimit] = useState(24);
   useEffect(() => {
     const control = new AbortController();
     const numericId = personId.split(":").pop() || personId;
-    setLoading(true); setError(""); setPerson(undefined);
+    setLoading(true); setError(""); setPerson(undefined); setExpanded(false);
     (profile ? api.person(profile, numericId, control.signal) : api.publicPerson(numericId, control.signal)).then(
       (data) => { if (!control.signal.aborted) { setPerson(data); setLoading(false); } },
-      (e) => { if (!control.signal.aborted) { setError(errorMessage(e)); setLoading(false); } },
+      (failure) => { if (!control.signal.aborted) { setError(errorMessage(failure)); setLoading(false); } },
     );
     return () => control.abort();
   }, [api, profile, personId]);
-  const credits = useMemo(() => {
-    const list = (person?.credits ?? []).filter((c) => filter === "all" || c.mediaType === filter);
-    return [...list].sort((a, b) => sort === "popularity" ? b.popularity - a.popularity : sort === "year" ? (b.date || "").localeCompare(a.date || "") : a.name.localeCompare(b.name));
-  }, [person, filter, sort]);
-  const backdrop = artwork(person?.credits.find((c) => c.backdrop)?.backdrop, "backdrop");
+  useEffect(() => { setLimit(24); }, [typeFilter, roleFilter, sort]);
+  const credits = person?.credits ?? [];
+  const presentRoles = useMemo(() => {
+    const set = new Set<CreditRole>();
+    for (const credit of credits) set.add(creditRole(credit));
+    return Array.from(set);
+  }, [credits]);
+  const uniqueCredits = useMemo(() => {
+    const seen = new Set<string>();
+    return credits.filter((credit) => {
+      if (seen.has(credit.id)) return false;
+      seen.add(credit.id);
+      return true;
+    });
+  }, [credits]);
+  const knownFor = useMemo(() => [...uniqueCredits].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0)).slice(0, 10), [uniqueCredits]);
+  const filmography = useMemo(() => {
+    const seen = new Set<string>();
+    const rows = uniqueCredits.filter((credit) => {
+      if (typeFilter === "movie" && credit.mediaType !== "movie") return false;
+      if (typeFilter === "tv" && credit.mediaType !== "tv") return false;
+      if (typeFilter === "anime" && !credit.anime) return false;
+      if (roleFilter !== "all" && creditRole(credit) !== roleFilter) return false;
+      if (seen.has(credit.id)) return false;
+      seen.add(credit.id);
+      return true;
+    });
+    if (sort === "date") rows.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+    else if (sort === "rating") rows.sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1) || (b.popularity ?? 0) - (a.popularity ?? 0));
+    else rows.sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+    return rows;
+  }, [uniqueCredits, typeFilter, roleFilter, sort]);
   const shown = person ?? (loading ? { name: initial?.name ?? "Person", profile: initial?.profile } : undefined);
+  const bio = person?.biography ?? "";
+  const longBio = bio.length > 360 || bio.split(/\n+/).filter((line) => line.trim()).length > 3;
+  const age = personAge(person?.birthday, person?.deathday);
+  const roleLabels: Record<CreditRole, string> = { acting: "Acting", directing: "Directing", writing: "Writing", production: "Production", crew: "Other" };
   return (
-    <div className="mv-person-page">
+    <div className="mv-person-details-page">
       <PageBackButton onClick={onBack} />
-      <section className="mv-person-hero">
-        <CinematicBackdrop path={backdrop} priority />
-        {!shown && loading ? <div className="mv-startup-mark"><Logo /><span>Loading person…</span></div> : error ? <div className="mv-inline-error">{error}</div> : shown ? (
-          <div className="mv-person-hero-inner">
-            {artwork(shown.profile, "poster") ? <img className="mv-person-portrait" src={artwork(shown.profile, "poster")} alt={shown.name} /> : <span className="mv-person-portrait mv-art-fallback">{shown.name.slice(0, 1)}</span>}
-            <div className="mv-hero-copy">
+      {!shown && loading ? <div className="mv-startup-mark"><Logo /><span>Loading person…</span></div> : error ? <div className="mv-page"><div className="mv-inline-error" role="alert">{error}</div></div> : shown ? (
+        <>
+          <header className="mv-person-header">
+            <div className="mv-person-portrait-frame">
+              {artwork(shown.profile, "poster") ? <img className="mv-person-portrait-photo" src={artwork(shown.profile, "poster")} alt={shown.name} decoding="async" /> : <div className="mv-person-portrait-missing" aria-label="Portrait unavailable"><span>{shown.name.slice(0, 1)}</span></div>}
+            </div>
+            <div className="mv-person-summary">
               <span className="mv-eyebrow">{person?.knownForDepartment || (loading ? "Loading biography…" : "Person")}</span>
               <h1>{shown.name}</h1>
-              {person && <div className="mv-meta">{person.birthday && <span>Born {person.birthday}</span>}{person.placeOfBirth && <span>{person.placeOfBirth}</span>}{person.deathday && <span>Died {person.deathday}</span>}</div>}
-              {person?.biography && <p>{person.biography}</p>}
+              {person && (
+                <dl className="mv-person-facts">
+                  {person.birthday && <div><dt>Birth date</dt><dd>{formatPersonDate(person.birthday)}</dd></div>}
+                  {age !== undefined && <div><dt>Age</dt><dd>{age}{person.deathday ? " (at death)" : ""}</dd></div>}
+                  {person.placeOfBirth && <div><dt>Birthplace</dt><dd>{person.placeOfBirth}</dd></div>}
+                  {person.knownForDepartment && <div><dt>Profession</dt><dd>{person.knownForDepartment}</dd></div>}
+                </dl>
+              )}
+              {loading && !person ? <div className="mv-person-bio-skeleton"><span /><span /><span /></div> : bio ? (
+                <>
+                  <p className={"mv-person-biography" + (expanded ? "" : " clamped")}>{bio}</p>
+                  {longBio && <button type="button" className="mv-link" onClick={() => setExpanded((value) => !value)}>{expanded ? "Read less" : "Read more"}</button>}
+                  {expanded && <p className="mv-person-source">Biography source: TMDB</p>}
+                </>
+              ) : <p className="mv-muted">No biography is available for this person.</p>}
             </div>
+          </header>
+          <div className="mv-person-sections">
+            {loading && !person && <section className="mv-section"><div className="mv-section-head"><h2>Known for</h2></div><SkeletonCards count={6} /></section>}
+            {knownFor.length > 0 && (
+              <section className="mv-section">
+                <ContentShelf label="Known for" header={<h2>Known for</h2>}>{knownFor.map((credit) => {
+                  const media = creditToMedia(credit);
+                  return <Poster key={credit.id} media={media} onOpen={() => onOpenMedia(credit.id)} />;
+                })}</ContentShelf>
+              </section>
+            )}
+            <section className="mv-section mv-person-filmography">
+              <div className="mv-section-head"><h2>Filmography</h2></div>
+              {!person && loading ? <SkeletonCards count={12} /> : (
+                <>
+                  <div className="mv-person-filter-row">
+                    <div className="mv-result-tabs">{(["all", "movie", "tv", "anime"] as const).map((type) => <button type="button" key={type} className={typeFilter === type ? "active" : ""} onClick={() => setTypeFilter(type)}>{type === "all" ? "All" : type === "movie" ? "Movies" : type === "tv" ? "Series" : "Anime"}</button>)}</div>
+                    <label className="mv-field inline">Sort<select value={sort} onChange={(event) => setSort(event.currentTarget.value as typeof sort)}><option value="popularity">Popularity</option><option value="date">Release date</option><option value="rating">Rating</option></select></label>
+                  </div>
+                  {presentRoles.length > 1 && <div className="mv-result-tabs mv-person-role-tabs"><button type="button" className={roleFilter === "all" ? "active" : ""} onClick={() => setRoleFilter("all")}>All roles</button>{(["acting", "directing", "writing", "production", "crew"] as CreditRole[]).filter((role) => presentRoles.includes(role)).map((role) => <button type="button" key={role} className={roleFilter === role ? "active" : ""} onClick={() => setRoleFilter(role)}>{roleLabels[role]}</button>)}</div>}
+                  {filmography.length ? <><div className="mv-grid">{filmography.slice(0, limit).map((credit) => {
+                    const media = creditToMedia(credit);
+                    return <Poster key={credit.id} media={media} onOpen={() => onOpenMedia(credit.id)} />;
+                  })}</div>{filmography.length > limit && <div className="mv-pagination"><button type="button" className="mv-btn primary" onClick={() => setLimit((value) => value + 24)}>Load more ({filmography.length - limit} remaining)</button></div>}</> : <div className="mv-empty-compact"><div><h3>No credits match these filters</h3><p>Try another role, media type or sort option.</p></div></div>}
+                </>
+              )}
+            </section>
           </div>
-        ) : null}
-      </section>
-      {loading && <section className="mv-section mv-person-filmography"><div className="mv-section-head"><h2>Filmography</h2></div><SkeletonCards count={8} /></section>}
-      {person && (
-        <section className="mv-section mv-person-filmography">
-          <div className="mv-section-head"><h2>Filmography</h2><div className="mv-filter-row"><div className="mv-result-tabs">{(["all", "movie", "tv"] as const).map((f) => <button key={f} className={filter === f ? "active" : ""} onClick={() => setFilter(f)}>{f === "all" ? "All" : f === "movie" ? "Movies" : "Series"}</button>)}</div><label className="mv-field inline">Sort<select value={sort} onChange={(e) => setSort(e.currentTarget.value as typeof sort)}><option value="popularity">Popularity</option><option value="year">Release year</option><option value="name">Name</option></select></label></div></div>
-          {credits.length ? <div className="mv-grid">{credits.map((credit) => (
-            <button type="button" key={credit.id} className="mv-poster" onClick={() => onOpenMedia(credit.id)} aria-label={credit.name}>
-              <span className="mv-poster-art">{artwork(credit.poster, "poster") ? <img loading="lazy" decoding="async" referrerPolicy="no-referrer" src={artwork(credit.poster, "poster")} alt="" /> : <span className="mv-art-fallback"><Icon name="Movies" size={28} /></span>}</span>
-              <b>{credit.name}</b><small>{[credit.date?.slice(0, 4), credit.character || credit.job || (credit.mediaType === "tv" ? "Series" : "Film")].filter(Boolean).join(" · ")}</small>
-            </button>
-          ))}</div> : <div className="mv-empty-state"><h3>No credits available</h3><p>This person has no filmography entries for the selected filter.</p></div>}
-        </section>
-      )}
+        </>
+      ) : null}
     </div>
   );
 }
@@ -1959,7 +2058,7 @@ export default function AppV3() {
             onPlayerActive={() => undefined}
           />
         ) : personId && discoveryApi ? (
-          <PersonView api={discoveryApi} profile={profileId} personId={personId} initial={personInitial} onBack={goBack} onOpenMedia={(id) => { pushView(); setPersonId(undefined); setPersonInitial(undefined); setDetailSummary(undefined); setDetailId(id); }} />
+          <PersonDetailsPage api={discoveryApi} profile={profileId} personId={personId} initial={personInitial} onBack={goBack} onOpenMedia={(id) => { pushView(); setPersonId(undefined); setPersonInitial(undefined); setDetailSummary(undefined); setDetailId(id); }} />
         ) : detailId && discoveryApi ? (
           <DetailsView api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={(id, media) => void toggleSaved(id, media)} onToggleFavorite={(id, media) => void toggleFavorite(id, media)} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onClose={goBack} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
         ) : catalogueView && discoveryApi ? (

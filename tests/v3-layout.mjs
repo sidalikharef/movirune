@@ -43,7 +43,16 @@ try {
         if (body.feed === "details") return route.fulfill({ json: { Items: [details], More: false } });
         return route.fulfill({ json: { Items: [media(1, "Moonlight"), media(2, "Afterlight"), media(3, "Horizon"), media(4, "Signal"), media(5, "Nightfall"), media(6, "Tomorrow")], More: false } });
       }
-      if (url.pathname.startsWith("/v1/public/person/")) return route.fulfill({ json: { id: "tmdb:person:11", name: "Adaeze Okoye", biography: "Actor", credits: [] } });
+      if (url.pathname.startsWith("/v1/public/person/")) return route.fulfill({ json: {
+      id: "tmdb:person:11", name: "Adaeze Okoye", profile: "/actor1.jpg", birthday: "1980-04-12", placeOfBirth: "Lagos, Nigeria", knownForDepartment: "Acting",
+      biography: "Adaeze is an acclaimed performer known for building deeply human characters across film, television and voice work.\n\nHer career spans independent cinema, international series and animated features, with a focus on nuanced storytelling and collaborative craft.\n\nShe has received recognition for leading roles and continues to support emerging filmmakers through mentorship and community workshops.",
+      credits: [
+        { id: "tmdb:movie:1", name: "Moonlight", date: "2024-03-01", poster: "/poster.jpg", backdrop: "/backdrop.jpg", mediaType: "movie", character: "Mara", popularity: 90, rating: 8.1 },
+        { id: "tmdb:tv:2", name: "Horizon", date: "2023-01-01", poster: "/poster.jpg", backdrop: "/backdrop.jpg", mediaType: "tv", character: "Captain", popularity: 80, rating: 7.8 },
+        { id: "tmdb:tv:3", name: "Anime Tale", date: "2022-01-01", poster: "/poster.jpg", backdrop: "", mediaType: "tv", character: "Voice", popularity: 70, rating: 8.5, anime: true },
+        { id: "tmdb:movie:4", name: "Directed Story", date: "2021-01-01", poster: "/poster.jpg", backdrop: "", mediaType: "movie", job: "Director", department: "Directing", popularity: 60, rating: 7.4 },
+      ],
+    } });
       if (url.pathname.endsWith("/preferences") || url.pathname.endsWith("/watchlist") || url.pathname.endsWith("/history") || url.pathname.endsWith("/continue")) return route.fulfill({ json: [] });
       return route.fulfill({ json: { ok: true } });
     });
@@ -170,7 +179,16 @@ try {
       const body = route.request().postDataJSON();
       return route.fulfill({ json: { Items: [body.feed === "details" ? details : media(1, "Moonlight")], More: false } });
     }
-    if (url.pathname.startsWith("/v1/public/person/")) return route.fulfill({ json: { id: "tmdb:person:11", name: "Adaeze Okoye", biography: "Actor", credits: [] } });
+    if (url.pathname.startsWith("/v1/public/person/")) return route.fulfill({ json: {
+      id: "tmdb:person:11", name: "Adaeze Okoye", profile: "/actor1.jpg", birthday: "1980-04-12", placeOfBirth: "Lagos, Nigeria", knownForDepartment: "Acting",
+      biography: "Adaeze is an acclaimed performer known for building deeply human characters across film, television and voice work.\n\nHer career spans independent cinema, international series and animated features, with a focus on nuanced storytelling and collaborative craft.\n\nShe has received recognition for leading roles and continues to support emerging filmmakers through mentorship and community workshops.",
+      credits: [
+        { id: "tmdb:movie:1", name: "Moonlight", date: "2024-03-01", poster: "/poster.jpg", backdrop: "/backdrop.jpg", mediaType: "movie", character: "Mara", popularity: 90, rating: 8.1 },
+        { id: "tmdb:tv:2", name: "Horizon", date: "2023-01-01", poster: "/poster.jpg", backdrop: "/backdrop.jpg", mediaType: "tv", character: "Captain", popularity: 80, rating: 7.8 },
+        { id: "tmdb:tv:3", name: "Anime Tale", date: "2022-01-01", poster: "/poster.jpg", backdrop: "", mediaType: "tv", character: "Voice", popularity: 70, rating: 8.5, anime: true },
+        { id: "tmdb:movie:4", name: "Directed Story", date: "2021-01-01", poster: "/poster.jpg", backdrop: "", mediaType: "movie", job: "Director", department: "Directing", popularity: 60, rating: 7.4 },
+      ],
+    } });
     return route.fulfill({ json: { ok: true } });
   });
   await guest.goto("https://app.test/");
@@ -181,6 +199,15 @@ try {
   await guest.getByRole("button", { name: "Add to watchlist", exact: true }).click();
   await guest.getByRole("button", { name: /Adaeze Okoye/ }).click();
   await guest.getByRole("heading", { name: "Adaeze Okoye", exact: true }).waitFor();
+  await guest.getByRole("button", { name: "Read more" }).click();
+  await guest.getByRole("button", { name: "Read less" }).waitFor();
+  assert.ok(await guest.getByText("Biography source: TMDB").count() > 0, "expanded biography keeps attribution");
+  assert.equal(await guest.locator(".mv-person-details-page .mv-backdrop").count(), 0, "person page does not reuse movie backdrop");
+  const personPortraitRatio = await guest.locator(".mv-person-portrait-photo").evaluate((node) => { const box = node.getBoundingClientRect(); return box.width / box.height; });
+  assert.ok(Math.abs(personPortraitRatio - 2 / 3) < 0.03, "person portrait keeps 2:3 aspect ratio");
+  await guest.locator(".mv-person-filter-row .mv-result-tabs button", { hasText: "Anime" }).click();
+  await guest.locator(".mv-person-filmography").getByText("Anime Tale", { exact: true }).waitFor();
+  assert.equal(await guest.locator(".mv-person-filmography").getByText("Horizon", { exact: true }).count(), 0, "filmography anime filter hides non-anime credits");
   assert.ok(await guest.getByRole("button", { name: "Sign in" }).count() > 0, "guest surfaces retain a sign-in path");
   await guest.getByRole("button", { name: "My Library", exact: true }).click();
   await guest.getByRole("tab", { name: /Watchlist/ }).click();

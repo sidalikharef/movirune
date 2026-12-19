@@ -466,6 +466,7 @@ type rawPersonCredit struct {
 	Job        string  `json:"job"`
 	Department string  `json:"department"`
 	Language   string  `json:"original_language"`
+	GenreIDs   []int   `json:"genre_ids"`
 	Overview   string  `json:"overview"`
 	Popularity float64 `json:"popularity"`
 	Rating     float64 `json:"vote_average"`
@@ -484,6 +485,7 @@ type personCredit struct {
 	Overview   string   `json:"overview,omitempty"`
 	Popularity float64  `json:"popularity"`
 	Rating     *float64 `json:"rating"`
+	Anime      bool     `json:"anime,omitempty"`
 }
 type personDetails struct {
 	ID           string         `json:"id"`
@@ -583,6 +585,7 @@ func (c *catalogue) fetchPerson(ctx context.Context, id int) (personDetails, err
 			ID: id, Name: name, Date: clean(date, 10), MediaType: kind,
 			Character: clean(raw.Character, 128), Job: clean(raw.Job, 80), Department: clean(raw.Department, 80),
 			Language: clean(raw.Language, 8), Overview: clean(raw.Overview, 2000), Popularity: raw.Popularity,
+			Anime: raw.Language == "ja" && slices.Contains(raw.GenreIDs, 16),
 		}
 		if imagePath.MatchString(raw.Poster) {
 			credit.Poster = raw.Poster

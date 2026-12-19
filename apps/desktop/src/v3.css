@@ -1002,3 +1002,46 @@ button.mv-icon-btn svg, .mv-toast-close svg, .mv-btn svg, .mv-sidebar-toggle svg
 .mv-profile-avatar-large { width: 104px !important; height: 104px !important; min-width: 104px; border-radius: 24px !important; font-size: 2.2rem !important; }
 .mv-profile-card .mv-profile-avatar { overflow: hidden; }
 .mv-profile-card .mv-avatar-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* Alpha 53 dedicated PersonDetailsPage */
+.mv-person-details-page { position: relative; min-height: 100vh; padding-bottom: 64px; background: radial-gradient(ellipse at 18% 0%, #1a1530 0%, #0a0a12 46%, var(--mvs-bg) 72%); animation: mvPageIn .16s ease-out both; }
+.mv-person-header { display: grid; grid-template-columns: clamp(188px, 18vw, 264px) minmax(0, 760px); align-items: start; gap: clamp(22px, 3vw, 42px); padding: 64px var(--mv-gutter, 32px) 24px; }
+.mv-person-portrait-frame { width: 100%; }
+.mv-person-portrait-photo, .mv-person-portrait-missing { display: block; width: 100%; aspect-ratio: 2 / 3; border-radius: 16px; object-fit: cover; object-position: center 18%; background: #141520; border: 1px solid var(--mvs-border); box-shadow: 0 16px 38px #0008; }
+.mv-person-portrait-missing { display: grid; place-items: center; background: radial-gradient(circle at 35% 25%, #2e2552, #12131d 72%); color: #cabdf3; font-size: 3.4rem; font-weight: 600; }
+.mv-person-summary { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.mv-person-summary h1 { margin: 0; font-size: clamp(36px, 3.4vw, 44px); font-weight: 700; line-height: 1.08; letter-spacing: -0.035em; overflow-wrap: anywhere; }
+.mv-person-facts { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 4px 0 6px; padding: 0; }
+.mv-person-facts div { display: flex; flex-direction: column; gap: 1px; }
+.mv-person-facts dt { color: #8d89a0; font-size: .74rem; font-weight: 500; }
+.mv-person-facts dd { margin: 0; color: #dedbe9; font-size: .88rem; font-weight: 500; }
+.mv-person-biography { margin: 4px 0 0; color: #d7d4e5; font-size: 15px; line-height: 1.65; white-space: pre-line; max-width: 72ch; overflow-wrap: anywhere; }
+.mv-person-biography.clamped { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.mv-person-source { margin: 4px 0 0; color: #89859a; font-size: .78rem; }
+.mv-person-bio-skeleton { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 8px; }
+.mv-person-bio-skeleton span { display: block; height: 13px; width: 100%; border-radius: 6px; background: #171823; }
+.mv-person-bio-skeleton span:nth-child(2) { width: 92%; }
+.mv-person-bio-skeleton span:nth-child(3) { width: 64%; }
+.mv-person-sections { padding: 0 var(--mv-gutter, 32px); animation: mvPageIn .16s ease-out both; }
+.mv-person-sections .mv-section { margin: 26px 0; padding: 0; max-width: none; }
+.mv-person-sections .mv-section > .mv-section-head h2 { font-size: clamp(22px, 1.7vw, 24px); font-weight: 600; letter-spacing: -0.025em; }
+.mv-person-filter-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
+.mv-person-filter-row .mv-result-tabs { margin: 0; }
+.mv-person-role-tabs { margin: 0 0 16px; flex-wrap: wrap; }
+.mv-person-details-page .mv-poster-copy b { font-size: 14px; }
+.mv-person-details-page .mv-poster-copy small { font-size: 12.5px; letter-spacing: 0; }
+.mv-person-details-page .mv-result-tabs button { font-size: 14px; }
+@media (max-width: 860px) {
+  .mv-person-header { grid-template-columns: 148px minmax(0, 1fr); padding-top: 58px; gap: 18px; }
+  .mv-person-summary h1 { font-size: 34px; }
+  .mv-person-biography { font-size: 14px; }
+}
+@media (max-width: 560px) {
+  .mv-person-header { grid-template-columns: 1fr; }
+  .mv-person-portrait-frame { width: 152px; }
+  .mv-person-sections { padding: 0 18px; }
+}
+@media (min-width: 1900px) {
+  .mv-person-header { grid-template-columns: 280px minmax(0, 900px); }
+  .mv-person-summary h1 { font-size: 44px; }
+}
