@@ -14,8 +14,11 @@ export type LocalProgress = {
   completed: boolean;
 };
 export type GuestProvider = { id: string; name: string; category: string; enabled: boolean; removed: boolean; builtin: boolean; description: string };
+export type LocalCollection = { id: string; name: string; items: string[] };
 export type Guest = {
   saved: string[];
+  favorites: string[];
+  collections: LocalCollection[];
   hidden: string[];
   progress: Record<string, LocalProgress>;
   providers: GuestProvider[];
@@ -131,7 +134,22 @@ function normalizeGuest(value: unknown): Guest {
       };
     }
   }
-  return { saved: strings(v.saved), hidden: strings(v.hidden), progress, providers, error: false };
+  const collections: LocalCollection[] = [];
+  const collectionIds = new Set<string>();
+  if (Array.isArray(v.collections)) {
+    for (const raw of v.collections.slice(0, 64)) {
+      const c = (raw ?? {}) as Partial<LocalCollection>;
+      if (typeof c.id !== "string" || !c.id || collectionIds.has(c.id) || typeof c.name !== "string" || !c.name.trim()) continue;
+      collectionIds.add(c.id);
+      collections.push({
+        id: c.id.slice(0, 64),
+        name: c.name.trim().slice(0, 80),
+        items: strings(c.items).slice(0, 200),
+      });
+    }
+  }
+  const favorites = strings(v.favorites).filter((id) => /^[A-Za-z0-9][A-Za-z0-9:._-]{0,89}$/.test(id)).slice(0, 512);
+  return { saved: strings(v.saved), favorites, collections, hidden: strings(v.hidden), progress, providers, error: false };
 }
 export function persistGuest(guest: Guest) {
   const clean = normalizeGuest(guest);
@@ -152,7 +170,7 @@ export function persistGuest(guest: Guest) {
   return writes;
 }
 export async function loadGuest(): Promise<Guest> {
-  const empty: Guest = { saved: [], hidden: [], progress: {}, providers: defaultGuestProviders, error: true };
+  const empty: Guest = { saved: [], favorites: [], collections: [], hidden: [], progress: {}, providers: defaultGuestProviders, error: true };
   try {
     const pending = localStorage.getItem(journal);
     if (pending) {
@@ -251,10 +269,17 @@ export class ProfileStore {
   }
   get view() {
     const saved = new Set<string>();
+    const favorites = new Set<string>();
+    const collections = new Map<string, LocalCollection>();
     let prefs = defaults;
     const history = new Map<string, Progress>();
     for (const entry of Object.values(this.state.entries)) {
       if (entry.kind === "watchlist" && entry.value) saved.add(entry.item);
+      if (entry.kind === "favorite" && entry.value) favorites.add(entry.item);
+      if (entry.kind === "collection" && entry.value && typeof entry.value === "object" && "name" in entry.value) {
+        const value = entry.value as { name: string; items: string[] };
+        collections.set(entry.item, { id: entry.item, name: value.name, items: Array.isArray(value.items) ? value.items : [] });
+      }
       if (entry.kind === "preferences" && entry.value)
         prefs = entry.value as Preferences;
       if (entry.kind === "progress" && entry.value)
@@ -265,11 +290,21 @@ export class ProfileStore {
         if (m.delete) saved.delete(m.item);
         else saved.add(m.item);
       }
+      if (m.kind === "favorite") {
+        if (m.delete) favorites.delete(m.item);
+        else favorites.add(m.item);
+      }
+      if (m.kind === "collection") {
+        if (m.delete) collections.delete(m.item);
+        else if (m.collection) collections.set(m.item, { id: m.item, name: m.collection.name, items: m.collection.items });
+      }
       if (m.preferences) prefs = m.preferences;
       if (m.kind === "progress" && m.delete) history.delete(m.item);
     }
     return {
       saved: [...saved],
+      favorites: [...favorites],
+      collections: [...collections.values()],
       hidden: prefs.hidden ?? [],
       prefs,
       history,
