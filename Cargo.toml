@@ -15,3 +15,6 @@ thiserror = "2"
 
 [profile.dev]
 debug = 0
+
+[patch.crates-io]
+librqbit-utp = { git = "https://github.com/ikatson/librqbit-utp", rev = "06e1c53c8df6edb2830d6aab64a6d4bed8479908" }

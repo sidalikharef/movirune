@@ -36,6 +36,7 @@ mod p2p {
         pub error: Option<String>,
     }
     #[derive(serde::Deserialize)]
+    #[allow(dead_code)]
     pub struct P2pPlayRequest {
         pub magnet: Option<String>,
         pub info_hash: Option<String>,
@@ -446,6 +447,10 @@ fn main() {
         .and_then(|listener| listener.local_addr().ok())
         .map(|address| address.port())
         .unwrap_or(1430);
+    #[cfg(target_os = "linux")]
+    let p2p_manager = p2p::P2pManager::default();
+    #[cfg(not(target_os = "linux"))]
+    let p2p_manager = p2p::P2pManager;
     tauri::Builder::default()
         .plugin(
             tauri_plugin_localhost::Builder::new(port)
@@ -514,10 +519,12 @@ fn main() {
             p2p::p2p_stop,
             p2p::p2p_stop_all
         ])
-        .manage(p2p::P2pManager::default())
+        .manage(p2p_manager)
         .build(tauri::generate_context!())
         .expect("desktop runtime failed")
         .run(|app, event| {
+            #[cfg(not(target_os = "linux"))]
+            let _ = app;
             if matches!(event, tauri::RunEvent::Exit) {
                 #[cfg(target_os = "linux")]
                 {
