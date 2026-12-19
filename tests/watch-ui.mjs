@@ -178,6 +178,7 @@ try {
   assert.match(await watch.locator(".mv-watch-art-image").getAttribute("src"), /s2e1\.jpg/, "selected episode still is the full-window artwork");
   assert.equal(await page.locator(".mv-detail-page").count(), 1, "details page remains mounted behind Watch now for restoration");
   assert.equal(await page.locator(".mv-watch-page .mv-source-group").count(), 0, "legacy inline source groups are gone");
+  await watch.locator(".mv-watch-source").first().waitFor();
   const watchGeometry = await page.evaluate(() => {
     const pageNode = document.querySelector(".mv-watch-page"); const copy = document.querySelector(".mv-watch-copy"); const panel = document.querySelector(".mv-watch-panel"); const results = document.querySelector(".mv-watch-results");
     const c = copy.getBoundingClientRect(), p = panel.getBoundingClientRect(), w = pageNode.getBoundingClientRect();
