@@ -186,6 +186,7 @@ export class Accounts {
       id?: string;
       type?: string;
       catalog?: string;
+      manifest?: ManifestInfo;
     },
   ) {
     return this.request<T>(

@@ -174,11 +174,13 @@ func parseManifest(b []byte) (manifest, error) {
 		Types                                                              []string
 		Resources                                                          []json.RawMessage
 		Catalogs                                                           []declaration
-		AddonCatalogs                                                      []declaration `json:"addonCatalogs"`
-		IDPrefixes                                                         []string      `json:"idPrefixes"`
+		AddonCatalogs                                                      []declaration  `json:"addonCatalogs"`
+		IDPrefixes                                                         []string       `json:"idPrefixes"`
+		ResourceSpecs                                                      []resourceSpec `json:"resourceSpecs"`
 		Permissions                                                        []string
 		Platforms                                                          []string
 		ConfigSchema                                                       []configField `json:"configSchema"`
+		NeedsConfig                                                        bool          `json:"needsConfig"`
 		Config                                                             []struct {
 			Key      string            `json:"key"`
 			Title    string            `json:"title"`
@@ -243,7 +245,7 @@ func parseManifest(b []byte) (manifest, error) {
 			raw.ConfigSchema = append(raw.ConfigSchema, configField{Key: field.Key, Label: label, Type: kind, Required: field.Required, Secret: field.Secret || kind == "secret", Options: options})
 		}
 	}
-	m := manifest{ID: raw.ID, Name: raw.Name, Description: raw.Description, Version: raw.Version, ManifestVersion: manifestVersion, Author: strings.TrimSpace(raw.Author), Homepage: raw.Homepage, Logo: raw.Logo, Background: raw.Background, Types: raw.Types, Catalogs: raw.Catalogs, AddonCatalogs: raw.AddonCatalogs, IDPrefixes: raw.IDPrefixes, Permissions: raw.Permissions, Platforms: raw.Platforms, ConfigSchema: raw.ConfigSchema, NeedsConfig: raw.BehaviorHints.ConfigurationRequired}
+	m := manifest{ID: raw.ID, Name: raw.Name, Description: raw.Description, Version: raw.Version, ManifestVersion: manifestVersion, Author: strings.TrimSpace(raw.Author), Homepage: raw.Homepage, Logo: raw.Logo, Background: raw.Background, Types: raw.Types, Catalogs: raw.Catalogs, AddonCatalogs: raw.AddonCatalogs, IDPrefixes: raw.IDPrefixes, Permissions: raw.Permissions, Platforms: raw.Platforms, ConfigSchema: raw.ConfigSchema, NeedsConfig: raw.BehaviorHints.ConfigurationRequired || raw.NeedsConfig}
 	for _, permission := range m.Permissions {
 		if !manifestPermissions[permission] {
 			return zero, invalidManifest
@@ -270,6 +272,9 @@ func parseManifest(b []byte) (manifest, error) {
 			if strings.TrimSpace(option) == "" || len(option) > 120 {
 				return zero, invalidManifest
 			}
+		}
+		if field.Required {
+			m.NeedsConfig = true
 		}
 	}
 	hasMoviruneType := false
@@ -329,6 +334,26 @@ func parseManifest(b []byte) (manifest, error) {
 			m.UnsupportedResources = append(m.UnsupportedResources, spec.Name)
 		}
 		m.ResourceSpecs = append(m.ResourceSpecs, spec)
+	}
+	if len(raw.ResourceSpecs) > 0 {
+		specs := make([]resourceSpec, 0, len(raw.ResourceSpecs))
+		for _, spec := range raw.ResourceSpecs {
+			if !resourceNamePattern.MatchString(spec.Name) || !slices.Contains(m.Resources, spec.Name) || len(spec.Types) > 8 || len(spec.IDPrefixes) > 16 {
+				return zero, invalidManifest
+			}
+			for _, kind := range spec.Types {
+				if !resourceNamePattern.MatchString(kind) {
+					return zero, invalidManifest
+				}
+			}
+			for _, prefix := range spec.IDPrefixes {
+				if !idPrefixPattern.MatchString(prefix) {
+					return zero, invalidManifest
+				}
+			}
+			specs = append(specs, spec)
+		}
+		m.ResourceSpecs = specs
 	}
 	if slices.Contains(m.Resources, "catalog") != (len(m.Catalogs) > 0) {
 		return zero, invalidManifest
@@ -524,7 +549,10 @@ func (c *community) streams(ctx context.Context, row installed, kind, id string)
 }
 func (a *api) communityAction(r *http.Request, u db.AuthenticateRow) (any, error) {
 	ctx, id := r.Context(), r.PathValue("profile")
-	var input struct{ Action, URL, ID, Type, Catalog string }
+	var input struct {
+		Action, URL, ID, Type, Catalog string
+		Manifest                       json.RawMessage `json:"manifest"`
+	}
 	if decode(r, &input) != nil {
 		return nil, bad
 	}
@@ -664,7 +692,18 @@ WHERE a.account_id=$1 AND pref.enabled=true ORDER BY a.addon`, u.Account, id)
 	if input.Action == "catalog" {
 		return a.community.browse(ctx, row, input.Type, input.Catalog)
 	}
-	m, err := a.community.fetch(ctx, row.Origin)
+	var m manifest
+	if input.Action == "install" && len(input.Manifest) > 0 {
+		if len(input.Manifest) > 256<<10 {
+			return nil, failure{422, "manifest_too_large"}
+		}
+		if !approved(row.Origin, a.community.allowed) {
+			return nil, failure{422, "invalid_manifest_url"}
+		}
+		m, err = parseManifest(input.Manifest)
+	} else {
+		m, err = a.community.fetch(ctx, row.Origin)
+	}
 	if err != nil {
 		return nil, err
 	}

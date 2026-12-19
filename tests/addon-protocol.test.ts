@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addonSourceId, addonSupports, parseAddonSourceId, validPublicManifestUrl, validateManifest } from "../apps/desktop/src/addonTransport.ts";
+import { addonPlaybackSummary, addonSourceId, addonSupports, parseAddonSourceId, validPublicManifestUrl, validateManifest } from "../apps/desktop/src/addonTransport.ts";
 
 test("Stremio manifest compatibility, unknown optional resources and config mapping", () => {
   const manifest = validateManifest({
@@ -33,4 +33,23 @@ test("Stremio manifest compatibility, unknown optional resources and config mapp
   assert.equal(validPublicManifestUrl("http://catalog.example/manifest.json"), false);
   const id = addonSourceId("org.example:stremio", "series", "tt123:1:2");
   assert.deepEqual(parseAddonSourceId(id), { manifestId: "org.example:stremio", type: "series", originalId: "tt123:1:2" });
+});
+
+test("manifest review sanitizes remote URLs and distinguishes playback compatibility", () => {
+  const base = {
+    id: "org.example.review", version: "1.0.0", name: "Review", types: ["movie"], resources: ["catalog"], catalogs: [{ type: "movie", id: "all" }],
+  };
+  const sanitized = validateManifest({ ...base, homepage: "http://localhost/home", logo: "https://127.0.0.1/logo.png", background: "https://user@example.org/bg.jpg" });
+  assert.equal(sanitized.homepage, undefined);
+  assert.equal(sanitized.logo, undefined);
+  assert.equal(sanitized.background, undefined);
+  const safe = validateManifest({ ...base, homepage: "https://catalog.example/provider", logo: "https://cdn.catalog.example/logo.png" });
+  assert.equal(safe.homepage, "https://catalog.example/provider");
+  assert.equal(safe.logo, "https://cdn.catalog.example/logo.png");
+  assert.equal(addonPlaybackSummary(validateManifest(base)).declaresStream, false);
+  const stream = validateManifest({ ...base, resources: ["stream"], catalogs: [] });
+  assert.equal(addonPlaybackSummary(stream).declaresStream, true);
+  assert.match(addonPlaybackSummary(stream).text, /direct HTTPS progressive media URLs only/i);
+  assert.match(addonPlaybackSummary(stream).text, /HLS\/DASH.*torrent.*YouTube/i);
+  assert.equal(validPublicManifestUrl("https://provider.example/a/../manifest.json"), false);
 });

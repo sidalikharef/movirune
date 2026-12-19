@@ -45,7 +45,8 @@ func TestIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	handler := newHandler(pool, []string{"http://localhost:5173"}, fixtureCommunity(200))
+	communityClient := fixtureCommunity(200)
+	handler := newHandler(pool, []string{"http://localhost:5173"}, communityClient)
 	type obj = map[string]any
 	call := func(method, path, auth, body string, status int) obj {
 		t.Helper()
@@ -168,6 +169,24 @@ func TestIntegration(t *testing.T) {
 	if entries := call("POST", other+"/community", access, getList, 200)["list"].([]obj); len(entries) != 0 {
 		t.Fatal("account uninstall did not remove shared add-on")
 	}
+	// Native preview is client-side; install must persist the reviewed manifest without a second server-side provider fetch.
+	communityClient.client.Transport = failingTransport{}
+	reviewedManifest := `{"id":"org.example","name":"Reviewed Example","version":"1.0.0","manifestVersion":1,"author":"","types":["movie"],"resources":["catalog","meta","stream"],"resourceSpecs":[{"name":"catalog"},{"name":"meta"},{"name":"stream","types":["movie"],"idPrefixes":["tt"]}],"catalogs":[{"type":"movie","id":"films","name":""}],"permissions":[],"platforms":[],"configSchema":[],"needsConfig":false}`
+	call("POST", communityPath, access, `{"action":"install","url":"https://localhost/manifest.json","id":"org.example","manifest":`+reviewedManifest+`}`, 422)
+	call("POST", communityPath, access, `{"action":"install","url":"https://catalog.example/manifest.json","id":"org.other","manifest":`+reviewedManifest+`}`, 409)
+	installed := call("POST", communityPath, access, `{"action":"install","url":"https://catalog.example/manifest.json","id":"org.example","manifest":`+reviewedManifest+`}`, 200)
+	if installed["name"] != "Reviewed Example" {
+		t.Fatal("reviewed manifest not persisted")
+	}
+	entries := call("POST", other+"/community", access, getList, 200)["list"].([]obj)
+	if len(entries) != 1 || entries[0]["enabled"] != false {
+		t.Fatal("reviewed manifest installation was not account-wide")
+	}
+	stored := entries[0]["manifest"].(obj)
+	if specs, ok := stored["resourceSpecs"].([]any); !ok || len(specs) != 3 {
+		t.Fatal("reviewed manifest resource declarations lost")
+	}
+	call("POST", communityPath, access, `{"action":"remove","id":"org.example"}`, 200)
 	call("PUT", addon, foreign, `{"enabled":true}`, 404)
 	call("PUT", addon, second, `{"enabled":true}`, 403)
 	call("PUT", addon, access, `{"enabled":true,"url":"http://localhost"}`, 400)

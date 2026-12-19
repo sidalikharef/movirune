@@ -52,6 +52,8 @@ fn main() {
             "addon_secret_set",
             "addon_secret_lookup",
             "addon_secret_delete",
+            "addon_config_get",
+            "addon_config_set",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -10,6 +11,12 @@ import (
 
 const approvedURL = "https://catalog.example/manifest.json"
 const sampleManifest = `{"id":"org.example","name":"Example","version":"1.0.0","types":["movie"],"resources":["catalog",{"name":"meta"},"stream","subtitles"],"catalogs":[{"type":"movie","id":"films"}]}`
+
+type failingTransport struct{}
+
+func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("provider network access must not be used for reviewed installation")
+}
 
 func fixtureCommunity(status int) *community {
 	c := newCommunity([]string{approvedURL})
@@ -82,5 +89,16 @@ func TestStremioManifestCompatibility(t *testing.T) {
 	}
 	if !slices.Contains(m.Resources, "addon_catalog") || !slices.Contains(m.UnsupportedResources, "optional_x") || len(m.IDPrefixes) != 1 || len(m.AddonCatalogs) != 1 || len(m.Catalogs[0].Extra) != 2 || len(m.ConfigSchema) != 2 || m.ConfigSchema[0].Type != "secret" || m.ConfigSchema[1].Type != "select" || len(m.ResourceSpecs) < 6 {
 		t.Fatalf("stremio declarations lost: %#v", m)
+	}
+}
+
+func TestReviewedManifestNormalization(t *testing.T) {
+	reviewed := `{"id":"org.example","name":"Reviewed Example","version":"1.0.0","manifestVersion":1,"author":"","types":["movie"],"resources":["catalog","meta","stream"],"resourceSpecs":[{"name":"catalog"},{"name":"meta"},{"name":"stream","types":["movie"],"idPrefixes":["tt"]}],"catalogs":[{"type":"movie","id":"films","name":""}],"permissions":[],"platforms":[],"configSchema":[{"key":"region","label":"Region","type":"select","required":true,"options":["eu","us"]}],"needsConfig":false}`
+	m, err := parseManifest([]byte(reviewed))
+	if err != nil {
+		t.Fatalf("reviewed manifest rejected: %v", err)
+	}
+	if len(m.ResourceSpecs) != 3 || !slices.Contains(m.ResourceSpecs[2].IDPrefixes, "tt") || !m.NeedsConfig {
+		t.Fatalf("reviewed manifest declarations were lost: %#v", m)
 	}
 }

@@ -1,11 +1,13 @@
 //! Client-side declarative add-on transport and OS credential storage.
 use reqwest::{Client, Url, redirect::Policy};
+use serde_json::{Value, json};
 use std::{
     io::Write,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     process::{Command, Stdio},
     time::Duration,
 };
+use tauri::Manager;
 
 type Result<T> = std::result::Result<T, u16>;
 
@@ -243,6 +245,102 @@ pub async fn addon_secret_delete(scope: String, key: String) -> Result<()> {
     keyring(scope, key, "clear", None).await.map(|_| ())
 }
 
+fn valid_config_key(value: &str) -> bool {
+    valid_part(value)
+}
+fn valid_config_origin(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 600 && !value.chars().any(char::is_control)
+}
+fn valid_config_values(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    map.len() <= 64
+        && map.iter().all(|(key, item)| {
+            valid_config_key(key)
+                && match item {
+                    Value::String(text) => {
+                        text.len() <= 4096 && !text.chars().any(char::is_control)
+                    }
+                    Value::Bool(_) => true,
+                    Value::Number(_) => true,
+                    Value::Array(items) => {
+                        items.len() <= 64
+                            && items.iter().all(|entry| {
+                                entry.as_str().is_some_and(|text| {
+                                    text.len() <= 512 && !text.chars().any(char::is_control)
+                                })
+                            })
+                    }
+                    _ => false,
+                }
+        })
+}
+fn config_path(app: &tauri::AppHandle) -> std::result::Result<std::path::PathBuf, u16> {
+    let dir = app.path().app_local_data_dir().map_err(|_| 503u16)?;
+    std::fs::create_dir_all(&dir).map_err(|_| 503u16)?;
+    Ok(dir.join("addon-config.json"))
+}
+fn read_config_file(path: &std::path::Path) -> Value {
+    let raw = std::fs::read_to_string(path).unwrap_or_default();
+    if raw.trim().is_empty() {
+        return json!({});
+    }
+    serde_json::from_str::<Value>(&raw)
+        .ok()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}))
+}
+static CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[tauri::command]
+pub fn addon_config_get(
+    app: tauri::AppHandle,
+    account: String,
+    origin: String,
+) -> std::result::Result<String, u16> {
+    if !valid_config_key(&account) || !valid_config_origin(&origin) {
+        return Err(400);
+    }
+    let _guard = CONFIG_LOCK.lock().map_err(|_| 503u16)?;
+    let root = read_config_file(&config_path(&app)?);
+    let values = root
+        .get(&account)
+        .and_then(|accounts| accounts.get(&origin))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    serde_json::to_string(&values).map_err(|_| 503)
+}
+
+#[tauri::command]
+pub fn addon_config_set(
+    app: tauri::AppHandle,
+    account: String,
+    origin: String,
+    values: Value,
+) -> std::result::Result<(), u16> {
+    if !valid_config_key(&account) || !valid_config_origin(&origin) || !valid_config_values(&values)
+    {
+        return Err(400);
+    }
+    let _guard = CONFIG_LOCK.lock().map_err(|_| 503u16)?;
+    let path = config_path(&app)?;
+    let mut root = read_config_file(&path);
+    let Some(object) = root.as_object_mut() else {
+        return Err(503);
+    };
+    let account_entry = object.entry(account).or_insert_with(|| json!({}));
+    let Some(account_object) = account_entry.as_object_mut() else {
+        return Err(503);
+    };
+    account_object.insert(origin, values);
+    let encoded = serde_json::to_vec(&root).map_err(|_| 503u16)?;
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, encoded).map_err(|_| 503u16)?;
+    std::fs::rename(&temporary, &path).map_err(|_| 503u16)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,5 +370,25 @@ mod tests {
         assert!(!public_ip(Ipv4Addr::new(224, 0, 0, 1)));
         assert!(valid_part("guest:catalog.example"));
         assert!(!valid_part("bad scope/with spaces"));
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+    #[test]
+    fn addon_config_values_are_bounded() {
+        assert!(valid_config_values(
+            &json!({"label": "Reference", "enabled": true, "regions": ["eu", "us"]})
+        ));
+        assert!(!valid_config_values(&json!({"": "empty key"})));
+        assert!(!valid_config_values(&json!({"label": "line\nbreak"})));
+        assert!(!valid_config_values(&json!({"nested": {"a": 1}})));
+        assert!(!valid_config_values(&json!({"label": "x".repeat(4097)})));
+        assert!(!valid_config_values(&json!({"regions": ["eu", 1]})));
+        assert!(!valid_config_values(&json!("not-an-object")));
+        assert!(!valid_config_key("has space"));
+        assert!(!valid_config_origin("https://example.test/manifest.json\n"));
+        assert!(valid_config_origin("https://example.test/manifest.json"));
     }
 }

@@ -21,10 +21,17 @@ if [ "$(date -u +%u)" = "7" ]; then
   cp -p "$file" "backups/weekly/$(basename "$file")"
   cp -p "${file}.sha256" "backups/weekly/$(basename "${file}.sha256")"
 fi
-ls -1t backups/daily/movirune-*.sql.gz 2>/dev/null | tail -n +8 | while read -r old; do
-  rm -f "$old" "${old}.sha256"
-done
-ls -1t backups/weekly/movirune-*.sql.gz 2>/dev/null | tail -n +5 | while read -r old; do
-  rm -f "$old" "${old}.sha256"
-done
+shopt -s nullglob
+daily=(backups/daily/movirune-*.sql.gz)
+if [ "${#daily[@]}" -gt 0 ]; then
+  ls -1t -- "${daily[@]}" | tail -n +8 | while read -r old; do
+    rm -f "$old" "${old}.sha256"
+  done
+fi
+weekly=(backups/weekly/movirune-*.sql.gz)
+if [ "${#weekly[@]}" -gt 0 ]; then
+  ls -1t -- "${weekly[@]}" | tail -n +5 | while read -r old; do
+    rm -f "$old" "${old}.sha256"
+  done
+fi
 echo "backup written: $file"
