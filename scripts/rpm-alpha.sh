@@ -45,9 +45,18 @@ install -Dm644 %{_sourcedir}/LICENSE %{buildroot}%{_licensedir}/movirune/LICENSE
 SPEC
 rpmbuild -bb --define "_topdir $top" --define "app_version $version" --define "revision $(git rev-list --count HEAD).$(git rev-parse --short HEAD)" "$top/SPECS/movirune.spec"
 mkdir -p target/alpha
-for file in "$top"/RPMS/*/*.rpm; do
+shopt -s nullglob
+rpms=("$top"/RPMS/*/*.rpm)
+[ "${#rpms[@]}" -eq 1 ] || { echo "expected exactly one RPM, found ${#rpms[@]}" >&2; exit 1; }
+for file in "${rpms[@]}"; do
+  test -f "$file"
   rpm -qpl "$file"
   rpm -qpR "$file"
   cp "$file" target/alpha/
-  sha256sum "target/alpha/$(basename "$file")"
+  absolute="$(realpath "target/alpha/$(basename "$file")")"
+  test -f "$absolute"
+  sha="$(sha256sum "$absolute" | awk '{print $1}')"
+  rpm -qip "$absolute" | sed -n '1,18p'
+  rpm -qp --qf 'verified RPM: %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' "$absolute"
+  printf 'RPM=%s\nSHA256=%s\nINSTALL=sudo dnf install --allowerasing %q\n' "$absolute" "$sha" "$absolute"
 done
