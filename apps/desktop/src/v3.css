@@ -755,3 +755,40 @@ button.mv-person { display: grid; grid-template-rows: auto 2.7em 2.6em; align-co
 .mv-toast { position: fixed; z-index: 120; left: auto; right: 24px; bottom: 24px; transform: none; max-width: min(380px, calc(100vw - 48px)); padding: 11px 12px 11px 14px; border-radius: 12px; background: #14151ff2; border: 1px solid #ffffff22; box-shadow: 0 10px 26px #0008; font-size: .88rem; animation: mvToastIn .16s ease-out both; }
 @keyframes mvToastIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (max-width: 999px) { .mv-toast { right: 18px; bottom: 18px; } }
+
+
+/* Alpha 48 icons, poster controls, page transitions and About */
+.mv-poster-quick-btn { width: 34px; height: 34px; border-radius: 50%; border: 0; background: #0c0c16c9; color: #fff; box-shadow: none; }
+.mv-poster-quick-btn:hover { background: #28253c; }
+.mv-poster-quick-btn.primary { background: #7c3aed; color: #fff; }
+.mv-poster-quick-btn.primary:hover { background: #8b4af5; }
+.mv-toast button { display: grid; place-items: center; width: 28px; height: 28px; background: transparent; border: 0; border-radius: 8px; color: #aaa6bc; }
+.mv-toast button:hover { background: #ffffff10; color: #fff; }
+
+@keyframes mvPageIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+.mv-main > :not(.mv-toast) { animation: mvPageIn .16s ease-out both; }
+.mv-settings-section, .mv-library-tabs + div, .mv-addons-view { animation: mvPageIn .15s ease-out both; }
+.mv-tabs button, .mv-result-tabs button, .mv-library-tabs button { transition: color .14s ease-out, border-color .14s ease-out, background .14s ease-out; }
+.mv-dialog, .mv-overlay { animation-duration: .16s; }
+
+.mv-about { max-width: 920px; }
+.mv-about-hero { display: flex; gap: 22px; align-items: flex-start; padding: 24px; border: 1px solid var(--mvs-border); border-radius: 18px; background: radial-gradient(circle at 0% 0%, #241a47, #0f1018 62%); }
+.mv-about-mark { width: 72px; height: 72px; border-radius: 20px; flex: none; }
+.mv-about-hero h2 { margin: 0 0 2px; font-size: 1.9rem; }
+.mv-about-tagline { color: #c9bdff; font-weight: 550; margin: 0 0 8px; }
+.mv-about-meta { display: flex; flex-wrap: wrap; gap: 8px; }
+.mv-about-meta span { padding: 4px 10px; border-radius: 99px; background: #ffffff0a; border: 1px solid var(--mvs-border); color: #b9b5ca; font-size: .78rem; }
+.mv-about-creator { display: flex; gap: 20px; padding: 22px; border: 1px solid var(--mvs-border); border-radius: 18px; background: #10111a; }
+.mv-about-portrait { width: 148px; height: 148px; border-radius: 24px; object-fit: cover; flex: none; border: 1px solid #ffffff24; }
+.mv-about-creator h3 { margin: 2px 0; font-size: 1.35rem; }
+.mv-about-role { color: #b9b2d8; font-size: .86rem; margin: 0 0 8px; }
+.mv-about-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.mv-about-card { padding: 18px; border: 1px solid var(--mvs-border); border-radius: 14px; background: #10111a; }
+.mv-about-card h3 { margin: 0 0 8px; font-size: 1rem; }
+.mv-links-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.mv-links-grid a { padding: 7px 10px; border-radius: 9px; background: #ffffff0a; border: 1px solid var(--mvs-border); color: #d9d0ff; font-size: .82rem; text-decoration: none; transition: background .15s ease-out; }
+.mv-links-grid a:hover { background: #8b5cf624; color: #fff; }
+.mv-about-build { padding: 16px 18px; border: 1px solid var(--mvs-border); border-radius: 14px; background: #10111a; }
+.mv-about-build summary { cursor: pointer; font-weight: 600; }
+.mv-about-build .mv-details { margin: 12px 0; }
+@media (max-width: 800px) { .mv-about-creator { flex-direction: column; } .mv-about-grid { grid-template-columns: 1fr; } }

@@ -12,6 +12,7 @@ import {
   type ProviderRegistry,
 } from "@movirune/api-client";
 import markUrl from "./mark.svg";
+import portraitUrl from "./assets/sid-ali-kharef.webp";
 import { nativeAccount } from "./nativeAccount";
 import { loadGuest, persistGuest, ProfileStore, defaults, resumeSeconds, type Guest, type LocalProgress } from "./local";
 import { Library } from "./Library";
@@ -155,9 +156,9 @@ const Poster = React.memo(function Poster({ media, onOpen, progress, saved = fal
           {src ? <img loading="lazy" decoding="async" fetchPriority="low" referrerPolicy="no-referrer" src={src} alt="" /> : <span className="mv-art-fallback"><Icon name="Movies" size={30} /></span>}
         </button>
         <div className="mv-poster-quick">
-          <button type="button" className="mv-poster-quick-btn" aria-label={"View details for " + media.Name} onClick={() => onOpen(media)}><Icon name="Info" size={17} /></button>
-          {onToggleSaved && <button type="button" className="mv-poster-quick-btn" aria-label={(saved ? "Remove " : "Add ") + media.Name + (saved ? " from watchlist" : " to watchlist")} onClick={() => onToggleSaved(media.id)}><Icon name="Heart" size={17} /></button>}
-          {onPlay && <button type="button" className="mv-poster-quick-btn" aria-label={"Play " + media.Name} onClick={() => onPlay(media)}><Icon name="Play" size={17} /></button>}
+          {onPlay && <button type="button" className="mv-poster-quick-btn primary" aria-label={"Play " + media.Name} title="Play" onClick={() => onPlay(media)}><Icon name="Play" size={17} /></button>}
+          <button type="button" className="mv-poster-quick-btn" aria-label={"Details for " + media.Name} title="View details" onClick={() => onOpen(media)}><Icon name="Info" size={17} /></button>
+          {onToggleSaved && <button type="button" className="mv-poster-quick-btn" aria-label={(saved ? "Remove " : "Add ") + media.Name + (saved ? " from watchlist" : " to watchlist")} title={saved ? "Remove from watchlist" : "Add to watchlist"} onClick={() => onToggleSaved(media.id)}><Icon name={saved ? "Check" : "Plus"} size={17} /></button>}
         </div>
         {progress !== undefined && progress > 0 ? <span className="mv-progress"><span style={{ width: Math.min(100, progress) + "%" }} /></span> : null}
       </div>
@@ -822,7 +823,38 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
           <section className="mv-settings-section"><h2>Advanced</h2><dl className="mv-details"><div><dt>Account environment</dt><dd>{environment}</dd></div><div><dt>Account service</dt><dd>{endpoint || "Not configured"}</dd></div>{Object.entries(diagnostics).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></section>
         )}
         {section === "About" && (
-          <section className="mv-settings-section"><h2>About Movirune</h2><p>Open-source cinematic media discovery and playback. Licensed under GPL-3.0-or-later.</p><p><a href="https://movirune.sidalikharef.cc" target="_blank" rel="noreferrer">movirune.sidalikharef.cc</a> · <a href="https://github.com/sidalikharef/movirune" target="_blank" rel="noreferrer">GitHub</a></p></section>
+          <section className="mv-settings-section mv-about">
+            <div className="mv-about-hero">
+              <img src={markUrl} alt="" className="mv-about-mark" />
+              <div><h2>Movirune</h2><p className="mv-about-tagline">Your cinema, everywhere.</p><p>Movirune is a free and open-source, local-first media application designed for cinematic discovery, personal media libraries and native playback, with optional account synchronization.</p></div>
+            </div>
+            <div className="mv-about-meta"><span>{diagnostics.version ? "Version " + diagnostics.version : "Desktop alpha"}</span><span>GPL-3.0-or-later</span><span>Optional account sync</span></div>
+            <article className="mv-about-creator">
+              <img src={portraitUrl} alt="Sid-Ali Kharef" className="mv-about-portrait" />
+              <div>
+                <span className="mv-eyebrow">Creator &amp; Lead Developer</span>
+                <h3>Sid-Ali Kharef</h3>
+                <p className="mv-about-role">Senior Full-Stack Software Engineer · Algeria</p>
+                <p>Sid-Ali Kharef is a software engineer passionate about open-source technology, performant applications and creating accessible digital experiences. Movirune is an independent initiative built around privacy, flexibility, native performance and a better entertainment experience.</p>
+                <div className="mv-links-grid">
+                  <a href="https://sidalikharef.cc" target="_blank" rel="noreferrer">Developer website</a>
+                  <a href="https://github.com/sidalikharef" target="_blank" rel="noreferrer">Developer GitHub</a>
+                  <a href="https://movirune.sidalikharef.cc/" target="_blank" rel="noreferrer">Movirune website</a>
+                  <a href="https://github.com/sidalikharef/movirune" target="_blank" rel="noreferrer">Source code</a>
+                </div>
+              </div>
+            </article>
+            <div className="mv-about-grid">
+              <article className="mv-about-card"><h3>Community &amp; support</h3><div className="mv-links-grid"><a href="https://github.com/sidalikharef/movirune/issues" target="_blank" rel="noreferrer">Report a bug</a><a href="https://github.com/sidalikharef/movirune/releases" target="_blank" rel="noreferrer">View releases</a><a href="https://github.com/sidalikharef/movirune" target="_blank" rel="noreferrer">Contribute</a><a href="https://discord.gg/bcdaaJrh5" target="_blank" rel="noreferrer">Join Discord</a></div></article>
+              <article className="mv-about-card"><h3>Open-source credits</h3><p>Built with Rust, Tauri, React, TypeScript, Go, PostgreSQL and mpv. Metadata and artwork from TMDB; television and episode metadata from TVmaze. Third-party notices are included with the source distribution.</p><p className="mv-muted">This product uses the TMDB API but is not endorsed or certified by TMDB.</p></article>
+            </div>
+            <details className="mv-about-build">
+              <summary>Build information</summary>
+              <dl className="mv-details"><div><dt>Application version</dt><dd>{diagnostics.version || "Alpha"}</dd></div><div><dt>Operating system</dt><dd>{diagnostics.os || environment}</dd></div><div><dt>Architecture</dt><dd>{diagnostics.arch || "Desktop"}</dd></div>{Object.entries(diagnostics).filter(([key]) => !["version", "os", "arch"].includes(key)).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+              <button type="button" className="mv-btn" onClick={() => { void navigator.clipboard?.writeText(JSON.stringify({ application: "Movirune", version: diagnostics.version, os: diagnostics.os, arch: diagnostics.arch, environment, ...diagnostics }, null, 2)).then(() => onToast("Build information copied."), () => onToast("Unable to copy build information.")); }}>Copy build information</button>
+            </details>
+            <p role="status" className="mv-muted">{message}</p>
+          </section>
         )}
       </div>
     </div>
@@ -1282,7 +1314,7 @@ export default function AppV3() {
         </div>
       </aside>
       <main className="mv-main" id="movirune-main">
-        {toast && <div className="mv-toast" role="status">{toast}<button aria-label="Dismiss notification" onClick={() => setToast("")}>×</button></div>}
+        {toast && <div className="mv-toast" role="status">{toast}<button aria-label="Dismiss notification" title="Dismiss" onClick={() => setToast("")}><Icon name="Close" size={16} /></button></div>}
         {playing ? (
           <Library
             stream={{ id: playing.id, name: playing.title, title: playing.title, source: playing.source, close: () => setPlaying(undefined) }}
