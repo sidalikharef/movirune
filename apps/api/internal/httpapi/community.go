@@ -25,10 +25,21 @@ type community struct {
 	slots   chan struct{}
 }
 
+type catalogExtra struct {
+	Name       string   `json:"name"`
+	IsRequired bool     `json:"isRequired,omitempty"`
+	Options    []string `json:"options,omitempty"`
+}
 type declaration struct {
-	ID   string `json:"id"`
-	Type string `json:"type"`
-	Name string `json:"name"`
+	ID    string         `json:"id"`
+	Type  string         `json:"type"`
+	Name  string         `json:"name"`
+	Extra []catalogExtra `json:"extra,omitempty"`
+}
+type resourceSpec struct {
+	Name       string   `json:"name"`
+	Types      []string `json:"types,omitempty"`
+	IDPrefixes []string `json:"idPrefixes,omitempty"`
 }
 type configField struct {
 	Key         string   `json:"key"`
@@ -40,20 +51,26 @@ type configField struct {
 	Options     []string `json:"options,omitempty"`
 }
 type manifest struct {
-	ID              string        `json:"id"`
-	Name            string        `json:"name"`
-	Description     string        `json:"description"`
-	Version         string        `json:"version"`
-	ManifestVersion int           `json:"manifestVersion"`
-	Author          string        `json:"author,omitempty"`
-	Homepage        string        `json:"homepage,omitempty"`
-	Types           []string      `json:"types"`
-	Resources       []string      `json:"resources"`
-	Catalogs        []declaration `json:"catalogs"`
-	Permissions     []string      `json:"permissions,omitempty"`
-	Platforms       []string      `json:"platforms,omitempty"`
-	ConfigSchema    []configField `json:"configSchema,omitempty"`
-	NeedsConfig     bool          `json:"needsConfig"`
+	ID                   string         `json:"id"`
+	Name                 string         `json:"name"`
+	Description          string         `json:"description"`
+	Version              string         `json:"version"`
+	ManifestVersion      int            `json:"manifestVersion"`
+	Author               string         `json:"author,omitempty"`
+	Homepage             string         `json:"homepage,omitempty"`
+	Logo                 string         `json:"logo,omitempty"`
+	Background           string         `json:"background,omitempty"`
+	Types                []string       `json:"types"`
+	Resources            []string       `json:"resources"`
+	UnsupportedResources []string       `json:"unsupportedResources,omitempty"`
+	ResourceSpecs        []resourceSpec `json:"resourceSpecs,omitempty"`
+	IDPrefixes           []string       `json:"idPrefixes,omitempty"`
+	Catalogs             []declaration  `json:"catalogs"`
+	AddonCatalogs        []declaration  `json:"addonCatalogs,omitempty"`
+	Permissions          []string       `json:"permissions,omitempty"`
+	Platforms            []string       `json:"platforms,omitempty"`
+	ConfigSchema         []configField  `json:"configSchema,omitempty"`
+	NeedsConfig          bool           `json:"needsConfig"`
 }
 type installed struct {
 	Manifest manifest  `json:"manifest"`
@@ -93,9 +110,37 @@ func approvedHomepage(raw string) bool {
 	return true
 }
 
+var manifestSegment = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,80}$`)
+var resourceNamePattern = regexp.MustCompile(`^[a-z0-9._-]{1,32}$`)
+var idPrefixPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,32}$`)
+var extraNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,48}$`)
+
 func approved(raw string, _ []string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && len(raw) <= 300 && u.User == nil && u.RawQuery == "" && u.Fragment == "" && publicHost.MatchString(u.Host) && raw == "https://"+u.Host+"/manifest.json"
+	if err != nil || len(raw) > 600 || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Port() != "" || u.Scheme != "https" || !publicHost.MatchString(u.Host) || !strings.HasPrefix(raw, "https://"+u.Host+"/") || !strings.HasSuffix(u.Path, "/manifest.json") {
+		return false
+	}
+	segments := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
+	if len(segments) == 0 || len(segments) > 12 {
+		return false
+	}
+	for _, segment := range segments {
+		if segment != "manifest.json" && !manifestSegment.MatchString(segment) {
+			return false
+		}
+	}
+	return segments[len(segments)-1] == "manifest.json"
+}
+
+func approvedAsset(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	if len(raw) > 500 || strings.IndexFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f || r == ' ' }) >= 0 {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.User == nil && u.Fragment == "" && u.Port() == "" && publicHost.MatchString(u.Host)
 }
 func newCommunity(allowed []string) *community {
 	transport := provider.Transport.(*http.Transport).Clone()
@@ -124,26 +169,81 @@ func newCommunity(allowed []string) *community {
 }
 func parseManifest(b []byte) (manifest, error) {
 	var raw struct {
-		ID, Name, Description, Version, Author, Homepage string
-		ManifestVersion                                  int `json:"manifestVersion"`
-		Types                                            []string
-		Resources                                        []json.RawMessage
-		Catalogs                                         []declaration
-		Permissions                                      []string
-		Platforms                                        []string
-		ConfigSchema                                     []configField `json:"configSchema"`
-		BehaviorHints                                    struct{ ConfigurationRequired bool }
+		ID, Name, Description, Version, Author, Homepage, Logo, Background string
+		ManifestVersion                                                    int `json:"manifestVersion"`
+		Types                                                              []string
+		Resources                                                          []json.RawMessage
+		Catalogs                                                           []declaration
+		AddonCatalogs                                                      []declaration `json:"addonCatalogs"`
+		IDPrefixes                                                         []string      `json:"idPrefixes"`
+		Permissions                                                        []string
+		Platforms                                                          []string
+		ConfigSchema                                                       []configField `json:"configSchema"`
+		Config                                                             []struct {
+			Key      string            `json:"key"`
+			Title    string            `json:"title"`
+			Type     string            `json:"type"`
+			Default  string            `json:"default"`
+			Required bool              `json:"required"`
+			Secret   bool              `json:"secret"`
+			Options  []json.RawMessage `json:"options"`
+		} `json:"config"`
+		BehaviorHints struct {
+			ConfigurationRequired bool
+		}
 	}
 	var zero manifest
 	invalidManifest := failure{422, "invalid_manifest"}
-	if len(b) > 256<<10 || json.Unmarshal(b, &raw) != nil || !keyPattern.MatchString(raw.ID) || !semver.MatchString(raw.Version) || (raw.ManifestVersion != 0 && (raw.ManifestVersion < 1 || raw.ManifestVersion > 2)) || strings.TrimSpace(raw.Name) == "" || len(raw.Name) > 120 || len(raw.Description) > 1500 || len(strings.TrimSpace(raw.Author)) > 120 || !approvedHomepage(raw.Homepage) || len(raw.Types) == 0 || len(raw.Types) > 8 || len(raw.Resources) == 0 || len(raw.Resources) > 16 || len(raw.Catalogs) > 32 || len(raw.Permissions) > 16 || len(raw.Platforms) > 12 || len(raw.ConfigSchema) > 24 {
+	if len(b) > 256<<10 || json.Unmarshal(b, &raw) != nil || !keyPattern.MatchString(raw.ID) || !semver.MatchString(raw.Version) || (raw.ManifestVersion != 0 && (raw.ManifestVersion < 1 || raw.ManifestVersion > 2)) || strings.TrimSpace(raw.Name) == "" || len(raw.Name) > 120 || len(raw.Description) > 1500 || len(strings.TrimSpace(raw.Author)) > 120 || !approvedHomepage(raw.Homepage) || !approvedAsset(raw.Logo) || !approvedAsset(raw.Background) || len(raw.Types) == 0 || len(raw.Types) > 16 || len(raw.Resources) == 0 || len(raw.Resources) > 32 || len(raw.Catalogs) > 32 || len(raw.AddonCatalogs) > 32 || len(raw.IDPrefixes) > 16 || len(raw.Permissions) > 16 || len(raw.Platforms) > 12 || len(raw.ConfigSchema) > 24 || len(raw.Config) > 24 {
 		return zero, invalidManifest
 	}
 	manifestVersion := raw.ManifestVersion
 	if manifestVersion == 0 {
 		manifestVersion = 1
 	}
-	m := manifest{ID: raw.ID, Name: raw.Name, Description: raw.Description, Version: raw.Version, ManifestVersion: manifestVersion, Author: strings.TrimSpace(raw.Author), Homepage: raw.Homepage, Types: raw.Types, Catalogs: raw.Catalogs, Permissions: raw.Permissions, Platforms: raw.Platforms, ConfigSchema: raw.ConfigSchema, NeedsConfig: raw.BehaviorHints.ConfigurationRequired}
+	if len(raw.ConfigSchema) == 0 && len(raw.Config) > 0 {
+		for _, field := range raw.Config {
+			kind := strings.ToLower(strings.TrimSpace(field.Type))
+			switch kind {
+			case "string", "text", "":
+				kind = "text"
+			case "password", "secret":
+				kind = "secret"
+			case "bool", "boolean":
+				kind = "boolean"
+			case "number":
+				kind = "number"
+			case "url":
+				kind = "url"
+			case "enum", "select":
+				kind = "select"
+			case "multiselect":
+				kind = "multiselect"
+			default:
+				kind = ""
+			}
+			label := strings.TrimSpace(field.Title)
+			if label == "" {
+				label = strings.TrimSpace(field.Key)
+			}
+			options := []string{}
+			for _, rawOption := range field.Options {
+				var text string
+				if json.Unmarshal(rawOption, &text) == nil {
+					options = append(options, text)
+					continue
+				}
+				var object struct {
+					Value string `json:"value"`
+				}
+				if json.Unmarshal(rawOption, &object) == nil && object.Value != "" {
+					options = append(options, object.Value)
+				}
+			}
+			raw.ConfigSchema = append(raw.ConfigSchema, configField{Key: field.Key, Label: label, Type: kind, Required: field.Required, Secret: field.Secret || kind == "secret", Options: options})
+		}
+	}
+	m := manifest{ID: raw.ID, Name: raw.Name, Description: raw.Description, Version: raw.Version, ManifestVersion: manifestVersion, Author: strings.TrimSpace(raw.Author), Homepage: raw.Homepage, Logo: raw.Logo, Background: raw.Background, Types: raw.Types, Catalogs: raw.Catalogs, AddonCatalogs: raw.AddonCatalogs, IDPrefixes: raw.IDPrefixes, Permissions: raw.Permissions, Platforms: raw.Platforms, ConfigSchema: raw.ConfigSchema, NeedsConfig: raw.BehaviorHints.ConfigurationRequired}
 	for _, permission := range m.Permissions {
 		if !manifestPermissions[permission] {
 			return zero, invalidManifest
@@ -172,28 +272,63 @@ func parseManifest(b []byte) (manifest, error) {
 			}
 		}
 	}
+	hasMoviruneType := false
 	for _, kind := range m.Types {
-		if kind != "movie" && kind != "series" {
+		if !resourceNamePattern.MatchString(kind) {
+			return zero, invalidManifest
+		}
+		if kind == "movie" || kind == "series" {
+			hasMoviruneType = true
+		}
+	}
+	if !hasMoviruneType {
+		return zero, invalidManifest
+	}
+	for _, prefix := range m.IDPrefixes {
+		if !idPrefixPattern.MatchString(prefix) {
 			return zero, invalidManifest
 		}
 	}
+	supported := map[string]bool{"catalog": true, "meta": true, "stream": true, "subtitles": true, "addon_catalog": true}
 	for _, resource := range raw.Resources {
 		var name string
-		if json.Unmarshal(resource, &name) != nil {
-			var item struct{ Name string }
-			if json.Unmarshal(resource, &item) != nil {
+		var spec resourceSpec
+		if json.Unmarshal(resource, &name) == nil {
+			spec.Name = name
+		} else {
+			var item struct {
+				Name       string   `json:"name"`
+				Types      []string `json:"types"`
+				IDPrefixes []string `json:"idPrefixes"`
+			}
+			if json.Unmarshal(resource, &item) != nil || item.Name == "" {
 				return zero, invalidManifest
 			}
-			name = item.Name
+			spec = resourceSpec{Name: item.Name, Types: item.Types, IDPrefixes: item.IDPrefixes}
+			if len(spec.Types) > 8 || len(spec.IDPrefixes) > 16 {
+				return zero, invalidManifest
+			}
+			for _, kind := range spec.Types {
+				if !resourceNamePattern.MatchString(kind) {
+					return zero, invalidManifest
+				}
+			}
+			for _, prefix := range spec.IDPrefixes {
+				if !idPrefixPattern.MatchString(prefix) {
+					return zero, invalidManifest
+				}
+			}
 		}
-		switch name {
-		case "catalog", "meta", "stream", "subtitles":
-		default:
+		if !resourceNamePattern.MatchString(spec.Name) {
 			return zero, invalidManifest
 		}
-		if !slices.Contains(m.Resources, name) {
-			m.Resources = append(m.Resources, name)
+		if !slices.Contains(m.Resources, spec.Name) {
+			m.Resources = append(m.Resources, spec.Name)
 		}
+		if !supported[spec.Name] && !slices.Contains(m.UnsupportedResources, spec.Name) {
+			m.UnsupportedResources = append(m.UnsupportedResources, spec.Name)
+		}
+		m.ResourceSpecs = append(m.ResourceSpecs, spec)
 	}
 	if slices.Contains(m.Resources, "catalog") != (len(m.Catalogs) > 0) {
 		return zero, invalidManifest
@@ -202,7 +337,26 @@ func parseManifest(b []byte) (manifest, error) {
 		if !keyPattern.MatchString(d.ID) || !slices.Contains(m.Types, d.Type) || len(d.Name) > 120 {
 			return zero, invalidManifest
 		}
+		if len(d.Extra) > 16 {
+			return zero, invalidManifest
+		}
+		for _, extra := range d.Extra {
+			if !extraNamePattern.MatchString(extra.Name) || len(extra.Options) > 256 {
+				return zero, invalidManifest
+			}
+			for _, option := range extra.Options {
+				if strings.TrimSpace(option) == "" || len(option) > 120 {
+					return zero, invalidManifest
+				}
+			}
+		}
 	}
+	for _, d := range m.AddonCatalogs {
+		if !keyPattern.MatchString(d.ID) || !regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`).MatchString(d.Type) || len(d.Name) > 120 {
+			return zero, invalidManifest
+		}
+	}
+	_ = raw.Resources
 	return m, nil
 }
 func (c *community) fetch(ctx context.Context, raw string) (manifest, error) {

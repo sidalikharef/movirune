@@ -382,6 +382,7 @@ export type MediaRecord = {
   Poster: string;
   Backdrop: string;
   Logo?: string;
+  IMDB?: string | null;
   Genres: string[] | null;
   Cast: Credit[] | null;
   Crew: string[] | null;
@@ -401,6 +402,9 @@ export interface ProviderConfigField {
   secret?: boolean;
   options?: string[];
 }
+export type ManifestCatalogExtra = { name: string; isRequired?: boolean; options?: string[] };
+export type ManifestCatalog = { id: string; type: string; name: string; extra?: ManifestCatalogExtra[] };
+export type ManifestResourceSpec = { name: string; types?: string[]; idPrefixes?: string[] };
 export interface ManifestInfo {
   id: string;
   name: string;
@@ -409,9 +413,15 @@ export interface ManifestInfo {
   manifestVersion?: number;
   author?: string;
   homepage?: string;
+  logo?: string;
+  background?: string;
   types: string[];
   resources: string[];
-  catalogs: { id: string; type: string; name: string }[] | null;
+  unsupportedResources?: string[];
+  resourceSpecs?: ManifestResourceSpec[];
+  idPrefixes?: string[];
+  catalogs: ManifestCatalog[] | null;
+  addonCatalogs?: ManifestCatalog[] | null;
   permissions?: string[];
   platforms?: string[];
   configSchema?: ProviderConfigField[];
@@ -427,7 +437,7 @@ export type ResolvedSource = {
   provider: string;
   name: string;
   url?: string;
-  kind: "https" | "info";
+  kind: "https" | "info" | "unsupported";
   detail?: string;
 };
 

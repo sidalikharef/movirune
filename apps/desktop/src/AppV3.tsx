@@ -7,6 +7,7 @@ import {
   type Chapter,
   type CommunityEntry,
   type DeviceSession,
+  type ManifestCatalog,
   type ManifestInfo,
   type MediaRecord,
   type PersonCredit,
@@ -14,13 +15,14 @@ import {
   type PersonDetails,
   type PersonSearchResult,
   type Profile,
+  type ResolvedSource,
   type ProviderRegistry,
 } from "@movirune/api-client";
 import markUrl from "./mark.svg";
 import portraitUrl from "./assets/sid-ali-kharef.webp";
 import { nativeAccount } from "./nativeAccount";
 import { loadGuest, persistGuest, ProfileStore, defaults, resumeSeconds, type Guest, type LocalAddon, type LocalCollection, type LocalProgress } from "./local";
-import { deleteAddonSecret, fetchManifestNative, loadAddonConfig, resolveAddonStreams, saveAddonConfig, saveAddonSecret, validateAddonConfig, type AddonConfigValues } from "./addonTransport";
+import { addonSourceId, addonSupports, deleteAddonSecret, fetchAddonCatalog, fetchAddonMeta, fetchAddonStreams, fetchAddonSubtitles, fetchManifestNative, loadAddonConfig, resolveAddonStreams, saveAddonConfig, saveAddonSecret, testAddon, validateAddonConfig, type AddonCatalogResult, type AddonConfigValues, type AddonDiagnostic, type AddonMeta, type AddonVideo } from "./addonTransport";
 import { Library } from "./Library";
 import { FloatingTrailer } from "./Trailer";
 import { formatClock, remainingLabel, type TrailerRecord } from "./cinematic";
@@ -75,7 +77,9 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
   );
 }
 function artwork(path: string | undefined, size: "poster" | "backdrop" | "logo" | "still" = "poster") {
-  if (!path || !/^\/[A-Za-z0-9_-]+\.(jpg|png)$/.test(path)) return "";
+  if (!path) return "";
+  if (/^https:\/\//.test(path) && path.length <= 600 && !path.includes("@")) return path;
+  if (!/^\/[A-Za-z0-9_-]+\.(jpg|png)$/.test(path)) return "";
   const key = size === "poster" ? "w342" : size === "backdrop" || size === "still" ? "w1280" : "w500";
   return "https://image.tmdb.org/t/p/" + key + path;
 }
@@ -431,9 +435,9 @@ function Hero({ media, onDetails, onPlay, saved, onWatchlist }: {
   );
 }
 
-function DetailsView({ api, profile, id, initial, account, guestAddons, history, saved, favorites, onToggleSaved, onToggleFavorite, onEpisodeProgress, onClose, onBack, onPerson, onOpenRelated, onPlayTrailer, language = "en", sourceSort = "best" }: {
+function DetailsView({ api, profile, id, initial, account, guestAddons, history, saved, favorites, onToggleSaved, onToggleFavorite, onEpisodeProgress, onPlayStream, onClose, onBack, onPerson, onOpenRelated, onPlayTrailer, language = "en", sourceSort = "best" }: {
   api: Accounts; profile?: string; id: string; initial?: MediaRecord; account?: string; guestAddons?: LocalAddon[]; history: Map<string, { position: number; duration: number; completed: boolean; series?: string }>;
-  saved: string[]; onToggleSaved: (id: string, media?: MediaRecord) => void; favorites: string[]; onToggleFavorite: (id: string, media?: MediaRecord) => void; onEpisodeProgress?: (id: string, entry: LocalProgress | null) => void; onClose: () => void; onBack?: () => void;
+  saved: string[]; onToggleSaved: (id: string, media?: MediaRecord) => void; favorites: string[]; onToggleFavorite: (id: string, media?: MediaRecord) => void; onEpisodeProgress?: (id: string, entry: LocalProgress | null) => void; onPlayStream?: (url: string, id: string, title: string, start: number) => void; onClose: () => void; onBack?: () => void;
   onOpenRelated?: (id: string) => void; onPlayTrailer?: (trailer: TrailerRecord, trailers: TrailerRecord[], title: string) => void;
   onPerson?: (id: string, name?: string, profile?: string) => void;
   language?: string; sourceSort?: "best" | "name" | "provider";
@@ -506,7 +510,7 @@ function DetailsView({ api, profile, id, initial, account, guestAddons, history,
           addons = guestAddons;
         }
         if (addons.length || !profile) {
-          const local = await resolveAddonStreams(addons, streamType, streamId, account);
+          const local = await resolveAddonStreams(addons, streamType, streamId, account, { imdbId: media?.IMDB ?? undefined, season: episode?.Season, episode: episode?.Number });
           if (local.length || !profile) {
             setSources(local);
             if (!local.length) setSourcesError(profile ? "No enabled authorized sources are configured for this " + (episode ? "episode" : "title") + "." : "No enabled guest sources are configured. Install a provider in Add-ons or sign in.");
@@ -526,6 +530,8 @@ function DetailsView({ api, profile, id, initial, account, guestAddons, history,
     try {
       const progressKey = selectedEpisode ? id + ":s" + selectedEpisode.Season + ":e" + selectedEpisode.Number : id;
       const progress = history.get(progressKey);
+      const title = (media?.Name ?? "Video") + (selectedEpisode ? " S" + selectedEpisode.Season + " E" + selectedEpisode.Number : "");
+      if (onPlayStream) { onPlayStream(url, progressKey, title, resumeSeconds(progress)); return; }
       await invoke("play_stream", { url, start: resumeSeconds(progress), external: localStorage.getItem("movirune:external") === "yes" });
       onClose();
     } catch { setSourcesError("Unable to open this source. It may be unavailable, unsupported, or rejected by the secure transport policy."); }
@@ -865,9 +871,9 @@ function CatalogueView({ api, profile, title, query, saved, onOpen, onToggleSave
   );
 }
 
-function DiscoverView({ api, profile, saved, onOpen, onToggleSaved, onViewAll, language }: {
+function DiscoverView({ api, profile, saved, onOpen, onToggleSaved, onViewAll, language, addonShelves }: {
   api: Accounts; profile?: string; saved: string[];
-  onOpen: (media: MediaRecord) => void; onToggleSaved?: (id: string, media?: MediaRecord) => void; onViewAll: (title: string, query: Browse) => void; language: string;
+  onOpen: (media: MediaRecord) => void; onToggleSaved?: (id: string, media?: MediaRecord) => void; onViewAll: (title: string, query: Browse) => void; language: string; addonShelves?: React.ReactNode;
 }) {
   const [tab, setTab] = useState<"for-you" | "movies" | "series" | "anime" | "upcoming">("for-you");
   const [genre, setGenre] = useState(0);
@@ -899,6 +905,7 @@ function DiscoverView({ api, profile, saved, onOpen, onToggleSaved, onViewAll, l
       {tab === "series" && <>{row("Trending series", { kind: "tv", feed: "trending", page: 1 })}{row("Popular series", { kind: "tv", feed: "popular", page: 1 })}{row("Top rated series", { kind: "tv", feed: "filter", sort: "vote_average.desc", voteMin: 200, page: 1 })}{row("Currently airing", { kind: "tv", feed: "filter", status: 0, to: today, sort: "popularity.desc", page: 1 })}{row("Recently released series", { kind: "tv", feed: "filter", sort: "first_air_date.desc", page: 1 })}</>}
       {tab === "anime" && <>{row("Trending anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", sort: "popularity.desc", voteMin: 20, page: 1 })}{row("Popular anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", sort: "popularity.desc", voteMin: 300, page: 1 })}{row("Top rated anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", sort: "vote_average.desc", voteMin: 150, page: 1 })}{row("Currently airing anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", status: 0, to: today, sort: "popularity.desc", page: 1 })}{row("Anime movies", { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", sort: "popularity.desc", page: 1 })}</>}
       {tab === "upcoming" && <>{row("Upcoming movies", { kind: "movie", feed: "upcoming", page: 1 })}{row("Upcoming television", { kind: "tv", feed: "filter", from: today, sort: "popularity.desc", page: 1 })}{row("Upcoming anime", { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", from: today, sort: "popularity.desc", page: 1 })}</>}
+      {addonShelves}
       <section className="mv-section mv-explore-filters">
         <div className="mv-section-head"><h2>Explore by genre, language and decade</h2></div>
         <div className="mv-filter-row">
@@ -1109,6 +1116,196 @@ function PersonDetailsPage({ api, profile, personId, initial, onBack, onOpenMedi
   );
 }
 
+function addonMetaToMedia(meta: AddonMeta): MediaRecord {
+  return {
+    id: meta.id, Name: meta.name, Date: meta.year, Language: typeof meta.raw.originalLanguage === "string" ? meta.raw.originalLanguage : "",
+    Overview: meta.description, Rating: meta.rating, Runtime: 0, Poster: meta.poster, Backdrop: meta.background,
+    Logo: meta.logo || undefined, IMDB: /^tt[0-9]/i.test(meta.originalId) ? meta.originalId : undefined, Genres: meta.genres,
+    Cast: null, Crew: null, Seasons: null, Episodes: null, Related: [],
+  };
+}
+
+function AddonCatalogShelf({ addon, catalog, account, onOpen, onViewAll }: {
+  addon: LocalAddon; catalog: ManifestCatalog; account?: string;
+  onOpen: (addon: LocalAddon, meta: AddonMeta) => void; onViewAll: (addon: LocalAddon, catalog: ManifestCatalog) => void;
+}) {
+  const [data, setData] = useState<AddonCatalogResult>();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const title = catalog.name || addon.manifest.name;
+  useEffect(() => {
+    let active = true;
+    setLoading(true); setError(""); setData(undefined);
+    if (catalog.type !== "movie" && catalog.type !== "series") { setLoading(false); return; }
+    fetchAddonCatalog(addon, catalog.type, catalog, {}, account).then(
+      (result) => { if (active) { setData(result); setLoading(false); } },
+      (failure) => { if (active) { setError(errorMessage(failure)); setLoading(false); } },
+    );
+    return () => { active = false; };
+  }, [addon.origin, addon.manifest.id, catalog.id, catalog.type, account]);
+  if (loading) return <section className="mv-row"><div className="mv-shelf-head standalone"><h2>{title}</h2></div><SkeletonCards count={6} /></section>;
+  if (error) return <section className="mv-row"><div className="mv-shelf-head standalone"><h2>{title}</h2><span className="mv-addon-provider-note">{addon.manifest.name}</span></div><p className="mv-empty">Provider catalogue unavailable: {error}</p></section>;
+  if (!data?.metas.length) return null;
+  return (
+    <section className="mv-row mv-addon-shelf">
+      <ContentShelf label={title} header={<div className="mv-shelf-title"><h2>{title}</h2><span className="mv-addon-provider-note">{addon.manifest.name} · {catalog.type}</span><button type="button" className="mv-view-all" onClick={() => onViewAll(addon, catalog)}>View all</button></div>}>
+        {data.metas.map((meta) => <Poster key={meta.id} media={addonMetaToMedia(meta)} onOpen={() => onOpen(addon, meta)} />)}
+      </ContentShelf>
+    </section>
+  );
+}
+
+function AddonCataloguePage({ addon, catalog, account, onOpen, onBack }: {
+  addon: LocalAddon; catalog: ManifestCatalog; account?: string;
+  onOpen: (addon: LocalAddon, meta: AddonMeta) => void; onBack: () => void;
+}) {
+  const [metas, setMetas] = useState<AddonMeta[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [hasMore, setHasMore] = useState(false);
+  const requestRef = useRef(0);
+  const title = catalog.name || addon.manifest.name;
+  const load = useCallback(async (skip: number, replace: boolean) => {
+    if (catalog.type !== "movie" && catalog.type !== "series") return;
+    const request = ++requestRef.current;
+    setLoading(true); setError("");
+    try {
+      const result = await fetchAddonCatalog(addon, catalog.type, catalog, skip > 0 ? { skip } : {}, account);
+      if (request !== requestRef.current) return;
+      setMetas((current) => {
+        if (replace) return result.metas;
+        const seen = new Set(current.map((meta) => meta.id));
+        return [...current, ...result.metas.filter((meta) => !seen.has(meta.id))];
+      });
+      setHasMore(result.hasMore); setLoading(false);
+    } catch (failure) { if (request === requestRef.current) { setError(errorMessage(failure)); setLoading(false); } }
+  }, [addon, catalog.id, catalog.type, account]);
+  useEffect(() => {
+    setMetas([]); setHasMore(false);
+    void load(0, true);
+    return () => { requestRef.current += 1; };
+  }, [addon.origin, catalog.id, catalog.type, account]);
+  return (
+    <div className="mv-catalogue-page">
+      <PageBackButton onClick={onBack} />
+      <div className="mv-page">
+        <div className="mv-page-head"><div><span className="mv-eyebrow">{addon.manifest.name}</span><h1>{title}</h1><p>{catalog.type === "movie" ? "Movies" : "Series"} from this provider. Independent provider pagination.</p></div></div>
+        {error && <div className="mv-inline-error" role="alert">{error} <button type="button" className="mv-btn compact" onClick={() => void load(metas.length, metas.length === 0)}>Retry</button></div>}
+        {metas.length ? <div className="mv-grid">{metas.map((meta) => <Poster key={meta.id} media={addonMetaToMedia(meta)} onOpen={() => onOpen(addon, meta)} />)}</div> : loading ? <SkeletonCards count={12} /> : !error ? <div className="mv-empty-compact"><div><h3>No titles available</h3><p>This provider catalogue returned no items.</p></div></div> : null}
+        {loading && metas.length > 0 && <div className="mv-grid mv-load-more-grid"><SkeletonCards count={4} /></div>}
+        {!loading && metas.length > 0 && <div className="mv-pagination">{hasMore ? <button type="button" className="mv-btn primary" onClick={() => void load(metas.length, false)}>Load more</button> : <span>End of results</span>}</div>}
+      </div>
+    </div>
+  );
+}
+
+function AddonDetailsPage({ addon, initial, account, history, onPlayStream, onBack }: {
+  addon: LocalAddon; initial: AddonMeta; account?: string;
+  history: Map<string, { position: number; duration: number; completed: boolean; series?: string }>;
+  onPlayStream: (url: string, id: string, title: string, start: number) => void; onBack: () => void;
+}) {
+  const [meta, setMeta] = useState<AddonMeta>(initial);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [season, setSeason] = useState<number>();
+  const [selectedVideo, setSelectedVideo] = useState<AddonVideo>();
+  const [sources, setSources] = useState<ResolvedSource[] | null>(null);
+  const [sourcesLoading, setSourcesLoading] = useState(false);
+  const [sourcesError, setSourcesError] = useState("");
+  const [sourceTarget, setSourceTarget] = useState("");
+  const [subtitleCount, setSubtitleCount] = useState<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    setMeta(initial); setLoading(true); setError(""); setSeason(undefined); setSelectedVideo(undefined); setSources(null); setSourcesError(""); setSubtitleCount(null);
+    if (!addonSupports(addon.manifest, "meta", initial.type, initial.originalId)) { setLoading(false); return; }
+    fetchAddonMeta(addon, initial.type, initial.originalId, account).then(
+      (result) => { if (active) { setMeta(result); setLoading(false); } },
+      (failure) => { if (active) { setError(errorMessage(failure)); setLoading(false); } },
+    );
+    return () => { active = false; };
+  }, [addon.origin, addon.manifest.id, initial.id, account]);
+  const seasons = useMemo(() => Array.from(new Set(meta.videos.map((video) => video.season))).sort((a, b) => a - b), [meta.videos]);
+  useEffect(() => {
+    if (season === undefined && seasons.length) setSeason(seasons.find((value) => value > 0) ?? seasons[0]);
+  }, [seasons, season]);
+  const episodes = useMemo(() => meta.videos.filter((video) => video.season === season), [meta.videos, season]);
+  async function resolveSources(video?: AddonVideo) {
+    setSelectedVideo(video);
+    const targetId = video?.id ?? meta.originalId;
+    setSourceTarget(targetId); setSourcesLoading(true); setSourcesError(""); setSources(null);
+    try {
+      const list = await fetchAddonStreams(addon, meta.type, targetId, account);
+      setSources(list);
+      if (!list.length) setSourcesError("No playback sources were returned by " + addon.manifest.name + ".");
+    } catch (failure) { setSourcesError(errorMessage(failure)); }
+    finally { setSourcesLoading(false); }
+    if (addonSupports(addon.manifest, "subtitles", meta.type, targetId)) {
+      fetchAddonSubtitles(addon, meta.type, targetId, account).then((items) => setSubtitleCount(items.length), () => setSubtitleCount(0));
+    } else setSubtitleCount(null);
+  }
+  function play(source: ResolvedSource) {
+    if (!source.url || source.kind !== "https") return;
+    const key = addonSourceId(addon.manifest.id, meta.type, sourceTarget || meta.originalId);
+    const progress = history.get(key);
+    const suffix = selectedVideo ? " S" + selectedVideo.season + " E" + selectedVideo.episode : "";
+    onPlayStream(source.url, key, meta.name + suffix, resumeSeconds(progress));
+  }
+  const backdrop = meta.background;
+  return (
+    <div className="mv-detail-page mv-addon-detail-page">
+      <PageBackButton onClick={onBack} />
+      <section className="mv-detail-hero">
+        <CinematicBackdrop path={backdrop} priority />
+        <div className="mv-hero-copy">
+          <span className="mv-eyebrow">{meta.type === "series" ? "Series" : "Film"} · {addon.manifest.name}</span>
+          {meta.logo ? <><img className="mv-hero-logo" src={meta.logo} alt={meta.name} /><h1 className="sr-only">{meta.name}</h1></> : <h1>{meta.name}</h1>}
+          <div className="mv-meta">
+            {meta.year && <span>{meta.year}</span>}
+            {meta.releaseInfo && <span>{meta.releaseInfo}</span>}
+            {meta.rating != null && <span className="mv-rating">★ {meta.rating.toFixed(1)}</span>}
+            {meta.runtime && <span>{meta.runtime}</span>}
+            {meta.genres.slice(0, 4).map((genre) => <span key={genre}>{genre}</span>)}
+          </div>
+          {meta.description && <p>{meta.description}</p>}
+          {error && <div className="mv-inline-error" role="alert">Metadata refresh failed; showing catalogue summary. {error}</div>}
+          <div className="mv-actions"><button type="button" className="mv-btn primary" onClick={() => void resolveSources(selectedVideo)}><Icon name="Play" /> {selectedVideo ? "Find episode sources" : "Find sources"}</button>{meta.poster && <span className="mv-addon-poster-thumb"><img src={meta.poster} alt="" /></span>}</div>
+        </div>
+      </section>
+      {meta.type === "series" && seasons.length > 0 && (
+        <section className="mv-section">
+          <div className="mv-section-head"><h2>Episodes{episodes.length ? " · " + episodes.length : ""}</h2><label className="mv-field inline mv-season-select">Season<select value={season ?? 0} onChange={(event) => setSeason(Number(event.currentTarget.value))}>{seasons.map((value) => <option key={value} value={value}>{value === 0 ? "Specials" : "Season " + value}</option>)}</select></label></div>
+          {episodes.length ? <div className="mv-episode-list">{episodes.map((video) => {
+            const key = addonSourceId(addon.manifest.id, "series", video.id);
+            const progress = history.get(key);
+            return <article className="mv-episode" key={video.id}>
+              {artwork(video.thumbnail, "still") ? <img loading="lazy" decoding="async" src={artwork(video.thumbnail, "still")} alt="" /> : <div className="mv-art-fallback">S{video.season} E{video.episode}</div>}
+              <div><small>Episode {video.episode}{video.released ? " · " + video.released : ""}{video.runtime ? " · " + video.runtime : ""}{progress?.completed ? " · Watched" : progress?.position ? " · " + formatClock(progress.position) + " watched" : ""}</small><b>{video.episode} · {video.title}</b>{video.overview && <p>{video.overview}</p>}{progress && !progress.completed && <span className="mv-progress-label">Resume at {formatClock(progress.position)}</span>}
+                <div className="mv-actions mv-episode-actions"><button type="button" className="mv-btn primary" onClick={() => void resolveSources(video)}><Icon name="Play" size={15} /> {progress && !progress.completed ? "Resume" : "Find sources"}</button></div></div>
+            </article>;
+          })}</div> : <div className="mv-empty-compact"><div><h3>No episodes in this season</h3><p>The provider did not return episodes for this season.</p></div></div>}
+        </section>
+      )}
+      {sources !== null || sourcesLoading || sourcesError ? (
+        <section className="mv-section">
+          <div className="mv-section-head"><h2>Sources{selectedVideo ? " · S" + selectedVideo.season + " E" + selectedVideo.episode : ""}</h2>{subtitleCount !== null && <span className="mv-section-note">{subtitleCount} subtitle{edition(subtitleCount)} listed · remote subtitle playback not enabled in this build</span>}</div>
+          {sourcesLoading && <p className="mv-muted">Resolving {addon.manifest.name} sources…</p>}
+          {sourcesError && <div className="mv-inline-error" role="alert">{sourcesError}</div>}
+          {sources && sources.length > 0 && <div className="mv-source-list">{sources.map((source, index) => {
+            const key = addonSourceId(addon.manifest.id, meta.type, sourceTarget || meta.originalId);
+            const progress = history.get(key);
+            return <article className="mv-card mv-source" key={index}>
+              <div><b>{source.provider}</b><span>{source.name}{source.detail ? " · " + source.detail : ""}</span><small>{source.kind === "https" ? "HTTPS progressive stream" : source.kind === "info" ? "Information only" : "Unsupported source"}</small></div>
+              {source.kind === "https" && source.url ? <button type="button" className="mv-btn primary" onClick={() => play(source)}><Icon name="Play" size={15} /> {progress && !progress.completed ? "Resume" : "Play"}</button> : <span className="mv-badge muted">{source.kind === "info" ? "Info only" : "Unsupported"}</span>}
+            </article>;
+          })}</div>}
+        </section>
+      ) : null}
+      {loading && !meta.videos.length && <section className="mv-section"><SkeletonCards count={6} /></section>}
+    </div>
+  );
+}
+function edition(count: number) { return count === 1 ? "" : "s"; }
+
 function AnimeView({ api, profile, saved, language, onOpen, onToggleSaved, onViewAll }: {
   api: Accounts; profile?: string; saved: string[]; language: string; onOpen: (m: MediaRecord) => void; onToggleSaved: (id: string, media?: MediaRecord) => void; onViewAll: (title: string, query: Browse) => void;
 }) {
@@ -1193,8 +1390,8 @@ function AddonConfigFields({ manifest, values, secrets, onValue, onSecret }: {
   );
 }
 
-function AddonsView({ api, profile, guest, onGuestChange, account, onToast }: {
-  api?: Accounts; profile?: string; guest: Guest; onGuestChange: (guest: Guest) => void; account?: string; onToast: (message: string) => void;
+function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onChanged }: {
+  api?: Accounts; profile?: string; guest: Guest; onGuestChange: (guest: Guest) => void; account?: string; onToast: (message: string) => void; onChanged?: () => void;
 }) {
   const localMode = !api || !profile;
   const [registry, setRegistry] = useState<ProviderRegistry>();
@@ -1211,15 +1408,17 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast }: {
   const [details, setDetails] = useState<{ type: "builtin" | "community"; id: string }>();
   const [removeTarget, setRemoveTarget] = useState<CommunityEntry>();
   const [testMessage, setTestMessage] = useState("");
+  const [diagnostic, setDiagnostic] = useState<AddonDiagnostic>();
   const refresh = useCallback(async () => {
     if (localMode) { setLoading(false); setError(""); return; }
     setLoading(true); setError("");
     try {
       const [r, list] = await Promise.all([api!.providerRegistry(profile!), api!.community<CommunityEntry[]>(profile!, { action: "list" })]);
       setRegistry(r); setEntries(Array.isArray(list) ? list : []);
+      onChanged?.();
     } catch (e) { setError(errorMessage(e)); }
     finally { setLoading(false); }
-  }, [api, profile, localMode]);
+  }, [api, profile, localMode, onChanged]);
   useEffect(() => { void refresh(); }, [refresh]);
   const displayRegistry: ProviderRegistry = localMode ? {
     categories: [],
@@ -1310,10 +1509,17 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast }: {
     } else { await act("remove", target.manifest.id); setRemoveTarget(undefined); }
   }
   async function testConnection(entry: CommunityEntry) {
-    setBusy(true); setError(""); setTestMessage("");
+    setBusy(true); setError(""); setTestMessage(""); setDiagnostic(undefined);
     try {
-      const checked = isTauri() ? await fetchManifestNative(entry.origin) : await api!.community<ManifestInfo>(profile!, { action: "preview", url: entry.origin });
-      setTestMessage("Connection successful · " + checked.name + " v" + checked.version);
+      const addon: LocalAddon = { origin: entry.origin, manifest: entry.manifest, enabled: entry.enabled };
+      if (isTauri()) {
+        const report = await testAddon(addon, account, loadAddonConfig(account, entry.origin), {});
+        setDiagnostic(report);
+        setTestMessage("Connection check complete · " + report.manifest);
+      } else {
+        const checked = await api!.community<ManifestInfo>(profile!, { action: "preview", url: entry.origin });
+        setTestMessage("Connection successful · " + checked.name + " v" + checked.version);
+      }
     } catch (e) { setTestMessage("Connection failed: " + errorMessage(e)); }
     finally { setBusy(false); }
   }
@@ -1353,7 +1559,7 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast }: {
                   <span className={"mv-badge " + (entry.enabled ? "ok" : "muted")}>{entry.enabled ? "Enabled" : entry.manifest.needsConfig ? "Needs setup" : "Disabled"}</span>
                   <button type="button" role="switch" aria-checked={entry.enabled} aria-label={(entry.enabled ? "Disable on this profile " : "Enable on this profile ") + entry.manifest.name} className={"mv-provider-switch" + (entry.enabled ? " on" : "")} disabled={busy} onClick={() => void toggleCommunity(entry)}><span /></button>
                   <details className="mv-provider-menu"><summary aria-label={"Actions for " + entry.manifest.name} title="Provider actions"><Icon name="More" size={18} /></summary><div className="mv-provider-menu-list">
-                    <button type="button" onClick={() => { setDetails({ type: "community", id: entry.manifest.id }); setTestMessage(""); }}>View details</button>
+                    <button type="button" onClick={() => { setDetails({ type: "community", id: entry.manifest.id }); setTestMessage(""); setDiagnostic(undefined); }}>View details</button>
                     {(entry.manifest.configSchema?.length ?? 0) > 0 && <button type="button" onClick={() => { initConfig(entry.manifest, entry.origin); setConfigOpen({ origin: entry.origin, manifest: entry.manifest }); }}>Configure</button>}
                     <button type="button" onClick={() => void testConnection(entry)}>Test connection</button>
                     <button type="button" className="danger" onClick={() => { setRemoveTarget(entry); setDetails(undefined); }}>Uninstall</button>
@@ -1381,7 +1587,7 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast }: {
             <div className="mv-form">
               <div className="mv-provider-review-head"><span className="mv-provider-icon category-community"><Icon name="Add-ons" size={20} /></span><div><h3>{preview.name} <small>v{preview.version}</small></h3><p>{preview.author || "Unknown author"} · Manifest v{preview.manifestVersion ?? 1}</p></div></div>
               <p>{preview.description}</p>
-              <dl className="mv-details"><div><dt>Media types</dt><dd>{preview.types.join(", ")}</dd></div><div><dt>Resources</dt><dd>{preview.resources.join(", ")}</dd></div><div><dt>Permissions</dt><dd>{(preview.permissions ?? []).length ? preview.permissions!.join(", ") : "No extra permissions"}</dd></div><div><dt>Platforms</dt><dd>{(preview.platforms ?? []).length ? preview.platforms!.join(", ") : "Default"}</dd></div><div><dt>Origin</dt><dd>{url}</dd></div></dl>
+              <dl className="mv-details"><div><dt>Media types</dt><dd>{preview.types.join(", ")}</dd></div><div><dt>Supported resources</dt><dd>{preview.resources.filter((resource) => !(preview.unsupportedResources ?? []).includes(resource)).join(", ") || "None"}</dd></div><div><dt>Unsupported capabilities</dt><dd>{(preview.unsupportedResources ?? []).length ? preview.unsupportedResources!.join(", ") : "None"}</dd></div><div><dt>Permissions</dt><dd>{(preview.permissions ?? []).length ? preview.permissions!.join(", ") : "No extra permissions"}</dd></div><div><dt>Platforms</dt><dd>{(preview.platforms ?? []).length ? preview.platforms!.join(", ") : "Default"}</dd></div><div><dt>Origin</dt><dd>{url}</dd></div></dl>
               <AddonConfigFields manifest={preview} values={configValues} secrets={secretValues} onValue={(key, value) => setConfigValues((current) => ({ ...current, [key]: value }))} onSecret={(key, value) => setSecretValues((current) => ({ ...current, [key]: value }))} />
               {error && <div className="mv-inline-error" role="alert">{error}</div>}
               <div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => { setPreview(undefined); setError(""); }}>Back</button><button type="button" className="mv-btn primary" disabled={busy} onClick={() => void installAddon()}>{busy ? "Installing…" : "Install add-on"}</button><button type="button" className="mv-btn ghost" onClick={() => setInstallOpen(false)}>Cancel</button></div>
@@ -1403,8 +1609,9 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast }: {
           {selectedBuiltin ? (
             <div className="mv-form"><p>{selectedBuiltin.description}</p><dl className="mv-details"><div><dt>Category</dt><dd>{selectedBuiltin.category}</dd></div><div><dt>Version</dt><dd>{selectedBuiltin.version}</dd></div><div><dt>Type</dt><dd>Built-in provider</dd></div><div><dt>Status</dt><dd>{selectedBuiltin.removed ? "Removed" : selectedBuiltin.enabled ? "Enabled" : "Disabled"}</dd></div></dl></div>
           ) : selectedCommunity ? (
-            <div className="mv-form"><p>{selectedCommunity.manifest.description}</p><dl className="mv-details"><div><dt>Version</dt><dd>{selectedCommunity.manifest.version}</dd></div><div><dt>Author</dt><dd>{selectedCommunity.manifest.author || "Community"}</dd></div><div><dt>Resources</dt><dd>{selectedCommunity.manifest.resources.join(", ")}</dd></div><div><dt>Permissions</dt><dd>{(selectedCommunity.manifest.permissions ?? []).join(", ") || "None"}</dd></div><div><dt>Manifest URL</dt><dd>{selectedCommunity.origin}</dd></div><div><dt>Last checked</dt><dd>{selectedCommunity.checked ? new Date(selectedCommunity.checked).toLocaleString() : "Local"}</dd></div><div><dt>Configuration</dt><dd>{selectedCommunity.manifest.needsConfig ? "Required — configure before enabling" : "Not required"}</dd></div></dl>
+            <div className="mv-form"><p>{selectedCommunity.manifest.description}</p><dl className="mv-details"><div><dt>Version</dt><dd>{selectedCommunity.manifest.version}</dd></div><div><dt>Author</dt><dd>{selectedCommunity.manifest.author || "Community"}</dd></div><div><dt>Supported resources</dt><dd>{selectedCommunity.manifest.resources.filter((resource) => !(selectedCommunity.manifest.unsupportedResources ?? []).includes(resource)).join(", ") || "None"}</dd></div><div><dt>Unsupported capabilities</dt><dd>{(selectedCommunity.manifest.unsupportedResources ?? []).length ? selectedCommunity.manifest.unsupportedResources!.join(", ") : "None"}</dd></div><div><dt>Permissions</dt><dd>{(selectedCommunity.manifest.permissions ?? []).join(", ") || "None"}</dd></div><div><dt>Manifest URL</dt><dd>{selectedCommunity.origin}</dd></div><div><dt>Last checked</dt><dd>{selectedCommunity.checked ? new Date(selectedCommunity.checked).toLocaleString() : "Local"}</dd></div><div><dt>Configuration</dt><dd>{selectedCommunity.manifest.needsConfig ? "Required — configure before enabling" : "Not required"}</dd></div></dl>
               {testMessage && <p role="status" className="mv-muted">{testMessage}</p>}
+              {diagnostic && <dl className="mv-details mv-diagnostic-report"><div><dt>Manifest accessibility</dt><dd>{diagnostic.manifest}</dd></div><div><dt>Protocol compatibility</dt><dd>{diagnostic.compatibility}</dd></div><div><dt>Supported resources</dt><dd>{diagnostic.supported.join(", ") || "None"}</dd></div><div><dt>Unsupported capabilities</dt><dd>{diagnostic.unsupported.join(", ") || "None"}</dd></div><div><dt>Configuration validity</dt><dd>{diagnostic.configuration}</dd></div><div><dt>Catalogue availability</dt><dd>{diagnostic.catalog}</dd></div><div><dt>Metadata resolution</dt><dd>{diagnostic.metadata}</dd></div><div><dt>Playback sources</dt><dd>{diagnostic.streams}</dd></div><div><dt>Subtitles</dt><dd>{diagnostic.subtitles}</dd></div><div><dt>Add-on catalogue</dt><dd>{diagnostic.addonCatalog}</dd></div></dl>}
               <div className="mv-actions end">{(selectedCommunity.manifest.configSchema?.length ?? 0) > 0 && <button type="button" className="mv-btn" onClick={() => { setConfigOpen({ origin: selectedCommunity.origin, manifest: selectedCommunity.manifest }); initConfig(selectedCommunity.manifest, selectedCommunity.origin); setDetails(undefined); }}>Configure</button>}<button type="button" className="mv-btn" disabled={busy} onClick={() => void testConnection(selectedCommunity)}>Test connection</button><button type="button" className="mv-btn danger" disabled={busy} onClick={() => { setRemoveTarget(selectedCommunity); setDetails(undefined); }}>Uninstall</button></div>
             </div>
           ) : null}
@@ -1606,6 +1813,13 @@ export default function AppV3() {
   const [showNewProfile, setShowNewProfile] = useState(false);
   const [manageProfiles, setManageProfiles] = useState(false);
   const [libraryTab, setLibraryTab] = useState<"continue" | "watchlist" | "favorites" | "history" | "collections" | "local">("continue");
+  const [accountAddons, setAccountAddons] = useState<CommunityEntry[]>([]);
+  const [addonsTick, setAddonsTick] = useState(0);
+  const refreshAddons = useCallback(() => setAddonsTick((value) => value + 1), []);
+  const [addonCatalogueView, setAddonCatalogueView] = useState<{ addon: LocalAddon; catalog: ManifestCatalog }>();
+  const [addonDetail, setAddonDetail] = useState<{ addon: LocalAddon; initial: AddonMeta }>();
+  const [addonSearchResults, setAddonSearchResults] = useState<Array<{ addon: LocalAddon; meta: AddonMeta }>>([]);
+  const [addonSearchLoading, setAddonSearchLoading] = useState(false);
   const [mediaCache, setMediaCache] = useState<Record<string, MediaRecord>>({});
   const [mediaCacheLoaded, setMediaCacheLoaded] = useState("");
   const [savedFailures, setSavedFailures] = useState<Record<string, string>>({});
@@ -1645,13 +1859,13 @@ export default function AppV3() {
   const [searchPeopleLoading, setSearchPeopleLoading] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState("");
-  const [playing, setPlaying] = useState<{ id: string; title: string; source: string }>();
+  const [playing, setPlaying] = useState<{ id: string; title: string; source: string; start?: number }>();
   const [, setTick] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollMemory = useRef(new Map<string, number>());
   const lastScroll = useRef(0);
   const previousView = useRef<string>();
-  const mainViewKey = playing ? "player" : personId ? "person:" + personId : detailId ? "detail:" + detailId : catalogueView ? "catalogue:" + JSON.stringify(catalogueView.query) : page;
+  const mainViewKey = playing ? "player" : addonDetail ? "addon-detail:" + addonDetail.addon.manifest.id + ":" + addonDetail.initial.id : addonCatalogueView ? "addon-catalogue:" + addonCatalogueView.addon.manifest.id + ":" + addonCatalogueView.catalog.id : personId ? "person:" + personId : detailId ? "detail:" + detailId : catalogueView ? "catalogue:" + JSON.stringify(catalogueView.query) : page;
   useEffect(() => {
     if (stage !== "main") return;
     const main = document.getElementById("movirune-main");
@@ -2066,6 +2280,56 @@ export default function AppV3() {
   const movies = useDiscovery(discoveryApi, profileId, page === "Movies" && discoveryApi ? { kind: "movie", feed: "popular", page: 1, language: preferredLanguage } : undefined);
   const series = useDiscovery(discoveryApi, profileId, page === "Series" && discoveryApi ? { kind: "tv", feed: "trending", page: 1, language: preferredLanguage } : undefined);
   const posterWall = useDiscovery(discoveryApi, profileId, page === "Search" && !debounced && discoveryApi ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
+  useEffect(() => {
+    if (!api || !profileId || profile?.system_kind === "kids") { setAccountAddons([]); return; }
+    let active = true;
+    api.community<CommunityEntry[]>(profileId, { action: "list" }).then(
+      (list) => { if (active) setAccountAddons(Array.isArray(list) ? list : []); },
+      () => { if (active) setAccountAddons([]); },
+    );
+    return () => { active = false; };
+  }, [api, profileId, profile?.system_kind, addonsTick]);
+  const localAddons = useMemo<LocalAddon[]>(() => (
+    profileId ? accountAddons.map((entry) => ({ origin: entry.origin, manifest: entry.manifest, enabled: entry.enabled })) : (guest.addons ?? [])
+  ), [profileId, accountAddons, guest.addons]);
+  const addonCatalogShelves = useMemo(() => {
+    if (profile?.system_kind === "kids") return [];
+    const shelves: Array<{ addon: LocalAddon; catalog: ManifestCatalog }> = [];
+    for (const addon of localAddons) {
+      if (!addon.enabled) continue;
+      for (const catalog of addon.manifest.catalogs ?? []) {
+        if ((catalog.type === "movie" || catalog.type === "series") && addonSupports(addon.manifest, "catalog", catalog.type)) shelves.push({ addon, catalog });
+        if (shelves.length >= 10) break;
+      }
+      if (shelves.length >= 10) break;
+    }
+    return shelves;
+  }, [localAddons, profile?.system_kind]);
+  useEffect(() => {
+    if (page !== "Search" || !debounced || !localAddons.length || profile?.system_kind === "kids") { setAddonSearchResults([]); setAddonSearchLoading(false); return; }
+    let active = true;
+    setAddonSearchLoading(true);
+    const targets: Array<{ addon: LocalAddon; catalog: ManifestCatalog; type: "movie" | "series" }> = [];
+    for (const addon of localAddons) {
+      if (!addon.enabled) continue;
+      for (const type of (searchType === "movie" ? ["movie"] : searchType === "tv" ? ["series"] : ["movie", "series"]) as Array<"movie" | "series">) {
+        const catalog = (addon.manifest.catalogs ?? []).find((entry) => entry.type === type && addonSupports(addon.manifest, "catalog", type) && (entry.extra ?? []).some((extra) => extra.name === "search"));
+        if (catalog) targets.push({ addon, catalog, type });
+      }
+    }
+    if (!targets.length) { setAddonSearchResults([]); setAddonSearchLoading(false); return; }
+    Promise.all(targets.slice(0, 8).map((target) => fetchAddonCatalog(target.addon, target.type, target.catalog, { search: debounced }, session?.account).then(
+      (result) => result.metas.map((meta) => ({ addon: target.addon, meta })),
+      () => [] as Array<{ addon: LocalAddon; meta: AddonMeta }>,
+    ))).then((parts) => {
+      if (!active) return;
+      const seen = new Set<string>();
+      const merged: Array<{ addon: LocalAddon; meta: AddonMeta }> = [];
+      for (const part of parts) for (const item of part) if (!seen.has(item.meta.id)) { seen.add(item.meta.id); merged.push(item); }
+      setAddonSearchResults(merged.slice(0, 40)); setAddonSearchLoading(false);
+    });
+    return () => { active = false; };
+  }, [page, debounced, searchType, localAddons, session?.account, profile?.system_kind]);
 
   if (bootState !== "ready") return (
     <div className="mv-startup" role="status" aria-live="polite">
@@ -2203,27 +2467,29 @@ export default function AppV3() {
     </div>
   );
 
-  const [viewStack, setViewStack] = useState<Array<{ page: Page; catalogueView?: { title: string; query: Browse }; detailId?: string; detailSummary?: MediaRecord; personId?: string; personInitial?: { name: string; profile?: string } }>>([]);
-  const snapshot = () => ({ page, catalogueView, detailId, detailSummary, personId, personInitial });
+  const [viewStack, setViewStack] = useState<Array<{ page: Page; catalogueView?: { title: string; query: Browse }; addonCatalogueView?: { addon: LocalAddon; catalog: ManifestCatalog }; addonDetail?: { addon: LocalAddon; initial: AddonMeta }; detailId?: string; detailSummary?: MediaRecord; personId?: string; personInitial?: { name: string; profile?: string } }>>([]);
+  const snapshot = () => ({ page, catalogueView, addonCatalogueView, addonDetail, detailId, detailSummary, personId, personInitial });
   function pushView() { setViewStack((stack) => [...stack.slice(-40), snapshot()]); }
   function goBack() {
-    if (!viewStack.length) { setPage("Home"); setCatalogueView(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); return; }
+    if (!viewStack.length) { setPage("Home"); setCatalogueView(undefined); setAddonCatalogueView(undefined); setAddonDetail(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); return; }
     const previous = viewStack[viewStack.length - 1];
     setViewStack(viewStack.slice(0, -1));
-    setPage(previous.page); setCatalogueView(previous.catalogueView); setDetailId(previous.detailId); setDetailSummary(previous.detailSummary); setPersonId(previous.personId); setPersonInitial(previous.personInitial);
+    setPage(previous.page); setCatalogueView(previous.catalogueView); setAddonCatalogueView(previous.addonCatalogueView); setAddonDetail(previous.addonDetail); setDetailId(previous.detailId); setDetailSummary(previous.detailSummary); setPersonId(previous.personId); setPersonInitial(previous.personInitial);
   }
   function navigatePage(item: Page) {
     if (item === page && !detailId && !personId) return;
-    pushView(); setPage(item); setCatalogueView(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined);
+    pushView(); setPage(item); setCatalogueView(undefined); setAddonCatalogueView(undefined); setAddonDetail(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined);
   }
   useEffect(() => {
     const onBack = (event: KeyboardEvent) => { if (event.altKey && event.key === "ArrowLeft" && stage === "main") { event.preventDefault(); goBack(); } };
     window.addEventListener("keydown", onBack);
     return () => window.removeEventListener("keydown", onBack);
   });
-  const openCatalogue = (title: string, query: Browse) => { pushView(); setCatalogueView({ title, query: { ...query, page: 1 } }); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); };
-  const openDetails = (media: MediaRecord) => { pushView(); setDetailSummary(media); setDetailId(media.id); setPersonId(undefined); };
-  const openById = (id: string) => { pushView(); setDetailSummary(undefined); setDetailId(id); setPersonId(undefined); };
+  const openCatalogue = (title: string, query: Browse) => { pushView(); setCatalogueView({ title, query: { ...query, page: 1 } }); setAddonCatalogueView(undefined); setAddonDetail(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); };
+  const openAddonCatalogue = (addon: LocalAddon, catalog: ManifestCatalog) => { pushView(); setAddonCatalogueView({ addon, catalog }); setAddonDetail(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); setCatalogueView(undefined); };
+  const openAddonMeta = (addon: LocalAddon, meta: AddonMeta) => { pushView(); setAddonDetail({ addon, initial: meta }); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); setCatalogueView(undefined); };
+  const openDetails = (media: MediaRecord) => { pushView(); setAddonDetail(undefined); setAddonCatalogueView(undefined); setDetailSummary(media); setDetailId(media.id); setPersonId(undefined); };
+  const openById = (id: string) => { pushView(); setAddonDetail(undefined); setAddonCatalogueView(undefined); setDetailSummary(undefined); setDetailId(id); setPersonId(undefined); };
   const featured = trending.data?.Items?.[0];
   const kidsMode = profile?.system_kind === "kids";
   const navItems: Page[] = kidsMode ? ["Home", "Discover", "Movies", "Series", "Anime"] : ["Home", "Discover", "Search", "Movies", "Series", "Anime", "My Library", "Add-ons"];
@@ -2253,16 +2519,20 @@ export default function AppV3() {
         {toast && <div className="mv-toast" role="status">{toast}<IconButton label="Dismiss notification" title="Dismiss" className="mv-toast-close" onClick={() => setToast("")}><Icon name="Close" size={16} /></IconButton></div>}
         {playing ? (
           <Library
-            stream={{ id: playing.id, name: playing.title, title: playing.title, source: playing.source, close: () => setPlaying(undefined) }}
+            stream={{ id: playing.id, name: playing.title, title: playing.title, source: playing.source, start: playing.start, close: () => setPlaying(undefined) }}
             onProgress={(id, entry) => handleProgress(id, entry)}
             onPlayerActive={() => undefined}
           />
         ) : kidsMode && !["Home", "Discover", "Movies", "Series", "Anime"].includes(page as string) ? (
           <div className="mv-page"><div className="mv-empty-compact"><div><h3>Not available in Kids mode</h3><p>Search, library administration, add-ons and settings are disabled for Kids profiles. Ask a parent to exit Kids mode.</p><button type="button" className="mv-btn" onClick={() => { setParentalOpen(true); setParentalPassword(""); setParentalError(""); }}>Exit Kids mode</button></div></div></div>
+        ) : addonDetail ? (
+          <AddonDetailsPage addon={addonDetail.addon} initial={addonDetail.initial} account={session?.account} history={store ? store.view.history : new Map(Object.entries(guest.progress).map(([key, value]) => [key, value]))} onPlayStream={(url, id, title, start) => { if (isTauri()) setPlaying({ id, title, source: url, start }); else window.open(url, "_blank", "noopener,noreferrer"); }} onBack={goBack} />
+        ) : addonCatalogueView ? (
+          <AddonCataloguePage addon={addonCatalogueView.addon} catalog={addonCatalogueView.catalog} account={session?.account} onOpen={openAddonMeta} onBack={goBack} />
         ) : personId && discoveryApi ? (
           <PersonDetailsPage api={discoveryApi} profile={profileId} personId={personId} initial={personInitial} onBack={goBack} onOpenMedia={(id) => { pushView(); setPersonId(undefined); setPersonInitial(undefined); setDetailSummary(undefined); setDetailId(id); }} />
         ) : detailId && discoveryApi ? (
-          <DetailsView api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} account={session?.account} guestAddons={guest.addons} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={(id, media) => void toggleSaved(id, media)} onToggleFavorite={(id, media) => void toggleFavorite(id, media)} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onClose={goBack} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
+          <DetailsView api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} account={session?.account} guestAddons={guest.addons} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={(id, media) => void toggleSaved(id, media)} onToggleFavorite={(id, media) => void toggleFavorite(id, media)} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onPlayStream={(url, id, title, start) => setPlaying({ id, title, source: url, start })} onClose={goBack} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
         ) : catalogueView && discoveryApi ? (
           <CatalogueView api={discoveryApi} profile={profileId} title={catalogueView.title} query={catalogueView.query} saved={saved} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} onBack={goBack} />
         ) : page === "Home" ? (
@@ -2274,9 +2544,10 @@ export default function AppV3() {
             {discoveryApi && <><MediaRow title="Trending movies" query={{ kind: "movie", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
             <MediaRow title="Popular movies" query={{ kind: "movie", feed: "popular", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
             <MediaRow title="Trending series" query={{ kind: "tv", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} /></>}
+            {addonCatalogShelves.map(({ addon, catalog }) => <AddonCatalogShelf key={addon.manifest.id + ":" + catalog.type + ":" + catalog.id} addon={addon} catalog={catalog} account={session?.account} onOpen={openAddonMeta} onViewAll={openAddonCatalogue} />)}
           </>
         ) : page === "Discover" ? (
-          !discoveryApi ? <AuthRequired title="Discover films and series" description="Connect to the Movirune service to browse live metadata." onSignIn={() => setStage("auth")} /> : <DiscoverView api={discoveryApi} profile={profileId} saved={saved} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} onViewAll={openCatalogue} language={preferredLanguage} />
+          !discoveryApi ? <AuthRequired title="Discover films and series" description="Connect to the Movirune service to browse live metadata." onSignIn={() => setStage("auth")} /> : <DiscoverView api={discoveryApi} profile={profileId} saved={saved} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} onViewAll={openCatalogue} language={preferredLanguage} addonShelves={addonCatalogShelves.map(({ addon, catalog }) => <AddonCatalogShelf key={addon.manifest.id + ":" + catalog.type + ":" + catalog.id} addon={addon} catalog={catalog} account={session?.account} onOpen={openAddonMeta} onViewAll={openAddonCatalogue} />)} />
         ) : page === "Search" ? (
           <div className={"mv-search-page" + (debounced ? " has-query" : "") + (documentHidden ? " is-paused" : "")}>
             {!discoveryApi && <div className="mv-search-inner"><AuthRequired title="Search movies and series" description="Connect to the Movirune service to search live metadata." onSignIn={() => setStage("auth")} /></div>}
@@ -2295,6 +2566,10 @@ export default function AppV3() {
                         <b>{person.name}</b><small>{person.department || "Person"}{person.knownFor?.length ? " · " + person.knownFor.slice(0, 2).join(", ") : ""}</small>
                       </button>
                     ))}</div> : searchType === "people" ? <p className="mv-empty">No people found for “{debounced}”.</p> : null}
+                  </div>}
+                  {(searchType !== "people") && (addonSearchLoading || addonSearchResults.length > 0) && <div className="mv-addon-search">
+                    <div className="mv-section-head"><h3>From your add-ons</h3></div>
+                    {addonSearchLoading ? <SkeletonCards count={4} /> : <div className="mv-grid">{addonSearchResults.map(({ addon, meta }) => <Poster key={meta.id} media={addonMetaToMedia(meta)} onOpen={() => openAddonMeta(addon, meta)} />)}</div>}
                   </div>}
                 </div>
               )}
@@ -2363,7 +2638,7 @@ export default function AppV3() {
             {libraryTab === "local" && <div role="tabpanel"><LocalMediaPanel /></div>}
           </div>
         ) : page === "Add-ons" ? (
-          <AddonsView api={api} profile={profileId} guest={guest} onGuestChange={saveGuest} account={session?.account} onToast={setToast} />
+          <AddonsView api={api} profile={profileId} guest={guest} onGuestChange={saveGuest} account={session?.account} onToast={setToast} onChanged={refreshAddons} />
         ) : page === "Settings" ? (
           <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} />
         ) : null}

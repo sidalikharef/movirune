@@ -96,6 +96,7 @@ type ScanState = {
 };
 export type PlayerStream = {
   id: string;
+  start?: number;
   name: string;
   close: () => void;
   title?: string;
@@ -216,6 +217,28 @@ export function Library({
   useEffect(() => {
     if (stream?.id) setCurrent(stream.id);
   }, [stream?.id]);
+
+  const streamLaunched = useRef<string>();
+  useEffect(() => {
+    if (!stream?.source) { streamLaunched.current = undefined; return; }
+    if (!isTauri()) return;
+    const launchKey = stream.id + ":" + stream.source;
+    if (streamLaunched.current === launchKey) return;
+    streamLaunched.current = launchKey;
+    fail(false);
+    setCurrent(stream.id);
+    setStarting({ id: stream.id, name: stream.title ?? stream.name });
+    say("Initializing native playback…");
+    void invoke<boolean>("play_stream", {
+      url: stream.source,
+      start: stream.start ?? 0,
+      external,
+    }).catch(() => {
+      fail(true);
+      say("Unable to start the selected stream.");
+      setStarting(undefined);
+    });
+  }, [stream?.id, stream?.source, stream?.start, external]);
 
   useEffect(() => {
     const active = Boolean(state || starting || stream);
@@ -345,6 +368,7 @@ export function Library({
       if (next) {
         hadState.current = true;
         pollMisses.current = 0;
+        setStarting(undefined);
       }
       set(next);
       fail(false);

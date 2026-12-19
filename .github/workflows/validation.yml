@@ -39,6 +39,8 @@ jobs:
           node tests/production-build.mjs
           VITE_MOVIRUNE_API=https://api.test pnpm --filter @movirune/desktop build
           node tests/v3-layout.mjs
+          node tools/reference-addon/test.mjs
+          node --import tsx tools/reference-addon/transport.test.mjs
           node tests/desktop.mjs
           node tests/posters.mjs
           node tests/cinematic.mjs

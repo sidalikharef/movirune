@@ -1132,3 +1132,14 @@ button.mv-icon-btn > svg, .mv-toast-close > svg, .mv-sidebar-toggle > svg, .mv-s
 .mv-poster .mv-poster-art, .mv-poster:hover .mv-poster-art, .mv-poster:focus-within .mv-poster-art { transform: none !important; }
 .mv-poster .mv-poster-quick, .mv-poster:hover .mv-poster-quick, .mv-poster:focus-within .mv-poster-quick { transform: none !important; }
 .mv-poster .mv-poster-quick-btn, .mv-poster:hover .mv-poster-quick-btn, .mv-poster:focus-within .mv-poster-quick-btn { transform: none !important; }
+
+/* Alpha 61 Stremio-compatible add-on integration */
+.mv-addon-provider-note { color: #918da5; font-size: .78rem; font-weight: 400; margin-inline-start: 4px; white-space: nowrap; }
+.mv-addon-shelf .mv-shelf-title { align-items: baseline; }
+.mv-addon-search { margin-top: 26px; }
+.mv-addon-search .mv-section-head h3 { margin: 0; font-size: 1.15rem; font-weight: 600; }
+.mv-addon-detail-page .mv-hero-copy { max-width: min(760px, 100%); }
+.mv-addon-poster-thumb { display: inline-flex; width: 38px; height: 57px; border-radius: 7px; overflow: hidden; border: 1px solid #ffffff26; flex: none; background: #151621; }
+.mv-addon-poster-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mv-diagnostic-report { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--mvs-border); }
+.mv-adon-config { display: flex; flex-direction: column; }
