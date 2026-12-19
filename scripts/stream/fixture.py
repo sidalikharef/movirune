@@ -13,6 +13,36 @@ class RangeServer(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
     def do_GET(self):
+        if self.path.startswith("/hls/") or self.path.startswith("/dash/"):
+            requested = (root / self.path.lstrip("/")).resolve()
+            if root.resolve() not in requested.parents or not requested.is_file():
+                return self.send_error(404)
+            data = requested.read_bytes()
+            types = {".m3u8": "application/vnd.apple.mpegurl", ".mpd": "application/dash+xml", ".ts": "video/mp2t", ".m4s": "video/iso.segment", ".mp4": "video/mp4"}
+            start = 0
+            status = 200
+            match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+            if match:
+                start = int(match.group(1))
+                end = int(match.group(2)) if match.group(2) else len(data) - 1
+                end = min(end, len(data) - 1)
+                if start > end:
+                    return self.send_error(416)
+                data = data[start:end + 1]
+                status = 206
+                self.send_response(status)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{requested.stat().st_size}")
+            else:
+                self.send_response(status)
+            self.send_header("Content-Type", types.get(requested.suffix, "application/octet-stream"))
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         if self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", "http://127.0.0.1:1/private")

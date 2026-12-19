@@ -20,7 +20,7 @@ const MAX_HEADER: usize = 8192;
 fn invalid(_: impl std::fmt::Debug) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "restricted media unavailable")
 }
-fn public(ip: IpAddr) -> bool {
+pub(super) fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => !matches!(
             ip.octets(),
@@ -44,16 +44,15 @@ fn public(ip: IpAddr) -> bool {
     }
 }
 fn pinned(raw: &str) -> io::Result<(Url, Vec<SocketAddr>)> {
-    if raw.len() > 8192 || raw.contains(['@', '\\']) || raw.chars().any(char::is_control) {
+    if raw.len() > 16384 || raw.contains('\\') || raw.chars().any(char::is_control) {
         return Err(invalid(()));
     }
     let u = Url::parse(raw).map_err(invalid)?;
     if u.scheme() != "https"
-        || u.port().is_some()
+        || !u.username().is_empty()
+        || u.password().is_some()
+        || u.port().is_some_and(|port| port != 443)
         || u.fragment().is_some()
-        || [".m3u8", ".mpd", ".m3u"]
-            .iter()
-            .any(|s| u.path().to_ascii_lowercase().ends_with(s))
     {
         return Err(invalid(()));
     }
@@ -154,7 +153,17 @@ impl Source {
         if h.get(CONTENT_TYPE).is_some_and(|v| {
             !matches!(
                 v.to_str().unwrap_or("").split(';').next(),
-                Some("video/mp4" | "video/webm" | "video/x-matroska" | "application/octet-stream")
+                Some(
+                    "video/mp4"
+                        | "video/webm"
+                        | "video/x-matroska"
+                        | "video/quicktime"
+                        | "video/x-msvideo"
+                        | "video/avi"
+                        | "video/mp2t"
+                        | "video/x-mpegts"
+                        | "application/octet-stream"
+                )
             )
         }) || r.status() != 206
             || size > BLOCK
@@ -293,6 +302,14 @@ impl Drop for Stream {
 }
 impl Stream {
     pub fn open(raw: &str) -> io::Result<Self> {
+        let lower = Url::parse(raw)
+            .map_err(invalid)?
+            .path()
+            .to_ascii_lowercase();
+        if lower.ends_with(".m3u8") || lower.ends_with(".m3u") || lower.ends_with(".mpd") {
+            let (address, stop, ext) = crate::adaptive::open(raw)?;
+            return Ok(Self { stop, address, ext });
+        }
         let (url, ips) = pinned(raw)?;
         let client = builder()
             .resolve_to_addrs(url.host_str().unwrap(), &ips)
@@ -385,10 +402,20 @@ fn trim(line: &[u8]) -> &[u8] {
 
 pub fn media_ext(body: &[u8]) -> io::Result<&'static str> {
     if body.len() >= 8 && &body[4..8] == b"ftyp" {
-        return Ok("mp4");
+        return Ok(if body.len() >= 12 && &body[8..12] == b"qt  " {
+            "mov"
+        } else {
+            "mp4"
+        });
     }
     if body.len() >= 4 && &body[0..4] == b"\x1aE\xdf\xa3" {
         return Ok("mkv");
+    }
+    if body.len() >= 12 && &body[0..4] == b"RIFF" && &body[8..12] == b"AVI " {
+        return Ok("avi");
+    }
+    if body.len() >= 188 && body[0] == 0x47 && body[188] == 0x47 {
+        return Ok("ts");
     }
     Err(invalid("unsupported media container"))
 }
@@ -439,7 +466,6 @@ mod tests {
             "https://user@93.184.216.34/v.mp4",
             "https://93.184.216.34/v.mp4#f",
             "https://93.184.216.34:8080/v.mp4",
-            "https://93.184.216.34/playlist.m3u8",
             "https://localhost/v.mp4",
             "https://127.0.0.1/v.mp4",
             "https://10.0.0.1/v.mp4",
@@ -453,6 +479,8 @@ mod tests {
     #[test]
     fn accepts_public_destination() {
         assert!(validate_destination("https://93.184.216.34/v.mp4").is_ok());
+        assert!(validate_destination("https://93.184.216.34/playlist.m3u8").is_ok());
+        assert!(validate_destination("https://93.184.216.34/manifest.mpd").is_ok());
     }
 
     #[test]
@@ -483,6 +511,73 @@ mod tests {
             "203.0.113.1",
         ] {
             assert!(!public(ip.parse().unwrap()));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires isolated HTTPS adaptive fixture"]
+    fn adaptive_tls() {
+        assert!(std::env::var_os("MOVIRUNE_TLS_FIXTURE").is_some());
+        for path in [
+            "https://media.test/hls/master.m3u8",
+            "https://media.test/dash/manifest.mpd",
+        ] {
+            let stream = Stream::open(path).unwrap();
+            assert_eq!(stream.ext, "adaptive", "{path}");
+            let local = Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap();
+            let manifest = local.get(&stream.address).send().unwrap();
+            assert_eq!(manifest.status(), 200);
+            let manifest_text = manifest.text().unwrap();
+            assert!(
+                manifest_text.contains("127.0.0.1"),
+                "{}",
+                &manifest_text[..manifest_text.len().min(200)]
+            );
+            if path.ends_with(".m3u8") {
+                let child = manifest_text
+                    .lines()
+                    .find(|line| !line.is_empty() && !line.starts_with('#'))
+                    .unwrap()
+                    .to_owned();
+                let child_response = local.get(&child).send().unwrap();
+                assert_eq!(
+                    child_response.status(),
+                    200,
+                    "child adaptive resource: {child}"
+                );
+                assert!(!child_response.bytes().unwrap().is_empty());
+            }
+            let mut cmd = crate::remote_command(&stream, 0).unwrap();
+            cmd.args(["--vo=null", "--ao=null", "--pause"]);
+            let address = stream.address.clone();
+            crate::launch(cmd, crate::Output::External, Some(stream)).unwrap();
+            use crate::{Action, control};
+            let mut ready = false;
+            for _ in 0..160 {
+                if let Ok(Some(state)) = control(Action::Status)
+                    && state.duration.is_some_and(|value| value >= 11.0)
+                {
+                    ready = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert!(ready, "adaptive playback did not become ready: {path}");
+            control(Action::Stop).unwrap();
+            std::thread::sleep(Duration::from_millis(150));
+            let local = Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(2))
+                .build()
+                .unwrap();
+            assert!(
+                local.get(address).send().is_err(),
+                "capability server stopped"
+            );
         }
     }
 

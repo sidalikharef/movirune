@@ -455,6 +455,7 @@ export type ResolvedSource = {
   subtitleLanguages?: string[];
   flags?: SourceAudioFlags[];
   metadataSource?: "provider" | "player";
+  transport?: "progressive" | "hls" | "dash";
 };
 
 export type ProviderState = {

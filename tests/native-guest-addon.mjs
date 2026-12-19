@@ -66,7 +66,8 @@ const initScript = ({ manifestUrl, manifest, catalog, meta, emptyMeta, initialGu
         if (pathname.endsWith("/meta/movie/tt9000009.json")) return JSON.stringify(emptyMeta);
         if (pathname.endsWith("/stream/movie/tt9000001.json")) return JSON.stringify({ streams: [
           { name: "Reference 1080p HEVC", title: "HTTPS · authorized test video · English audio · English subtitles", url: "https://media.example/video.mp4", audioLanguages: ["English"], subtitleLanguages: ["English"], videoCodec: "HEVC", audioCodec: "AAC", audioChannels: "5.1", videoSize: 953548800 },
-          { name: "HLS sample", title: "Unsupported HLS transport", url: "https://media.example/video.m3u8" },
+          { name: "HLS adaptive sample", title: "HTTPS HLS adaptive stream", url: "https://media.example/video.m3u8" },
+          { name: "P2P sample", title: "Peer-to-peer sample", infoHash: "0123456789abcdef0123456789abcdef01234567" },
         ] });
         if (pathname.endsWith("/stream/movie/tt9000009.json")) return JSON.stringify({ streams: [] });
         throw 469;
@@ -170,6 +171,7 @@ try {
   assert.equal(await watch.locator(".mv-watch-art").count(), 1, "Watch now uses one full-window artwork layer");
   await watch.locator(".mv-watch-source").first().waitFor();
   await watch.getByText("HTTPS progressive · playable").waitFor();
+  await watch.getByText("HLS adaptive · playable").waitFor();
   await watch.locator(".mv-watch-source.is-unsupported").waitFor();
   assert.match(await watch.locator(".mv-watch-source.is-unsupported").innerText(), /Unsupported transport/i);
   assert.equal((await watch.locator(".mv-watch-source-title b").first().innerText()).toLowerCase(), "reference provider", "sources grouped under provider");

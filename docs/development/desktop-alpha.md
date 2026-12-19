@@ -93,7 +93,7 @@ Convenience commands load `apps/desktop/.env.local`, explicitly export allow-lis
 pnpm desktop:dev:alpha          # Tauri dev against live alpha backend
 pnpm desktop:dev:alpha:x11      # Tauri dev with GDK_BACKEND=x11
 pnpm desktop:run:alpha          # local release binary against live alpha backend
-pnpm desktop:build:alpha        # builds fresh RPM with alpha compile-time default
+pnpm desktop:build:alpha        # builds fresh RPM and prints verified RPM=, SHA256= and INSTALL= with the real absolute path
 pnpm desktop:dev:local          # isolated local API at http://127.0.0.1:18181
 pnpm desktop:dev:guest          # guest-only mode (MOVIRUNE_DISABLE_ACCOUNT=1)
 pnpm desktop:run:guest          # guest-only release executable

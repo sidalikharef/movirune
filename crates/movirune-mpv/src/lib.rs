@@ -118,13 +118,25 @@ fn remote_command(stream: &remote::Stream, start: u32) -> io::Result<Command> {
         "--demuxer-max-back-bytes=2MiB",
         "--idle=once",
     ]);
-    if stream.ext == "mp4" {
-        cmd.args([
-            "--demuxer-lavf-format=mov",
-            "--demuxer-lavf-o=enable_drefs=0",
-        ]);
-    } else {
-        cmd.arg("--demuxer-lavf-format=matroska");
+    match stream.ext {
+        "mp4" | "mov" => {
+            cmd.args([
+                "--demuxer-lavf-format=mov",
+                "--demuxer-lavf-o=enable_drefs=0",
+            ]);
+        }
+        "mkv" | "webm" => {
+            cmd.arg("--demuxer-lavf-format=matroska");
+        }
+        "adaptive" => {
+            // All adaptive requests must resolve through the loopback capability proxy;
+            // nested references are allowed only for loopback http/crypto/tcp protocols.
+            cmd.args([
+                "--access-references=yes",
+                "--stream-lavf-o=protocol_whitelist=\"http,crypto,tcp\"",
+            ]);
+        }
+        _ => {}
     }
     Ok(cmd)
 }
@@ -256,6 +268,7 @@ pub fn choose_and_play() -> io::Result<bool> {
     play_path(&choice.path, 0)
 }
 
+mod adaptive;
 mod control;
 mod lifecycle;
 mod remote;
@@ -326,7 +339,6 @@ fn rejects_non_media() {
 fn rejects_unsafe_streams() {
     for url in [
         "http://example.com/v.mp4",
-        "https://example.org/playlist.m3u8",
         "https://localhost/v.mp4",
         "https://127.0.0.1/v.mp4",
         "https://169.254.169.254/v.mp4",
@@ -350,7 +362,7 @@ fn validates_direct_remote_urls() {
     assert!(remote::validate_destination("https://user@93.184.216.34/v.mp4").is_err());
     assert!(remote::validate_destination("https://93.184.216.34:8080/v.mp4").is_err());
     assert!(remote::validate_destination("https://93.184.216.34/v.mp4#f").is_err());
-    assert!(remote::validate_destination("https://93.184.216.34/playlist.m3u8").is_err());
+    assert!(remote::validate_destination("https://93.184.216.34/playlist.m3u8").is_ok());
 }
 
 #[test]

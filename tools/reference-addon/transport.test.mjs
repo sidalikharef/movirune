@@ -66,8 +66,10 @@ try {
   assert.equal(meta.videos.length, 2);
   assert.equal(meta.videos[0].season, 1);
   const movieStreams = await fetchAddonStreams(addon, "movie", "tt9000001", "acct-test");
-  assert.ok(movieStreams.some((source) => source.kind === "https" && source.url.startsWith("https://test-videos.co.uk/")));
-  assert.ok(movieStreams.some((source) => source.kind === "unsupported" && /HLS\/DASH/.test(source.detail ?? "")));
+  const progressive = movieStreams.find((source) => source.transport === "progressive" && source.url?.startsWith("https://test-videos.co.uk/"));
+  assert.ok(progressive && progressive.resolution === "360p" && progressive.audioCodec === "AAC" && progressive.audioLanguages?.[0] === "en-US");
+  assert.ok(movieStreams.some((source) => source.kind === "https" && source.transport === "hls" && source.url?.endsWith(".m3u8")), "HLS adaptive streams are classified as supported transports");
+  assert.ok(movieStreams.some((source) => source.kind === "unsupported" && /P2P\/torrent/.test(source.detail ?? "")));
   assert.ok(movieStreams.some((source) => /configured credential/.test(source.detail ?? "")));
   const episodeStreams = await fetchAddonStreams(addon, "series", "tt9000002:1:2", "acct-test");
   assert.equal(episodeStreams[0].kind, "https");
