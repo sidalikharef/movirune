@@ -29,6 +29,7 @@ type cachedPage struct {
 }
 type lookup struct {
 	Kind, Feed, Query, Language string
+	OriginalLanguage            string `json:"originalLanguage,omitempty"`
 	Page, Genre, Year, ID       int
 	Season                      *int
 	Sort                        string `json:"sort,omitempty"`
@@ -43,10 +44,13 @@ var lang = regexp.MustCompile("^[a-z]{2}$")
 var imagePath = regexp.MustCompile(`^/[A-Za-z0-9_-]{1,100}\.(jpg|png)$`)
 
 func (q lookup) path() (string, error) {
-	if (q.Kind != "movie" && q.Kind != "tv") || q.Page < 1 || q.Page > 500 || q.Genre < 0 || q.Genre > 99999 || q.Year != 0 && (q.Year < 1870 || q.Year > 2200) || q.Language != "" && !lang.MatchString(q.Language) || len(q.Query) > 120 || q.ID < 0 || q.ID > 2147483647 {
+	if (q.Kind != "movie" && q.Kind != "tv") || q.Page < 1 || q.Page > 500 || q.Genre < 0 || q.Genre > 99999 || q.Year != 0 && (q.Year < 1870 || q.Year > 2200) || q.Language != "" && !lang.MatchString(q.Language) || q.OriginalLanguage != "" && !lang.MatchString(q.OriginalLanguage) || len(q.Query) > 120 || q.ID < 0 || q.ID > 2147483647 {
 		return "", bad
 	}
 	values := url.Values{"page": {strconv.Itoa(q.Page)}}
+	if q.Language != "" {
+		values.Set("language", q.Language)
+	}
 	path := ""
 	switch q.Feed {
 	case "popular":
@@ -76,8 +80,8 @@ func (q lookup) path() (string, error) {
 		if q.ExtraGenre < 0 || q.ExtraGenre > 99999 {
 			return "", bad
 		}
-		if q.Language != "" {
-			values.Set("with_original_language", q.Language)
+		if q.OriginalLanguage != "" {
+			values.Set("with_original_language", q.OriginalLanguage)
 		}
 		if q.Year != 0 {
 			key := "primary_release_year"
@@ -140,6 +144,9 @@ func (q lookup) path() (string, error) {
 			logoLanguages = q.Language + ",en,null"
 		}
 		values = url.Values{"append_to_response": {"credits,recommendations,images,videos"}, "include_image_language": {logoLanguages}}
+		if q.Language != "" {
+			values.Set("language", q.Language)
+		}
 		if q.Season != nil {
 			if q.Kind != "tv" || *q.Season < 0 || *q.Season > 999 {
 				return "", bad
@@ -179,10 +186,24 @@ type part struct {
 	Season         int    `json:"season_number"`
 	Still          string `json:"still_path"`
 	Date           string `json:"air_date"`
+	EpisodeCount   int    `json:"episode_count"`
 }
+
+func (p part) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		ID, Runtime    int
+		Name, Overview string
+		Season, Number int
+		Still, Date    string
+		EpisodeCount   int
+	}{p.ID, p.Runtime, p.Name, p.Overview, p.Season, p.Number, p.Still, p.Date, p.EpisodeCount})
+}
+
 type rawTitle struct {
 	ID, Runtime           int
 	Name, Title, Overview string
+	OriginalTitle         string `json:"original_title"`
+	OriginalName          string `json:"original_name"`
 	Adult                 bool
 	GenreIDs              []int   `json:"genre_ids"`
 	Release               string  `json:"release_date"`
@@ -226,6 +247,8 @@ type trailer struct {
 type media struct {
 	ID                                               string `json:"id"`
 	Name, Date, Language, Overview, Poster, Backdrop string
+	OriginalTitle                                    string `json:"OriginalTitle,omitempty"`
+	Anime                                            bool   `json:"Anime,omitempty"`
 	Logo                                             string `json:"Logo,omitempty"`
 	Runtime                                          int
 	Rating                                           *float64
@@ -256,7 +279,17 @@ func normalize(t rawTitle, kind string, detail bool, preferred string) (media, b
 	if t.Adult || t.ID <= 0 || t.ID > 2147483647 || clean(name, 256) == "" {
 		return media{}, false
 	}
+	original := t.OriginalName
+	if kind != "tv" {
+		original = t.OriginalTitle
+	}
 	m := media{ID: "tmdb:" + kind + ":" + strconv.Itoa(t.ID), Name: name, Date: clean(date, 10), Language: clean(t.Language, 8), Overview: clean(t.Overview, 5000), Runtime: t.Runtime}
+	if original = clean(original, 256); original != "" && original != m.Name {
+		m.OriginalTitle = original
+	}
+	if m.Language == "ja" && (slices.Contains(t.GenreIDs, 16) || slices.ContainsFunc(t.Genres, func(g struct{ Name string }) bool { return g.Name == "Animation" })) {
+		m.Anime = true
+	}
 	if t.Votes > 0 && t.Rating >= 0 && t.Rating <= 10 {
 		m.Rating = &t.Rating
 	}
@@ -305,7 +338,7 @@ func normalize(t rawTitle, kind string, detail bool, preferred string) (media, b
 	}
 	for _, s := range t.Seasons {
 		if s.Season >= 0 && s.Season <= 999 && len(m.Seasons) < 100 {
-			m.Seasons = append(m.Seasons, part{Name: clean(s.Name, 256), Season: s.Season})
+			m.Seasons = append(m.Seasons, part{Name: clean(s.Name, 256), Season: s.Season, Date: clean(s.Date, 10), EpisodeCount: s.EpisodeCount})
 		}
 	}
 	videoKey := regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -612,6 +645,96 @@ func (a *api) person(r *http.Request, u db.AuthenticateRow) (any, error) {
 	}
 	return a.tmdb.fetchPerson(ctx, id)
 }
+
+type personSearchResult struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Profile    string   `json:"profile,omitempty"`
+	Department string   `json:"department,omitempty"`
+	KnownFor   []string `json:"knownFor,omitempty"`
+}
+
+func (c *catalogue) searchPeople(ctx context.Context, query string, page int, language string) ([]personSearchResult, error) {
+	values := url.Values{"query": {query}, "page": {strconv.Itoa(page)}, "include_adult": {"false"}}
+	if language != "" {
+		values.Set("language", language)
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.themoviedb.org/3/search/person?"+values.Encode(), nil)
+	if err != nil {
+		return nil, unavailable
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	res, err := c.client.Do(req)
+	if err != nil {
+		return nil, unavailable
+	}
+	defer res.Body.Close()
+	if res.StatusCode == 429 {
+		return nil, busy
+	}
+	if res.StatusCode != 200 {
+		return nil, unavailable
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
+	if err != nil || len(b) > 1<<20 {
+		return nil, unavailable
+	}
+	var raw struct {
+		Results []struct {
+			ID          int    `json:"id"`
+			Name        string `json:"name"`
+			ProfilePath string `json:"profile_path"`
+			Department  string `json:"known_for_department"`
+			Adult       bool   `json:"adult"`
+			KnownFor    []struct{ Title, Name string }
+		}
+	}
+	if json.Unmarshal(b, &raw) != nil || raw.Results == nil {
+		return nil, unavailable
+	}
+	out := []personSearchResult{}
+	for _, p := range raw.Results {
+		name := clean(p.Name, 160)
+		if p.Adult || p.ID <= 0 || p.ID > 2147483647 || name == "" {
+			continue
+		}
+		item := personSearchResult{ID: "tmdb:person:" + strconv.Itoa(p.ID), Name: name, Department: clean(p.Department, 80)}
+		if imagePath.MatchString(p.ProfilePath) {
+			item.Profile = p.ProfilePath
+		}
+		for _, credit := range p.KnownFor {
+			title := clean(credit.Title, 180)
+			if title == "" {
+				title = clean(credit.Name, 180)
+			}
+			if title != "" && len(item.KnownFor) < 4 && !slices.Contains(item.KnownFor, title) {
+				item.KnownFor = append(item.KnownFor, title)
+			}
+		}
+		out = append(out, item)
+		if len(out) >= 20 {
+			break
+		}
+	}
+	return out, nil
+}
+func (a *api) publicPersonSearch(r *http.Request, _ db.AuthenticateRow) (any, error) {
+	var b struct {
+		Query    string `json:"query"`
+		Language string `json:"language"`
+		Page     int    `json:"page"`
+	}
+	if decode(r, &b) != nil || strings.TrimSpace(b.Query) == "" || len(b.Query) > 120 || b.Page < 1 || b.Page > 50 || b.Language != "" && !lang.MatchString(b.Language) {
+		return nil, bad
+	}
+	if a.tmdb.token == "" {
+		return nil, failure{503, "metadata_unconfigured"}
+	}
+	if !a.allow("public-tmdb:"+a.clientIP(r), 60) || !a.allow("public-tmdb", 240) {
+		return nil, busy
+	}
+	return a.tmdb.searchPeople(r.Context(), strings.TrimSpace(b.Query), b.Page, b.Language)
+}
 func (a *api) publicDiscovery(r *http.Request, _ db.AuthenticateRow) (any, error) {
 	var q lookup
 	if decode(r, &q) != nil {
@@ -755,7 +878,7 @@ func (c *catalogue) fetch(ctx context.Context, path string, q lookup) (resultPag
 				if q.Kind == "tv" {
 					date = t.First
 				}
-				return q.Year > 0 && !strings.HasPrefix(date, strconv.Itoa(q.Year)+"-") || q.Genre > 0 && !slices.Contains(t.GenreIDs, q.Genre) || q.Language != "" && t.Language != q.Language
+				return q.Year > 0 && !strings.HasPrefix(date, strconv.Itoa(q.Year)+"-") || q.Genre > 0 && !slices.Contains(t.GenreIDs, q.Genre) || q.OriginalLanguage != "" && t.Language != q.OriginalLanguage
 			})
 		}
 		page.Items = normalizeList(raw.Results, q.Kind)

@@ -245,6 +245,9 @@ export class Accounts {
   publicPerson(personId: string, signal?: AbortSignal) {
     return this.request<PersonDetails>("public/person/" + encodeURIComponent(personId), undefined, "GET", true, signal);
   }
+  publicPersonSearch(query: string, language: string, page: number, signal?: AbortSignal) {
+    return this.request<PersonSearchResult[]>("public/person-search", { query, language, page }, "POST", true, signal);
+  }
   person(id: string, personId: string, signal?: AbortSignal) {
     return this.request<PersonDetails>(
       "profiles/" + encodeURIComponent(id) + "/person/" + encodeURIComponent(personId),
@@ -306,6 +309,7 @@ export type Browse = {
   genre?: number;
   year?: number;
   language?: string;
+  originalLanguage?: string;
   sort?: "popularity.desc" | "vote_average.desc" | "primary_release_date.desc" | "first_air_date.desc" | "release_date.desc";
   status?: number;
   voteMin?: number;
@@ -322,6 +326,7 @@ export type Chapter = {
   Runtime: number;
   Still?: string;
   Date?: string;
+  EpisodeCount?: number;
 };
 export type Credit = { ID?: number; Name: string; Role: string; Profile?: string };
 export type PersonCredit = {
@@ -339,6 +344,13 @@ export type PersonCredit = {
   popularity: number;
   rating: number | null;
 };
+export type PersonSearchResult = {
+  id: string;
+  name: string;
+  profile?: string;
+  department?: string;
+  knownFor?: string[];
+};
 export type PersonDetails = {
   id: string;
   name: string;
@@ -354,6 +366,8 @@ export type Trailer = { Name: string; Key: string; Site: string; Language?: stri
 export type MediaRecord = {
   id: string;
   Name: string;
+  OriginalTitle?: string | null;
+  Anime?: boolean;
   Date: string;
   Language: string;
   Overview: string;

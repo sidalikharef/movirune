@@ -160,6 +160,7 @@ func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Ha
 		return nil, nil
 	})
 	route("POST /v1/public/discovery", false, a.publicDiscovery)
+	route("POST /v1/public/person-search", false, a.publicPersonSearch)
 	route("GET /v1/public/person/{id}", false, a.publicPerson)
 	route("POST /v1/register", false, a.credentials)
 	route("POST /v1/login", false, a.credentials)

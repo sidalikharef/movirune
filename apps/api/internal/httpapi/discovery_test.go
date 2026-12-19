@@ -31,8 +31,8 @@ func TestDiscovery(t *testing.T) {
 		}
 		return c.fetch(context.Background(), path, q)
 	}
-	q := lookup{Kind: "movie", Page: 1, Feed: "filter", Genre: 12, Language: "fr", Year: 2020}
-	if path, _ := q.path(); path != "discover/movie?page=1&primary_release_year=2020&with_genres=12&with_original_language=fr" {
+	q := lookup{Kind: "movie", Page: 1, Feed: "filter", Genre: 12, Language: "en", OriginalLanguage: "fr", Year: 2020}
+	if path, _ := q.path(); path != "discover/movie?language=en&page=1&primary_release_year=2020&with_genres=12&with_original_language=fr" {
 		t.Fatal(path)
 	}
 	for range 2 {
@@ -118,5 +118,17 @@ func TestPersonDetails(t *testing.T) {
 	person, err := c.fetchPerson(context.Background(), 9)
 	if err != nil || person.Name != "Sky" || person.Profile != "/person.jpg" || len(person.Credits) != 2 || person.Credits[0].ID != "tmdb:movie:7" || person.Credits[1].ID != "tmdb:tv:10" {
 		t.Fatalf("person: %#v %v", person, err)
+	}
+}
+
+func TestSearchDoesNotFilterByMetadataLanguage(t *testing.T) {
+	for _, q := range []lookup{
+		{Kind: "tv", Feed: "search", Query: "Solo Leveling", Language: "en", Page: 1},
+		{Kind: "movie", Feed: "search", Query: "Solo Leveling", Language: "fr", Page: 1},
+	} {
+		path, err := q.path()
+		if err != nil || !strings.Contains(path, "language="+q.Language) || strings.Contains(path, "with_original_language") {
+			t.Fatalf("search path incorrectly couples metadata language and original language: %q %v", path, err)
+		}
 	}
 }

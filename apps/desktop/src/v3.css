@@ -863,3 +863,19 @@ button.mv-person { display: grid; grid-template-rows: auto 2.7em 2.6em; align-co
 .mv-history-row small { color: #a5a1b7; font-size: .8rem; }
 .mv-history-row .mv-actions { margin: 0; gap: 6px; }
 @media (max-width: 760px) { .mv-history-row { grid-template-columns: 1fr; } .mv-history-thumb { width: 100%; } .mv-collection-card { grid-template-columns: 72px minmax(0, 1fr); } .mv-collection-cover { width: 72px; } }
+
+
+/* Alpha 51 search, episode and selector refinements */
+.mv-search-box input::-webkit-search-cancel-button, .mv-search-box input::-webkit-search-decoration { display: none; }
+.mv-results { border: 0; background: transparent; box-shadow: none; padding: 0; border-radius: 0; }
+.mv-results > .mv-grid { margin-top: 4px; }
+.mv-people-search { margin-top: 24px; }
+.mv-people-search .mv-section-head h3 { margin: 0; font-size: 1.15rem; font-weight: 600; }
+.mv-people-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 16px 14px; }
+.mv-people-grid .mv-person { width: 100%; }
+.mv-season-select select { min-width: 240px; }
+.mv-episode-actions { margin: 10px 0 0; gap: 8px; }
+.mv-episode-actions .mv-btn { min-height: 36px; }
+.mv-episode img { max-height: 100%; }
+.mv-episode > div { min-width: 0; }
+.mv-episode p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

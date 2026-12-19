@@ -4,10 +4,12 @@ import {
   Accounts,
   AccountError,
   type Browse,
+  type Chapter,
   type CommunityEntry,
   type DeviceSession,
   type MediaRecord,
   type PersonDetails,
+  type PersonSearchResult,
   type Profile,
   type ProviderRegistry,
 } from "@movirune/api-client";
@@ -79,6 +81,9 @@ function mediaKind(id: string): "tv" | "movie" {
 }
 function mediaNumber(id: string) {
   return Number(id.split(":")[2] ?? 0);
+}
+function foldTitle(value: string): string {
+  return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().replace(/\s+/g, " ").trim();
 }
 function errorMessage(error: unknown) {
   if (error instanceof AccountError) {
@@ -329,9 +334,9 @@ function Hero({ media, onDetails, onPlay, saved, onWatchlist }: {
   );
 }
 
-function DetailsView({ api, profile, id, initial, history, saved, favorites, onToggleSaved, onToggleFavorite, onClose, onBack, onPerson, onOpenRelated, onPlayTrailer, language = "en", sourceSort = "best" }: {
+function DetailsView({ api, profile, id, initial, history, saved, favorites, onToggleSaved, onToggleFavorite, onEpisodeProgress, onClose, onBack, onPerson, onOpenRelated, onPlayTrailer, language = "en", sourceSort = "best" }: {
   api: Accounts; profile?: string; id: string; initial?: MediaRecord; history: Map<string, { position: number; duration: number; completed: boolean; series?: string }>;
-  saved: string[]; onToggleSaved: (id: string, media?: MediaRecord) => void; favorites: string[]; onToggleFavorite: (id: string, media?: MediaRecord) => void; onClose: () => void; onBack?: () => void;
+  saved: string[]; onToggleSaved: (id: string, media?: MediaRecord) => void; favorites: string[]; onToggleFavorite: (id: string, media?: MediaRecord) => void; onEpisodeProgress?: (id: string, entry: LocalProgress | null) => void; onClose: () => void; onBack?: () => void;
   onOpenRelated?: (id: string) => void; onPlayTrailer?: (trailer: TrailerRecord, trailers: TrailerRecord[], title: string) => void;
   onPerson?: (id: string, name?: string, profile?: string) => void;
   language?: string; sourceSort?: "best" | "name" | "provider";
@@ -344,6 +349,9 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
   const [season, setSeason] = useState<number>();
   const [seasonItems, setSeasonItems] = useState<MediaRecord[]>([]);
   const [seasonLoading, setSeasonLoading] = useState(false);
+  const [seasonError, setSeasonError] = useState("");
+  const [seasonReload, setSeasonReload] = useState(0);
+  const [selectedEpisode, setSelectedEpisode] = useState<Chapter>();
   const [sources, setSources] = useState<Array<{ provider: string; name: string; url?: string; kind: string; detail?: string }> | null>(null);
   const [sourcesLoading, setSourcesLoading] = useState(false);
   const [sourcesError, setSourcesError] = useState("");
@@ -353,38 +361,53 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
   useEffect(() => {
     setSeason(undefined);
     setSeasonItems([]);
+    setSeasonError("");
+    setSelectedEpisode(undefined);
     setSources(null);
     setSourcesError("");
     setExpanded(false);
   }, [id]);
   useEffect(() => {
-    const first = media?.Seasons?.find((s) => s.Season >= 0);
+    const seasons = media?.Seasons ?? [];
+    const first = seasons.find((s) => s.Season > 0) ?? seasons.find((s) => s.Season >= 0);
     if (media && kind === "tv" && first && season === undefined) setSeason(first.Season);
   }, [media?.id]);
   useEffect(() => {
     if (!season && season !== 0) return;
     const control = new AbortController();
     setSeasonLoading(true);
+    setSeasonError("");
     discover({ kind: "tv", feed: "details", id: mediaNumber(id), season, page: 1, language }, control.signal).then(
-      (result) => { if (!control.signal.aborted) setSeasonItems(result.Items[0]?.Episodes ? [{ ...result.Items[0] }] : []); },
-      () => { if (!control.signal.aborted) setSeasonItems([]); },
-    ).finally(() => setSeasonLoading(false));
+      (result) => {
+        if (control.signal.aborted) return;
+        setSeasonItems(result.Items[0]?.Episodes ? [{ ...result.Items[0] }] : []);
+        setSeasonLoading(false);
+      },
+      (failure) => {
+        if (control.signal.aborted) return;
+        setSeasonItems([]);
+        setSeasonError(errorMessage(failure));
+        setSeasonLoading(false);
+      },
+    );
     return () => control.abort();
-  }, [season, id, api, profile, language]);
-  async function resolveSources() {
+  }, [season, id, api, profile, language, seasonReload]);
+  async function resolveSources(episode?: Chapter) {
     if (!profile) { setSourcesError("Sign in to resolve authorized playback sources for this title. Local media remains available in guest mode."); return; }
+    setSelectedEpisode(episode);
     setSourcesLoading(true); setSourcesError("");
     try {
       const list = await api.streams(profile, kind === "tv" ? "series" : "movie", id.replace(/^tmdb:/, ""));
       setSources(list);
-      if (!list.length) setSourcesError("No authorized sources are configured for this title.");
+      if (!list.length) setSourcesError("No authorized sources are configured for this " + (episode ? "episode" : "title") + ".");
     } catch (e) { setSourcesError(errorMessage(e)); }
     finally { setSourcesLoading(false); }
   }
   async function playSource(url: string) {
     if (!isTauri()) { window.open(url, "_blank", "noopener,noreferrer"); return; }
     try {
-      const progress = history.get(id);
+      const progressKey = selectedEpisode ? id + ":s" + selectedEpisode.Season + ":e" + selectedEpisode.Number : id;
+      const progress = history.get(progressKey);
       await invoke("play_stream", { url, start: resumeSeconds(progress), external: localStorage.getItem("movirune:external") === "yes" });
       onClose();
     } catch { setSourcesError("Unable to open this source. It may be unavailable, unsupported, or rejected by the secure transport policy."); }
@@ -422,7 +445,7 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
       {loading && <section className="mv-section mv-detail-progressive"><div className="mv-section-head"><h2>More details</h2></div><SkeletonCards count={8} /></section>}
       {sources !== null || sourcesLoading || sourcesError ? (
         <section className="mv-section">
-          <div className="mv-section-head"><h2>Sources</h2>{sources && sources.length > 1 && <label className="mv-field inline">Sort<select value={sourceOrder} onChange={(e) => setSourceOrder(e.currentTarget.value as typeof sourceOrder)}><option value="best">Provider order</option><option value="name">Source name</option><option value="provider">Provider</option></select></label>}</div>
+          <div className="mv-section-head"><h2>Sources{selectedEpisode ? " · S" + selectedEpisode.Season + " E" + selectedEpisode.Number : ""}</h2>{sources && sources.length > 1 && <label className="mv-field inline">Sort<select value={sourceOrder} onChange={(e) => setSourceOrder(e.currentTarget.value as typeof sourceOrder)}><option value="best">Provider order</option><option value="name">Source name</option><option value="provider">Provider</option></select></label>}</div>
           {sourcesLoading && <p className="mv-muted">Resolving configured providers…</p>}
           {sourcesError && <div className="mv-inline-error">{sourcesError}</div>}
           {sortedSources && sortedSources.length > 0 && <div className="mv-source-list">{sortedSources.map((s, i) => (
@@ -435,28 +458,33 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
       ) : null}
       {kind === "tv" && media.Seasons?.length ? (
         <section className="mv-section">
-          <div className="mv-section-head"><h2>Episodes</h2>
-            <label className="mv-field inline">Season
+          <div className="mv-section-head"><h2>Episodes{episodes.length ? " · " + episodes.length : ""}</h2>
+            <label className="mv-field inline mv-season-select">Season
               <select value={season ?? 0} onChange={(e) => setSeason(Number(e.target.value))}>
-                {media.Seasons.map((s) => <option key={s.Season} value={s.Season}>{s.Name || "Season " + s.Season}</option>)}
+                {media.Seasons.map((s) => <option key={s.Season} value={s.Season}>{s.Name || "Season " + s.Season}{s.EpisodeCount ? " · " + s.EpisodeCount + " episodes" : ""}{s.Date ? " · " + s.Date.slice(0, 4) : ""}</option>)}
               </select>
             </label>
           </div>
-          {seasonLoading ? <SkeletonCards count={4} /> : episodes.length ? <div className="mv-episode-list">{episodes.map((ep) => {
-            const epId = "tmdb:tv:" + ep.ID;
+          {seasonError ? <div className="mv-inline-error" role="alert">Episodes could not be loaded: {seasonError} <button type="button" className="mv-btn compact" onClick={() => setSeasonReload((value) => value + 1)}>Retry</button></div> : seasonLoading ? <SkeletonCards count={4} /> : episodes.length ? <div className="mv-episode-list">{episodes.map((ep) => {
+            const epId = id + ":s" + ep.Season + ":e" + ep.Number;
             const p = history.get(epId);
+            const runtime = ep.Runtime > 0 ? ep.Runtime * 60 : 3600;
             return (
-              <article className="mv-episode" key={ep.ID}>
-                {artwork(ep.Still, "still") ? <img loading="lazy" src={artwork(ep.Still, "still")} alt="" /> : <div className="mv-art-fallback">S{ep.Season} E{ep.Number}</div>}
+              <article className="mv-episode" key={epId}>
+                {artwork(ep.Still, "still") ? <img loading="lazy" decoding="async" src={artwork(ep.Still, "still")} alt="" /> : <div className="mv-art-fallback">S{ep.Season} E{ep.Number}</div>}
                 <div>
-                  <small>Episode {ep.Number}{ep.Date ? " · " + ep.Date : ""}{ep.Runtime ? " · " + ep.Runtime + " min" : ""}</small>
-                  <b>{ep.Number} · {ep.Name}</b>
+                  <small>Episode {ep.Number}{ep.Date ? " · " + ep.Date : ""}{ep.Runtime ? " · " + ep.Runtime + " min" : ""}{p?.completed ? " · Watched" : p?.position ? " · " + formatClock(p.position) + " watched" : ""}</small>
+                  <b>{ep.Number} · {ep.Name || "Untitled episode"}</b>
                   {ep.Overview && <p>{ep.Overview}</p>}
-                  {p && <span className="mv-progress-label">{p.completed ? "Watched" : "Resume at " + formatClock(p.position)}</span>}
+                  {p && !p.completed && <span className="mv-progress-label">Resume at {formatClock(p.position)}</span>}
+                  <div className="mv-actions mv-episode-actions">
+                    <button type="button" className="mv-btn primary" onClick={() => void resolveSources(ep)}><Icon name="Play" size={15} /> {p && !p.completed ? "Resume" : "Find sources"}</button>
+                    {onEpisodeProgress && <button type="button" className="mv-btn" onClick={() => onEpisodeProgress(epId, p?.completed ? null : { name: media.Name + " S" + ep.Season + "E" + ep.Number, position: runtime, duration: runtime, completed: true })}>{p?.completed ? "Mark unwatched" : "Mark watched"}</button>}
+                  </div>
                 </div>
               </article>
             );
-          })}</div> : <p className="mv-empty">No episodes available for this season.</p>}
+          })}</div> : <div className="mv-empty-compact"><div><h3>No episodes in this season</h3><p>{media.Seasons.find((s) => s.Season === season)?.Name || "This season"} has no released episodes.</p></div></div>}
         </section>
       ) : null}
       {media.Cast?.length ? (
@@ -713,8 +741,9 @@ function PersonView({ api, profile, personId, initial, onBack, onOpenMedia }: {
   const [sort, setSort] = useState<"popularity" | "year" | "name">("popularity");
   useEffect(() => {
     const control = new AbortController();
+    const numericId = personId.split(":").pop() || personId;
     setLoading(true); setError(""); setPerson(undefined);
-    (profile ? api.person(profile, personId, control.signal) : api.publicPerson(personId, control.signal)).then(
+    (profile ? api.person(profile, numericId, control.signal) : api.publicPerson(numericId, control.signal)).then(
       (data) => { if (!control.signal.aborted) { setPerson(data); setLoading(false); } },
       (e) => { if (!control.signal.aborted) { setError(errorMessage(e)); setLoading(false); } },
     );
@@ -759,16 +788,16 @@ function PersonView({ api, profile, personId, initial, onBack, onOpenMedia }: {
   );
 }
 
-function AnimeView({ api, profile, saved, onOpen, onToggleSaved }: {
-  api: Accounts; profile?: string; saved: string[]; onOpen: (m: MediaRecord) => void; onToggleSaved: (id: string, media?: MediaRecord) => void;
+function AnimeView({ api, profile, saved, language, onOpen, onToggleSaved }: {
+  api: Accounts; profile?: string; saved: string[]; language: string; onOpen: (m: MediaRecord) => void; onToggleSaved: (id: string, media?: MediaRecord) => void;
 }) {
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const [kind, setKind] = useState<"tv" | "movie">("tv");
   const [genre, setGenre] = useState(0);
   const [year, setYear] = useState(0);
   const [page, setPage] = useState(1);
-  const feature = useDiscovery(api, profile, { kind: "movie", feed: "filter", genre: 16, language: "ja", sort: "popularity.desc", voteMin: 20, page: 1 });
-  const browse = useDiscovery(api, profile, { kind, feed: "filter", genre: 16, language: "ja", sort: "popularity.desc", page, ...(genre ? { extraGenre: genre } : {}), ...(year ? { year } : {}) });
+  const feature = useDiscovery(api, profile, { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "popularity.desc", voteMin: 20, page: 1 });
+  const browse = useDiscovery(api, profile, { kind, feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "popularity.desc", page, ...(genre ? { extraGenre: genre } : {}), ...(year ? { year } : {}) });
   const featured = feature.data?.Items[0];
   const years = useMemo(() => Array.from({ length: 27 }, (_, i) => new Date().getFullYear() - i), []);
   const chooseKind = (next: "tv" | "movie") => { setKind(next); setPage(1); };
@@ -790,14 +819,14 @@ function AnimeView({ api, profile, saved, onOpen, onToggleSaved }: {
           {browse.loading && !browse.data ? <SkeletonCards count={12} /> : browse.error ? <div className="mv-inline-error">{browse.error}</div> : <div className="mv-grid">{browse.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={onOpen} saved={saved.includes(m.id)} onToggleSaved={onToggleSaved} />)}</div>}
           <div className="mv-pagination"><button className="mv-btn" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button><span>Page {page}</span><button className="mv-btn" disabled={!browse.data?.More} onClick={() => setPage((p) => p + 1)}>Next</button></div>
         </section>
-        {row("Trending anime", { kind: "tv", feed: "filter", genre: 16, language: "ja", sort: "popularity.desc", voteMin: 20, page: 1 })}
-        {row("Popular anime", { kind: "tv", feed: "filter", genre: 16, language: "ja", sort: "popularity.desc", voteMin: 300, page: 1 })}
-        {row("Top rated anime", { kind: "tv", feed: "filter", genre: 16, language: "ja", sort: "vote_average.desc", voteMin: 150, page: 1 })}
-        {row("Recently released anime", { kind: "tv", feed: "filter", genre: 16, language: "ja", sort: "first_air_date.desc", page: 1 })}
-        {row("Currently airing anime", { kind: "tv", feed: "filter", genre: 16, language: "ja", status: 0, to: today, sort: "popularity.desc", page: 1 })}
-        {row("Anime movies", { kind: "movie", feed: "filter", genre: 16, language: "ja", sort: "popularity.desc", voteMin: 20, page: 1 })}
-        {row("Anime series", { kind: "tv", feed: "filter", genre: 16, language: "ja", sort: "popularity.desc", voteMin: 50, page: 1 })}
-        {row("Upcoming anime", { kind: "movie", feed: "filter", genre: 16, language: "ja", from: today, sort: "popularity.desc", page: 1 })}
+        {row("Trending anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "popularity.desc", voteMin: 20, page: 1 })}
+        {row("Popular anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "popularity.desc", voteMin: 300, page: 1 })}
+        {row("Top rated anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "vote_average.desc", voteMin: 150, page: 1 })}
+        {row("Recently released anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "first_air_date.desc", page: 1 })}
+        {row("Currently airing anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", language, status: 0, to: today, sort: "popularity.desc", page: 1 })}
+        {row("Anime movies", { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "popularity.desc", voteMin: 20, page: 1 })}
+        {row("Anime series", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "popularity.desc", voteMin: 50, page: 1 })}
+        {row("Upcoming anime", { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", language, from: today, sort: "popularity.desc", page: 1 })}
       </div>
     </div>
   );
@@ -1076,8 +1105,10 @@ export default function AppV3() {
   const [trailerPlayback, setTrailerPlayback] = useState<{ current: TrailerRecord; list: TrailerRecord[]; title: string }>();
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
-  const [searchType, setSearchType] = useState<"all" | "movie" | "tv">("all");
+  const [searchType, setSearchType] = useState<"all" | "movie" | "tv" | "anime" | "people">("all");
   const [searchResults, setSearchResults] = useState<MediaRecord[]>([]);
+  const [searchPeople, setSearchPeople] = useState<PersonSearchResult[]>([]);
+  const [searchPeopleLoading, setSearchPeopleLoading] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [playing, setPlaying] = useState<{ id: string; title: string; source: string }>();
@@ -1408,13 +1439,14 @@ export default function AppV3() {
     return () => clearTimeout(timer);
   }, [search]);
   useEffect(() => {
-    if (page !== "Search" || !debounced || !discoveryApi) {
-      if (page !== "Search" || !debounced) { setSearchResults([]); setSearchLoading(false); setSearchError(""); }
+    if (page !== "Search" || !debounced || !discoveryApi || searchType === "people") {
+      if (page !== "Search" || !debounced || searchType === "people") { setSearchResults([]); setSearchLoading(false); setSearchError(""); }
       return;
     }
     const control = new AbortController();
     setSearchLoading(true); setSearchError("");
-    const queries: Browse[] = (searchType === "tv" ? ["tv"] : searchType === "movie" ? ["movie"] : ["movie", "tv"]).map((kind) => ({ kind: kind as "movie" | "tv", feed: "search", query: debounced, page: 1, language: preferredLanguage }));
+    const kinds: Array<"movie" | "tv"> = searchType === "tv" ? ["tv"] : searchType === "movie" ? ["movie"] : ["movie", "tv"];
+    const queries: Browse[] = kinds.map((kind) => ({ kind, feed: "search", query: debounced, page: 1, language: preferredLanguage }));
     Promise.all(queries.map((q) => (profileId ? discoveryApi.discovery(profileId, q, control.signal) : discoveryApi.publicDiscovery(q, control.signal)).then(
       (value) => ({ ok: true as const, value }),
       (reason: unknown) => ({ ok: false as const, reason }),
@@ -1423,19 +1455,42 @@ export default function AppV3() {
       const items: MediaRecord[] = [];
       const seen = new Set<string>();
       for (const result of results) {
-        if (result.ok) for (const item of result.value.Items) if (!seen.has(item.id)) { seen.add(item.id); items.push(item); }
+        if (result.ok) for (const item of result.value.Items) if (!seen.has(item.id) && (searchType !== "anime" || item.Anime)) { seen.add(item.id); items.push(item); }
       }
       if (!items.length && results.every((r) => !r.ok)) {
         const first = results[0];
         if (first && !first.ok) setSearchError(errorMessage(first.reason));
       }
-      const needle = debounced.trim().toLowerCase();
-      const rank = (item: MediaRecord) => { const title = item.Name.trim().toLowerCase(); return title === needle ? 0 : title.startsWith(needle) ? 1 : title.includes(needle) ? 2 : 3; };
-      items.sort((a, b) => rank(a) - rank(b) || (b.Date || "").localeCompare(a.Date || ""));
+      const needle = foldTitle(debounced);
+      const titleRank = (source: string | null | undefined) => {
+        const title = foldTitle(source || "");
+        if (!title) return 9;
+        if (title === needle) return 0;
+        if (title.startsWith(needle)) return 1;
+        if (title.includes(needle)) return 2;
+        const words = needle.split(" ").filter(Boolean);
+        if (words.length && words.every((word) => title.includes(word))) return 3;
+        return 4;
+      };
+      const rank = (item: MediaRecord) => Math.min(titleRank(item.Name), titleRank(item.OriginalTitle));
+      items.sort((a, b) => rank(a) - rank(b) || (b.Rating ?? 0) - (a.Rating ?? 0) || (b.Date || "").localeCompare(a.Date || ""));
       setSearchResults(items.slice(0, 60)); setSearchLoading(false);
     });
     return () => { control.abort(); setSearchLoading(false); };
   }, [debounced, searchType, page, discoveryApi, profileId, preferredLanguage]);
+  useEffect(() => {
+    if (page !== "Search" || !debounced || !discoveryApi || (searchType !== "all" && searchType !== "people")) {
+      setSearchPeople([]); setSearchPeopleLoading(false);
+      return;
+    }
+    const control = new AbortController();
+    setSearchPeopleLoading(true);
+    discoveryApi.publicPersonSearch(debounced, preferredLanguage, 1, control.signal).then(
+      (people) => { if (!control.signal.aborted) { setSearchPeople(Array.isArray(people) ? people : []); setSearchPeopleLoading(false); } },
+      () => { if (!control.signal.aborted) { setSearchPeople([]); setSearchPeopleLoading(false); } },
+    );
+    return () => { control.abort(); setSearchPeopleLoading(false); };
+  }, [debounced, searchType, page, discoveryApi, preferredLanguage]);
   const trending = useDiscovery(discoveryApi, profileId, page === "Home" && discoveryApi ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
   const movies = useDiscovery(discoveryApi, profileId, page === "Movies" && discoveryApi ? { kind: "movie", feed: "popular", page: 1, language: preferredLanguage } : undefined);
   const series = useDiscovery(discoveryApi, profileId, page === "Series" && discoveryApi ? { kind: "tv", feed: "trending", page: 1, language: preferredLanguage } : undefined);
@@ -1591,7 +1646,7 @@ export default function AppV3() {
         ) : personId && discoveryApi ? (
           <PersonView api={discoveryApi} profile={profileId} personId={personId} initial={personInitial} onBack={goBack} onOpenMedia={(id) => { pushView(); setPersonId(undefined); setPersonInitial(undefined); setDetailSummary(undefined); setDetailId(id); }} />
         ) : detailId && discoveryApi ? (
-          <DetailsView api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={(id, media) => void toggleSaved(id, media)} onToggleFavorite={(id, media) => void toggleFavorite(id, media)} onClose={goBack} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
+          <DetailsView api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={(id, media) => void toggleSaved(id, media)} onToggleFavorite={(id, media) => void toggleFavorite(id, media)} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onClose={goBack} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
         ) : page === "Home" ? (
           <>
             {!profileId && <div className="mv-inline-signin"><span>Browsing live metadata as a guest. Sign in to sync watchlists, profiles and progress across devices.</span><button className="mv-btn" onClick={() => { setStage("auth"); setGuestMode(false); }}>Sign in</button></div>}
@@ -1616,11 +1671,20 @@ export default function AppV3() {
             {!discoveryApi && <div className="mv-search-inner"><AuthRequired title="Search movies and series" description="Connect to the Movirune service to search live metadata." onSignIn={() => setStage("auth")} /></div>}
             {discoveryApi && !debounced && <div className="mv-poster-wall" aria-hidden="true">{[0, 1, 2].map((row) => <div className={"mv-wall-row row-" + row} key={row}>{Array.from({ length: 12 }, (_, i) => { const item = posterWall.data?.Items[(i + row * 3) % Math.max(posterWall.data.Items.length, 1)]; const src = artwork(item?.Poster); return src ? <img key={i} src={src} alt="" loading="lazy" /> : <span key={i} className="mv-art-fallback" />; })}</div>)}</div>}
             {discoveryApi && <div className="mv-search-inner">
-              <div className="mv-search-box"><Icon name="Search" size={22} /><input ref={searchRef} type="search" autoFocus={false} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search movies and series…" aria-label="Search movies and series" /><kbd>Ctrl K</kbd>{search && <button className="mv-icon-btn" aria-label="Clear search" onClick={() => setSearch("")}><Icon name="Close" /></button>}</div>
-              {!debounced ? <div className="mv-search-empty"><h2>Search across movies and series</h2><p>Type a title to search enabled metadata providers in one place.</p>{localStorage.getItem("movirune:recent-searches") ? <div className="mv-chip-row">{JSON.parse(localStorage.getItem("movirune:recent-searches") || "[]").slice(0, 5).map((q: string) => <button key={q} className="mv-chip" onClick={() => setSearch(q)}>{q}</button>)}</div> : null}</div> : (
+              <div className="mv-search-box"><Icon name="Search" size={22} /><input ref={searchRef} type="text" inputMode="search" autoFocus={false} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search movies, series or people…" aria-label="Search movies, series and people" /><kbd>Ctrl K</kbd>{search && <button className="mv-icon-btn" aria-label="Clear search" onClick={() => setSearch("")}><Icon name="Close" /></button>}</div>
+              {!debounced ? <div className="mv-search-empty"><h2>Search movies, series, anime and people</h2><p>Type a title or a person's name to search live metadata.</p>{localStorage.getItem("movirune:recent-searches") ? <div className="mv-chip-row">{JSON.parse(localStorage.getItem("movirune:recent-searches") || "[]").slice(0, 5).map((q: string) => <button key={q} className="mv-chip" onClick={() => setSearch(q)}>{q}</button>)}</div> : null}</div> : (
                 <div className="mv-results">
-                  <div className="mv-result-tabs">{(["all", "movie", "tv"] as const).map((t) => <button key={t} className={searchType === t ? "active" : ""} onClick={() => setSearchType(t)}>{t === "all" ? "All" : t === "movie" ? "Movies" : "Series"}</button>)}</div>
-                  {searchLoading ? <SkeletonCards count={10} /> : searchError ? <div className="mv-inline-error">{searchError}</div> : searchResults.length ? <div className="mv-grid">{searchResults.map((m) => <Poster key={m.id} media={m} onOpen={(media) => { const recent = JSON.parse(localStorage.getItem("movirune:recent-searches") || "[]").filter((x: string) => x !== debounced); localStorage.setItem("movirune:recent-searches", JSON.stringify([debounced, ...recent].slice(0, 8))); openDetails(media); }} />)}</div> : <div className="mv-empty-state"><h3>No results for “{debounced}”</h3><p>Try another title, or check that the metadata provider is enabled and configured.</p></div>}
+                  <div className="mv-result-tabs">{(["all", "movie", "tv", "anime", "people"] as const).map((t) => <button key={t} className={searchType === t ? "active" : ""} onClick={() => setSearchType(t)}>{t === "all" ? "All" : t === "movie" ? "Movies" : t === "tv" ? "Series" : t === "anime" ? "Anime" : "People"}</button>)}</div>
+                  {searchType !== "people" && (searchLoading ? <SkeletonCards count={10} /> : searchError ? <div className="mv-inline-error">{searchError}</div> : searchResults.length ? <div className="mv-grid">{searchResults.map((m) => <Poster key={m.id} media={m} onOpen={(media) => { const recent = JSON.parse(localStorage.getItem("movirune:recent-searches") || "[]").filter((x: string) => x !== debounced); localStorage.setItem("movirune:recent-searches", JSON.stringify([debounced, ...recent].slice(0, 8))); openDetails(media); }} />)}</div> : <div className="mv-empty-state"><h3>No results for “{debounced}”</h3><p>Try another spelling or choose another filter. Metadata language does not filter original-language titles.</p></div>)}
+                  {(searchType === "all" || searchType === "people") && <div className="mv-people-search">
+                    <div className="mv-section-head"><h3>People</h3></div>
+                    {searchPeopleLoading ? <SkeletonCards count={4} /> : searchPeople.length ? <div className="mv-people-grid">{searchPeople.map((person) => (
+                      <button type="button" className="mv-person" key={person.id} onClick={() => { pushView(); setPersonInitial({ name: person.name, profile: person.profile }); setPersonId(person.id); }}>
+                        <span className="mv-person-art">{artwork(person.profile, "poster") ? <img className="mv-person-photo" loading="lazy" decoding="async" src={artwork(person.profile, "poster")} alt={person.name} /> : <span className="mv-person-placeholder" aria-hidden="true">{person.name.slice(0, 1)}</span>}</span>
+                        <b>{person.name}</b><small>{person.department || "Person"}{person.knownFor?.length ? " · " + person.knownFor.slice(0, 2).join(", ") : ""}</small>
+                      </button>
+                    ))}</div> : searchType === "people" ? <p className="mv-empty">No people found for “{debounced}”.</p> : null}
+                  </div>}
                 </div>
               )}
             </div>}
@@ -1630,7 +1694,7 @@ export default function AppV3() {
         ) : page === "Series" ? (
           !discoveryApi ? <AuthRequired title="Browse series" description="Connect to the Movirune service to browse live series metadata." onSignIn={() => setStage("auth")} /> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Series</span><h1>Television</h1><p>Trending and popular series from enabled metadata providers.</p></div></div>{series.loading ? <SkeletonCards count={12} /> : series.error ? <div className="mv-inline-error">{series.error}</div> : <div className="mv-grid">{series.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Popular series" query={{ kind: "tv", feed: "popular", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} /></div>
         ) : page === "Anime" ? (
-          discoveryApi ? <AnimeView api={discoveryApi} profile={profileId} saved={saved} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} /> : <AuthRequired title="Explore anime" description="Connect to the Movirune service to browse live anime metadata." onSignIn={() => setStage("auth")} />
+          discoveryApi ? <AnimeView api={discoveryApi} profile={profileId} saved={saved} language={preferredLanguage} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} /> : <AuthRequired title="Explore anime" description="Connect to the Movirune service to browse live anime metadata." onSignIn={() => setStage("auth")} />
         ) : page === "My Library" ? (
           <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">My Library</span><h1>Your library</h1><p>Continue Watching, Watchlist and local media on this device.</p></div></div>
             <div className="mv-tabs mv-library-tabs" role="tablist" aria-label="Library sections">

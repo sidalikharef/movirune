@@ -111,7 +111,7 @@ fn valid_route(method: &str, path: &str) -> bool {
         | ("GET" | "POST", ["profiles", id, "providers"])
         | ("GET" | "PUT" | "DELETE", ["profiles", id, "addons", "tvmaze"])
         | ("POST", ["profiles", id, "addons", "tvmaze", "search"]) => uuid(id),
-        ("POST", ["public", "discovery"]) => true,
+        ("POST", ["public", "discovery" | "person-search"]) => true,
         ("GET", ["public", "person", person]) => {
             !person.is_empty() && person.len() < 12 && person.bytes().all(|b| b.is_ascii_digit())
         }
@@ -283,7 +283,10 @@ impl Session {
             }
             return Ok(json!({"generation":self.generation,"remembered":self.remember}));
         }
-        if path == "public/discovery" || path.starts_with("public/person/") {
+        if path == "public/discovery"
+            || path == "public/person-search"
+            || path.starts_with("public/person/")
+        {
             return send(&client, host, method, path, &body, "").await;
         }
         if self.generation != generation || self.access.is_empty() {
