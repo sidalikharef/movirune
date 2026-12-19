@@ -93,15 +93,27 @@ func approvedHomepage(raw string) bool {
 	return true
 }
 
-func approved(raw string, allowed []string) bool {
+func approved(raw string, _ []string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && len(raw) <= 300 && u.User == nil && publicHost.MatchString(u.Host) && raw == "https://"+u.Host+"/manifest.json" && slices.Contains(allowed, raw)
+	return err == nil && len(raw) <= 300 && u.User == nil && u.RawQuery == "" && u.Fragment == "" && publicHost.MatchString(u.Host) && raw == "https://"+u.Host+"/manifest.json"
 }
 func newCommunity(allowed []string) *community {
 	transport := provider.Transport.(*http.Transport).Clone()
 	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
-		if err != nil || port != "443" || !approved("https://"+host+"/manifest.json", allowed) {
+		if err != nil || port != "443" || host == "" || host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+			return nil, unavailable
+		}
+		if _, err := netip.ParseAddr(host); err == nil && !public(netip.MustParseAddr(host)) {
+			return nil, unavailable
+		}
+		if ip, err := netip.ParseAddr(host); err == nil {
+			if !public(ip) {
+				return nil, unavailable
+			}
+			return (&net.Dialer{}).DialContext(ctx, "tcp4", net.JoinHostPort(ip.String(), "443"))
+		}
+		if !publicHost.MatchString(host) {
 			return nil, unavailable
 		}
 		return dialPublic(ctx, host)
@@ -123,8 +135,9 @@ func parseManifest(b []byte) (manifest, error) {
 		BehaviorHints                                    struct{ ConfigurationRequired bool }
 	}
 	var zero manifest
+	invalidManifest := failure{422, "invalid_manifest"}
 	if len(b) > 256<<10 || json.Unmarshal(b, &raw) != nil || !keyPattern.MatchString(raw.ID) || !semver.MatchString(raw.Version) || (raw.ManifestVersion != 0 && (raw.ManifestVersion < 1 || raw.ManifestVersion > 2)) || strings.TrimSpace(raw.Name) == "" || len(raw.Name) > 120 || len(raw.Description) > 1500 || len(strings.TrimSpace(raw.Author)) > 120 || !approvedHomepage(raw.Homepage) || len(raw.Types) == 0 || len(raw.Types) > 8 || len(raw.Resources) == 0 || len(raw.Resources) > 16 || len(raw.Catalogs) > 32 || len(raw.Permissions) > 16 || len(raw.Platforms) > 12 || len(raw.ConfigSchema) > 24 {
-		return zero, unavailable
+		return zero, invalidManifest
 	}
 	manifestVersion := raw.ManifestVersion
 	if manifestVersion == 0 {
@@ -133,35 +146,35 @@ func parseManifest(b []byte) (manifest, error) {
 	m := manifest{ID: raw.ID, Name: raw.Name, Description: raw.Description, Version: raw.Version, ManifestVersion: manifestVersion, Author: strings.TrimSpace(raw.Author), Homepage: raw.Homepage, Types: raw.Types, Catalogs: raw.Catalogs, Permissions: raw.Permissions, Platforms: raw.Platforms, ConfigSchema: raw.ConfigSchema, NeedsConfig: raw.BehaviorHints.ConfigurationRequired}
 	for _, permission := range m.Permissions {
 		if !manifestPermissions[permission] {
-			return zero, unavailable
+			return zero, invalidManifest
 		}
 	}
 	for _, platform := range m.Platforms {
 		if !manifestPlatforms[platform] {
-			return zero, unavailable
+			return zero, invalidManifest
 		}
 	}
 	configKeys := map[string]bool{}
 	for _, field := range m.ConfigSchema {
 		if !keyPattern.MatchString(field.Key) || configKeys[field.Key] || strings.TrimSpace(field.Label) == "" || len(field.Label) > 120 || len(field.Description) > 300 || !configTypes[field.Type] {
-			return zero, unavailable
+			return zero, invalidManifest
 		}
 		configKeys[field.Key] = true
 		if (field.Type == "select" || field.Type == "multiselect") && (len(field.Options) == 0 || len(field.Options) > 32) {
-			return zero, unavailable
+			return zero, invalidManifest
 		}
 		if field.Type != "select" && field.Type != "multiselect" && len(field.Options) > 0 {
-			return zero, unavailable
+			return zero, invalidManifest
 		}
 		for _, option := range field.Options {
 			if strings.TrimSpace(option) == "" || len(option) > 120 {
-				return zero, unavailable
+				return zero, invalidManifest
 			}
 		}
 	}
 	for _, kind := range m.Types {
 		if kind != "movie" && kind != "series" {
-			return zero, unavailable
+			return zero, invalidManifest
 		}
 	}
 	for _, resource := range raw.Resources {
@@ -169,25 +182,25 @@ func parseManifest(b []byte) (manifest, error) {
 		if json.Unmarshal(resource, &name) != nil {
 			var item struct{ Name string }
 			if json.Unmarshal(resource, &item) != nil {
-				return zero, unavailable
+				return zero, invalidManifest
 			}
 			name = item.Name
 		}
 		switch name {
 		case "catalog", "meta", "stream", "subtitles":
 		default:
-			return zero, unavailable
+			return zero, invalidManifest
 		}
 		if !slices.Contains(m.Resources, name) {
 			m.Resources = append(m.Resources, name)
 		}
 	}
 	if slices.Contains(m.Resources, "catalog") != (len(m.Catalogs) > 0) {
-		return zero, unavailable
+		return zero, invalidManifest
 	}
 	for _, d := range m.Catalogs {
 		if !keyPattern.MatchString(d.ID) || !slices.Contains(m.Types, d.Type) || len(d.Name) > 120 {
-			return zero, unavailable
+			return zero, invalidManifest
 		}
 	}
 	return m, nil
@@ -202,7 +215,7 @@ func (c *community) fetch(ctx context.Context, raw string) (manifest, error) {
 func (c *community) read(ctx context.Context, raw, path string) ([]byte, error) {
 	var empty []byte
 	if !approved(raw, c.allowed) {
-		return empty, failure{422, "origin_not_approved"}
+		return empty, failure{422, "invalid_manifest_url"}
 	}
 	select {
 	case c.slots <- struct{}{}:
@@ -217,19 +230,19 @@ func (c *community) read(ctx context.Context, raw, path string) ([]byte, error) 
 	req.Header.Set("Accept", "application/json")
 	res, err := c.client.Do(req)
 	if err != nil {
-		return empty, unavailable
+		return empty, failure{502, "manifest_unreachable"}
 	}
 	defer res.Body.Close()
 	typ, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
 	if err != nil || typ != "application/json" || res.StatusCode != 200 {
-		return empty, unavailable
+		return empty, failure{502, "manifest_unreachable"}
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, (256<<10)+1))
 	if err != nil {
 		return empty, unavailable
 	}
 	if len(b) > 256<<10 {
-		return nil, unavailable
+		return nil, failure{422, "manifest_too_large"}
 	}
 	return b, nil
 }

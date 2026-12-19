@@ -178,9 +178,14 @@ try {
   await guest.getByRole("button", { name: "View details", exact: true }).waitFor();
   await guest.getByRole("button", { name: "View details", exact: true }).click();
   await guest.getByRole("heading", { name: "Cast", exact: true }).waitFor();
+  await guest.getByRole("button", { name: "Add to watchlist", exact: true }).click();
   await guest.getByRole("button", { name: /Adaeze Okoye/ }).click();
   await guest.getByRole("heading", { name: "Adaeze Okoye", exact: true }).waitFor();
   assert.ok(await guest.getByRole("button", { name: "Sign in" }).count() > 0, "guest surfaces retain a sign-in path");
+  await guest.getByRole("button", { name: "My Library", exact: true }).click();
+  await guest.getByRole("tab", { name: /Watchlist/ }).click();
+  await guest.getByText("Moonlight", { exact: true }).last().waitFor();
+  assert.ok(!(await guest.locator("body").innerText()).includes("tmdb:"), "saved library cards never expose canonical IDs");
   await guest.close();
   console.log("V3 shell, cast, shelf, responsive and guest metadata flow assertions passed");
 } finally {

@@ -27,8 +27,8 @@ func TestCommunityBoundary(t *testing.T) {
 			t.Fatal("unsafe origin")
 		}
 	}
-	if approved(approvedURL, nil) {
-		t.Fatal("default allow")
+	if !approved(approvedURL, nil) {
+		t.Fatal("public HTTPS manifest URL should be accepted without central allowlist")
 	}
 	if _, err := fixtureCommunity(302).fetch(t.Context(), approvedURL); err == nil {
 		t.Fatal("redirect")

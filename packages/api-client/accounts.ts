@@ -47,8 +47,8 @@ export type SeriesInfo = {
 };
 type Tokens = { access: string; refresh: string };
 export class AccountError extends Error {
-  constructor(public status: number) {
-    super("Account request failed");
+  constructor(public status: number, public code?: string) {
+    super(code || "Account request failed");
   }
 }
 
@@ -125,7 +125,14 @@ export class Accounts {
       }
       if (this.tokens) return this.request(path, body, method, false, signal);
     }
-    if (!response.ok) throw new AccountError(response.status);
+    if (!response.ok) {
+      let code: string | undefined;
+      try {
+        const payload = await response.clone().json();
+        if (typeof payload?.error === "string") code = payload.error;
+      } catch { /* non-JSON error body */ }
+      throw new AccountError(response.status, code);
+    }
     return response.json();
   }
   async signIn(action: "login" | "register", email: string, password: string) {
