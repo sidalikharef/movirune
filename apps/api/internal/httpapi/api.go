@@ -232,7 +232,11 @@ func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Ha
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
 		r = r.WithContext(ctx)
-		r.Body = http.MaxBytesReader(w, r.Body, 65536)
+		bodyLimit := int64(65536)
+		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/community") {
+			bodyLimit = 320 << 10
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 		mux.ServeHTTP(w, r)
 	})
 }

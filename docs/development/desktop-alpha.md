@@ -49,6 +49,26 @@ Get-ChildItem target/release/bundle/nsis/*.exe
 
 The Windows alpha workflow retains unsigned NSIS artifacts for seven days. Test installation and removal in a clean VM with WebView2. Check icon, launch, scale, keyboard navigation and offline guest browsing. The Linux mpv and Secret Service implementations are excluded. Windows native playback requires a separately reviewed rendering host and DLL supply chain. Credential Manager, installer signing and physical Windows validation remain open.
 
+## Automated packaged add-on acceptance
+
+`tests/packaged-addons.mjs` drives the release executable through WebKitWebDriver/tauri-driver (headless Weston or an isolated display) against a temporary public HTTPS reference-provider tunnel. It verifies review geometry, install, configuration, enablement, restart persistence, source states, native decoded playback and resume. Guest mode uses `MOVIRUNE_DISABLE_ACCOUNT=1`; account mode uses a fresh disposable PostgreSQL/API Compose project via runtime `MOVIRUNE_ACCOUNT_ORIGIN` and two profiles to verify account-wide persistence and independent enablement. Never point the reference provider at the production account server.
+
+```sh
+pnpm desktop:build:alpha
+# Example: package binary plus temporary tunnel and isolated local API running
+WEBDRIVER_URL=http://127.0.0.1:4455 PACKAGED_E2E_MODE=guest \
+  PROVIDER_MANIFEST_URL=https://reference.example.test/manifest.json \
+  MOVIRUNE_APP_BINARY="$PWD/target/release/movirune-desktop" \
+  node tests/packaged-addons.mjs
+WEBDRIVER_URL=http://127.0.0.1:4456 PACKAGED_E2E_MODE=account \
+  MOVIRUNE_E2E_API_ORIGIN=http://127.0.0.1:18281 \
+  PROVIDER_MANIFEST_URL=https://reference.example.test/manifest.json \
+  MOVIRUNE_APP_BINARY="$PWD/target/release/movirune-desktop" \
+  node tests/packaged-addons.mjs
+```
+
+Start `tauri-driver` with `--native-driver /usr/bin/WebKitWebDriver` and matching `XDG_DATA_HOME`; keep data directories fresh between deterministic runs. Clean any OS-keyring test secrets and tear down the disposable Compose project afterward.
+
 ## Manual checks
 
 - With networking disabled, add a folder of authorized files. Verify duplicate, rename and missing-file behavior. Cancel a scan, reopen the app and confirm library state.

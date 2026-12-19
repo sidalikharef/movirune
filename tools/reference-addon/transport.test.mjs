@@ -26,6 +26,16 @@ globalThis.__TAURI_INTERNALS__ = {
       return value;
     }
     if (command === "addon_secret_delete") { secrets.delete(args.scope + "|" + args.key); return null; }
+    if (command === "addon_config_get") {
+      const all = JSON.parse(storage.get("__native_test_addon_config") || "{}");
+      return JSON.stringify(all[args.account + "|" + args.origin] || {});
+    }
+    if (command === "addon_config_set") {
+      const all = JSON.parse(storage.get("__native_test_addon_config") || "{}");
+      all[args.account + "|" + args.origin] = args.values;
+      storage.set("__native_test_addon_config", JSON.stringify(all));
+      return null;
+    }
     throw 468;
   },
 };
@@ -41,7 +51,7 @@ try {
   assert.deepEqual(manifest.unsupportedResources, ["custom_preview"]);
   assert.ok(manifest.resources.includes("addon_catalog"));
   const addon = { origin, manifest, enabled: true };
-  saveAddonConfig("acct-test", origin, { display_label: "Configured" });
+  await saveAddonConfig("acct-test", origin, { display_label: "Configured" });
   await saveAddonSecret("acct-test", origin, "token", "test-reference-token");
   const first = await fetchAddonCatalog(addon, "movie", manifest.catalogs[0], {}, "acct-test");
   assert.equal(first.metas.length, 20);
@@ -67,7 +77,7 @@ try {
   assert.match(subtitles[0].url, /\.srt$/);
   const catalogIndex = await fetchAddonCatalogIndex(addon, "all", "official", "acct-test");
   assert.equal(catalogIndex[0].addonId, "org.movirune.reference.extra");
-  assert.equal(Object.keys(loadAddonConfig("acct-test", origin)).length, 1);
+  assert.equal(Object.keys(await loadAddonConfig("acct-test", origin)).length, 1);
   assert.ok(server.requests.every((entry) => !entry.path.includes("token") && !entry.path.includes("Configured")));
   console.log("Client add-on transport integration checks passed");
 } finally {

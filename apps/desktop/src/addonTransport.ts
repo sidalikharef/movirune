@@ -24,6 +24,21 @@ const allowedConfigTypes = new Set(["text", "url", "number", "boolean", "select"
 const supportedResources = new Set(["catalog", "meta", "stream", "subtitles", "addon_catalog"]);
 const supportedTypes = new Set(["movie", "series"]);
 
+function authorityHasCredentials(url: URL): boolean {
+  return url.href.split(/[/?#]/, 3)[2]?.includes("@") === true;
+}
+function publicHostname(host: string): boolean {
+  const value = host.toLowerCase();
+  return /^([a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,24}$/.test(value);
+}
+function safeHomepage(value: string): string | undefined {
+  if (!value || value.length > 300 || /[\u0000-\u001f\u007f?#\\]/.test(value)) return undefined;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || authorityHasCredentials(url) || url.port || !publicHostname(url.hostname) || !value.startsWith("https://" + url.host)) return undefined;
+    return value;
+  } catch { return undefined; }
+}
 export function validPublicManifestUrl(raw: string): boolean {
   if (!raw || raw.length > 600 || /[?#\\\s]/.test(raw)) return false;
   try {
@@ -32,16 +47,15 @@ export function validPublicManifestUrl(raw: string): boolean {
     if (url.origin + url.pathname !== raw) return false;
     const segments = url.pathname.split("/").filter(Boolean);
     if (!segments.length || segments.length > 12 || segments[segments.length - 1] !== "manifest.json" || segments.some((segment) => !/^[A-Za-z0-9._~-]{1,80}$/.test(segment))) return false;
-    const host = url.hostname.toLowerCase();
-    return Boolean(host) && host.includes(".") && !host.endsWith(".local") && !host.endsWith(".internal") && !/^\d+\.\d+\.\d+\.\d+$/.test(host);
+    return publicHostname(url.hostname);
   } catch { return false; }
 }
 
 function imageUrl(value: unknown): string {
-  if (typeof value !== "string" || value.length > 500 || value.startsWith("data:")) return "";
+  if (typeof value !== "string" || value.length > 500 || value.startsWith("data:") || /[\s@]/.test(value)) return "";
   try {
     const url = new URL(value);
-    if (url.protocol !== "https:" || value.includes("@")) return "";
+    if (url.protocol !== "https:" || authorityHasCredentials(url) || url.port || url.hash || !publicHostname(url.hostname)) return "";
     return url.href;
   } catch { return ""; }
 }
@@ -132,12 +146,22 @@ export function validateManifest(value: unknown): ManifestInfo {
   const hints = (raw.behaviorHints ?? {}) as Record<string, unknown>;
   return {
     id, name, description, version, manifestVersion: rawVersion || 1, author,
-    homepage: typeof raw.homepage === "string" ? raw.homepage : undefined,
+    homepage: safeHomepage(typeof raw.homepage === "string" ? raw.homepage : ""),
     logo: imageUrl(raw.logo) || undefined,
     background: imageUrl(raw.background) || undefined,
     types, resources, unsupportedResources, resourceSpecs, idPrefixes: idPrefixes.length ? idPrefixes : undefined,
     catalogs, addonCatalogs: addonCatalogs.length ? addonCatalogs : undefined, permissions, platforms, configSchema,
     needsConfig: Boolean(hints.configurationRequired) || configSchema.some((field) => field.required),
+  };
+}
+
+export function addonPlaybackSummary(manifest: ManifestInfo): { declaresStream: boolean; text: string } {
+  if (!addonSupports(manifest, "stream")) {
+    return { declaresStream: false, text: "No playback streams declared by this provider." };
+  }
+  return {
+    declaresStream: true,
+    text: "Declares playback sources. Native playback supports direct HTTPS progressive media URLs only; HLS/DASH adaptive streams, torrent/P2P sources, external links and YouTube sources are reported as unsupported.",
   };
 }
 
@@ -175,13 +199,31 @@ export async function fetchManifestNative(url: string): Promise<ManifestInfo> {
 }
 
 function accountConfigKey(account?: string) { return "movirune:addon-config:" + (account || "guest"); }
-export function loadAddonConfig(account?: string, origin?: string): AddonConfigValues {
+export async function loadAddonConfig(account?: string, origin?: string): Promise<AddonConfigValues> {
+  if (!origin) return {};
+  if (isTauri()) {
+    try {
+      const raw = await invoke<string>("addon_config_get", { account: account || "guest", origin });
+      const parsed = JSON.parse(raw || "{}");
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as AddonConfigValues : {};
+    } catch (error) {
+      if (error !== 501) return {};
+    }
+  }
   try {
     const parsed = JSON.parse(localStorage.getItem(accountConfigKey(account)) || "{}") as Record<string, AddonConfigValues>;
-    return origin ? (parsed[origin] || {}) : {};
+    return parsed[origin] || {};
   } catch { return {}; }
 }
-export function saveAddonConfig(account: string | undefined, origin: string, values: AddonConfigValues) {
+export async function saveAddonConfig(account: string | undefined, origin: string, values: AddonConfigValues) {
+  if (isTauri()) {
+    try {
+      await invoke("addon_config_set", { account: account || "guest", origin, values });
+      return;
+    } catch (error) {
+      if (error !== 501) throw error;
+    }
+  }
   try {
     const parsed = JSON.parse(localStorage.getItem(accountConfigKey(account)) || "{}") as Record<string, AddonConfigValues>;
     parsed[origin] = values;
@@ -219,7 +261,7 @@ export async function validateAddonConfig(manifest: ManifestInfo, account: strin
 }
 
 async function addonQuery(manifest: ManifestInfo, account: string | undefined, origin: string): Promise<URLSearchParams> {
-  const values = loadAddonConfig(account, origin);
+  const values = await loadAddonConfig(account, origin);
   const params = new URLSearchParams();
   for (const field of manifest.configSchema ?? []) {
     const value = field.secret ? await lookupAddonSecret(account, origin, field.key) : values[field.key];
@@ -433,7 +475,8 @@ export async function resolveAddonStreams(addons: LocalAddon[], kind: "movie" | 
   return out;
 }
 
-export async function testAddon(addon: LocalAddon, account?: string, values: AddonConfigValues = loadAddonConfig(account, addon.origin), secrets: Record<string, string> = {}): Promise<AddonDiagnostic> {
+export async function testAddon(addon: LocalAddon, account?: string, values?: AddonConfigValues, secrets: Record<string, string> = {}): Promise<AddonDiagnostic> {
+  if (values === undefined) values = await loadAddonConfig(account, addon.origin);
   const result: AddonDiagnostic = {
     manifest: "Not checked", compatibility: addon.manifest.resources.filter((resource) => supportedResources.has(resource)).length ? "Compatible" : "Incompatible",
     supported: addon.manifest.resources.filter((resource) => supportedResources.has(resource)),

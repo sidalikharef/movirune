@@ -8,7 +8,18 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-type Result<T> = std::result::Result<T, u16>;
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Failure {
+    pub status: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+impl Failure {
+    pub fn new(status: u16) -> Self {
+        Self { status, code: None }
+    }
+}
+type Result<T> = std::result::Result<T, Failure>;
 #[derive(Default)]
 struct Session {
     generation: u64,
@@ -24,12 +35,12 @@ static CURRENT: Mutex<Session> = Mutex::const_new(Session {
 });
 
 fn origin(raw: &str) -> Result<String> {
-    let url = Url::parse(raw).map_err(|_| 400u16)?;
+    let url = Url::parse(raw).map_err(|_| Failure::new(400))?;
     if url.origin().ascii_serialization() != raw
         || !(url.scheme() == "https"
             || url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
     {
-        return Err(400);
+        return Err(Failure::new(400));
     }
     Ok(raw.to_owned())
 }
@@ -41,7 +52,7 @@ fn effective_origin(runtime: Option<&str>, compiled: Option<&str>) -> Result<Str
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
         .or_else(|| compiled.map(str::to_owned))
-        .ok_or(503u16)?;
+        .ok_or(Failure::new(503))?;
     origin(&selected)
 }
 fn disabled(value: Option<&str>) -> bool {
@@ -57,7 +68,7 @@ fn account_disabled() -> bool {
 }
 fn configured() -> Result<String> {
     if account_disabled() {
-        return Err(503u16);
+        return Err(Failure::new(503));
     }
     effective_origin(
         std::env::var("MOVIRUNE_ACCOUNT_ORIGIN").ok().as_deref(),
@@ -152,29 +163,29 @@ async fn keyring(host: &str, action: &'static str, secret: Option<String>) -> Re
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|_| 503u16)?;
-        let mut input = child.stdin.take().ok_or(503u16)?;
+            .map_err(|_| Failure::new(503))?;
+        let mut input = child.stdin.take().ok_or(Failure::new(503))?;
         let wrote = secret.is_none_or(|s| input.write_all(s.as_bytes()).is_ok());
         drop(input);
-        let output = child.wait_with_output().map_err(|_| 503u16)?;
+        let output = child.wait_with_output().map_err(|_| Failure::new(503))?;
         if !wrote || !output.status.success() {
             if action == "lookup" && output.status.code() == Some(1) {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 if stderr.trim().is_empty() {
                     // No remembered credential exists on this device.
-                    return Err(401);
+                    return Err(Failure::new(401));
                 }
             }
-            return Err(503);
+            return Err(Failure::new(503));
         }
-        let text = String::from_utf8(output.stdout).map_err(|_| 503u16)?;
+        let text = String::from_utf8(output.stdout).map_err(|_| Failure::new(503))?;
         if action == "lookup" && !token(text.trim()) {
-            return Err(503);
+            return Err(Failure::new(503));
         }
         Ok(text.trim().to_owned())
     })
     .await
-    .map_err(|_| 503u16)?
+    .map_err(|_| Failure::new(503))?
 }
 
 async fn send(
@@ -186,7 +197,7 @@ async fn send(
     access: &str,
 ) -> Result<Value> {
     let mut req = client.request(
-        Method::from_bytes(method.as_bytes()).map_err(|_| 400u16)?,
+        Method::from_bytes(method.as_bytes()).map_err(|_| Failure::new(400))?,
         format!("{host}/v1/{path}"),
     );
     if !access.is_empty() {
@@ -195,18 +206,29 @@ async fn send(
     if !body.is_null() {
         req = req.json(body);
     }
-    let mut res = req.send().await.map_err(|_| 503u16)?;
-    if !res.status().is_success() {
-        return Err(res.status().as_u16());
-    }
+    let mut res = req.send().await.map_err(|_| Failure::new(503))?;
+    let status = res.status().as_u16();
+    let success = res.status().is_success();
+    let limit = if success { 2 * 1024 * 1024 } else { 16 * 1024 };
     let mut buf = Vec::new();
-    while let Some(chunk) = res.chunk().await.map_err(|_| 503u16)? {
-        if buf.len() + chunk.len() > 2 * 1024 * 1024 {
-            return Err(502);
+    while let Some(chunk) = res.chunk().await.map_err(|_| Failure::new(503))? {
+        if buf.len() + chunk.len() > limit {
+            return Err(if success {
+                Failure::new(502)
+            } else {
+                Failure::new(status)
+            });
         }
         buf.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&buf).map_err(|_| 502)
+    if !success {
+        let code = serde_json::from_slice::<Value>(&buf)
+            .ok()
+            .and_then(|value| value.get("error")?.as_str().map(str::to_owned))
+            .filter(|code| !code.is_empty() && code.len() <= 120);
+        return Err(Failure { status, code });
+    }
+    serde_json::from_slice(&buf).map_err(|_| Failure::new(502))
 }
 impl Session {
     async fn accept(&mut self, host: &str, pair: Value, remember: bool) -> Result<()> {
@@ -215,13 +237,13 @@ impl Session {
                 .as_str()
                 .filter(|s| token(s))
                 .map(str::to_owned)
-                .ok_or(502u16)
+                .ok_or(Failure::new(502))
         };
         let access = read("access")?;
         let refresh = read("refresh")?;
         if remember && keyring(host, "store", Some(refresh.clone())).await.is_err() {
             self.clear();
-            return Err(507);
+            return Err(Failure::new(507));
         }
         self.access = access;
         self.refresh = refresh;
@@ -247,7 +269,7 @@ impl Session {
         match pair {
             Ok(pair) => self.accept(host, pair, self.remember).await,
             Err(e) => {
-                if e == 401 {
+                if e.status == 401 {
                     if self.remember {
                         let _ = keyring(host, "clear", None).await;
                     }
@@ -266,8 +288,8 @@ impl Session {
         generation: u64,
         remember: bool,
     ) -> Result<Value> {
-        if !valid_route(method, path) || body.to_string().len() > 262144 {
-            return Err(400);
+        if !valid_route(method, path) || body.to_string().len() > 320 * 1024 {
+            return Err(Failure::new(400));
         }
         let client = Client::builder()
             .redirect(Policy::none())
@@ -275,7 +297,7 @@ impl Session {
             .timeout(Duration::from_secs(10))
             .connect_timeout(Duration::from_secs(4))
             .build()
-            .map_err(|_| 503u16)?;
+            .map_err(|_| Failure::new(503))?;
         if matches!(path, "register" | "login" | "restore") {
             if path == "restore" {
                 let refresh = keyring(host, "lookup", None).await?;
@@ -297,10 +319,13 @@ impl Session {
             return send(&client, host, method, path, &body, "").await;
         }
         if self.generation != generation || self.access.is_empty() {
-            return Err(401);
+            return Err(Failure::new(401));
         }
         let mut result = send(&client, host, method, path, &body, &self.access).await;
-        if matches!(result, Err(401)) && path != "password" && !path.ends_with("/unlock") {
+        if matches!(result, Err(ref failure) if failure.status == 401)
+            && path != "password"
+            && !path.ends_with("/unlock")
+        {
             result = match self.rotate(&client, host).await {
                 Ok(()) => send(&client, host, method, path, &body, &self.access).await,
                 Err(e) => Err(e),
@@ -310,7 +335,7 @@ impl Session {
             let stored = self.remember;
             self.clear();
             if stored && keyring(host, "clear", None).await.is_err() {
-                return Err(507);
+                return Err(Failure::new(507));
             }
         }
         result
@@ -365,7 +390,23 @@ fn effective_origin_prefers_runtime_and_validates_compiled() {
     );
     assert!(effective_origin(Some("http://example.org"), None).is_err());
     assert!(effective_origin(None, Some("http://example.org")).is_err());
-    assert_eq!(effective_origin(None, None), Err(503));
+    assert_eq!(effective_origin(None, None), Err(Failure::new(503)));
+}
+
+#[test]
+fn failure_serialization_preserves_provider_error_codes() {
+    assert_eq!(
+        serde_json::to_value(Failure {
+            status: 502,
+            code: Some("manifest_unreachable".into())
+        })
+        .unwrap(),
+        json!({"status": 502, "code": "manifest_unreachable"})
+    );
+    assert_eq!(
+        serde_json::to_value(Failure::new(503)).unwrap(),
+        json!({"status": 503})
+    );
 }
 
 #[test]
@@ -391,6 +432,12 @@ fn boundaries() {
         assert!(!valid_route("POST", p))
     }
     assert!(!token("not a credential"));
+    let profile = "12345678-1234-1234-1234-123456789abc";
+    assert!(valid_route(
+        "POST",
+        &format!("profiles/{profile}/community")
+    ));
+    assert!(valid_route("GET", &format!("profiles/{profile}/providers")));
 }
 
 #[test]
@@ -399,6 +446,7 @@ fn real_rotation() {
     let host = origin(&std::env::var("MOVIRUNE_TEST_API").unwrap()).unwrap();
     assert!(host.starts_with("http://127.0.0.1:"));
     tauri::async_runtime::block_on(async {
+        let err_status = |result: Result<Value>| result.unwrap_err().status;
         let mut session = Session::default();
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -414,10 +462,12 @@ fn real_rotation() {
         assert!(auth.get("access").is_none() && auth.get("refresh").is_none());
         let mut invalid = Session::default();
         assert_eq!(
-            invalid
-                .dispatch(&host, "POST", "login", wrong, 0, false)
-                .await,
-            Err(401)
+            err_status(
+                invalid
+                    .dispatch(&host, "POST", "login", wrong, 0, false)
+                    .await
+            ),
+            401
         );
         assert!(invalid.access.is_empty());
         let g = session.generation;
@@ -443,10 +493,12 @@ fn real_rotation() {
         let root = format!("profiles/{}", profile["id"].as_str().unwrap());
         let sync = format!("{root}/sync?after=0");
         assert_eq!(
-            session
-                .dispatch(&host, "GET", &sync, Value::Null, g, false)
-                .await,
-            Err(403)
+            err_status(
+                session
+                    .dispatch(&host, "GET", &sync, Value::Null, g, false)
+                    .await
+            ),
+            403
         );
         session
             .dispatch(
@@ -463,6 +515,19 @@ fn real_rotation() {
             .dispatch(&host, "GET", &sync, Value::Null, g, false)
             .await
             .unwrap();
+        let failure = session
+            .dispatch(
+                &host,
+                "POST",
+                &format!("{root}/community"),
+                json!({"action":"preview","url":"https://localhost/manifest.json"}),
+                g,
+                false,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(failure.status, 422);
+        assert_eq!(failure.code.as_deref(), Some("invalid_manifest_url"));
         session
             .dispatch(&host, "POST", "logout", json!({}), g, false)
             .await
@@ -473,17 +538,21 @@ fn real_rotation() {
             .await
             .unwrap();
         assert_eq!(
-            session
-                .dispatch(&host, "GET", "me", Value::Null, g, false)
-                .await,
-            Err(401)
+            err_status(
+                session
+                    .dispatch(&host, "GET", "me", Value::Null, g, false)
+                    .await
+            ),
+            401
         );
         let next = session.generation;
         assert_eq!(
-            session
-                .dispatch(&host, "GET", &sync, Value::Null, next, false)
-                .await,
-            Err(403)
+            err_status(
+                session
+                    .dispatch(&host, "GET", &sync, Value::Null, next, false)
+                    .await
+            ),
+            403
         );
         let me = session
             .dispatch(&host, "GET", "me", Value::Null, next, false)
@@ -507,24 +576,28 @@ fn real_rotation() {
             .await
             .unwrap();
         assert_eq!(
-            session
-                .dispatch(&host, "GET", "me", Value::Null, next, false)
-                .await,
-            Err(401)
+            err_status(
+                session
+                    .dispatch(&host, "GET", "me", Value::Null, next, false)
+                    .await
+            ),
+            401
         );
         assert!(session.access.is_empty() && session.refresh.is_empty());
         assert_eq!(
-            second
-                .dispatch(
-                    "http://127.0.0.1:0",
-                    "GET",
-                    "me",
-                    Value::Null,
-                    second.generation,
-                    false
-                )
-                .await,
-            Err(503)
+            err_status(
+                second
+                    .dispatch(
+                        "http://127.0.0.1:0",
+                        "GET",
+                        "me",
+                        Value::Null,
+                        second.generation,
+                        false
+                    )
+                    .await
+            ),
+            503
         );
     });
 }
@@ -586,7 +659,7 @@ fn keyring_unavailable() {
                     true
                 )
                 .await,
-            Err(507)
+            Err(Failure::new(507))
         );
         assert!(session.access.is_empty() && session.refresh.is_empty());
     });

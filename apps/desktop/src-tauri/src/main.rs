@@ -23,6 +23,18 @@ mod addons {
     pub async fn addon_secret_delete(_scope: String, _key: String) -> Result<(), u16> {
         Err(501)
     }
+    #[tauri::command]
+    pub fn addon_config_get(_account: String, _origin: String) -> Result<String, u16> {
+        Err(501)
+    }
+    #[tauri::command]
+    pub fn addon_config_set(
+        _account: String,
+        _origin: String,
+        _values: serde_json::Value,
+    ) -> Result<(), u16> {
+        Err(501)
+    }
 }
 mod guest;
 #[cfg(target_os = "linux")]
@@ -330,6 +342,8 @@ fn allow_window_commands(
         "allow-addon-secret-set",
         "allow-addon-secret-lookup",
         "allow-addon-secret-delete",
+        "allow-addon-config-get",
+        "allow-addon-config-set",
     ] {
         capability = capability.permission(permission);
     }
@@ -402,7 +416,9 @@ fn main() {
             addons::addon_fetch,
             addons::addon_secret_set,
             addons::addon_secret_lookup,
-            addons::addon_secret_delete
+            addons::addon_secret_delete,
+            addons::addon_config_get,
+            addons::addon_config_set
         ])
         .build(tauri::generate_context!())
         .expect("desktop runtime failed")

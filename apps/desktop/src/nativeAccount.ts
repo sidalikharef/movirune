@@ -27,6 +27,12 @@ export function nativeAccount(origin: string, remember: boolean) {
       return result;
     } catch (error) {
       if (typeof error === "number") throw new AccountError(error);
+      if (error && typeof error === "object") {
+        const value = error as { status?: unknown; code?: unknown };
+        if (typeof value.status === "number") {
+          throw new AccountError(value.status, typeof value.code === "string" ? value.code : undefined);
+        }
+      }
       throw error;
     }
   }

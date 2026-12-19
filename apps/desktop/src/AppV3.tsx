@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   Accounts,
@@ -22,7 +23,7 @@ import markUrl from "./mark.svg";
 import portraitUrl from "./assets/sid-ali-kharef.webp";
 import { nativeAccount } from "./nativeAccount";
 import { loadGuest, persistGuest, ProfileStore, defaults, resumeSeconds, type Guest, type LocalAddon, type LocalCollection, type LocalProgress } from "./local";
-import { addonSourceId, addonSupports, deleteAddonSecret, fetchAddonCatalog, fetchAddonMeta, fetchAddonStreams, fetchAddonSubtitles, fetchManifestNative, loadAddonConfig, resolveAddonStreams, saveAddonConfig, saveAddonSecret, testAddon, validateAddonConfig, type AddonCatalogResult, type AddonConfigValues, type AddonDiagnostic, type AddonMeta, type AddonVideo } from "./addonTransport";
+import { addonPlaybackSummary, addonSourceId, addonSupports, deleteAddonSecret, fetchAddonCatalog, fetchAddonMeta, fetchAddonStreams, fetchAddonSubtitles, fetchManifestNative, loadAddonConfig, resolveAddonStreams, saveAddonConfig, saveAddonSecret, testAddon, validateAddonConfig, type AddonCatalogResult, type AddonConfigValues, type AddonDiagnostic, type AddonMeta, type AddonVideo } from "./addonTransport";
 import { Library } from "./Library";
 import { FloatingTrailer } from "./Trailer";
 import { formatClock, remainingLabel, type TrailerRecord } from "./cinematic";
@@ -108,9 +109,11 @@ function errorMessage(error: unknown) {
       invalid_manifest_url: "Enter a direct HTTPS manifest URL ending in /manifest.json.",
       invalid_manifest: "This manifest is missing required fields or uses unsupported capabilities.",
       manifest_too_large: "The manifest is larger than the 256 KB limit.",
-      manifest_unreachable: "The manifest could not be reached. Check HTTPS, the host and its Content-Type: application/json response.",
+      manifest_unreachable: "The provider manifest could not be reached by the account service. Check the URL and provider availability, then try again.",
       provider_disabled: "Enable the metadata provider for this profile first.",
-      provider_unavailable: "The provider is temporarily unavailable. Try again shortly.",
+      provider_unavailable: "The provider could not be reached. Check the provider URL and connection, then try again.",
+      unavailable: "The account service is temporarily unavailable. Try again shortly.",
+      internal_error: "The account service encountered an error. Try again.",
       kids_content_blocked: "This content or action is not available in Kids mode. Ask a parent to leave Kids mode.",
     };
     if (error.code && byCode[error.code]) return byCode[error.code];
@@ -122,7 +125,7 @@ function errorMessage(error: unknown) {
       404: "The requested manifest or resource was not found.",
       409: "This item already exists or conflicts with an existing change.",
       429: "Too many attempts. Please wait a moment and try again.",
-      502: "Provider or account service could not be reached. Check the URL and connection.",
+      502: "The account service returned an unexpected response. Try again.",
       503: "The account service is temporarily unavailable.",
       504: "The request timed out. Check the provider URL and try again.",
       507: "Secure credential storage is unavailable. Check your system keyring.",
@@ -162,6 +165,47 @@ function IconButton({ label, onClick, children, className = "", disabled = false
   label: string; onClick?: () => void; children: React.ReactNode; className?: string; disabled?: boolean; title?: string; type?: "button" | "submit"; expanded?: boolean;
 }) {
   return <button type={type} className={"mv-icon-btn " + className} aria-label={label} title={title ?? label} aria-expanded={expanded} disabled={disabled} onClick={onClick}>{children}</button>;
+}
+
+type SourceLike = { provider: string; name: string; url?: string; kind: string; detail?: string };
+function sourcePlayable(source: Pick<SourceLike, "kind" | "url">) { return source.kind === "https" && Boolean(source.url && /^https:\/\//.test(source.url)); }
+function sourceBadge(source: SourceLike) {
+  if (sourcePlayable(source)) return "Supported · HTTPS progressive";
+  if (source.kind === "info") return "Information only";
+  return "Unsupported transport";
+}
+function groupSources(sources: SourceLike[]) {
+  const groups = new Map<string, SourceLike[]>();
+  for (const source of sources) {
+    const provider = source.provider || "Provider";
+    const list = groups.get(provider) ?? [];
+    list.push(source);
+    groups.set(provider, list);
+  }
+  return Array.from(groups.entries()).map(([provider, items]) => ({ provider, items }));
+}
+function SourceGroups({ sources, playLabel = "Play", onPlay }: { sources: SourceLike[]; playLabel?: string; onPlay: (source: SourceLike) => void }) {
+  return (
+    <div className="mv-source-groups">
+      {groupSources(sources).map((group) => (
+        <section className="mv-source-group" key={group.provider}>
+          <h3>{group.provider}</h3>
+          <div className="mv-source-list">
+            {group.items.map((source, index) => (
+              <article className="mv-card mv-source" key={group.provider + ":" + source.name + ":" + index}>
+                <div className="mv-source-info">
+                  <b>{source.name}</b>
+                  {source.detail ? <span>{source.detail}</span> : null}
+                  <div className="mv-source-badges"><span className={"mv-badge " + (sourcePlayable(source) ? "ok" : "muted")}>{sourceBadge(source)}</span></div>
+                </div>
+                {sourcePlayable(source) ? <button type="button" className="mv-btn primary" onClick={() => onPlay(source)}><Icon name="Play" size={15} /> {playLabel}</button> : <span className="mv-badge muted">{source.kind === "info" ? "Info only" : "Unsupported"}</span>}
+              </article>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
 }
 
 function ProfileAvatar({ id, name, className = "" }: { id?: string; name: string; className?: string }) {
@@ -222,42 +266,98 @@ function AvatarGallery({ selected, onSave, onClose }: { selected: string; onSave
   const categories = useMemo(() => ["All", ...Array.from(new Set(avatarEntries.map((entry) => entry.category)))], []);
   const visible = category === "All" ? avatarEntries : avatarEntries.filter((entry) => entry.category === category);
   return (
-    <Modal title="Choose avatar" onClose={onClose} wide>
+    <Modal title="Choose avatar" onClose={onClose} wide footer={
+      <>
+        <div className="mv-dialog-footer-left" />
+        <div className="mv-dialog-footer-right"><button type="button" className="mv-btn ghost" onClick={onClose}>Cancel</button><button type="button" className="mv-btn primary" disabled={!choice} onClick={() => onSave(choice)}>Save avatar</button></div>
+      </>
+    }>
       <div className="mv-avatar-gallery">
         <div className="mv-result-tabs">{categories.map((name) => <button type="button" key={name} className={category === name ? "active" : ""} onClick={() => setCategory(name)}>{name}</button>)}</div>
         <div className="mv-avatar-grid">{visible.map((entry) => <button type="button" key={entry.id} className={"mv-avatar-choice" + (choice === entry.id ? " selected" : "")} aria-label={avatarLabel(entry.id)} aria-pressed={choice === entry.id} title={avatarLabel(entry.id)} onClick={() => setChoice(entry.id)}><img loading="lazy" decoding="async" src={entry.url} alt="" /><span>{avatarLabel(entry.id)}</span></button>)}</div>
-        <div className="mv-actions"><button type="button" className="mv-btn primary" disabled={!choice} onClick={() => onSave(choice)}>Save avatar</button><button type="button" className="mv-btn" onClick={onClose}>Cancel</button></div>
       </div>
     </Modal>
   );
 }
 
-function Modal({ title, children, onClose, wide = false }: { title: string; children: React.ReactNode; onClose: () => void; wide?: boolean }) {
+const modalStack: symbol[] = [];
+type ModalSize = "standard" | "addon" | "wide";
+function Modal({ title, children, footer, onClose, size = "standard", wide = false }: { title: string; children: React.ReactNode; footer?: React.ReactNode; onClose: () => void; size?: ModalSize; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  useEffect(() => {
+  const id = useRef<symbol>(Symbol("modal"));
+  useLayoutEffect(() => {
+    const marker = id.current;
+    modalStack.push(marker);
     const previous = document.activeElement as HTMLElement | null;
+    const root = document.documentElement;
+    const body = document.body;
+    const main = document.getElementById("movirune-main");
+    const locked = [
+      { element: root, overflow: root.style.overflow, overflowY: root.style.overflowY },
+      { element: body, overflow: body.style.overflow, overflowY: body.style.overflowY },
+      ...(main ? [{ element: main, overflow: main.style.overflow, overflowY: main.style.overflowY }] : []),
+    ];
+    root.style.overflow = "hidden";
+    body.style.overflow = "hidden";
+    if (main) main.style.overflow = "hidden";
     const frame = requestAnimationFrame(() => {
       if (ref.current && !ref.current.contains(document.activeElement)) ref.current.focus();
     });
+    const focusable = () => Array.from(ref.current?.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])') ?? []).filter((element) => element.getClientRects().length > 0);
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCloseRef.current();
+      if (modalStack[modalStack.length - 1] !== marker) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = focusable();
+      if (!items.length) {
+        event.preventDefault();
+        ref.current?.focus();
+        return;
+      }
+      const first = items[0], last = items[items.length - 1];
+      const active = document.activeElement;
+      if (!ref.current?.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
-    window.addEventListener("keydown", key);
+    document.addEventListener("keydown", key);
     return () => {
       cancelAnimationFrame(frame);
-      window.removeEventListener("keydown", key);
+      document.removeEventListener("keydown", key);
+      const index = modalStack.lastIndexOf(marker);
+      if (index >= 0) modalStack.splice(index, 1);
+      for (const item of locked) {
+        item.element.style.overflow = item.overflow;
+        item.element.style.overflowY = item.overflowY;
+      }
       previous?.focus?.();
     };
   }, []);
-  return (
-    <div className="mv-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={"mv-dialog" + (wide ? " wide" : "")}>
+  const target = typeof document !== "undefined" ? document.getElementById("root") ?? document.body : null;
+  if (!target) return null;
+  const className = "mv-dialog " + (size === "wide" || wide ? "wide" : size === "addon" ? "addon" : "standard");
+  return createPortal(
+    <div className="mv-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={className}>
         <header><h2>{title}</h2><IconButton label="Close dialog" title="Close" onClick={onClose}><Icon name="Close" size={18} /></IconButton></header>
         <div className="mv-dialog-body">{children}</div>
+        {footer ? <footer className="mv-dialog-footer">{footer}</footer> : null}
       </section>
-    </div>
+    </div>,
+    target,
   );
 }
 
@@ -435,11 +535,11 @@ function Hero({ media, onDetails, onPlay, saved, onWatchlist }: {
   );
 }
 
-function DetailsView({ api, profile, id, initial, account, guestAddons, history, saved, favorites, onToggleSaved, onToggleFavorite, onEpisodeProgress, onPlayStream, onClose, onBack, onPerson, onOpenRelated, onPlayTrailer, language = "en", sourceSort = "best" }: {
+function DetailsView({ api, profile, id, initial, account, guestAddons, history, saved, favorites, onToggleSaved, onToggleFavorite, onEpisodeProgress, onPlayStream, onClose, onBack, onPerson, onOpenRelated, onPlayTrailer, onManageAddons, language = "en", sourceSort = "best" }: {
   api: Accounts; profile?: string; id: string; initial?: MediaRecord; account?: string; guestAddons?: LocalAddon[]; history: Map<string, { position: number; duration: number; completed: boolean; series?: string }>;
   saved: string[]; onToggleSaved: (id: string, media?: MediaRecord) => void; favorites: string[]; onToggleFavorite: (id: string, media?: MediaRecord) => void; onEpisodeProgress?: (id: string, entry: LocalProgress | null) => void; onPlayStream?: (url: string, id: string, title: string, start: number) => void; onClose: () => void; onBack?: () => void;
   onOpenRelated?: (id: string) => void; onPlayTrailer?: (trailer: TrailerRecord, trailers: TrailerRecord[], title: string) => void;
-  onPerson?: (id: string, name?: string, profile?: string) => void;
+  onPerson?: (id: string, name?: string, profile?: string) => void; onManageAddons?: () => void;
   language?: string; sourceSort?: "best" | "name" | "provider";
 }) {
   const kind = mediaKind(id);
@@ -456,6 +556,7 @@ function DetailsView({ api, profile, id, initial, account, guestAddons, history,
   const [sources, setSources] = useState<Array<{ provider: string; name: string; url?: string; kind: string; detail?: string }> | null>(null);
   const [sourcesLoading, setSourcesLoading] = useState(false);
   const [sourcesError, setSourcesError] = useState("");
+  const [sourcesEmpty, setSourcesEmpty] = useState<"" | "no-providers" | "none">("");
   const [expanded, setExpanded] = useState(false);
   const [sourceOrder, setSourceOrder] = useState<"best" | "name" | "provider">(sourceSort);
   useEffect(() => { setSourceOrder(sourceSort); }, [sourceSort]);
@@ -466,6 +567,7 @@ function DetailsView({ api, profile, id, initial, account, guestAddons, history,
     setSelectedEpisode(undefined);
     setSources(null);
     setSourcesError("");
+    setSourcesEmpty("");
     setExpanded(false);
   }, [id]);
   useEffect(() => {
@@ -495,7 +597,7 @@ function DetailsView({ api, profile, id, initial, account, guestAddons, history,
   }, [season, id, api, profile, language, seasonReload]);
   async function resolveSources(episode?: Chapter) {
     setSelectedEpisode(episode);
-    setSourcesLoading(true); setSourcesError("");
+    setSources(null); setSourcesEmpty(""); setSourcesLoading(true); setSourcesError("");
     const streamType = kind === "tv" ? "series" : "movie";
     const streamId = id.replace(/^tmdb:/, "");
     try {
@@ -505,24 +607,20 @@ function DetailsView({ api, profile, id, initial, account, guestAddons, history,
           try {
             const list = await api.community<CommunityEntry[]>(profile, { action: "list" });
             addons = list.map((entry) => ({ origin: entry.origin, manifest: entry.manifest, enabled: entry.enabled }));
-          } catch { /* keep local guest path/fallback */ }
-        } else if (guestAddons) {
-          addons = guestAddons;
-        }
-        if (addons.length || !profile) {
-          const local = await resolveAddonStreams(addons, streamType, streamId, account, { imdbId: media?.IMDB ?? undefined, season: episode?.Season, episode: episode?.Number });
-          if (local.length || !profile) {
-            setSources(local);
-            if (!local.length) setSourcesError(profile ? "No enabled authorized sources are configured for this " + (episode ? "episode" : "title") + "." : "No enabled guest sources are configured. Install a provider in Add-ons or sign in.");
-            return;
-          }
-        }
+          } catch (e) { setSources([]); setSourcesError(errorMessage(e)); return; }
+        } else if (guestAddons) addons = guestAddons;
+        const playbackAddons = addons.filter((addon) => addon.enabled && addonSupports(addon.manifest, "stream"));
+        if (!playbackAddons.length) { setSources([]); setSourcesEmpty("no-providers"); return; }
+        const local = await resolveAddonStreams(playbackAddons, streamType, streamId, account, { imdbId: media?.IMDB ?? undefined, season: episode?.Season, episode: episode?.Number });
+        setSources(local);
+        if (!local.length) setSourcesEmpty("none");
+        return;
       }
-      if (!profile) { setSourcesError("Sign in to resolve server-configured playback sources. Local media and guest-installed providers remain available."); return; }
+      if (!profile) { setSources([]); setSourcesError("Sign in to resolve server-configured playback sources. Use the desktop app to install guest add-ons locally."); return; }
       const list = await api.streams(profile, streamType, streamId);
       setSources(list);
-      if (!list.length) setSourcesError("No authorized sources are configured for this " + (episode ? "episode" : "title") + ".");
-    } catch (e) { setSourcesError(errorMessage(e)); }
+      if (!list.length) setSourcesEmpty("none");
+    } catch (e) { setSources([]); setSourcesError(errorMessage(e)); }
     finally { setSourcesLoading(false); }
   }
   async function playSource(url: string) {
@@ -568,16 +666,28 @@ function DetailsView({ api, profile, id, initial, account, guestAddons, history,
       </section>
       {loading && <section className="mv-section mv-detail-progressive"><div className="mv-section-head"><h2>More details</h2></div><SkeletonCards count={8} /></section>}
       {sources !== null || sourcesLoading || sourcesError ? (
-        <section className="mv-section">
+        <section className="mv-section mv-sources-section" aria-label="Playback sources">
           <div className="mv-section-head"><h2>Sources{selectedEpisode ? " · S" + selectedEpisode.Season + " E" + selectedEpisode.Number : ""}</h2>{sources && sources.length > 1 && <label className="mv-field inline">Sort<select value={sourceOrder} onChange={(e) => setSourceOrder(e.currentTarget.value as typeof sourceOrder)}><option value="best">Provider order</option><option value="name">Source name</option><option value="provider">Provider</option></select></label>}</div>
-          {sourcesLoading && <p className="mv-muted">Resolving configured providers…</p>}
-          {sourcesError && <div className="mv-inline-error">{sourcesError}</div>}
-          {sortedSources && sortedSources.length > 0 && <div className="mv-source-list">{sortedSources.map((s, i) => (
-            <article className="mv-card mv-source" key={i}>
-              <div><b>{s.provider}</b><span>{s.name}{s.detail ? " · " + s.detail : ""}</span><small>{s.kind === "https" ? "HTTPS stream" : s.kind}</small></div>
-              {s.kind === "https" && s.url && /^https:\/\//.test(s.url) ? <button className="mv-btn primary" onClick={() => void playSource(s.url!)}>Play</button> : <span className="mv-badge">Unsupported transport</span>}
-            </article>
-          ))}</div>}
+          {sourcesLoading && <div className="mv-source-status" role="status" aria-busy="true"><p>Checking enabled playback providers…</p></div>}
+          {sourcesError && !sourcesLoading && <div className="mv-source-status error" role="alert"><p>{sourcesError}</p><button type="button" className="mv-btn" onClick={() => void resolveSources(selectedEpisode)}>Retry source discovery</button></div>}
+          {sources && sources.length === 0 && !sourcesLoading && !sourcesError && sourcesEmpty === "no-providers" && (
+            <div className="mv-source-empty">
+              <h3>No playback provider is enabled</h3>
+              <p>{profile ? "Enable a streaming provider on this profile in Add-ons to discover sources for this title." : "Install and enable a streaming add-on in Add-ons to discover sources for this title."}</p>
+              <div className="mv-actions"><button type="button" className="mv-btn" onClick={() => void resolveSources(selectedEpisode)}>Retry source discovery</button>{onManageAddons && <button type="button" className="mv-btn primary" onClick={onManageAddons}>Manage Add-ons</button>}</div>
+            </div>
+          )}
+          {sources && sources.length === 0 && !sourcesLoading && !sourcesError && sourcesEmpty === "none" && (
+            <div className="mv-source-empty">
+              <h3>No sources available for this {selectedEpisode ? "episode" : "title"}</h3>
+              <p>The enabled playback providers did not return a source for this {selectedEpisode ? "episode" : "title"}. Try discovery again or review another provider.</p>
+              <div className="mv-actions"><button type="button" className="mv-btn" onClick={() => void resolveSources(selectedEpisode)}>Retry source discovery</button>{onManageAddons && <button type="button" className="mv-btn" onClick={onManageAddons}>Manage Add-ons</button>}</div>
+            </div>
+          )}
+          {sortedSources && sortedSources.length > 0 && <>
+            {!sortedSources.some(sourcePlayable) && <div className="mv-source-status"><p>Sources were returned, but none use a transport supported by the native player.</p></div>}
+            <SourceGroups sources={sortedSources} onPlay={(source) => void playSource(source.url!)} />
+          </>}
         </section>
       ) : null}
       {kind === "tv" && media.Seasons?.length ? (
@@ -1199,10 +1309,10 @@ function AddonCataloguePage({ addon, catalog, account, onOpen, onBack }: {
   );
 }
 
-function AddonDetailsPage({ addon, initial, account, history, onPlayStream, onBack }: {
+function AddonDetailsPage({ addon, initial, account, history, onPlayStream, onBack, onManageAddons }: {
   addon: LocalAddon; initial: AddonMeta; account?: string;
   history: Map<string, { position: number; duration: number; completed: boolean; series?: string }>;
-  onPlayStream: (url: string, id: string, title: string, start: number) => void; onBack: () => void;
+  onPlayStream: (url: string, id: string, title: string, start: number) => void; onBack: () => void; onManageAddons?: () => void;
 }) {
   const [meta, setMeta] = useState<AddonMeta>(initial);
   const [loading, setLoading] = useState(true);
@@ -1212,11 +1322,13 @@ function AddonDetailsPage({ addon, initial, account, history, onPlayStream, onBa
   const [sources, setSources] = useState<ResolvedSource[] | null>(null);
   const [sourcesLoading, setSourcesLoading] = useState(false);
   const [sourcesError, setSourcesError] = useState("");
+  const [sourcesStarted, setSourcesStarted] = useState(false);
+  const [sourcesEmpty, setSourcesEmpty] = useState<"" | "disabled" | "no-stream" | "none">("");
   const [sourceTarget, setSourceTarget] = useState("");
   const [subtitleCount, setSubtitleCount] = useState<number | null>(null);
   useEffect(() => {
     let active = true;
-    setMeta(initial); setLoading(true); setError(""); setSeason(undefined); setSelectedVideo(undefined); setSources(null); setSourcesError(""); setSubtitleCount(null);
+    setMeta(initial); setLoading(true); setError(""); setSeason(undefined); setSelectedVideo(undefined); setSources(null); setSourcesStarted(false); setSourcesError(""); setSourcesEmpty(""); setSubtitleCount(null);
     if (!addonSupports(addon.manifest, "meta", initial.type, initial.originalId)) { setLoading(false); return; }
     fetchAddonMeta(addon, initial.type, initial.originalId, account).then(
       (result) => { if (active) { setMeta(result); setLoading(false); } },
@@ -1231,26 +1343,31 @@ function AddonDetailsPage({ addon, initial, account, history, onPlayStream, onBa
   const episodes = useMemo(() => meta.videos.filter((video) => video.season === season), [meta.videos, season]);
   async function resolveSources(video?: AddonVideo) {
     setSelectedVideo(video);
+    setSourcesStarted(true);
     const targetId = video?.id ?? meta.originalId;
-    setSourceTarget(targetId); setSourcesLoading(true); setSourcesError(""); setSources(null);
+    setSourceTarget(targetId); setSourcesLoading(true); setSourcesError(""); setSourcesEmpty(""); setSources(null); setSubtitleCount(null);
+    if (!addon.enabled) { setSources([]); setSourcesEmpty("disabled"); setSourcesLoading(false); return; }
+    if (!addonSupports(addon.manifest, "stream", meta.type, targetId)) { setSources([]); setSourcesEmpty("no-stream"); setSourcesLoading(false); return; }
     try {
       const list = await fetchAddonStreams(addon, meta.type, targetId, account);
       setSources(list);
-      if (!list.length) setSourcesError("No playback sources were returned by " + addon.manifest.name + ".");
-    } catch (failure) { setSourcesError(errorMessage(failure)); }
+      if (!list.length) setSourcesEmpty("none");
+    } catch (failure) { setSources([]); setSourcesError(errorMessage(failure)); }
     finally { setSourcesLoading(false); }
     if (addonSupports(addon.manifest, "subtitles", meta.type, targetId)) {
       fetchAddonSubtitles(addon, meta.type, targetId, account).then((items) => setSubtitleCount(items.length), () => setSubtitleCount(0));
     } else setSubtitleCount(null);
   }
-  function play(source: ResolvedSource) {
-    if (!source.url || source.kind !== "https") return;
+  function play(source: SourceLike) {
+    if (!source.url || !sourcePlayable(source)) return;
     const key = addonSourceId(addon.manifest.id, meta.type, sourceTarget || meta.originalId);
     const progress = history.get(key);
     const suffix = selectedVideo ? " S" + selectedVideo.season + " E" + selectedVideo.episode : "";
     onPlayStream(source.url, key, meta.name + suffix, resumeSeconds(progress));
   }
   const backdrop = meta.background;
+  const sourceProgress = history.get(addonSourceId(addon.manifest.id, meta.type, sourceTarget || meta.originalId));
+  const sourcePlayLabel = sourceProgress && !sourceProgress.completed ? "Resume" : "Play";
   return (
     <div className="mv-detail-page mv-addon-detail-page">
       <PageBackButton onClick={onBack} />
@@ -1285,19 +1402,36 @@ function AddonDetailsPage({ addon, initial, account, history, onPlayStream, onBa
           })}</div> : <div className="mv-empty-compact"><div><h3>No episodes in this season</h3><p>The provider did not return episodes for this season.</p></div></div>}
         </section>
       )}
-      {sources !== null || sourcesLoading || sourcesError ? (
-        <section className="mv-section">
+      {sourcesStarted || sourcesLoading || sourcesError ? (
+        <section className="mv-section mv-sources-section" aria-label="Playback sources">
           <div className="mv-section-head"><h2>Sources{selectedVideo ? " · S" + selectedVideo.season + " E" + selectedVideo.episode : ""}</h2>{subtitleCount !== null && <span className="mv-section-note">{subtitleCount} subtitle{edition(subtitleCount)} listed · remote subtitle playback not enabled in this build</span>}</div>
-          {sourcesLoading && <p className="mv-muted">Resolving {addon.manifest.name} sources…</p>}
-          {sourcesError && <div className="mv-inline-error" role="alert">{sourcesError}</div>}
-          {sources && sources.length > 0 && <div className="mv-source-list">{sources.map((source, index) => {
-            const key = addonSourceId(addon.manifest.id, meta.type, sourceTarget || meta.originalId);
-            const progress = history.get(key);
-            return <article className="mv-card mv-source" key={index}>
-              <div><b>{source.provider}</b><span>{source.name}{source.detail ? " · " + source.detail : ""}</span><small>{source.kind === "https" ? "HTTPS progressive stream" : source.kind === "info" ? "Information only" : "Unsupported source"}</small></div>
-              {source.kind === "https" && source.url ? <button type="button" className="mv-btn primary" onClick={() => play(source)}><Icon name="Play" size={15} /> {progress && !progress.completed ? "Resume" : "Play"}</button> : <span className="mv-badge muted">{source.kind === "info" ? "Info only" : "Unsupported"}</span>}
-            </article>;
-          })}</div>}
+          {sourcesLoading && <div className="mv-source-status" role="status" aria-busy="true"><p>Checking {addon.manifest.name} for playback sources…</p></div>}
+          {sourcesError && !sourcesLoading && <div className="mv-source-status error" role="alert"><p>{sourcesError}</p><button type="button" className="mv-btn" onClick={() => void resolveSources(selectedVideo)}>Retry source discovery</button></div>}
+          {sources && sources.length === 0 && !sourcesLoading && !sourcesError && sourcesEmpty === "disabled" && (
+            <div className="mv-source-empty">
+              <h3>This provider is disabled on this profile</h3>
+              <p>Enable the provider in Add-ons to resolve playback sources for this title.</p>
+              <div className="mv-actions">{onManageAddons && <button type="button" className="mv-btn primary" onClick={onManageAddons}>Manage Add-ons</button>}<button type="button" className="mv-btn" onClick={() => void resolveSources(selectedVideo)}>Retry source discovery</button></div>
+            </div>
+          )}
+          {sources && sources.length === 0 && !sourcesLoading && !sourcesError && sourcesEmpty === "no-stream" && (
+            <div className="mv-source-empty">
+              <h3>No playback sources declared</h3>
+              <p>{addon.manifest.name} does not expose a stream resource. It may still provide catalogues, metadata or subtitles, but it cannot supply natively playable sources.</p>
+              <div className="mv-actions">{onManageAddons && <button type="button" className="mv-btn primary" onClick={onManageAddons}>Manage Add-ons</button>}</div>
+            </div>
+          )}
+          {sources && sources.length === 0 && !sourcesLoading && !sourcesError && sourcesEmpty === "none" && (
+            <div className="mv-source-empty">
+              <h3>No sources available for this {selectedVideo ? "episode" : "title"}</h3>
+              <p>{addon.manifest.name} did not return a source for this {selectedVideo ? "episode" : "title"}. Try discovery again or review another provider.</p>
+              <div className="mv-actions"><button type="button" className="mv-btn" onClick={() => void resolveSources(selectedVideo)}>Retry source discovery</button>{onManageAddons && <button type="button" className="mv-btn" onClick={onManageAddons}>Manage Add-ons</button>}</div>
+            </div>
+          )}
+          {sources && sources.length > 0 && <>
+            {!sources.some(sourcePlayable) && <div className="mv-source-status"><p>Sources were returned, but none use a transport supported by the native player.</p></div>}
+            <SourceGroups sources={sources} playLabel={sourcePlayLabel} onPlay={(source) => play(source)} />
+          </>}
         </section>
       ) : null}
       {loading && !meta.videos.length && <section className="mv-section"><SkeletonCards count={6} /></section>}
@@ -1390,6 +1524,28 @@ function AddonConfigFields({ manifest, values, secrets, onValue, onSecret }: {
   );
 }
 
+function addonPermissionLabel(permission: string) {
+  return ({
+    "metadata.read": "Read catalogue metadata",
+    "catalog.read": "List provider catalogues",
+    "stream.read": "Resolve playback sources",
+    "subtitles.read": "Resolve subtitles",
+  } as Record<string, string>)[permission] ?? permission;
+}
+function addonConfigSummary(manifest: ManifestInfo): string {
+  const fields = manifest.configSchema ?? [];
+  if (!fields.length) return "No configuration fields required.";
+  const required = fields.filter((field) => field.required).length;
+  const secret = fields.filter((field) => field.secret && !field.required).length;
+  const parts = [required ? required + " required field" + (required === 1 ? "" : "s") : "All fields optional", (fields.length - required) + " optional field" + (fields.length - required === 1 ? "" : "s")];
+  if (secret) parts.push(secret + " secret field" + (secret === 1 ? "" : "s") + " stored in the OS credential service");
+  if (required || manifest.needsConfig) parts.push("complete before enabling");
+  return parts.join(" · ");
+}
+function addonSupportedResources(manifest: ManifestInfo) {
+  return manifest.resources.filter((resource) => !(manifest.unsupportedResources ?? []).includes(resource));
+}
+
 function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onChanged }: {
   api?: Accounts; profile?: string; guest: Guest; onGuestChange: (guest: Guest) => void; account?: string; onToast: (message: string) => void; onChanged?: () => void;
 }) {
@@ -1402,11 +1558,15 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
   const [installOpen, setInstallOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [preview, setPreview] = useState<ManifestInfo>();
+  const [installError, setInstallError] = useState("");
+  const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const [configValues, setConfigValues] = useState<AddonConfigValues>({});
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [configOpen, setConfigOpen] = useState<{ origin: string; manifest: ManifestInfo }>();
+  const [configError, setConfigError] = useState("");
   const [details, setDetails] = useState<{ type: "builtin" | "community"; id: string }>();
   const [removeTarget, setRemoveTarget] = useState<CommunityEntry>();
+  const [removeError, setRemoveError] = useState("");
   const [testMessage, setTestMessage] = useState("");
   const [diagnostic, setDiagnostic] = useState<AddonDiagnostic>();
   const refresh = useCallback(async () => {
@@ -1436,47 +1596,61 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
     } catch (e) { setError(errorMessage(e)); return false; }
     finally { setBusy(false); }
   }
-  function initConfig(manifest: ManifestInfo, origin: string) {
-    setConfigValues({ ...configDefaults(manifest), ...loadAddonConfig(account, origin) });
+  async function initConfig(manifest: ManifestInfo, origin: string) {
+    setConfigValues({ ...configDefaults(manifest), ...await loadAddonConfig(account, origin) });
     setSecretValues({});
   }
-  async function prepareConfig(manifest: ManifestInfo, origin: string, values: AddonConfigValues, secrets: Record<string, string>): Promise<boolean> {
+  function openInstall() {
+    setInstallOpen(true); setPreview(undefined); setUrl(""); setInstallError(""); setDescriptionExpanded(false); setConfigValues({}); setSecretValues({});
+  }
+  function closeInstall() {
+    setInstallOpen(false); setPreview(undefined); setUrl(""); setInstallError(""); setDescriptionExpanded(false); setConfigValues({}); setSecretValues({});
+  }
+  async function openConfig(manifest: ManifestInfo, origin: string) {
+    await initConfig(manifest, origin); setConfigError(""); setConfigOpen({ origin, manifest });
+  }
+  function closeConfig() { setConfigOpen(undefined); setConfigError(""); }
+  async function prepareConfig(manifest: ManifestInfo, origin: string, values: AddonConfigValues, secrets: Record<string, string>, report: (message: string) => void): Promise<boolean> {
     const issue = await validateAddonConfig(manifest, account, origin, values, secrets);
-    if (issue) { setError(issue); return false; }
+    if (issue) { report(issue); return false; }
     try {
       for (const field of manifest.configSchema ?? []) {
         if (field.secret && secrets[field.key]) await saveAddonSecret(account, origin, field.key, secrets[field.key]);
       }
-    } catch { setError("Secure OS credential storage is unavailable. Configure without secrets or check your system keyring."); return false; }
-    saveAddonConfig(account, origin, values);
+    } catch { report("Secure OS credential storage is unavailable. Configure without secrets or check your system keyring."); return false; }
+    try { await saveAddonConfig(account, origin, values); }
+    catch { report("Provider configuration could not be saved locally. Check storage availability and try again."); return false; }
     return true;
   }
   async function previewUrl(raw: string) {
     const value = raw.trim();
-    if (!value) return;
-    setBusy(true); setError("");
+    if (!value || busy) return;
+    setBusy(true); setInstallError(""); setPreview(undefined); setDescriptionExpanded(false);
     try {
       const manifest = isTauri() ? await fetchManifestNative(value) : await api!.community<ManifestInfo>(profile!, { action: "preview", url: value });
-      setPreview(manifest); initConfig(manifest, value);
-      if (!localMode && manifest.id) setUrl(value);
-    } catch (e) { setError(errorMessage(e)); }
+      setPreview(manifest); await initConfig(manifest, value); setUrl(value);
+    } catch (e) { setInstallError(errorMessage(e)); }
     finally { setBusy(false); }
   }
   async function installAddon() {
-    if (!preview || !url.trim()) return;
+    if (!preview || !url.trim() || busy) return;
     const origin = url.trim();
-    setBusy(true); setError("");
+    setBusy(true); setInstallError("");
     try {
-      if (!await prepareConfig(preview, origin, configValues, secretValues)) return;
+      if (!await prepareConfig(preview, origin, configValues, secretValues, setInstallError)) return;
       if (localMode) {
         onGuestChange({ ...guest, addons: [...(guest.addons ?? []).filter((entry) => entry.origin !== origin), { origin, manifest: preview, enabled: false }] });
         onToast("Add-on installed locally on this device.");
-        setInstallOpen(false); setPreview(undefined); setUrl(""); setConfigValues({}); setSecretValues({});
+        closeInstall();
         return;
       }
-      const ok = await act("install", preview.id, { url: origin });
-      if (ok) { setInstallOpen(false); setPreview(undefined); setUrl(""); setConfigValues({}); setSecretValues({}); }
-    } finally { setBusy(false); }
+      if (!api || !profile) throw Error("Sign in to install account add-ons.");
+      await api.community<ManifestInfo>(profile, { action: "install", id: preview.id, url: origin, manifest: preview });
+      await refresh();
+      onToast("Add-on installed for this account. Enable it on the profiles that should use it.");
+      closeInstall();
+    } catch (e) { setInstallError(errorMessage(e)); }
+    finally { setBusy(false); }
   }
   async function toggleBuiltin(id: string, enabled: boolean) {
     setBusy(true); setError("");
@@ -1491,9 +1665,9 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
   async function toggleCommunity(entry: CommunityEntry) {
     const nextEnabled = !entry.enabled;
     if (nextEnabled) {
-      const config = { ...configDefaults(entry.manifest), ...loadAddonConfig(account, entry.origin) };
+      const config = { ...configDefaults(entry.manifest), ...await loadAddonConfig(account, entry.origin) };
       const issue = await validateAddonConfig(entry.manifest, account, entry.origin, config, {});
-      if (issue) { initConfig(entry.manifest, entry.origin); setConfigOpen({ origin: entry.origin, manifest: entry.manifest }); setError(issue + " Configure this provider before enabling it."); return; }
+      if (issue) { await openConfig(entry.manifest, entry.origin); setConfigError(issue + " Configure this provider before enabling it."); return; }
     }
     if (localMode) {
       onGuestChange({ ...guest, addons: guest.addons.map((addon) => addon.origin === entry.origin ? { ...addon, enabled: nextEnabled } : addon) });
@@ -1501,19 +1675,31 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
     } else { await act(nextEnabled ? "enable" : "disable", entry.manifest.id); }
   }
   async function removeAddon(target: CommunityEntry) {
+    setRemoveError("");
     if (localMode) {
       onGuestChange({ ...guest, addons: guest.addons.filter((addon) => addon.origin !== target.origin) });
       for (const field of target.manifest.configSchema ?? []) if (field.secret) await deleteAddonSecret(account, target.origin, field.key);
       onToast("Add-on removed from this device.");
       setRemoveTarget(undefined);
-    } else { await act("remove", target.manifest.id); setRemoveTarget(undefined); }
+      return;
+    }
+    if (!api || !profile) return;
+    setBusy(true);
+    try {
+      await api.community<ManifestInfo>(profile, { action: "remove", id: target.manifest.id });
+      for (const field of target.manifest.configSchema ?? []) if (field.secret) await deleteAddonSecret(account, target.origin, field.key);
+      await refresh();
+      onToast("Add-on removed from the account.");
+      setRemoveTarget(undefined);
+    } catch (e) { setRemoveError(errorMessage(e)); }
+    finally { setBusy(false); }
   }
   async function testConnection(entry: CommunityEntry) {
     setBusy(true); setError(""); setTestMessage(""); setDiagnostic(undefined);
     try {
       const addon: LocalAddon = { origin: entry.origin, manifest: entry.manifest, enabled: entry.enabled };
       if (isTauri()) {
-        const report = await testAddon(addon, account, loadAddonConfig(account, entry.origin), {});
+        const report = await testAddon(addon, account, await loadAddonConfig(account, entry.origin), {});
         setDiagnostic(report);
         setTestMessage("Connection check complete · " + report.manifest);
       } else {
@@ -1528,7 +1714,7 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
   return (
     <div className="mv-page mv-addons-view">
       <div className="mv-page-head"><div><h1>Add-ons</h1><p>{localMode ? "Install and configure compatible providers locally for guest use on this device." : "Manage metadata, catalogue and authorized playback extensions across your account."}</p></div>
-        <button className="mv-btn primary" onClick={() => { setInstallOpen(true); setPreview(undefined); setUrl(""); setError(""); setConfigValues({}); setSecretValues({}); }}><Icon name="Plus" size={16} /> Install add-on</button></div>
+        <button className="mv-btn primary" onClick={openInstall}><Icon name="Plus" size={16} /> Install add-on</button></div>
       {error && <div className="mv-inline-error" role="alert">{error}</div>}
       <section className="mv-section">
         <div className="mv-section-head"><h2>Installed</h2><span className="mv-section-note">{localMode ? "Guest add-ons are stored locally on this device" : "Installed once for this account · enable separately per profile"}</span></div>
@@ -1560,7 +1746,7 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
                   <button type="button" role="switch" aria-checked={entry.enabled} aria-label={(entry.enabled ? "Disable on this profile " : "Enable on this profile ") + entry.manifest.name} className={"mv-provider-switch" + (entry.enabled ? " on" : "")} disabled={busy} onClick={() => void toggleCommunity(entry)}><span /></button>
                   <details className="mv-provider-menu"><summary aria-label={"Actions for " + entry.manifest.name} title="Provider actions"><Icon name="More" size={18} /></summary><div className="mv-provider-menu-list">
                     <button type="button" onClick={() => { setDetails({ type: "community", id: entry.manifest.id }); setTestMessage(""); setDiagnostic(undefined); }}>View details</button>
-                    {(entry.manifest.configSchema?.length ?? 0) > 0 && <button type="button" onClick={() => { initConfig(entry.manifest, entry.origin); setConfigOpen({ origin: entry.origin, manifest: entry.manifest }); }}>Configure</button>}
+                    {(entry.manifest.configSchema?.length ?? 0) > 0 && <button type="button" onClick={() => void openConfig(entry.manifest, entry.origin)}>Configure</button>}
                     <button type="button" onClick={() => void testConnection(entry)}>Test connection</button>
                     <button type="button" className="danger" onClick={() => { setRemoveTarget(entry); setDetails(undefined); }}>Uninstall</button>
                   </div></details>
@@ -1570,56 +1756,106 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
           </div>
         )}
         {!loading && displayEntries.length === 0 && (
-          <div className="mv-empty-compact mv-addons-empty"><div><h3>Extend Movirune</h3><p>Install a compatible declarative provider from a public HTTPS manifest URL.</p><button type="button" className="mv-btn primary" onClick={() => { setInstallOpen(true); setPreview(undefined); setUrl(""); }}><Icon name="Plus" size={16} /> Install add-on</button></div></div>
+          <div className="mv-empty-compact mv-addons-empty"><div><h3>Extend Movirune</h3><p>Install a compatible declarative provider from a public HTTPS manifest URL.</p><button type="button" className="mv-btn primary" onClick={openInstall}><Icon name="Plus" size={16} /> Install add-on</button></div></div>
         )}
       </section>
 
       {installOpen && (
-        <Modal title="Install add-on" onClose={() => { setInstallOpen(false); setError(""); }}>
+        <Modal title="Install add-on" size="addon" onClose={busy ? () => undefined : closeInstall} footer={!preview ? (
+          <>
+            <div className="mv-dialog-footer-left" />
+            <div className="mv-dialog-footer-right">
+              <button type="button" className="mv-btn ghost" disabled={busy} onClick={closeInstall}>Cancel</button>
+              <button type="submit" form="addon-url-form" className="mv-btn primary" disabled={busy || !url.trim()}>{busy ? <><span className="mv-spinner" aria-hidden="true" />Reviewing…</> : "Review manifest"}</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="mv-dialog-footer-left"><button type="button" className="mv-btn ghost" disabled={busy} onClick={() => { setPreview(undefined); setInstallError(""); setDescriptionExpanded(false); }}><Icon name="Back" size={16} /> Back</button></div>
+            <div className="mv-dialog-footer-right">
+              <button type="button" className="mv-btn ghost" disabled={busy} onClick={closeInstall}>Cancel</button>
+              <button type="button" className="mv-btn primary" disabled={busy} onClick={() => void installAddon()}>{busy ? <><span className="mv-spinner" aria-hidden="true" />Installing…</> : "Install add-on"}</button>
+            </div>
+          </>
+        )}>
           {!preview ? (
-            <form className="mv-form" onSubmit={(e) => { e.preventDefault(); void previewUrl(url); }}>
-              <label className="mv-field">Manifest URL<input autoFocus type="url" required value={url} placeholder="https://provider.example/manifest.json" onChange={(e) => setUrl(e.currentTarget.value)} /></label>
+            <form id="addon-url-form" className="mv-form" onSubmit={(e) => { e.preventDefault(); void previewUrl(url); }}>
+              <label className="mv-field">Manifest URL<input autoFocus type="url" required value={url} placeholder="https://provider.example/manifest.json" onChange={(e) => { setUrl(e.currentTarget.value); if (installError) setInstallError(""); }} /></label>
               <p className="mv-muted">Enter a direct HTTPS URL ending in /manifest.json. {localMode ? "Guest manifests are validated and stored locally on this device." : "Installed once for your account and available to all profiles."} Public network access, certificate, size and schema are checked before review.</p>
-              {error && <div className="mv-inline-error" role="alert">{error}</div>}
-              <div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => setInstallOpen(false)}>Cancel</button><button className="mv-btn primary" disabled={busy || !url.trim()}>{busy ? "Reviewing…" : "Review manifest"}</button></div>
+              {installError && <div className="mv-source-status error" role="alert"><p>{installError}</p><button type="button" className="mv-btn compact" disabled={busy || !url.trim()} onClick={() => void previewUrl(url)}>Retry</button></div>}
             </form>
           ) : (
-            <div className="mv-form">
-              <div className="mv-provider-review-head"><span className="mv-provider-icon category-community"><Icon name="Add-ons" size={20} /></span><div><h3>{preview.name} <small>v{preview.version}</small></h3><p>{preview.author || "Unknown author"} · Manifest v{preview.manifestVersion ?? 1}</p></div></div>
-              <p>{preview.description}</p>
-              <dl className="mv-details"><div><dt>Media types</dt><dd>{preview.types.join(", ")}</dd></div><div><dt>Supported resources</dt><dd>{preview.resources.filter((resource) => !(preview.unsupportedResources ?? []).includes(resource)).join(", ") || "None"}</dd></div><div><dt>Unsupported capabilities</dt><dd>{(preview.unsupportedResources ?? []).length ? preview.unsupportedResources!.join(", ") : "None"}</dd></div><div><dt>Permissions</dt><dd>{(preview.permissions ?? []).length ? preview.permissions!.join(", ") : "No extra permissions"}</dd></div><div><dt>Platforms</dt><dd>{(preview.platforms ?? []).length ? preview.platforms!.join(", ") : "Default"}</dd></div><div><dt>Origin</dt><dd>{url}</dd></div></dl>
+            <div className="mv-form mv-addon-review">
+              <div className="mv-provider-review-head">
+                <span className="mv-provider-icon category-community">{preview.logo ? <img src={preview.logo} alt="" /> : <Icon name="Add-ons" size={20} />}</span>
+                <div><h3>{preview.name} <small>v{preview.version}</small></h3><p>{preview.author || "Unknown author"} · Manifest v{preview.manifestVersion ?? 1}</p></div>
+              </div>
+              <div className="mv-addon-description">
+                <p className={descriptionExpanded ? "" : "clamped"}>{preview.description || "No provider description supplied."}</p>
+                {preview.description.length > 180 && <button type="button" className="mv-link" aria-expanded={descriptionExpanded} onClick={() => setDescriptionExpanded((value) => !value)}>{descriptionExpanded ? "Read less" : "Read more"}</button>}
+              </div>
+              <dl className="mv-details mv-addon-review-details">
+                <div><dt>Media types</dt><dd>{preview.types.map((type) => type === "movie" ? "Movies" : type === "series" ? "Series" : type).join(", ")}</dd></div>
+                <div><dt>Supported resources</dt><dd>{addonSupportedResources(preview).join(", ") || "None"}</dd></div>
+                <div><dt>Playback compatibility</dt><dd>{addonPlaybackSummary(preview).text}</dd></div>
+                <div><dt>Unsupported capabilities</dt><dd>{(preview.unsupportedResources ?? []).length ? preview.unsupportedResources!.join(", ") : "None"}</dd></div>
+                <div><dt>Configuration</dt><dd>{addonConfigSummary(preview)}</dd></div>
+                <div><dt>Permissions</dt><dd>{(preview.permissions ?? []).length ? preview.permissions!.map(addonPermissionLabel).join(", ") : "No extra permissions declared"}</dd></div>
+                <div><dt>Provider origin</dt><dd className="mv-wrap-url">{url}</dd></div>
+              </dl>
               <AddonConfigFields manifest={preview} values={configValues} secrets={secretValues} onValue={(key, value) => setConfigValues((current) => ({ ...current, [key]: value }))} onSecret={(key, value) => setSecretValues((current) => ({ ...current, [key]: value }))} />
-              {error && <div className="mv-inline-error" role="alert">{error}</div>}
-              <div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => { setPreview(undefined); setError(""); }}>Back</button><button type="button" className="mv-btn primary" disabled={busy} onClick={() => void installAddon()}>{busy ? "Installing…" : "Install add-on"}</button><button type="button" className="mv-btn ghost" onClick={() => setInstallOpen(false)}>Cancel</button></div>
+              {installError && <div className="mv-source-status error" role="alert"><p>{installError}</p><button type="button" className="mv-btn compact" disabled={busy} onClick={() => void installAddon()}>Retry</button></div>}
             </div>
           )}
         </Modal>
       )}
       {configOpen && (
-        <Modal title={"Configure " + configOpen.manifest.name} onClose={() => { setConfigOpen(undefined); setError(""); }}>
-          <form className="mv-form" onSubmit={(e) => { e.preventDefault(); void (async () => { setBusy(true); const ok = await prepareConfig(configOpen.manifest, configOpen.origin, configValues, secretValues); setBusy(false); if (ok) { onToast("Provider configuration saved."); setConfigOpen(undefined); setError(""); } })(); }}>
+        <Modal title={"Configure " + configOpen.manifest.name} onClose={busy ? () => undefined : closeConfig} footer={
+          <>
+            <div className="mv-dialog-footer-left" />
+            <div className="mv-dialog-footer-right">
+              <button type="button" className="mv-btn ghost" disabled={busy} onClick={closeConfig}>Cancel</button>
+              <button type="submit" form="addon-config-form" className="mv-btn primary" disabled={busy}>{busy ? <><span className="mv-spinner" aria-hidden="true" />Saving…</> : "Save configuration"}</button>
+            </div>
+          </>
+        }>
+          <form id="addon-config-form" className="mv-form" onSubmit={(e) => { e.preventDefault(); if (busy) return; void (async () => { setBusy(true); setConfigError(""); const ok = await prepareConfig(configOpen.manifest, configOpen.origin, configValues, secretValues, setConfigError); setBusy(false); if (ok) { onToast("Provider configuration saved."); closeConfig(); } })(); }}>
             <AddonConfigFields manifest={configOpen.manifest} values={configValues} secrets={secretValues} onValue={(key, value) => setConfigValues((current) => ({ ...current, [key]: value }))} onSecret={(key, value) => setSecretValues((current) => ({ ...current, [key]: value }))} />
-            {error && <div className="mv-inline-error" role="alert">{error}</div>}
-            <div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => { setConfigOpen(undefined); setError(""); }}>Cancel</button><button className="mv-btn primary" disabled={busy}>Save configuration</button></div>
+            {configError && <div className="mv-inline-error" role="alert">{configError}</div>}
           </form>
         </Modal>
       )}
       {details && (selectedBuiltin || selectedCommunity) && (
-        <Modal title={(selectedBuiltin?.name ?? selectedCommunity?.manifest.name) + " details"} onClose={() => { setDetails(undefined); setTestMessage(""); }}>
+        <Modal title={(selectedBuiltin?.name ?? selectedCommunity?.manifest.name) + " details"} onClose={() => { setDetails(undefined); setTestMessage(""); }} footer={selectedCommunity ? (
+          <>
+            <div className="mv-dialog-footer-left">{(selectedCommunity.manifest.configSchema?.length ?? 0) > 0 && <button type="button" className="mv-btn" onClick={() => { void openConfig(selectedCommunity.manifest, selectedCommunity.origin); setDetails(undefined); }}>Configure</button>}</div>
+            <div className="mv-dialog-footer-right">
+              <button type="button" className="mv-btn" disabled={busy} onClick={() => void testConnection(selectedCommunity)}>Test connection</button>
+              <button type="button" className="mv-btn danger" disabled={busy} onClick={() => { setRemoveError(""); setRemoveTarget(selectedCommunity); setDetails(undefined); }}>Uninstall</button>
+            </div>
+          </>
+        ) : undefined}>
           {selectedBuiltin ? (
             <div className="mv-form"><p>{selectedBuiltin.description}</p><dl className="mv-details"><div><dt>Category</dt><dd>{selectedBuiltin.category}</dd></div><div><dt>Version</dt><dd>{selectedBuiltin.version}</dd></div><div><dt>Type</dt><dd>Built-in provider</dd></div><div><dt>Status</dt><dd>{selectedBuiltin.removed ? "Removed" : selectedBuiltin.enabled ? "Enabled" : "Disabled"}</dd></div></dl></div>
           ) : selectedCommunity ? (
-            <div className="mv-form"><p>{selectedCommunity.manifest.description}</p><dl className="mv-details"><div><dt>Version</dt><dd>{selectedCommunity.manifest.version}</dd></div><div><dt>Author</dt><dd>{selectedCommunity.manifest.author || "Community"}</dd></div><div><dt>Supported resources</dt><dd>{selectedCommunity.manifest.resources.filter((resource) => !(selectedCommunity.manifest.unsupportedResources ?? []).includes(resource)).join(", ") || "None"}</dd></div><div><dt>Unsupported capabilities</dt><dd>{(selectedCommunity.manifest.unsupportedResources ?? []).length ? selectedCommunity.manifest.unsupportedResources!.join(", ") : "None"}</dd></div><div><dt>Permissions</dt><dd>{(selectedCommunity.manifest.permissions ?? []).join(", ") || "None"}</dd></div><div><dt>Manifest URL</dt><dd>{selectedCommunity.origin}</dd></div><div><dt>Last checked</dt><dd>{selectedCommunity.checked ? new Date(selectedCommunity.checked).toLocaleString() : "Local"}</dd></div><div><dt>Configuration</dt><dd>{selectedCommunity.manifest.needsConfig ? "Required — configure before enabling" : "Not required"}</dd></div></dl>
+            <div className="mv-form"><p className="mv-wrap-url">{selectedCommunity.manifest.description}</p><dl className="mv-details"><div><dt>Version</dt><dd>{selectedCommunity.manifest.version}</dd></div><div><dt>Author</dt><dd>{selectedCommunity.manifest.author || "Community"}</dd></div><div><dt>Supported resources</dt><dd>{addonSupportedResources(selectedCommunity.manifest).join(", ") || "None"}</dd></div><div><dt>Playback compatibility</dt><dd>{addonPlaybackSummary(selectedCommunity.manifest).text}</dd></div><div><dt>Unsupported capabilities</dt><dd>{(selectedCommunity.manifest.unsupportedResources ?? []).length ? selectedCommunity.manifest.unsupportedResources!.join(", ") : "None"}</dd></div><div><dt>Permissions</dt><dd>{(selectedCommunity.manifest.permissions ?? []).length ? selectedCommunity.manifest.permissions!.map(addonPermissionLabel).join(", ") : "No extra permissions declared"}</dd></div><div><dt>Manifest URL</dt><dd className="mv-wrap-url">{selectedCommunity.origin}</dd></div><div><dt>Last checked</dt><dd>{selectedCommunity.checked ? new Date(selectedCommunity.checked).toLocaleString() : "Local"}</dd></div><div><dt>Configuration</dt><dd>{addonConfigSummary(selectedCommunity.manifest)}</dd></div></dl>
               {testMessage && <p role="status" className="mv-muted">{testMessage}</p>}
               {diagnostic && <dl className="mv-details mv-diagnostic-report"><div><dt>Manifest accessibility</dt><dd>{diagnostic.manifest}</dd></div><div><dt>Protocol compatibility</dt><dd>{diagnostic.compatibility}</dd></div><div><dt>Supported resources</dt><dd>{diagnostic.supported.join(", ") || "None"}</dd></div><div><dt>Unsupported capabilities</dt><dd>{diagnostic.unsupported.join(", ") || "None"}</dd></div><div><dt>Configuration validity</dt><dd>{diagnostic.configuration}</dd></div><div><dt>Catalogue availability</dt><dd>{diagnostic.catalog}</dd></div><div><dt>Metadata resolution</dt><dd>{diagnostic.metadata}</dd></div><div><dt>Playback sources</dt><dd>{diagnostic.streams}</dd></div><div><dt>Subtitles</dt><dd>{diagnostic.subtitles}</dd></div><div><dt>Add-on catalogue</dt><dd>{diagnostic.addonCatalog}</dd></div></dl>}
-              <div className="mv-actions end">{(selectedCommunity.manifest.configSchema?.length ?? 0) > 0 && <button type="button" className="mv-btn" onClick={() => { setConfigOpen({ origin: selectedCommunity.origin, manifest: selectedCommunity.manifest }); initConfig(selectedCommunity.manifest, selectedCommunity.origin); setDetails(undefined); }}>Configure</button>}<button type="button" className="mv-btn" disabled={busy} onClick={() => void testConnection(selectedCommunity)}>Test connection</button><button type="button" className="mv-btn danger" disabled={busy} onClick={() => { setRemoveTarget(selectedCommunity); setDetails(undefined); }}>Uninstall</button></div>
             </div>
           ) : null}
         </Modal>
       )}
       {removeTarget && (
-        <Modal title={"Uninstall " + removeTarget.manifest.name + (localMode ? "?" : " for the whole account?")} onClose={() => setRemoveTarget(undefined)}>
-          <div className="mv-form"><p>{localMode ? "This removes the provider from this device and stops its catalogue or source actions. No files are changed." : "This removes the provider for every profile on this account and stops its catalogue or source actions. Per-profile enable choices are cleared. No files or account data are deleted."}</p><div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => setRemoveTarget(undefined)}>Cancel</button><button type="button" className="mv-btn danger" disabled={busy} onClick={() => void removeAddon(removeTarget)}>Uninstall</button></div></div>
+        <Modal title={"Uninstall " + removeTarget.manifest.name + (localMode ? "?" : " for the whole account?")} onClose={busy ? () => undefined : () => setRemoveTarget(undefined)} footer={
+          <>
+            <div className="mv-dialog-footer-left" />
+            <div className="mv-dialog-footer-right">
+              <button type="button" className="mv-btn ghost" disabled={busy} onClick={() => setRemoveTarget(undefined)}>Cancel</button>
+              <button type="button" className="mv-btn danger" disabled={busy} onClick={() => void removeAddon(removeTarget)}>{busy ? <><span className="mv-spinner" aria-hidden="true" />Removing…</> : "Uninstall"}</button>
+            </div>
+          </>
+        }>
+          <div className="mv-form"><p>{localMode ? "This removes the provider from this device and stops its catalogue or source actions. No files are changed." : "This removes the provider for every profile on this account and stops its catalogue or source actions. Per-profile enable choices are cleared. No files or account data are deleted."}</p>{removeError && <div className="mv-inline-error" role="alert">{removeError}</div>}</div>
         </Modal>
       )}
     </div>
@@ -2414,20 +2650,29 @@ export default function AppV3() {
         </div>
         <div className="mv-actions center"><button className="mv-btn" onClick={() => setManageProfiles((v) => !v)}>{manageProfiles ? "Done managing" : "Manage profiles"}</button><button className="mv-btn" onClick={() => void continueGuest()}>Continue as guest</button><button className="mv-btn" onClick={() => setStage("auth")}>Use another account</button></div>
         {showNewProfile && (
-          <Modal title="Create a profile" onClose={() => { setShowNewProfile(false); setError(""); }}>
-            <form className="mv-form" onSubmit={(e) => { e.preventDefault(); void createProfile(); }}>
+          <Modal title="Create a profile" onClose={() => { setShowNewProfile(false); setError(""); }} footer={
+            <>
+              <div className="mv-dialog-footer-left" />
+              <div className="mv-dialog-footer-right"><button type="button" className="mv-btn ghost" onClick={() => { setShowNewProfile(false); setError(""); }}>Cancel</button><button type="submit" form="create-profile-form" className="mv-btn primary" disabled={busy || !newName.trim()}>{busy ? <><span className="mv-spinner" aria-hidden="true" />Creating…</> : "Create profile"}</button></div>
+            </>
+          }>
+            <form id="create-profile-form" className="mv-form" onSubmit={(e) => { e.preventDefault(); void createProfile(); }}>
               <div className="mv-profile-editor-preview"><ProfileAvatar id={newAvatar} name={newName || "New profile"} className="mv-profile-avatar-large" /><div><b>{newName || "New profile"}</b><button type="button" className="mv-btn compact" onClick={() => setAvatarGalleryTarget("new")}>Change avatar</button></div></div>
               <label className="mv-field">Display name<input autoFocus required maxLength={60} value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Profile name" /></label>
               <label className="mv-switch-row"><span>Profile protection with a four-digit PIN</span><input type="checkbox" checked={newPinEnabled} onChange={(e) => { setNewPinEnabled(e.currentTarget.checked); if (!e.currentTarget.checked) { setNewPin(""); setNewPinConfirm(""); } }} /></label>
               {newPinEnabled && <><PinInput value={newPin} onChange={setNewPin} label="New PIN" confirm /><PinInput value={newPinConfirm} onChange={setNewPinConfirm} label="Confirm PIN" confirm /></>}
               {error && <div className="mv-inline-error" role="alert">{error}</div>}
-              <div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => { setShowNewProfile(false); setError(""); }}>Cancel</button><button className="mv-btn primary" disabled={busy || !newName.trim()}>{busy ? "Creating…" : "Create profile"}</button></div>
             </form>
           </Modal>
         )}
         {editingProfile && (
-          <Modal title={editingProfile.system_kind === "kids" ? "Kids profile avatar" : "Edit profile"} onClose={() => { setEditingProfile(undefined); setError(""); }}>
-            <form className="mv-form" onSubmit={(e) => { e.preventDefault(); void saveProfileEdit(); }}>
+          <Modal title={editingProfile.system_kind === "kids" ? "Kids profile avatar" : "Edit profile"} onClose={() => { setEditingProfile(undefined); setError(""); }} footer={
+            <>
+              <div className="mv-dialog-footer-left">{editingProfile.system_kind !== "kids" && <button type="button" className="mv-btn danger" onClick={() => { const target = editingProfile; setEditingProfile(undefined); setRemovingProfile(target); }}>Delete profile</button>}</div>
+              <div className="mv-dialog-footer-right"><button type="button" className="mv-btn ghost" onClick={() => { setEditingProfile(undefined); setError(""); }}>Cancel</button><button type="submit" form="edit-profile-form" className="mv-btn primary" disabled={busy || (editingProfile.system_kind !== "kids" && !editName.trim())}>{busy ? <><span className="mv-spinner" aria-hidden="true" />Saving…</> : "Save changes"}</button></div>
+            </>
+          }>
+            <form id="edit-profile-form" className="mv-form" onSubmit={(e) => { e.preventDefault(); void saveProfileEdit(); }}>
               {editingProfile.system_kind === "kids" ? (
                 <>
                   <div className="mv-profile-editor-preview"><ProfileAvatar id={editAvatar} name={editingProfile.name} className="mv-profile-avatar-large" /><div><b>Kids</b><small>Permanent protected profile</small><button type="button" className="mv-btn compact" onClick={() => setAvatarGalleryTarget("edit")}>Change avatar</button></div></div>
@@ -2443,11 +2688,6 @@ export default function AppV3() {
                 </>
               )}
               {error && <div className="mv-inline-error" role="alert">{error}</div>}
-              <div className="mv-actions end">
-                {editingProfile.system_kind !== "kids" && <button type="button" className="mv-btn danger" onClick={() => { const target = editingProfile; setEditingProfile(undefined); setRemovingProfile(target); }}>Delete profile</button>}
-                <button type="button" className="mv-btn ghost" onClick={() => { setEditingProfile(undefined); setError(""); }}>Cancel</button>
-                <button className="mv-btn primary" disabled={busy || (editingProfile.system_kind !== "kids" && !editName.trim())}>{busy ? "Saving…" : "Save changes"}</button>
-              </div>
             </form>
           </Modal>
         )}
@@ -2455,11 +2695,15 @@ export default function AppV3() {
           <AvatarGallery selected={avatarGalleryTarget === "new" ? newAvatar : editAvatar} onClose={() => setAvatarGalleryTarget(undefined)} onSave={(id) => { if (avatarGalleryTarget === "new") setNewAvatar(id); else setEditAvatar(id); setAvatarGalleryTarget(undefined); }} />
         )}
         {removingProfile && (
-          <Modal title={"Delete " + removingProfile.name + "?"} onClose={() => setRemovingProfile(undefined)}>
+          <Modal title={"Delete " + removingProfile.name + "?"} onClose={() => setRemovingProfile(undefined)} footer={
+            <>
+              <div className="mv-dialog-footer-left" />
+              <div className="mv-dialog-footer-right"><button type="button" className="mv-btn ghost" onClick={() => setRemovingProfile(undefined)}>Cancel</button><button type="button" className="mv-btn danger" disabled={busy} onClick={() => void removeProfile()}>{busy ? <><span className="mv-spinner" aria-hidden="true" />Deleting…</> : "Delete profile"}</button></div>
+            </>
+          }>
             <div className="mv-form">
               <p>This permanently removes this profile, its watchlist and synced progress from this account. This cannot be undone.</p>
               {error && <div className="mv-inline-error" role="alert">{error}</div>}
-              <div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => setRemovingProfile(undefined)}>Cancel</button><button type="button" className="mv-btn danger" disabled={busy} onClick={() => void removeProfile()}>Delete profile</button></div>
             </div>
           </Modal>
         )}
@@ -2526,13 +2770,13 @@ export default function AppV3() {
         ) : kidsMode && !["Home", "Discover", "Movies", "Series", "Anime"].includes(page as string) ? (
           <div className="mv-page"><div className="mv-empty-compact"><div><h3>Not available in Kids mode</h3><p>Search, library administration, add-ons and settings are disabled for Kids profiles. Ask a parent to exit Kids mode.</p><button type="button" className="mv-btn" onClick={() => { setParentalOpen(true); setParentalPassword(""); setParentalError(""); }}>Exit Kids mode</button></div></div></div>
         ) : addonDetail ? (
-          <AddonDetailsPage addon={addonDetail.addon} initial={addonDetail.initial} account={session?.account} history={store ? store.view.history : new Map(Object.entries(guest.progress).map(([key, value]) => [key, value]))} onPlayStream={(url, id, title, start) => { if (isTauri()) setPlaying({ id, title, source: url, start }); else window.open(url, "_blank", "noopener,noreferrer"); }} onBack={goBack} />
+          <AddonDetailsPage addon={addonDetail.addon} initial={addonDetail.initial} account={session?.account} history={store ? store.view.history : new Map(Object.entries(guest.progress).map(([key, value]) => [key, value]))} onPlayStream={(url, id, title, start) => { if (isTauri()) setPlaying({ id, title, source: url, start }); else window.open(url, "_blank", "noopener,noreferrer"); }} onBack={goBack} onManageAddons={() => { setAddonDetail(undefined); navigatePage("Add-ons"); }} />
         ) : addonCatalogueView ? (
           <AddonCataloguePage addon={addonCatalogueView.addon} catalog={addonCatalogueView.catalog} account={session?.account} onOpen={openAddonMeta} onBack={goBack} />
         ) : personId && discoveryApi ? (
           <PersonDetailsPage api={discoveryApi} profile={profileId} personId={personId} initial={personInitial} onBack={goBack} onOpenMedia={(id) => { pushView(); setPersonId(undefined); setPersonInitial(undefined); setDetailSummary(undefined); setDetailId(id); }} />
         ) : detailId && discoveryApi ? (
-          <DetailsView api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} account={session?.account} guestAddons={guest.addons} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={(id, media) => void toggleSaved(id, media)} onToggleFavorite={(id, media) => void toggleFavorite(id, media)} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onPlayStream={(url, id, title, start) => setPlaying({ id, title, source: url, start })} onClose={goBack} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
+          <DetailsView api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} account={session?.account} guestAddons={guest.addons} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={(id, media) => void toggleSaved(id, media)} onToggleFavorite={(id, media) => void toggleFavorite(id, media)} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onPlayStream={(url, id, title, start) => setPlaying({ id, title, source: url, start })} onClose={goBack} onManageAddons={() => navigatePage("Add-ons")} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
         ) : catalogueView && discoveryApi ? (
           <CatalogueView api={discoveryApi} profile={profileId} title={catalogueView.title} query={catalogueView.query} saved={saved} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} onBack={goBack} />
         ) : page === "Home" ? (
@@ -2644,12 +2888,16 @@ export default function AppV3() {
         ) : null}
       </main>
       {parentalOpen && (
-        <Modal title="Exit Kids mode" onClose={() => { setParentalOpen(false); setParentalPassword(""); setParentalError(""); }}>
-          <form className="mv-form" onSubmit={(e) => { e.preventDefault(); void exitKids(); }}>
+        <Modal title="Exit Kids mode" onClose={() => { setParentalOpen(false); setParentalPassword(""); setParentalError(""); }} footer={
+          <>
+            <div className="mv-dialog-footer-left" />
+            <div className="mv-dialog-footer-right"><button type="button" className="mv-btn ghost" onClick={() => { setParentalOpen(false); setParentalPassword(""); setParentalError(""); }}>Stay in Kids</button><button type="submit" form="exit-kids-form" className="mv-btn primary" disabled={parentalBusy || parentalPassword.length < 12}>{parentalBusy ? <><span className="mv-spinner" aria-hidden="true" />Checking…</> : "Exit Kids mode"}</button></div>
+          </>
+        }>
+          <form id="exit-kids-form" className="mv-form" onSubmit={(e) => { e.preventDefault(); void exitKids(); }}>
             <p>Enter the account owner's password to leave Kids mode.</p>
             <label className="mv-field">Parent password<input autoFocus type="password" autoComplete="current-password" required minLength={12} value={parentalPassword} onChange={(e) => { setParentalPassword(e.currentTarget.value); setParentalError(""); }} /></label>
             {parentalError && <div className="mv-inline-error" role="alert">{parentalError}</div>}
-            <div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => { setParentalOpen(false); setParentalPassword(""); setParentalError(""); }}>Stay in Kids</button><button className="mv-btn primary" disabled={parentalBusy || parentalPassword.length < 12}>{parentalBusy ? "Checking…" : "Exit Kids mode"}</button></div>
           </form>
         </Modal>
       )}
