@@ -297,6 +297,7 @@ export type Browse = {
   feed:
     | "popular"
     | "trending"
+    | "trending_day"
     | "recent"
     | "upcoming"
     | "filter"
