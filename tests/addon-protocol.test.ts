@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addonPlaybackSummary, addonSourceId, addonSupports, parseAddonSourceId, validPublicManifestUrl, validateManifest } from "../apps/desktop/src/addonTransport.ts";
+import { addonPlaybackSummary, addonSourceId, addonStreamRequestId, addonSupports, canonicalLanguage, languageDisplayName, languageFlag, parseAddonSourceId, sourceMetadata, validPublicManifestUrl, validateManifest } from "../apps/desktop/src/addonTransport.ts";
 
 test("Stremio manifest compatibility, unknown optional resources and config mapping", () => {
   const manifest = validateManifest({
@@ -52,4 +52,51 @@ test("manifest review sanitizes remote URLs and distinguishes playback compatibi
   assert.match(addonPlaybackSummary(stream).text, /direct HTTPS progressive media URLs only/i);
   assert.match(addonPlaybackSummary(stream).text, /HLS\/DASH.*torrent.*YouTube/i);
   assert.equal(validPublicManifestUrl("https://provider.example/a/../manifest.json"), false);
+});
+
+test("source metadata only reports provider-declared technical and language data", () => {
+  const meta = sourceMetadata({
+    name: "1080p HEVC HDR10+ Dual Audio", title: "English subtitles · DTS 5.1",
+    url: "https://media.example/video.mkv", videoSize: 1288490188,
+    audioLanguages: ["ja-JP", "en"], subtitleLanguages: ["ar", "fr"],
+    videoCodec: "HEVC", audioCodec: "DTS", audioChannels: "5.1", flags: ["dual", "subtitles"],
+  });
+  assert.equal(meta.resolution, "1080p");
+  assert.deepEqual(meta.hdr, ["HDR10+"]);
+  assert.equal(meta.videoCodec, "HEVC");
+  assert.equal(meta.audioCodec, "DTS");
+  assert.equal(meta.audioChannels, "5.1");
+  assert.equal(meta.size, "1.2 GB");
+  assert.equal(meta.sizeBytes, 1288490188);
+  assert.deepEqual(meta.audioLanguages, ["ja-JP", "en"]);
+  assert.deepEqual(meta.subtitleLanguages, ["ar", "fr"]);
+  assert.deepEqual(meta.flags?.sort(), ["dual", "subtitles"]);
+  const sparse = sourceMetadata({ title: "Unlabelled source", url: "https://media.example/video.mp4" });
+  assert.equal(sparse.resolution, undefined);
+  assert.equal(sparse.videoCodec, undefined);
+  assert.equal(sparse.audioLanguages, undefined);
+  assert.equal(sparse.sizeBytes, undefined);
+  assert.equal(sourceMetadata({ title: "4K AV1 121.5 MB", videoSize: 0 }).resolution, "4K");
+  assert.equal(sourceMetadata({ title: "4K AV1 121.5 MB" }).size, "122 MB");
+});
+test("language helpers preserve regions and never invent country flags", () => {
+  assert.equal(canonicalLanguage("Japanese"), "ja");
+  assert.equal(canonicalLanguage("ja-JP"), "ja-JP");
+  assert.equal(canonicalLanguage("pt_br"), "pt-BR");
+  assert.equal(languageDisplayName("ja-JP"), "Japanese (JP)");
+  assert.equal(languageDisplayName("ar"), "Arabic");
+  assert.equal(languageFlag("ja-JP"), "🇯🇵");
+  assert.equal(languageFlag("ja"), "");
+  assert.equal(languageFlag("en"), "");
+});
+test("stream candidate requests prefer provider-declared IMDb IDs and preserve episodes", () => {
+  const manifest = validateManifest({
+    id: "org.example.streams", version: "1.0.0", name: "Streams", types: ["movie", "series"], resources: [{
+      name: "stream", types: ["movie", "series"], idPrefixes: ["tt"],
+    }],
+  });
+  const addon = { origin: "https://provider.example/manifest.json", manifest, enabled: true };
+  assert.equal(addonStreamRequestId(addon, "series", "tmdb:tv:100", { imdbId: "tt0000100", season: 2, episode: 3 }), "tt0000100:2:3");
+  assert.equal(addonStreamRequestId(addon, "movie", "tmdb:movie:1", { imdbId: "tt0000001" }), "tt0000001");
+  assert.equal(addonStreamRequestId(addon, "movie", "tmdb:movie:1"), undefined);
 });

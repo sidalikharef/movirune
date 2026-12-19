@@ -21,8 +21,8 @@ const catalog = { metas: [
   { id: "tt9000001", type: "movie", name: "Reference Film", description: "Reference test media for resume.", releaseInfo: "2024", year: "2024" },
   { id: "tt9000009", type: "movie", name: "Reference Empty", description: "Title with no sources.", releaseInfo: "2024", year: "2024" },
 ] };
-const meta = { id: "tt9000001", type: "movie", name: "Reference Film", description: "Reference test media for resume.", releaseInfo: "2024", videos: [] };
-const emptyMeta = { id: "tt9000009", type: "movie", name: "Reference Empty", description: "Title with no sources.", releaseInfo: "2024", videos: [] };
+const meta = { id: "tt9000001", type: "movie", name: "Reference Film", description: "Reference test media for resume.", releaseInfo: "2024", background: "https://media.example/backdrop.svg", videos: [] };
+const emptyMeta = { id: "tt9000009", type: "movie", name: "Reference Empty", description: "Title with no sources.", releaseInfo: "2024", background: "https://media.example/backdrop.svg", videos: [] };
 const initialGuest = {
   saved: [], favorites: [], collections: [], addons: [], hidden: [],
   progress: { "addon:org.movirune.reference:movie:tt9000001": { name: "Reference Film", position: 42, duration: 120, completed: false } },
@@ -65,7 +65,7 @@ const initScript = ({ manifestUrl, manifest, catalog, meta, emptyMeta, initialGu
         if (pathname.endsWith("/meta/movie/tt9000001.json")) return JSON.stringify(meta);
         if (pathname.endsWith("/meta/movie/tt9000009.json")) return JSON.stringify(emptyMeta);
         if (pathname.endsWith("/stream/movie/tt9000001.json")) return JSON.stringify({ streams: [
-          { name: "Reference HTTPS", title: "HTTPS · authorized test video", url: "https://media.example/video.mp4" },
+          { name: "Reference 1080p HEVC", title: "HTTPS · authorized test video · English audio · English subtitles", url: "https://media.example/video.mp4", audioLanguages: ["English"], subtitleLanguages: ["English"], videoCodec: "HEVC", audioCodec: "AAC", audioChannels: "5.1", videoSize: 953548800 },
           { name: "HLS sample", title: "Unsupported HLS transport", url: "https://media.example/video.m3u8" },
         ] });
         if (pathname.endsWith("/stream/movie/tt9000009.json")) return JSON.stringify({ streams: [] });
@@ -105,10 +105,11 @@ try {
   await page.getByRole("button", { name: "View details", exact: true }).click();
   await page.getByRole("heading", { name: "Moonlight", exact: true }).waitFor();
   await page.locator(".mv-detail-hero .mv-actions .mv-btn.primary").click();
-  const noProvider = page.locator(".mv-sources-section .mv-source-empty");
+  await page.locator(".mv-watch-page").waitFor();
+  const noProvider = page.locator(".mv-watch-page .mv-source-empty");
   await noProvider.waitFor();
   assert.match(await noProvider.innerText(), /No playback provider is enabled/i);
-  assert.equal(await page.locator(".mv-sources-section .mv-inline-error").count(), 0, "empty source state is not a critical red error");
+  assert.equal(await page.locator(".mv-watch-page .mv-source-status.error").count(), 0, "empty source state is not a critical red error");
   await noProvider.getByRole("button", { name: "Manage Add-ons" }).click();
   await page.getByRole("heading", { name: "Add-ons", exact: true }).waitFor();
 
@@ -163,12 +164,22 @@ try {
   await shelf.getByText("Reference Film", { exact: true }).waitFor();
   await shelf.locator(".mv-poster").filter({ hasText: "Reference Film" }).locator(".mv-poster-open").click();
   await page.getByRole("heading", { name: "Reference Film", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Find sources", exact: true }).click();
-  const sources = page.locator(".mv-sources-section");
-  await sources.getByText("Supported · HTTPS progressive").waitFor();
-  await sources.getByText("Unsupported transport").waitFor();
-  assert.equal((await sources.locator(".mv-source-group h3").innerText()).toLowerCase(), "reference provider", "sources grouped by provider");
-  await sources.getByRole("button", { name: "Resume", exact: true }).click();
+  await page.locator(".mv-detail-hero .mv-actions .mv-btn.primary").click();
+  const watch = page.locator(".mv-watch-page");
+  await watch.waitFor();
+  assert.equal(await watch.locator(".mv-watch-art").count(), 1, "Watch now uses one full-window artwork layer");
+  await watch.locator(".mv-watch-source").first().waitFor();
+  await watch.getByText("HTTPS progressive · playable").waitFor();
+  await watch.locator(".mv-watch-source.is-unsupported").waitFor();
+  assert.match(await watch.locator(".mv-watch-source.is-unsupported").innerText(), /Unsupported transport/i);
+  assert.equal((await watch.locator(".mv-watch-source-title b").first().innerText()).toLowerCase(), "reference provider", "sources grouped under provider");
+  assert.match(await watch.innerText(), /1080p.*HEVC.*5\.1/s, "provider-reported technical metadata is shown");
+  assert.match(await watch.innerText(), /Audio:.*English.*Subtitles:.*English/is, "audio and subtitle languages are separated");
+  assert.match(await watch.innerText(), /Resume from\s+0:42/i, "saved resume timestamp is shown");
+  await watch.locator("input[type=checkbox]").check();
+  assert.ok(await watch.getByRole("checkbox").isChecked(), "start from beginning option is available");
+  await watch.locator("input[type=checkbox]").uncheck();
+  await watch.locator("button.mv-watch-source:not(.is-unsupported)").first().click();
   await page.waitForFunction(() => JSON.parse(localStorage.getItem("__native_test_commands") || "[]").some((entry) => entry.name === "play_stream"));
   const played = await page.evaluate(() => JSON.parse(localStorage.getItem("__native_test_commands") || "[]").filter((entry) => entry.name === "play_stream").pop());
   assert.equal(played.args.url, "https://media.example/video.mp4", "supported source passed to native player");
@@ -196,13 +207,13 @@ try {
   await emptyPage.getByRole("button", { name: /Continue as guest/ }).click();
   await emptyPage.locator(".mv-addon-shelf .mv-poster").filter({ hasText: "Reference Empty" }).locator(".mv-poster-open").click();
   await emptyPage.getByRole("heading", { name: "Reference Empty", exact: true }).waitFor();
-  await emptyPage.getByRole("button", { name: "Find sources", exact: true }).click();
-  const emptySources = emptyPage.locator(".mv-sources-section");
-  const emptyBox = emptySources.locator(".mv-source-empty");
-  await emptyBox.waitFor();
+  await emptyPage.getByRole("button", { name: "Watch now", exact: true }).first().click();
+  const emptyWatch = emptyPage.locator(".mv-watch-page");
+  await emptyWatch.locator(".mv-source-empty").waitFor();
+  const emptyBox = emptyWatch.locator(".mv-source-empty");
   assert.match(await emptyBox.innerText(), /No sources available for this title/i);
-  assert.equal(await emptySources.locator(".mv-inline-error").count(), 0, "empty source result is not a critical red error");
-  assert.equal(await emptyBox.getByRole("button", { name: "Retry source discovery" }).count(), 1, "empty source state offers Retry");
+  assert.equal(await emptyWatch.locator(".mv-source-status.error").count(), 0, "empty source result is not a critical red error");
+  assert.equal(await emptyBox.getByRole("button", { name: "Refresh sources" }).count(), 1, "empty source state offers refresh");
   assert.equal(emptyErrors.length, 0, "no page errors during empty source flow: " + emptyErrors.join("; "));
   await emptyPage.close();
   console.log("Native guest add-on installation, config, persistence, restart, source-state and resume assertions passed");

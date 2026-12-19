@@ -16,15 +16,15 @@ import {
   type PersonDetails,
   type PersonSearchResult,
   type Profile,
-  type ResolvedSource,
   type ProviderRegistry,
 } from "@movirune/api-client";
 import markUrl from "./mark.svg";
 import portraitUrl from "./assets/sid-ali-kharef.webp";
 import { nativeAccount } from "./nativeAccount";
-import { loadGuest, persistGuest, ProfileStore, defaults, resumeSeconds, type Guest, type LocalAddon, type LocalCollection, type LocalProgress } from "./local";
-import { addonPlaybackSummary, addonSourceId, addonSupports, deleteAddonSecret, fetchAddonCatalog, fetchAddonMeta, fetchAddonStreams, fetchAddonSubtitles, fetchManifestNative, loadAddonConfig, resolveAddonStreams, saveAddonConfig, saveAddonSecret, testAddon, validateAddonConfig, type AddonCatalogResult, type AddonConfigValues, type AddonDiagnostic, type AddonMeta, type AddonVideo } from "./addonTransport";
+import { loadGuest, persistGuest, ProfileStore, defaults, type Guest, type LocalAddon, type LocalCollection, type LocalProgress } from "./local";
+import { addonPlaybackSummary, addonSourceId, addonSupports, deleteAddonSecret, fetchAddonCatalog, fetchAddonMeta, fetchManifestNative, loadAddonConfig, saveAddonConfig, saveAddonSecret, testAddon, validateAddonConfig, type AddonCatalogResult, type AddonConfigValues, type AddonDiagnostic, type AddonMeta, type AddonVideo } from "./addonTransport";
 import { Library } from "./Library";
+import { WatchPage, type WatchTarget } from "./WatchPage";
 import { FloatingTrailer } from "./Trailer";
 import { formatClock, remainingLabel, type TrailerRecord } from "./cinematic";
 import "./discovery.css";
@@ -165,47 +165,6 @@ function IconButton({ label, onClick, children, className = "", disabled = false
   label: string; onClick?: () => void; children: React.ReactNode; className?: string; disabled?: boolean; title?: string; type?: "button" | "submit"; expanded?: boolean;
 }) {
   return <button type={type} className={"mv-icon-btn " + className} aria-label={label} title={title ?? label} aria-expanded={expanded} disabled={disabled} onClick={onClick}>{children}</button>;
-}
-
-type SourceLike = { provider: string; name: string; url?: string; kind: string; detail?: string };
-function sourcePlayable(source: Pick<SourceLike, "kind" | "url">) { return source.kind === "https" && Boolean(source.url && /^https:\/\//.test(source.url)); }
-function sourceBadge(source: SourceLike) {
-  if (sourcePlayable(source)) return "Supported · HTTPS progressive";
-  if (source.kind === "info") return "Information only";
-  return "Unsupported transport";
-}
-function groupSources(sources: SourceLike[]) {
-  const groups = new Map<string, SourceLike[]>();
-  for (const source of sources) {
-    const provider = source.provider || "Provider";
-    const list = groups.get(provider) ?? [];
-    list.push(source);
-    groups.set(provider, list);
-  }
-  return Array.from(groups.entries()).map(([provider, items]) => ({ provider, items }));
-}
-function SourceGroups({ sources, playLabel = "Play", onPlay }: { sources: SourceLike[]; playLabel?: string; onPlay: (source: SourceLike) => void }) {
-  return (
-    <div className="mv-source-groups">
-      {groupSources(sources).map((group) => (
-        <section className="mv-source-group" key={group.provider}>
-          <h3>{group.provider}</h3>
-          <div className="mv-source-list">
-            {group.items.map((source, index) => (
-              <article className="mv-card mv-source" key={group.provider + ":" + source.name + ":" + index}>
-                <div className="mv-source-info">
-                  <b>{source.name}</b>
-                  {source.detail ? <span>{source.detail}</span> : null}
-                  <div className="mv-source-badges"><span className={"mv-badge " + (sourcePlayable(source) ? "ok" : "muted")}>{sourceBadge(source)}</span></div>
-                </div>
-                {sourcePlayable(source) ? <button type="button" className="mv-btn primary" onClick={() => onPlay(source)}><Icon name="Play" size={15} /> {playLabel}</button> : <span className="mv-badge muted">{source.kind === "info" ? "Info only" : "Unsupported"}</span>}
-              </article>
-            ))}
-          </div>
-        </section>
-      ))}
-    </div>
-  );
 }
 
 function ProfileAvatar({ id, name, className = "" }: { id?: string; name: string; className?: string }) {
@@ -372,7 +331,7 @@ const Poster = React.memo(function Poster({ media, onOpen, progress, saved = fal
           {src ? <img loading="lazy" decoding="async" fetchPriority="low" referrerPolicy="no-referrer" src={src} alt="" /> : <span className="mv-art-fallback"><Icon name="Movies" size={30} /></span>}
         </button>
         <div className="mv-poster-quick">
-          {onPlay && <IconButton label={"Play " + media.Name} title="Play" className="mv-poster-quick-btn primary" onClick={() => onPlay(media)}><Icon name="Play" size={18} /></IconButton>}
+          {onPlay && <IconButton label={"Watch now " + media.Name} title="Watch now" className="mv-poster-quick-btn primary" onClick={() => onPlay(media)}><Icon name="Play" size={18} /></IconButton>}
           {onToggleSaved ? <IconButton label={(saved ? "Remove " : "Add ") + media.Name + (saved ? " from watchlist" : " to watchlist")} title={saved ? "Remove from watchlist" : "Add to watchlist"} className="mv-poster-quick-btn" onClick={() => onToggleSaved(media.id, media)}><Icon name={saved ? "Check" : "Plus"} size={18} /></IconButton> : onToggleFavorite ? <IconButton label={(favorite ? "Remove " : "Add ") + media.Name + (favorite ? " from favorites" : " to favorites")} title={favorite ? "Remove from favorites" : "Add to favorites"} className={"mv-poster-quick-btn" + (favorite ? " favorite" : "")} onClick={() => onToggleFavorite(media.id, media)}><Icon name="Heart" size={18} /></IconButton> : null}
         </div>
         {progress !== undefined && progress > 0 ? <span className="mv-progress"><span style={{ width: Math.min(100, progress) + "%" }} /></span> : null}
@@ -526,7 +485,7 @@ function Hero({ media, onDetails, onPlay, saved, onWatchlist }: {
         </div>
         {media.Overview && <p>{media.Overview}</p>}
         <div className="mv-actions">
-          <button className="mv-btn primary" onClick={onPlay}><Icon name="Play" /> Play</button>
+          <button className="mv-btn primary" onClick={onPlay}><Icon name="Play" /> Watch now</button>
           <button className="mv-btn" onClick={onDetails}><Icon name="Info" /> View details</button>
           <button className={"mv-btn" + (saved ? " active" : "")} onClick={onWatchlist}><Icon name="Heart" /> {saved ? "In watchlist" : "Add to watchlist"}</button>
         </div>
@@ -535,12 +494,43 @@ function Hero({ media, onDetails, onPlay, saved, onWatchlist }: {
   );
 }
 
-function DetailsView({ api, profile, id, initial, account, guestAddons, history, saved, favorites, onToggleSaved, onToggleFavorite, onEpisodeProgress, onPlayStream, onClose, onBack, onPerson, onOpenRelated, onPlayTrailer, onManageAddons, language = "en", sourceSort = "best" }: {
-  api: Accounts; profile?: string; id: string; initial?: MediaRecord; account?: string; guestAddons?: LocalAddon[]; history: Map<string, { position: number; duration: number; completed: boolean; series?: string }>;
-  saved: string[]; onToggleSaved: (id: string, media?: MediaRecord) => void; favorites: string[]; onToggleFavorite: (id: string, media?: MediaRecord) => void; onEpisodeProgress?: (id: string, entry: LocalProgress | null) => void; onPlayStream?: (url: string, id: string, title: string, start: number) => void; onClose: () => void; onBack?: () => void;
+function EpisodeCard({ media, episode, progress, onWatch, onToggleWatched }: {
+  media: MediaRecord; episode: Chapter; progress?: { position: number; duration: number; completed: boolean };
+  onWatch: (episode: Chapter) => void; onToggleWatched: () => void;
+}) {
+  const still = artwork(episode.Still, "still");
+  const watched = Boolean(progress?.completed);
+  const percent = progress && progress.duration > 0 ? Math.max(0, Math.min(100, progress.position / progress.duration * 100)) : 0;
+  const actionLabel = watched ? "Watched" : progress && progress.position > 0 ? "Resume watching" : "Watch now";
+  return (
+    <article className={"mv-episode-card" + (watched ? " watched" : "")}>
+      <button type="button" className="mv-episode-open" onClick={() => onWatch(episode)} aria-label={actionLabel + ": " + media.Name + " S" + episode.Season + " E" + episode.Number + " " + (episode.Name || "episode")}>
+        <span className="mv-episode-media">
+          {still ? <img loading="lazy" decoding="async" src={still} alt="" referrerPolicy="no-referrer" /> : <span className="mv-art-fallback"><span>S{episode.Season} E{episode.Number}</span></span>}
+          <span className="mv-episode-fade" aria-hidden="true" />
+          {watched && <span className="mv-episode-watched-badge"><Icon name="Check" size={13} /> Watched</span>}
+          {progress && !watched && progress.position > 0 && <span className="mv-episode-progress" aria-hidden="true"><span style={{ width: percent + "%" }} /></span>}
+        </span>
+        <span className="mv-episode-info">
+          <span className="mv-episode-kicker">S{episode.Season} E{episode.Number}{episode.Rating ? " · ★ " + episode.Rating.toFixed(1) + " TMDB" : ""}{episode.Date ? " · " + episode.Date : ""}{episode.Runtime > 0 ? " · " + episode.Runtime + " min" : ""}</span>
+          <b>{episode.Name || "Untitled episode"}</b>
+          {episode.Overview && <span className="mv-episode-overview">{episode.Overview}</span>}
+          {progress && !watched && progress.position > 0 && <span className="mv-episode-resume">Resume at {formatClock(progress.position)}</span>}
+        </span>
+      </button>
+      <button type="button" className="mv-episode-watched-toggle" aria-label={(watched ? "Mark unwatched: " : "Mark watched: ") + media.Name + " S" + episode.Season + " E" + episode.Number} onClick={onToggleWatched}>
+        <Icon name="Check" size={14} /><span>{watched ? "Mark unwatched" : "Mark watched"}</span>
+      </button>
+    </article>
+  );
+}
+
+function DetailsView({ api, profile, id, initial, history, saved, favorites, onToggleSaved, onToggleFavorite, onEpisodeProgress, onWatch, onClose, onBack, onPerson, onOpenRelated, onPlayTrailer, language = "en" }: {
+  api: Accounts; profile?: string; id: string; initial?: MediaRecord; history: Map<string, { position: number; duration: number; completed: boolean; series?: string }>;
+  saved: string[]; onToggleSaved: (id: string, media?: MediaRecord) => void; favorites: string[]; onToggleFavorite: (id: string, media?: MediaRecord) => void; onEpisodeProgress?: (id: string, entry: LocalProgress | null) => void; onWatch?: (target: WatchTarget) => void; onClose: () => void; onBack?: () => void;
   onOpenRelated?: (id: string) => void; onPlayTrailer?: (trailer: TrailerRecord, trailers: TrailerRecord[], title: string) => void;
-  onPerson?: (id: string, name?: string, profile?: string) => void; onManageAddons?: () => void;
-  language?: string; sourceSort?: "best" | "name" | "provider";
+  onPerson?: (id: string, name?: string, profile?: string) => void;
+  language?: string;
 }) {
   const kind = mediaKind(id);
   const detailsQuery: Browse = { kind, feed: "details", id: mediaNumber(id), page: 1, language };
@@ -552,23 +542,16 @@ function DetailsView({ api, profile, id, initial, account, guestAddons, history,
   const [seasonLoading, setSeasonLoading] = useState(false);
   const [seasonError, setSeasonError] = useState("");
   const [seasonReload, setSeasonReload] = useState(0);
-  const [selectedEpisode, setSelectedEpisode] = useState<Chapter>();
-  const [sources, setSources] = useState<Array<{ provider: string; name: string; url?: string; kind: string; detail?: string }> | null>(null);
-  const [sourcesLoading, setSourcesLoading] = useState(false);
-  const [sourcesError, setSourcesError] = useState("");
-  const [sourcesEmpty, setSourcesEmpty] = useState<"" | "no-providers" | "none">("");
   const [expanded, setExpanded] = useState(false);
-  const [sourceOrder, setSourceOrder] = useState<"best" | "name" | "provider">(sourceSort);
-  useEffect(() => { setSourceOrder(sourceSort); }, [sourceSort]);
+  const [episodeView, setEpisodeView] = useState<"shelf" | "list">("shelf");
+  const [episodeLimit, setEpisodeLimit] = useState(24);
+  const episodeShelfRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setSeason(undefined);
     setSeasonItems([]);
     setSeasonError("");
-    setSelectedEpisode(undefined);
-    setSources(null);
-    setSourcesError("");
-    setSourcesEmpty("");
     setExpanded(false);
+    setEpisodeView("shelf");
   }, [id]);
   useEffect(() => {
     const seasons = media?.Seasons ?? [];
@@ -578,6 +561,7 @@ function DetailsView({ api, profile, id, initial, account, guestAddons, history,
   useEffect(() => {
     if (!season && season !== 0) return;
     const control = new AbortController();
+    setEpisodeLimit(24);
     setSeasonLoading(true);
     setSeasonError("");
     discover({ kind: "tv", feed: "details", id: mediaNumber(id), season, page: 1, language }, control.signal).then(
@@ -595,51 +579,60 @@ function DetailsView({ api, profile, id, initial, account, guestAddons, history,
     );
     return () => control.abort();
   }, [season, id, api, profile, language, seasonReload]);
-  async function resolveSources(episode?: Chapter) {
-    setSelectedEpisode(episode);
-    setSources(null); setSourcesEmpty(""); setSourcesLoading(true); setSourcesError("");
-    const streamType = kind === "tv" ? "series" : "movie";
-    const streamId = id.replace(/^tmdb:/, "");
-    try {
-      if (isTauri()) {
-        let addons: LocalAddon[] = [];
-        if (profile) {
-          try {
-            const list = await api.community<CommunityEntry[]>(profile, { action: "list" });
-            addons = list.map((entry) => ({ origin: entry.origin, manifest: entry.manifest, enabled: entry.enabled }));
-          } catch (e) { setSources([]); setSourcesError(errorMessage(e)); return; }
-        } else if (guestAddons) addons = guestAddons;
-        const playbackAddons = addons.filter((addon) => addon.enabled && addonSupports(addon.manifest, "stream"));
-        if (!playbackAddons.length) { setSources([]); setSourcesEmpty("no-providers"); return; }
-        const local = await resolveAddonStreams(playbackAddons, streamType, streamId, account, { imdbId: media?.IMDB ?? undefined, season: episode?.Season, episode: episode?.Number });
-        setSources(local);
-        if (!local.length) setSourcesEmpty("none");
-        return;
-      }
-      if (!profile) { setSources([]); setSourcesError("Sign in to resolve server-configured playback sources. Use the desktop app to install guest add-ons locally."); return; }
-      const list = await api.streams(profile, streamType, streamId);
-      setSources(list);
-      if (!list.length) setSourcesEmpty("none");
-    } catch (e) { setSources([]); setSourcesError(errorMessage(e)); }
-    finally { setSourcesLoading(false); }
+  const seasons = media?.Seasons ?? [];
+  const selectedSeasonInfo = seasons.find((item) => item.Season === season);
+  function chooseSeason(value: number) {
+    if (value === season) return;
+    setSeason(value);
   }
-  async function playSource(url: string) {
-    if (!isTauri()) { window.open(url, "_blank", "noopener,noreferrer"); return; }
-    try {
-      const progressKey = selectedEpisode ? id + ":s" + selectedEpisode.Season + ":e" + selectedEpisode.Number : id;
-      const progress = history.get(progressKey);
-      const title = (media?.Name ?? "Video") + (selectedEpisode ? " S" + selectedEpisode.Season + " E" + selectedEpisode.Number : "");
-      if (onPlayStream) { onPlayStream(url, progressKey, title, resumeSeconds(progress)); return; }
-      await invoke("play_stream", { url, start: resumeSeconds(progress), external: localStorage.getItem("movirune:external") === "yes" });
-      onClose();
-    } catch { setSourcesError("Unable to open this source. It may be unavailable, unsupported, or rejected by the secure transport policy."); }
+  function moveSeasonFocus(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? 0 : event.key === "End" ? seasons.length - 1 : event.key === "ArrowRight" ? Math.min(seasons.length - 1, index + 1) : Math.max(0, index - 1);
+    if (next < 0 || next >= seasons.length) return;
+    chooseSeason(seasons[next].Season);
+    const sibling = event.currentTarget.parentElement?.children.item(next) as HTMLElement | null;
+    sibling?.focus();
   }
-  const progress = history.get(id);
+  function scrollEpisodeShelf(direction: 1 | -1) {
+    const node = episodeShelfRef.current;
+    if (!node) return;
+    const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    node.scrollBy({ left: direction * Math.max(340, node.clientWidth * 0.82), behavior: reduce ? "auto" : "smooth" });
+  }
+  function watchTarget(episode?: Chapter): WatchTarget | undefined {
+    if (!media) return undefined;
+    const ep = episode ? {
+      season: episode.Season, number: episode.Number, title: episode.Name || "Episode " + episode.Number, id: episode.ID !== undefined ? String(episode.ID) : undefined,
+      overview: episode.Overview || undefined, still: artwork(episode.Still, "still") || undefined,
+      runtime: episode.Runtime > 0 ? episode.Runtime : undefined, date: episode.Date || undefined, rating: episode.Rating ?? null,
+    } : undefined;
+    return {
+      key: ep ? id + ":s" + ep.season + ":e" + ep.number : id, sourceKind: "tmdb", mediaId: id, mediaType: kind === "tv" ? "series" : "movie",
+      title: media.Name, overview: media.Overview, logo: artwork(media.Logo, "logo") || undefined, backdrop: artwork(media.Backdrop, "backdrop") || undefined,
+      originalLanguage: media.Language || undefined, anime: Boolean(media.Anime), imdbId: media.IMDB || undefined, episode: ep,
+    };
+  }
+  function openEpisode(episode: Chapter) {
+    const target = watchTarget(episode);
+    if (target) onWatch?.(target);
+  }
+  function toggleEpisodeWatched(episode: Chapter) {
+    if (!onEpisodeProgress || !media) return;
+    const epId = id + ":s" + episode.Season + ":e" + episode.Number;
+    const p = history.get(epId);
+    const runtime = episode.Runtime > 0 ? episode.Runtime * 60 : 3600;
+    onEpisodeProgress(epId, p?.completed ? null : { name: media.Name + " S" + episode.Season + "E" + episode.Number, position: runtime, duration: runtime, completed: true });
+  }
+  const heroEpisode = kind === "tv" ? (seasonItems[0]?.Episodes ?? [])[0] : undefined;
+  const heroProgressKey = heroEpisode ? id + ":s" + heroEpisode.Season + ":e" + heroEpisode.Number : id;
+  const heroProgress = history.get(heroProgressKey);
   if (loading && !media) return <div className="mv-detail-page"><PageBackButton onClick={onClose ?? onBack ?? (() => undefined)} /><div className="mv-detail-hero mv-detail-loading-hero"><div className="mv-hero-copy"><span className="mv-skeleton-line short" /><span className="mv-skeleton-line title" /><span className="mv-skeleton-line" /><div className="mv-skeleton-actions"><span /><span /><span /></div></div></div><section className="mv-section"><SkeletonCards count={8} /></section></div>;
   if (error || !media) return <div className="mv-detail-page"><button className="mv-btn" onClick={onClose ?? onBack}><Icon name="Back" /> Back</button><div className="mv-empty-state"><h2>Could not load title</h2><p>{error || "This title is no longer available."}</p></div></div>;
   const backdrop = artwork(media.Backdrop, "backdrop");
   const episodes = seasonItems[0]?.Episodes ?? [];
-  const sortedSources = sources ? [...sources].sort((a, b) => sourceOrder === "name" ? a.name.localeCompare(b.name) : sourceOrder === "provider" ? (a.provider + a.name).localeCompare(b.provider + b.name) : 0) : sources;
+  const visibleEpisodes = episodes.slice(0, episodeLimit);
+  const selectedSeasonLabel = selectedSeasonInfo?.Name || (season === 0 ? "Specials" : season !== undefined ? "Season " + season : "Episodes");
   return (
     <div className="mv-detail-page">
       <PageBackButton onClick={onClose ?? onBack ?? (() => undefined)} />
@@ -658,68 +651,81 @@ function DetailsView({ api, profile, id, initial, account, guestAddons, history,
           <p className={expanded ? "" : "clamped"}>{media.Overview}</p>
           {media.Overview?.length > 240 && <button className="mv-link" onClick={() => setExpanded(!expanded)}>{expanded ? "Show less" : "Read more"}</button>}
           <div className="mv-actions">
-            <button className="mv-btn primary" onClick={() => void resolveSources()}><Icon name="Play" /> {progress && !progress.completed ? "Resume" : "Play"}</button>
+            <button className="mv-btn primary" onClick={() => { const target = watchTarget(heroEpisode); if (target) onWatch?.(target); }}><Icon name="Play" /> {heroProgress && !heroProgress.completed && heroProgress.position > 0 ? "Resume watching" : "Watch now"}</button>
             <button className={"mv-btn" + (saved.includes(id) ? " active" : "")} onClick={() => onToggleSaved(id, media)}><Icon name="Plus" /> {saved.includes(id) ? "In watchlist" : "Add to watchlist"}</button>
             <button className={"mv-btn" + (favorites.includes(id) ? " active" : "")} onClick={() => onToggleFavorite(id, media)}><Icon name="Heart" /> {favorites.includes(id) ? "Favorited" : "Favorite"}</button>
           </div>
         </div>
       </section>
       {loading && <section className="mv-section mv-detail-progressive"><div className="mv-section-head"><h2>More details</h2></div><SkeletonCards count={8} /></section>}
-      {sources !== null || sourcesLoading || sourcesError ? (
-        <section className="mv-section mv-sources-section" aria-label="Playback sources">
-          <div className="mv-section-head"><h2>Sources{selectedEpisode ? " · S" + selectedEpisode.Season + " E" + selectedEpisode.Number : ""}</h2>{sources && sources.length > 1 && <label className="mv-field inline">Sort<select value={sourceOrder} onChange={(e) => setSourceOrder(e.currentTarget.value as typeof sourceOrder)}><option value="best">Provider order</option><option value="name">Source name</option><option value="provider">Provider</option></select></label>}</div>
-          {sourcesLoading && <div className="mv-source-status" role="status" aria-busy="true"><p>Checking enabled playback providers…</p></div>}
-          {sourcesError && !sourcesLoading && <div className="mv-source-status error" role="alert"><p>{sourcesError}</p><button type="button" className="mv-btn" onClick={() => void resolveSources(selectedEpisode)}>Retry source discovery</button></div>}
-          {sources && sources.length === 0 && !sourcesLoading && !sourcesError && sourcesEmpty === "no-providers" && (
-            <div className="mv-source-empty">
-              <h3>No playback provider is enabled</h3>
-              <p>{profile ? "Enable a streaming provider on this profile in Add-ons to discover sources for this title." : "Install and enable a streaming add-on in Add-ons to discover sources for this title."}</p>
-              <div className="mv-actions"><button type="button" className="mv-btn" onClick={() => void resolveSources(selectedEpisode)}>Retry source discovery</button>{onManageAddons && <button type="button" className="mv-btn primary" onClick={onManageAddons}>Manage Add-ons</button>}</div>
-            </div>
-          )}
-          {sources && sources.length === 0 && !sourcesLoading && !sourcesError && sourcesEmpty === "none" && (
-            <div className="mv-source-empty">
-              <h3>No sources available for this {selectedEpisode ? "episode" : "title"}</h3>
-              <p>The enabled playback providers did not return a source for this {selectedEpisode ? "episode" : "title"}. Try discovery again or review another provider.</p>
-              <div className="mv-actions"><button type="button" className="mv-btn" onClick={() => void resolveSources(selectedEpisode)}>Retry source discovery</button>{onManageAddons && <button type="button" className="mv-btn" onClick={onManageAddons}>Manage Add-ons</button>}</div>
-            </div>
-          )}
-          {sortedSources && sortedSources.length > 0 && <>
-            {!sortedSources.some(sourcePlayable) && <div className="mv-source-status"><p>Sources were returned, but none use a transport supported by the native player.</p></div>}
-            <SourceGroups sources={sortedSources} onPlay={(source) => void playSource(source.url!)} />
-          </>}
-        </section>
-      ) : null}
       {kind === "tv" && media.Seasons?.length ? (
-        <section className="mv-section">
-          <div className="mv-section-head"><h2>Episodes{episodes.length ? " · " + episodes.length : ""}</h2>
-            <label className="mv-field inline mv-season-select">Season
-              <select value={season ?? 0} onChange={(e) => setSeason(Number(e.target.value))}>
-                {media.Seasons.map((s) => <option key={s.Season} value={s.Season}>{s.Name || "Season " + s.Season}{s.EpisodeCount ? " · " + s.EpisodeCount + " episodes" : ""}{s.Date ? " · " + s.Date.slice(0, 4) : ""}</option>)}
-              </select>
-            </label>
-          </div>
-          {seasonError ? <div className="mv-inline-error" role="alert">Episodes could not be loaded: {seasonError} <button type="button" className="mv-btn compact" onClick={() => setSeasonReload((value) => value + 1)}>Retry</button></div> : seasonLoading ? <SkeletonCards count={4} /> : episodes.length ? <div className="mv-episode-list">{episodes.map((ep) => {
-            const epId = id + ":s" + ep.Season + ":e" + ep.Number;
-            const p = history.get(epId);
-            const runtime = ep.Runtime > 0 ? ep.Runtime * 60 : 3600;
-            return (
-              <article className="mv-episode" key={epId}>
-                {artwork(ep.Still, "still") ? <img loading="lazy" decoding="async" src={artwork(ep.Still, "still")} alt="" /> : <div className="mv-art-fallback">S{ep.Season} E{ep.Number}</div>}
-                <div>
-                  <small>Episode {ep.Number}{ep.Date ? " · " + ep.Date : ""}{ep.Runtime ? " · " + ep.Runtime + " min" : ""}{p?.completed ? " · Watched" : p?.position ? " · " + formatClock(p.position) + " watched" : ""}</small>
-                  <b>{ep.Number} · {ep.Name || "Untitled episode"}</b>
-                  {ep.Overview && <p>{ep.Overview}</p>}
-                  {p && !p.completed && <span className="mv-progress-label">Resume at {formatClock(p.position)}</span>}
-                  <div className="mv-actions mv-episode-actions">
-                    <button type="button" className="mv-btn primary" onClick={() => void resolveSources(ep)}><Icon name="Play" size={15} /> {p && !p.completed ? "Resume" : "Find sources"}</button>
-                    {onEpisodeProgress && <button type="button" className="mv-btn" onClick={() => onEpisodeProgress(epId, p?.completed ? null : { name: media.Name + " S" + ep.Season + "E" + ep.Number, position: runtime, duration: runtime, completed: true })}>{p?.completed ? "Mark unwatched" : "Mark watched"}</button>}
-                  </div>
+        <>
+          <section className="mv-section mv-season-section" aria-label="Seasons">
+            <div className="mv-section-head">
+              <h2>Seasons{seasons.length ? " · " + seasons.length : ""}</h2>
+              {seasons.length > 12 && <label className="mv-field inline mv-season-select">Jump to season<select aria-label="Season selector" value={season ?? 0} onChange={(event) => chooseSeason(Number(event.currentTarget.value))}>{seasons.map((item) => <option key={item.Season} value={item.Season}>{item.Name || (item.Season === 0 ? "Specials" : "Season " + item.Season)}{item.EpisodeCount ? " · " + item.EpisodeCount + " episodes" : ""}{item.Date ? " · " + item.Date.slice(0, 4) : ""}</option>)}</select></label>}
+            </div>
+            <div className="mv-season-shelf" role="listbox" aria-label="Select season" aria-orientation="horizontal">
+              {seasons.map((item, index) => {
+                const selected = item.Season === season;
+                const poster = artwork(item.Poster, "poster");
+                const name = item.Name || (item.Season === 0 ? "Specials" : "Season " + item.Season);
+                return (
+                  <button type="button" role="option" aria-selected={selected} tabIndex={selected || (season === undefined && index === 0) ? 0 : -1} key={item.Season} className={"mv-season-card" + (selected ? " selected" : "")} onClick={() => chooseSeason(item.Season)} onKeyDown={(event) => moveSeasonFocus(event, index)} title={name}>
+                    <span className="mv-season-poster">
+                      {poster ? <img loading="lazy" decoding="async" src={poster} alt="" referrerPolicy="no-referrer" /> : <span className="mv-season-poster-fallback" aria-hidden="true"><Icon name="Series" size={24} /><small>{item.Season === 0 ? "S0" : "S" + item.Season}</small></span>}
+                      {selected && <span className="mv-season-selected" aria-hidden="true"><Icon name="Check" size={14} /></span>}
+                    </span>
+                    <b>{name}</b>
+                    <small>{item.EpisodeCount ? item.EpisodeCount + " episode" + (item.EpisodeCount === 1 ? "" : "s") : "Episode count unavailable"}{item.Date ? " · " + item.Date.slice(0, 4) : ""}</small>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+          <section className="mv-section mv-episodes-section" aria-label="Episodes">
+            <div className="mv-section-head">
+              <div><h2>Episodes{episodes.length ? " · " + episodes.length : ""}</h2><span className="mv-section-note">{selectedSeasonLabel}{selectedSeasonInfo?.Date ? " · " + selectedSeasonInfo.Date.slice(0, 4) : ""}</span></div>
+              <div className="mv-episode-tools">
+                <button type="button" className="mv-btn compact" onClick={() => setEpisodeView((value) => value === "shelf" ? "list" : "shelf")}>{episodeView === "shelf" ? "List view" : "Shelf view"}</button>
+                {episodeView === "shelf" && <div className="mv-episode-nav"><button type="button" className="mv-icon-btn" aria-label="Previous episodes" title="Previous episodes" onClick={() => scrollEpisodeShelf(-1)}><Icon name="Chevron" size={18} /></button><button type="button" className="mv-icon-btn" aria-label="Next episodes" title="Next episodes" onClick={() => scrollEpisodeShelf(1)}><Icon name="Chevron" size={18} /></button></div>}
+              </div>
+            </div>
+            {seasonError ? <div className="mv-inline-error" role="alert">Episodes could not be loaded: {seasonError} <button type="button" className="mv-btn compact" onClick={() => setSeasonReload((value) => value + 1)}>Retry</button></div> : seasonLoading ? (
+              episodeView === "shelf" ? <div className="mv-episode-shelf" aria-hidden="true">{[0, 1, 2, 3].map((item) => <span className="mv-episode-skeleton" key={item} />)}</div> : <SkeletonCards count={4} />
+            ) : episodes.length ? (
+              episodeView === "shelf" ? (
+                <div className="mv-episode-shelf" ref={episodeShelfRef}>
+                  {visibleEpisodes.map((ep) => {
+                    const epId = id + ":s" + ep.Season + ":e" + ep.Number;
+                    return <EpisodeCard key={epId} media={media} episode={ep} progress={history.get(epId)} onWatch={openEpisode} onToggleWatched={() => toggleEpisodeWatched(ep)} />;
+                  })}
                 </div>
-              </article>
-            );
-          })}</div> : <div className="mv-empty-compact"><div><h3>No episodes in this season</h3><p>{media.Seasons.find((s) => s.Season === season)?.Name || "This season"} has no released episodes.</p></div></div>}
-        </section>
+              ) : (
+                <div className="mv-episode-list mv-episode-list-compact">
+                  {visibleEpisodes.map((ep) => {
+                    const epId = id + ":s" + ep.Season + ":e" + ep.Number;
+                    const p = history.get(epId);
+                    return (
+                      <article className="mv-episode-resume-row" key={epId}>
+                        <button type="button" className="mv-episode-open" onClick={() => openEpisode(ep)} aria-label={"Watch now " + media.Name + " S" + ep.Season + " E" + ep.Number}>
+                          <span className="mv-episode-fade" aria-hidden="true" />
+                          <span className="mv-episode-kicker">S{ep.Season} E{ep.Number}{ep.Date ? " · " + ep.Date : ""}{ep.Runtime > 0 ? " · " + ep.Runtime + " min" : ""}</span>
+                          <b>{ep.Number} · {ep.Name || "Untitled episode"}</b>
+                          {p && !p.completed && p.position > 0 && <span className="mv-episode-resume">Resume at {formatClock(p.position)}</span>}
+                        </button>
+                        <button type="button" className="mv-episode-watched-toggle" onClick={() => toggleEpisodeWatched(ep)} aria-label={(p?.completed ? "Mark unwatched: " : "Mark watched: ") + media.Name + " S" + ep.Season + " E" + ep.Number}><Icon name="Check" size={14} /><span>{p?.completed ? "Mark unwatched" : "Mark watched"}</span></button>
+                      </article>
+                    );
+                  })}
+                </div>
+              )
+            ) : (
+              <div className="mv-empty-compact"><div><h3>No episodes in this season</h3><p>{selectedSeasonLabel} has no released episodes.</p></div></div>
+            )}
+            {episodes.length > episodeLimit && <div className="mv-pagination"><button type="button" className="mv-btn" onClick={() => setEpisodeLimit((value) => value + 24)}>Show more episodes ({episodes.length - episodeLimit} remaining)</button></div>}
+          </section>
+        </>
       ) : null}
       {media.Cast?.length ? (
         <section className="mv-section mv-cast-section">
@@ -1056,7 +1062,7 @@ function ContinueWatching({ store, guest, api, profile, onOpen }: { store: Profi
           const media = names[entry.id];
           const percent = Math.round((entry.position / entry.duration) * 100);
           return (
-            <button key={entry.id} className="mv-continue-card" onClick={() => onOpen(entry.id)}>
+            <button key={entry.id} className="mv-continue-card" aria-label={"Resume watching " + (media?.Name ?? entry.name)} onClick={() => onOpen(entry.id)}>
               <span className="mv-continue-art">
                 {media ? artwork(media.Backdrop, "backdrop") || artwork(media.Poster) ? <img src={artwork(media.Backdrop, "backdrop") || artwork(media.Poster)} alt="" /> : <span className="mv-art-fallback"><Icon name="Play" /></span> : <span className="mv-art-fallback"><Icon name="Play" /></span>}
                 <span className="mv-progress"><span style={{ width: percent + "%" }} /></span>
@@ -1309,26 +1315,19 @@ function AddonCataloguePage({ addon, catalog, account, onOpen, onBack }: {
   );
 }
 
-function AddonDetailsPage({ addon, initial, account, history, onPlayStream, onBack, onManageAddons }: {
+function AddonDetailsPage({ addon, initial, account, history, onWatch, onBack }: {
   addon: LocalAddon; initial: AddonMeta; account?: string;
   history: Map<string, { position: number; duration: number; completed: boolean; series?: string }>;
-  onPlayStream: (url: string, id: string, title: string, start: number) => void; onBack: () => void; onManageAddons?: () => void;
+  onWatch: (target: WatchTarget) => void; onBack: () => void;
 }) {
   const [meta, setMeta] = useState<AddonMeta>(initial);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [season, setSeason] = useState<number>();
-  const [selectedVideo, setSelectedVideo] = useState<AddonVideo>();
-  const [sources, setSources] = useState<ResolvedSource[] | null>(null);
-  const [sourcesLoading, setSourcesLoading] = useState(false);
-  const [sourcesError, setSourcesError] = useState("");
-  const [sourcesStarted, setSourcesStarted] = useState(false);
-  const [sourcesEmpty, setSourcesEmpty] = useState<"" | "disabled" | "no-stream" | "none">("");
-  const [sourceTarget, setSourceTarget] = useState("");
-  const [subtitleCount, setSubtitleCount] = useState<number | null>(null);
+  const [animeExpanded, setAnimeExpanded] = useState(false);
   useEffect(() => {
     let active = true;
-    setMeta(initial); setLoading(true); setError(""); setSeason(undefined); setSelectedVideo(undefined); setSources(null); setSourcesStarted(false); setSourcesError(""); setSourcesEmpty(""); setSubtitleCount(null);
+    setMeta(initial); setLoading(true); setError(""); setSeason(undefined);
     if (!addonSupports(addon.manifest, "meta", initial.type, initial.originalId)) { setLoading(false); return; }
     fetchAddonMeta(addon, initial.type, initial.originalId, account).then(
       (result) => { if (active) { setMeta(result); setLoading(false); } },
@@ -1341,33 +1340,27 @@ function AddonDetailsPage({ addon, initial, account, history, onPlayStream, onBa
     if (season === undefined && seasons.length) setSeason(seasons.find((value) => value > 0) ?? seasons[0]);
   }, [seasons, season]);
   const episodes = useMemo(() => meta.videos.filter((video) => video.season === season), [meta.videos, season]);
-  async function resolveSources(video?: AddonVideo) {
-    setSelectedVideo(video);
-    setSourcesStarted(true);
-    const targetId = video?.id ?? meta.originalId;
-    setSourceTarget(targetId); setSourcesLoading(true); setSourcesError(""); setSourcesEmpty(""); setSources(null); setSubtitleCount(null);
-    if (!addon.enabled) { setSources([]); setSourcesEmpty("disabled"); setSourcesLoading(false); return; }
-    if (!addonSupports(addon.manifest, "stream", meta.type, targetId)) { setSources([]); setSourcesEmpty("no-stream"); setSourcesLoading(false); return; }
-    try {
-      const list = await fetchAddonStreams(addon, meta.type, targetId, account);
-      setSources(list);
-      if (!list.length) setSourcesEmpty("none");
-    } catch (failure) { setSources([]); setSourcesError(errorMessage(failure)); }
-    finally { setSourcesLoading(false); }
-    if (addonSupports(addon.manifest, "subtitles", meta.type, targetId)) {
-      fetchAddonSubtitles(addon, meta.type, targetId, account).then((items) => setSubtitleCount(items.length), () => setSubtitleCount(0));
-    } else setSubtitleCount(null);
+  function targetFor(video?: AddonVideo): WatchTarget {
+    const sourceId = video?.id ?? meta.originalId;
+    const key = addonSourceId(addon.manifest.id, meta.type, sourceId);
+    return {
+      key, sourceKind: "addon", mediaId: key, mediaType: meta.type, title: meta.name, overview: meta.description,
+      logo: meta.logo || undefined, backdrop: meta.background || undefined, sourceBaseId: sourceId, addon,
+      episode: video ? {
+        season: video.season, number: video.episode, title: video.title, id: video.id, overview: video.overview,
+        still: artwork(video.thumbnail, "still") || undefined,
+        runtime: video.runtime ? Number(video.runtime.replace(/[^0-9]/g, "")) || undefined : undefined,
+        date: video.released || undefined, rating: null,
+      } : undefined,
+    };
   }
-  function play(source: SourceLike) {
-    if (!source.url || !sourcePlayable(source)) return;
-    const key = addonSourceId(addon.manifest.id, meta.type, sourceTarget || meta.originalId);
-    const progress = history.get(key);
-    const suffix = selectedVideo ? " S" + selectedVideo.season + " E" + selectedVideo.episode : "";
-    onPlayStream(source.url, key, meta.name + suffix, resumeSeconds(progress));
+  function openWatch(video?: AddonVideo) {
+    onWatch(targetFor(video));
   }
+  const heroEpisode = meta.type === "series" ? (episodes[0] ?? meta.videos[0]) : undefined;
+  const heroKey = addonSourceId(addon.manifest.id, meta.type, heroEpisode?.id ?? meta.originalId);
+  const heroProgress = history.get(heroKey);
   const backdrop = meta.background;
-  const sourceProgress = history.get(addonSourceId(addon.manifest.id, meta.type, sourceTarget || meta.originalId));
-  const sourcePlayLabel = sourceProgress && !sourceProgress.completed ? "Resume" : "Play";
   return (
     <div className="mv-detail-page mv-addon-detail-page">
       <PageBackButton onClick={onBack} />
@@ -1383,63 +1376,31 @@ function AddonDetailsPage({ addon, initial, account, history, onPlayStream, onBa
             {meta.runtime && <span>{meta.runtime}</span>}
             {meta.genres.slice(0, 4).map((genre) => <span key={genre}>{genre}</span>)}
           </div>
-          {meta.description && <p>{meta.description}</p>}
+          {meta.description && <p className={animeExpanded ? "" : "clamped"}>{meta.description}</p>}
+          {meta.description?.length > 240 && <button type="button" className="mv-link" onClick={() => setAnimeExpanded((value) => !value)}>{animeExpanded ? "Show less" : "Read more"}</button>}
           {error && <div className="mv-inline-error" role="alert">Metadata refresh failed; showing catalogue summary. {error}</div>}
-          <div className="mv-actions"><button type="button" className="mv-btn primary" onClick={() => void resolveSources(selectedVideo)}><Icon name="Play" /> {selectedVideo ? "Find episode sources" : "Find sources"}</button>{meta.poster && <span className="mv-addon-poster-thumb"><img src={meta.poster} alt="" /></span>}</div>
+          <div className="mv-actions"><button type="button" className="mv-btn primary" onClick={() => openWatch(heroEpisode)}><Icon name="Play" /> {heroProgress && !heroProgress.completed && heroProgress.position > 0 ? "Resume watching" : "Watch now"}</button>{meta.poster && <span className="mv-addon-poster-thumb"><img src={meta.poster} alt="" /></span>}</div>
         </div>
       </section>
       {meta.type === "series" && seasons.length > 0 && (
         <section className="mv-section">
-          <div className="mv-section-head"><h2>Episodes{episodes.length ? " · " + episodes.length : ""}</h2><label className="mv-field inline mv-season-select">Season<select value={season ?? 0} onChange={(event) => setSeason(Number(event.currentTarget.value))}>{seasons.map((value) => <option key={value} value={value}>{value === 0 ? "Specials" : "Season " + value}</option>)}</select></label></div>
+          <div className="mv-section-head"><h2>Episodes{episodes.length ? " · " + episodes.length : ""}</h2>{seasons.length > 12 && <label className="mv-field inline mv-season-select">Jump to season<select aria-label="Season selector" value={season ?? 0} onChange={(event) => setSeason(Number(event.currentTarget.value))}>{seasons.map((value) => <option key={value} value={value}>{value === 0 ? "Specials" : "Season " + value}</option>)}</select></label>}</div>
+          {seasons.length > 1 && <div className="mv-season-shelf mv-addon-season-shelf" role="listbox" aria-label="Select season" aria-orientation="horizontal">{seasons.map((value) => { const selected = value === season; return <button type="button" role="option" aria-selected={selected} className={"mv-season-card mv-addon-season-card" + (selected ? " selected" : "")} key={value} onClick={() => setSeason(value)}><span className="mv-season-poster"><span className="mv-season-poster-fallback" aria-hidden="true"><Icon name="Series" size={24} /><small>{value === 0 ? "S0" : "S" + value}</small></span>{selected && <span className="mv-season-selected" aria-hidden="true"><Icon name="Check" size={14} /></span>}</span><b>{value === 0 ? "Specials" : "Season " + value}</b><small>{(meta.videos.filter((video) => video.season === value).length) + " episode" + (meta.videos.filter((video) => video.season === value).length === 1 ? "" : "s")}</small></button>; })}</div>}
           {episodes.length ? <div className="mv-episode-list">{episodes.map((video) => {
             const key = addonSourceId(addon.manifest.id, "series", video.id);
             const progress = history.get(key);
             return <article className="mv-episode" key={video.id}>
               {artwork(video.thumbnail, "still") ? <img loading="lazy" decoding="async" src={artwork(video.thumbnail, "still")} alt="" /> : <div className="mv-art-fallback">S{video.season} E{video.episode}</div>}
               <div><small>Episode {video.episode}{video.released ? " · " + video.released : ""}{video.runtime ? " · " + video.runtime : ""}{progress?.completed ? " · Watched" : progress?.position ? " · " + formatClock(progress.position) + " watched" : ""}</small><b>{video.episode} · {video.title}</b>{video.overview && <p>{video.overview}</p>}{progress && !progress.completed && <span className="mv-progress-label">Resume at {formatClock(progress.position)}</span>}
-                <div className="mv-actions mv-episode-actions"><button type="button" className="mv-btn primary" onClick={() => void resolveSources(video)}><Icon name="Play" size={15} /> {progress && !progress.completed ? "Resume" : "Find sources"}</button></div></div>
+                <div className="mv-actions mv-episode-actions"><button type="button" className="mv-btn primary" onClick={() => openWatch(video)}><Icon name="Play" size={15} /> {progress && !progress.completed && progress.position > 0 ? "Resume watching" : "Watch now"}</button></div></div>
             </article>;
           })}</div> : <div className="mv-empty-compact"><div><h3>No episodes in this season</h3><p>The provider did not return episodes for this season.</p></div></div>}
         </section>
       )}
-      {sourcesStarted || sourcesLoading || sourcesError ? (
-        <section className="mv-section mv-sources-section" aria-label="Playback sources">
-          <div className="mv-section-head"><h2>Sources{selectedVideo ? " · S" + selectedVideo.season + " E" + selectedVideo.episode : ""}</h2>{subtitleCount !== null && <span className="mv-section-note">{subtitleCount} subtitle{edition(subtitleCount)} listed · remote subtitle playback not enabled in this build</span>}</div>
-          {sourcesLoading && <div className="mv-source-status" role="status" aria-busy="true"><p>Checking {addon.manifest.name} for playback sources…</p></div>}
-          {sourcesError && !sourcesLoading && <div className="mv-source-status error" role="alert"><p>{sourcesError}</p><button type="button" className="mv-btn" onClick={() => void resolveSources(selectedVideo)}>Retry source discovery</button></div>}
-          {sources && sources.length === 0 && !sourcesLoading && !sourcesError && sourcesEmpty === "disabled" && (
-            <div className="mv-source-empty">
-              <h3>This provider is disabled on this profile</h3>
-              <p>Enable the provider in Add-ons to resolve playback sources for this title.</p>
-              <div className="mv-actions">{onManageAddons && <button type="button" className="mv-btn primary" onClick={onManageAddons}>Manage Add-ons</button>}<button type="button" className="mv-btn" onClick={() => void resolveSources(selectedVideo)}>Retry source discovery</button></div>
-            </div>
-          )}
-          {sources && sources.length === 0 && !sourcesLoading && !sourcesError && sourcesEmpty === "no-stream" && (
-            <div className="mv-source-empty">
-              <h3>No playback sources declared</h3>
-              <p>{addon.manifest.name} does not expose a stream resource. It may still provide catalogues, metadata or subtitles, but it cannot supply natively playable sources.</p>
-              <div className="mv-actions">{onManageAddons && <button type="button" className="mv-btn primary" onClick={onManageAddons}>Manage Add-ons</button>}</div>
-            </div>
-          )}
-          {sources && sources.length === 0 && !sourcesLoading && !sourcesError && sourcesEmpty === "none" && (
-            <div className="mv-source-empty">
-              <h3>No sources available for this {selectedVideo ? "episode" : "title"}</h3>
-              <p>{addon.manifest.name} did not return a source for this {selectedVideo ? "episode" : "title"}. Try discovery again or review another provider.</p>
-              <div className="mv-actions"><button type="button" className="mv-btn" onClick={() => void resolveSources(selectedVideo)}>Retry source discovery</button>{onManageAddons && <button type="button" className="mv-btn" onClick={onManageAddons}>Manage Add-ons</button>}</div>
-            </div>
-          )}
-          {sources && sources.length > 0 && <>
-            {!sources.some(sourcePlayable) && <div className="mv-source-status"><p>Sources were returned, but none use a transport supported by the native player.</p></div>}
-            <SourceGroups sources={sources} playLabel={sourcePlayLabel} onPlay={(source) => play(source)} />
-          </>}
-        </section>
-      ) : null}
       {loading && !meta.videos.length && <section className="mv-section"><SkeletonCards count={6} /></section>}
     </div>
   );
 }
-function edition(count: number) { return count === 1 ? "" : "s"; }
-
 function AnimeView({ api, profile, saved, language, onOpen, onToggleSaved, onViewAll }: {
   api: Accounts; profile?: string; saved: string[]; language: string; onOpen: (m: MediaRecord) => void; onToggleSaved: (id: string, media?: MediaRecord) => void; onViewAll: (title: string, query: Browse) => void;
 }) {
@@ -2095,13 +2056,14 @@ export default function AppV3() {
   const [searchPeopleLoading, setSearchPeopleLoading] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState("");
-  const [playing, setPlaying] = useState<{ id: string; title: string; source: string; start?: number }>();
+  const [playing, setPlaying] = useState<{ id: string; title: string; source: string; start?: number; episode?: string; overview?: string; logo?: string; backdrop?: string; provider?: string; quality?: string }>();
+  const [watchTarget, setWatchTarget] = useState<WatchTarget>();
   const [, setTick] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollMemory = useRef(new Map<string, number>());
   const lastScroll = useRef(0);
   const previousView = useRef<string>();
-  const mainViewKey = playing ? "player" : addonDetail ? "addon-detail:" + addonDetail.addon.manifest.id + ":" + addonDetail.initial.id : addonCatalogueView ? "addon-catalogue:" + addonCatalogueView.addon.manifest.id + ":" + addonCatalogueView.catalog.id : personId ? "person:" + personId : detailId ? "detail:" + detailId : catalogueView ? "catalogue:" + JSON.stringify(catalogueView.query) : page;
+  const mainViewKey = addonDetail ? "addon-detail:" + addonDetail.addon.manifest.id + ":" + addonDetail.initial.id : addonCatalogueView ? "addon-catalogue:" + addonCatalogueView.addon.manifest.id + ":" + addonCatalogueView.catalog.id : personId ? "person:" + personId : detailId ? "detail:" + detailId : catalogueView ? "catalogue:" + JSON.stringify(catalogueView.query) : page;
   useEffect(() => {
     if (stage !== "main") return;
     const main = document.getElementById("movirune-main");
@@ -2725,7 +2687,7 @@ export default function AppV3() {
     pushView(); setPage(item); setCatalogueView(undefined); setAddonCatalogueView(undefined); setAddonDetail(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined);
   }
   useEffect(() => {
-    const onBack = (event: KeyboardEvent) => { if (event.altKey && event.key === "ArrowLeft" && stage === "main") { event.preventDefault(); goBack(); } };
+    const onBack = (event: KeyboardEvent) => { if (event.altKey && event.key === "ArrowLeft" && stage === "main") { event.preventDefault(); if (watchTarget) setWatchTarget(undefined); else goBack(); } };
     window.addEventListener("keydown", onBack);
     return () => window.removeEventListener("keydown", onBack);
   });
@@ -2739,7 +2701,7 @@ export default function AppV3() {
   const navItems: Page[] = kidsMode ? ["Home", "Discover", "Movies", "Series", "Anime"] : ["Home", "Discover", "Search", "Movies", "Series", "Anime", "My Library", "Add-ons"];
 
   return (
-    <div className={"mv-app " + (sidebarOpen ? "sidebar-expanded" : "sidebar-collapsed")}>
+    <div className={"mv-app " + (sidebarOpen ? "sidebar-expanded" : "sidebar-collapsed") + (watchTarget ? " watch-open" : "") + (playing ? " player-open" : "")}>
       <aside className={"mv-sidebar" + (sidebarOpen ? " expanded" : "")} aria-label="Primary navigation">
         <div className="mv-sidebar-top">
           <button type="button" className="mv-sidebar-brand" aria-label="Movirune home" onClick={() => navigatePage("Home")}><Logo compact={!sidebarOpen} /></button>
@@ -2761,22 +2723,16 @@ export default function AppV3() {
       </aside>
       <main className="mv-main" id="movirune-main">
         {toast && <div className="mv-toast" role="status">{toast}<IconButton label="Dismiss notification" title="Dismiss" className="mv-toast-close" onClick={() => setToast("")}><Icon name="Close" size={16} /></IconButton></div>}
-        {playing ? (
-          <Library
-            stream={{ id: playing.id, name: playing.title, title: playing.title, source: playing.source, start: playing.start, close: () => setPlaying(undefined) }}
-            onProgress={(id, entry) => handleProgress(id, entry)}
-            onPlayerActive={() => undefined}
-          />
-        ) : kidsMode && !["Home", "Discover", "Movies", "Series", "Anime"].includes(page as string) ? (
+        {kidsMode && !["Home", "Discover", "Movies", "Series", "Anime"].includes(page as string) ? (
           <div className="mv-page"><div className="mv-empty-compact"><div><h3>Not available in Kids mode</h3><p>Search, library administration, add-ons and settings are disabled for Kids profiles. Ask a parent to exit Kids mode.</p><button type="button" className="mv-btn" onClick={() => { setParentalOpen(true); setParentalPassword(""); setParentalError(""); }}>Exit Kids mode</button></div></div></div>
         ) : addonDetail ? (
-          <AddonDetailsPage addon={addonDetail.addon} initial={addonDetail.initial} account={session?.account} history={store ? store.view.history : new Map(Object.entries(guest.progress).map(([key, value]) => [key, value]))} onPlayStream={(url, id, title, start) => { if (isTauri()) setPlaying({ id, title, source: url, start }); else window.open(url, "_blank", "noopener,noreferrer"); }} onBack={goBack} onManageAddons={() => { setAddonDetail(undefined); navigatePage("Add-ons"); }} />
+          <AddonDetailsPage addon={addonDetail.addon} initial={addonDetail.initial} account={session?.account} history={store ? store.view.history : new Map(Object.entries(guest.progress).map(([key, value]) => [key, value]))} onWatch={setWatchTarget} onBack={goBack} />
         ) : addonCatalogueView ? (
           <AddonCataloguePage addon={addonCatalogueView.addon} catalog={addonCatalogueView.catalog} account={session?.account} onOpen={openAddonMeta} onBack={goBack} />
         ) : personId && discoveryApi ? (
           <PersonDetailsPage api={discoveryApi} profile={profileId} personId={personId} initial={personInitial} onBack={goBack} onOpenMedia={(id) => { pushView(); setPersonId(undefined); setPersonInitial(undefined); setDetailSummary(undefined); setDetailId(id); }} />
         ) : detailId && discoveryApi ? (
-          <DetailsView api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} account={session?.account} guestAddons={guest.addons} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={(id, media) => void toggleSaved(id, media)} onToggleFavorite={(id, media) => void toggleFavorite(id, media)} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onPlayStream={(url, id, title, start) => setPlaying({ id, title, source: url, start })} onClose={goBack} onManageAddons={() => navigatePage("Add-ons")} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
+          <DetailsView api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={(id, media) => void toggleSaved(id, media)} onToggleFavorite={(id, media) => void toggleFavorite(id, media)} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onWatch={setWatchTarget} onClose={goBack} language={preferredLanguage} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
         ) : catalogueView && discoveryApi ? (
           <CatalogueView api={discoveryApi} profile={profileId} title={catalogueView.title} query={catalogueView.query} saved={saved} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} onBack={goBack} />
         ) : page === "Home" ? (
@@ -2871,7 +2827,7 @@ export default function AppV3() {
                 return <article className="mv-history-row" key={entry.id}>
                   <div className="mv-history-thumb">{media && (media.Backdrop || media.Poster) ? <img loading="lazy" decoding="async" src={artwork(media.Backdrop, "backdrop") || artwork(media.Poster)} alt="" /> : <span className="mv-art-fallback"><Icon name="Play" size={20} /></span>}{percent > 0 && !entry.completed && <span className="mv-progress"><span style={{ width: percent + "%" }} /></span>}</div>
                   <div><b>{title}</b><small>{entry.completed ? "Watched" : entry.position > 0 ? formatClock(entry.position) + " of " + formatClock(entry.duration) : "In history"}{"series" in entry && entry.series ? " · " + entry.series : ""}</small></div>
-                  <div className="mv-actions"><button type="button" className="mv-btn primary" onClick={() => openById(entry.id)}>{entry.completed ? "View details" : "Resume"}</button><button type="button" className="mv-btn" onClick={() => openById(entry.id)}>Details</button><button type="button" className="mv-btn ghost" onClick={() => handleProgress(entry.id, null)}>Remove</button></div>
+                  <div className="mv-actions"><button type="button" className="mv-btn primary" onClick={() => openById(entry.id)}>{entry.completed ? "View details" : "Resume watching"}</button><button type="button" className="mv-btn" onClick={() => openById(entry.id)}>Details</button><button type="button" className="mv-btn ghost" onClick={() => handleProgress(entry.id, null)}>Remove</button></div>
                 </article>;
               })}</div>}
             </section></div>}
@@ -2887,6 +2843,35 @@ export default function AppV3() {
           <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} />
         ) : null}
       </main>
+      {watchTarget && (
+        <WatchPage
+          target={watchTarget}
+          progress={store ? store.view.history.get(watchTarget.key) : guest.progress[watchTarget.key]}
+          account={session?.account}
+          profile={profileId}
+          api={api}
+          guestAddons={guest.addons}
+          preferredAudio={currentPrefs.audio}
+          preferredSubtitles={currentPrefs.subtitles}
+          hidden={Boolean(playing)}
+          onClose={() => setWatchTarget(undefined)}
+          onManageAddons={() => { setWatchTarget(undefined); navigatePage("Add-ons"); }}
+          onPlay={(source, start) => {
+            if (!source.url) return;
+            if (!isTauri()) { window.open(source.url, "_blank", "noopener,noreferrer"); return; }
+            const target = watchTarget;
+            const ep = target.episode;
+            setPlaying({ id: target.key, title: target.title, source: source.url, start, episode: ep ? "S" + ep.season + " E" + ep.number + " · " + ep.title : undefined, overview: ep?.overview ?? target.overview, logo: target.logo, backdrop: ep?.still || target.backdrop, provider: source.provider, quality: source.resolution });
+          }}
+        />
+      )}
+      {playing && (
+        <Library
+          stream={{ id: playing.id, name: playing.title, title: playing.title, source: playing.source, start: playing.start, episode: playing.episode, overview: playing.overview, logo: playing.logo, backdrop: playing.backdrop, provider: playing.provider, quality: playing.quality, close: () => setPlaying(undefined) }}
+          onProgress={(id, entry) => handleProgress(id, entry)}
+          onPlayerActive={() => undefined}
+        />
+      )}
       {parentalOpen && (
         <Modal title="Exit Kids mode" onClose={() => { setParentalOpen(false); setParentalPassword(""); setParentalError(""); }} footer={
           <>
