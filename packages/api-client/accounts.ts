@@ -348,6 +348,7 @@ export type PersonCredit = {
   overview?: string;
   popularity: number;
   rating: number | null;
+  anime?: boolean;
 };
 export type PersonSearchResult = {
   id: string;
