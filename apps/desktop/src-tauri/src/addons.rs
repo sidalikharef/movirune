@@ -42,10 +42,10 @@ fn host_for(raw: &str) -> Result<String> {
     {
         return Err(400);
     }
-    if let Some(port) = url.port() {
-        if port != 443 {
-            return Err(400);
-        }
+    if let Some(port) = url.port()
+        && port != 443
+    {
+        return Err(400);
     }
     let host = url.host_str().ok_or(400u16)?.to_ascii_lowercase();
     if host.is_empty()
@@ -96,11 +96,11 @@ pub async fn addon_fetch(url: String) -> Result<String> {
         .map_err(|_| 502u16)?;
     let mut pinned: Option<SocketAddr> = None;
     for address in addresses {
-        if let IpAddr::V4(ip) = address.ip() {
-            if public_ip(ip) {
-                pinned = Some(SocketAddr::new(IpAddr::V4(ip), 443));
-                break;
-            }
+        if let IpAddr::V4(ip) = address.ip()
+            && public_ip(ip)
+        {
+            pinned = Some(SocketAddr::new(IpAddr::V4(ip), 443));
+            break;
         }
     }
     let pinned = pinned.ok_or(502u16)?;
