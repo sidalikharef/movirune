@@ -3,6 +3,27 @@
 use tauri::Manager;
 #[cfg(target_os = "linux")]
 mod account;
+#[cfg(target_os = "linux")]
+mod addons;
+#[cfg(not(target_os = "linux"))]
+mod addons {
+    #[tauri::command]
+    pub async fn addon_fetch(_url: String) -> Result<String, u16> {
+        Err(501)
+    }
+    #[tauri::command]
+    pub async fn addon_secret_set(_scope: String, _key: String, _value: String) -> Result<(), u16> {
+        Err(501)
+    }
+    #[tauri::command]
+    pub async fn addon_secret_lookup(_scope: String, _key: String) -> Result<String, u16> {
+        Err(501)
+    }
+    #[tauri::command]
+    pub async fn addon_secret_delete(_scope: String, _key: String) -> Result<(), u16> {
+        Err(501)
+    }
+}
 mod guest;
 #[cfg(target_os = "linux")]
 mod surface;
@@ -303,6 +324,10 @@ fn allow_window_commands(
         "allow-choose-local-file",
         "allow-play-local",
         "allow-play-stream",
+        "allow-addon-fetch",
+        "allow-addon-secret-set",
+        "allow-addon-secret-lookup",
+        "allow-addon-secret-delete",
     ] {
         capability = capability.permission(permission);
     }
@@ -371,7 +396,11 @@ fn main() {
             local_mp4,
             choose_local_file,
             play_local,
-            play_stream
+            play_stream,
+            addons::addon_fetch,
+            addons::addon_secret_set,
+            addons::addon_secret_lookup,
+            addons::addon_secret_delete
         ])
         .build(tauri::generate_context!())
         .expect("desktop runtime failed")
