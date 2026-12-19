@@ -297,6 +297,12 @@ export type Browse = {
   genre?: number;
   year?: number;
   language?: string;
+  sort?: "popularity.desc" | "vote_average.desc" | "primary_release_date.desc" | "first_air_date.desc" | "release_date.desc";
+  status?: number;
+  voteMin?: number;
+  from?: string;
+  to?: string;
+  extraGenre?: number;
 };
 export type Chapter = {
   Name: string;
