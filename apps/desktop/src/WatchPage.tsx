@@ -59,6 +59,12 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
 function playable(source: { kind: string; url?: string }) {
   return source.kind === "https" && Boolean(source.url && /^https:\/\//.test(source.url));
 }
+function transportLabel(source: { transport?: string; kind: string }) {
+  if (!playable(source)) return source.kind === "info" ? "Information only" : "Unsupported transport";
+  if (source.transport === "hls") return "HLS adaptive · playable";
+  if (source.transport === "dash") return "DASH adaptive · playable";
+  return "HTTPS progressive · playable";
+}
 function failureMessage(error: unknown) {
   if (error instanceof Error && error.message) return error.message.slice(0, 200);
   return "Provider request failed. Refresh or retry this provider.";
@@ -364,7 +370,7 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
                   {source.detail && <p className="mv-watch-source-detail" dir="auto">{source.detail}</p>}
                   {(source.audioLanguages?.length || source.subtitleLanguages?.length) ? <div className="mv-watch-languages">{languageSummary("Audio", source.audioLanguages)}{languageSummary("Subtitles", source.subtitleLanguages)}</div> : null}
                   {!technical.length && !source.detail && <p className="mv-watch-source-detail">Technical details not reported by this provider.</p>}
-                  <div className="mv-watch-source-meta"><span>{source.metadataSource === "player" ? "Confirmed by native player" : "Provider-reported"}</span><span>{supported ? "HTTPS progressive · playable" : source.kind === "info" ? "Information only" : "Unsupported transport"}</span></div>
+                  <div className="mv-watch-source-meta"><span>{source.metadataSource === "player" ? "Confirmed by native player" : "Provider-reported"}</span><span>{transportLabel(source)}</span></div>
                 </>;
                 return supported
                   ? <button type="button" className={"mv-watch-source" + (selectedKey === key ? " selected" : "")} key={key + ":" + index} aria-label={"Play " + source.name + " from " + (source.provider || providerName(source.providerKey)) + (source.resolution ? " " + source.resolution : "")} onClick={() => startPlayback(source)}>{content}</button>

@@ -161,7 +161,7 @@ export function addonPlaybackSummary(manifest: ManifestInfo): { declaresStream: 
   }
   return {
     declaresStream: true,
-    text: "Declares playback sources. Native playback supports direct HTTPS progressive media URLs only; HLS/DASH adaptive streams, torrent/P2P sources, external links and YouTube sources are reported as unsupported.",
+    text: "Declares playback sources. Native playback supports direct HTTPS progressive media and authorized HLS/DASH adaptive streams after transport validation; torrent/P2P sources, external links and YouTube sources are reported as unsupported.",
   };
 }
 
@@ -437,6 +437,15 @@ function languageList(value: unknown): string[] {
   return Array.from(new Set(parts)).slice(0, 16);
 }
 
+export function sourceTransport(rawUrl?: string): "progressive" | "hls" | "dash" {
+  if (!rawUrl) return "progressive";
+  try {
+    const path = new URL(rawUrl).pathname.toLowerCase();
+    if (/\.m3u8?$/.test(path)) return "hls";
+    if (/\.mpd$/.test(path)) return "dash";
+  } catch { /* default */ }
+  return "progressive";
+}
 export type SourceMetadata = Pick<ResolvedSource, "resolution" | "hdr" | "videoCodec" | "audioCodec" | "audioChannels" | "size" | "sizeBytes" | "audioLanguages" | "subtitleLanguages" | "flags">;
 function streamField(stream: Record<string, unknown>, keys: string[]): unknown {
   for (const key of keys) if (stream[key] !== undefined && stream[key] !== null && stream[key] !== "") return stream[key];
@@ -565,7 +574,6 @@ function mediaUrlSupported(raw: string): { url?: string; reason?: string } {
   if (raw.includes("@") || (url.port && url.port !== "443")) return { reason: "Source URL uses unsupported credentials or port." };
   const host = url.hostname.toLowerCase();
   if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal") || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return { reason: "Private or local source hosts are blocked." };
-  if (/\.(m3u8|mpd)$/i.test(url.pathname)) return { reason: "HLS/DASH transport is not supported in this alpha." };
   return { url: url.href };
 }
 
@@ -585,7 +593,7 @@ export async function fetchAddonStreams(addon: LocalAddon, type: "movie" | "seri
     const meta = { providerId: addon.manifest.id, metadataSource: "provider" as const, ...sourceMetadata(stream) };
     if (typeof stream.url === "string" && stream.url) {
       const checked = mediaUrlSupported(stream.url);
-      if (checked.url) out.push({ provider: addon.manifest.name, name, url: checked.url, kind: "https", detail: combined, ...meta });
+      if (checked.url) out.push({ provider: addon.manifest.name, name, url: checked.url, kind: "https", detail: combined, transport: sourceTransport(checked.url), ...meta });
       else out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, checked.reason].filter(Boolean).join(" · "), ...meta });
     } else if (stream.infoHash) {
       out.push({ provider: addon.manifest.name, name, kind: "unsupported", detail: [combined, "P2P/torrent stream is not supported"].filter(Boolean).join(" · "), ...meta });

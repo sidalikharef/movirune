@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addonPlaybackSummary, addonSourceId, addonStreamRequestId, addonSupports, canonicalLanguage, languageDisplayName, languageFlag, parseAddonSourceId, sourceMetadata, validPublicManifestUrl, validateManifest } from "../apps/desktop/src/addonTransport.ts";
+import { addonPlaybackSummary, addonSourceId, addonStreamRequestId, addonSupports, canonicalLanguage, languageDisplayName, languageFlag, parseAddonSourceId, sourceMetadata, sourceTransport, validPublicManifestUrl, validateManifest } from "../apps/desktop/src/addonTransport.ts";
 
 test("Stremio manifest compatibility, unknown optional resources and config mapping", () => {
   const manifest = validateManifest({
@@ -49,8 +49,8 @@ test("manifest review sanitizes remote URLs and distinguishes playback compatibi
   assert.equal(addonPlaybackSummary(validateManifest(base)).declaresStream, false);
   const stream = validateManifest({ ...base, resources: ["stream"], catalogs: [] });
   assert.equal(addonPlaybackSummary(stream).declaresStream, true);
-  assert.match(addonPlaybackSummary(stream).text, /direct HTTPS progressive media URLs only/i);
-  assert.match(addonPlaybackSummary(stream).text, /HLS\/DASH.*torrent.*YouTube/i);
+  assert.match(addonPlaybackSummary(stream).text, /direct HTTPS progressive media and authorized HLS\/DASH/i);
+  assert.match(addonPlaybackSummary(stream).text, /torrent\/P2P sources, external links and YouTube/i);
   assert.equal(validPublicManifestUrl("https://provider.example/a/../manifest.json"), false);
 });
 
@@ -99,4 +99,10 @@ test("stream candidate requests prefer provider-declared IMDb IDs and preserve e
   assert.equal(addonStreamRequestId(addon, "series", "tmdb:tv:100", { imdbId: "tt0000100", season: 2, episode: 3 }), "tt0000100:2:3");
   assert.equal(addonStreamRequestId(addon, "movie", "tmdb:movie:1", { imdbId: "tt0000001" }), "tt0000001");
   assert.equal(addonStreamRequestId(addon, "movie", "tmdb:movie:1"), undefined);
+});
+
+test("source transport classification accepts HTTPS adaptive media and rejects non-HTTPS elsewhere", () => {
+  assert.equal(sourceTransport("https://cdn.example/master.m3u8?token=1"), "hls");
+  assert.equal(sourceTransport("https://cdn.example/manifest.mpd"), "dash");
+  assert.equal(sourceTransport("https://cdn.example/video.mkv"), "progressive");
 });
