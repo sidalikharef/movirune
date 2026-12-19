@@ -7,8 +7,10 @@ import {
   type Chapter,
   type CommunityEntry,
   type DeviceSession,
+  type ManifestInfo,
   type MediaRecord,
   type PersonCredit,
+  type ProviderState,
   type PersonDetails,
   type PersonSearchResult,
   type Profile,
@@ -17,7 +19,8 @@ import {
 import markUrl from "./mark.svg";
 import portraitUrl from "./assets/sid-ali-kharef.webp";
 import { nativeAccount } from "./nativeAccount";
-import { loadGuest, persistGuest, ProfileStore, defaults, resumeSeconds, type Guest, type LocalCollection, type LocalProgress } from "./local";
+import { loadGuest, persistGuest, ProfileStore, defaults, resumeSeconds, type Guest, type LocalAddon, type LocalCollection, type LocalProgress } from "./local";
+import { deleteAddonSecret, fetchManifestNative, loadAddonConfig, resolveAddonStreams, saveAddonConfig, saveAddonSecret, validateAddonConfig, type AddonConfigValues } from "./addonTransport";
 import { Library } from "./Library";
 import { FloatingTrailer } from "./Trailer";
 import { formatClock, remainingLabel, type TrailerRecord } from "./cinematic";
@@ -425,8 +428,8 @@ function Hero({ media, onDetails, onPlay, saved, onWatchlist }: {
   );
 }
 
-function DetailsView({ api, profile, id, initial, history, saved, favorites, onToggleSaved, onToggleFavorite, onEpisodeProgress, onClose, onBack, onPerson, onOpenRelated, onPlayTrailer, language = "en", sourceSort = "best" }: {
-  api: Accounts; profile?: string; id: string; initial?: MediaRecord; history: Map<string, { position: number; duration: number; completed: boolean; series?: string }>;
+function DetailsView({ api, profile, id, initial, account, guestAddons, history, saved, favorites, onToggleSaved, onToggleFavorite, onEpisodeProgress, onClose, onBack, onPerson, onOpenRelated, onPlayTrailer, language = "en", sourceSort = "best" }: {
+  api: Accounts; profile?: string; id: string; initial?: MediaRecord; account?: string; guestAddons?: LocalAddon[]; history: Map<string, { position: number; duration: number; completed: boolean; series?: string }>;
   saved: string[]; onToggleSaved: (id: string, media?: MediaRecord) => void; favorites: string[]; onToggleFavorite: (id: string, media?: MediaRecord) => void; onEpisodeProgress?: (id: string, entry: LocalProgress | null) => void; onClose: () => void; onBack?: () => void;
   onOpenRelated?: (id: string) => void; onPlayTrailer?: (trailer: TrailerRecord, trailers: TrailerRecord[], title: string) => void;
   onPerson?: (id: string, name?: string, profile?: string) => void;
@@ -484,11 +487,32 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
     return () => control.abort();
   }, [season, id, api, profile, language, seasonReload]);
   async function resolveSources(episode?: Chapter) {
-    if (!profile) { setSourcesError("Sign in to resolve authorized playback sources for this title. Local media remains available in guest mode."); return; }
     setSelectedEpisode(episode);
     setSourcesLoading(true); setSourcesError("");
+    const streamType = kind === "tv" ? "series" : "movie";
+    const streamId = id.replace(/^tmdb:/, "");
     try {
-      const list = await api.streams(profile, kind === "tv" ? "series" : "movie", id.replace(/^tmdb:/, ""));
+      if (isTauri()) {
+        let addons: LocalAddon[] = [];
+        if (profile) {
+          try {
+            const list = await api.community<CommunityEntry[]>(profile, { action: "list" });
+            addons = list.map((entry) => ({ origin: entry.origin, manifest: entry.manifest, enabled: entry.enabled }));
+          } catch { /* keep local guest path/fallback */ }
+        } else if (guestAddons) {
+          addons = guestAddons;
+        }
+        if (addons.length || !profile) {
+          const local = await resolveAddonStreams(addons, streamType, streamId, account);
+          if (local.length || !profile) {
+            setSources(local);
+            if (!local.length) setSourcesError(profile ? "No enabled authorized sources are configured for this " + (episode ? "episode" : "title") + "." : "No enabled guest sources are configured. Install a provider in Add-ons or sign in.");
+            return;
+          }
+        }
+      }
+      if (!profile) { setSourcesError("Sign in to resolve server-configured playback sources. Local media and guest-installed providers remain available."); return; }
+      const list = await api.streams(profile, streamType, streamId);
       setSources(list);
       if (!list.length) setSourcesError("No authorized sources are configured for this " + (episode ? "episode" : "title") + ".");
     } catch (e) { setSourcesError(errorMessage(e)); }
@@ -1133,68 +1157,175 @@ function howProvider(p: { id: string; name: string }): { icon: string; blurb: st
   return { icon: "Add-ons", blurb: "Declarative metadata or authorized source provider." };
 }
 
-function AddonsView({ api, profile, onToast }: { api: Accounts; profile: string; onToast: (message: string) => void }) {
+function configDefaults(manifest: ManifestInfo): AddonConfigValues {
+  const values: AddonConfigValues = {};
+  for (const field of manifest.configSchema ?? []) {
+    if (field.type === "boolean") values[field.key] = false;
+    else if (field.type === "multiselect") values[field.key] = [];
+    else values[field.key] = "";
+  }
+  return values;
+}
+
+function AddonConfigFields({ manifest, values, secrets, onValue, onSecret }: {
+  manifest: ManifestInfo; values: AddonConfigValues; secrets: Record<string, string>;
+  onValue: (key: string, value: string | boolean | string[]) => void; onSecret: (key: string, value: string) => void;
+}) {
+  if (!manifest.configSchema?.length) return null;
+  return (
+    <div className="mv-addon-config">
+      <h3>Configuration</h3>
+      <p className="mv-muted">Non-secret settings stay local to this account/device. Secret values are stored in the operating-system credential service and never sent to Movirune sync.</p>
+      {manifest.configSchema.map((field) => {
+        if (field.type === "boolean") return <label className="mv-switch-row" key={field.key}><span>{field.label}{field.description ? " · " + field.description : ""}</span><input type="checkbox" checked={Boolean(values[field.key])} onChange={(e) => onValue(field.key, e.currentTarget.checked)} /></label>;
+        if (field.type === "secret") return <label className="mv-field" key={field.key}>{field.label}{field.required ? " *" : ""}<input type="password" autoComplete="off" value={secrets[field.key] ?? ""} placeholder="Stored in OS credential service" onChange={(e) => onSecret(field.key, e.currentTarget.value)} />{field.description && <small className="mv-muted">{field.description}</small>}</label>;
+        if (field.type === "select") return <label className="mv-field" key={field.key}>{field.label}{field.required ? " *" : ""}<select value={String(values[field.key] ?? "")} onChange={(e) => onValue(field.key, e.currentTarget.value)}><option value="">Choose…</option>{(field.options ?? []).map((option) => <option key={option} value={option}>{option}</option>)}</select></label>;
+        if (field.type === "multiselect") {
+          const selected = Array.isArray(values[field.key]) ? values[field.key] as string[] : [];
+          return <div className="mv-field" key={field.key}><span>{field.label}{field.required ? " *" : ""}</span><div className="mv-chip-row">{(field.options ?? []).map((option) => <button type="button" key={option} className={"mv-chip" + (selected.includes(option) ? " active" : "")} aria-pressed={selected.includes(option)} onClick={() => onValue(field.key, selected.includes(option) ? selected.filter((item) => item !== option) : [...selected, option])}>{option}</button>)}</div></div>;
+        }
+        return <label className="mv-field" key={field.key}>{field.label}{field.required ? " *" : ""}<input type={field.type === "number" ? "number" : field.type === "url" ? "url" : "text"} value={String(values[field.key] ?? "")} placeholder={field.description || ""} onChange={(e) => onValue(field.key, e.currentTarget.value)} /></label>;
+      })}
+    </div>
+  );
+}
+
+function AddonsView({ api, profile, guest, onGuestChange, account, onToast }: {
+  api?: Accounts; profile?: string; guest: Guest; onGuestChange: (guest: Guest) => void; account?: string; onToast: (message: string) => void;
+}) {
+  const localMode = !api || !profile;
   const [registry, setRegistry] = useState<ProviderRegistry>();
   const [entries, setEntries] = useState<CommunityEntry[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!localMode);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [url, setUrl] = useState("");
-  const [preview, setPreview] = useState<import("@movirune/api-client").ManifestInfo>();
+  const [preview, setPreview] = useState<ManifestInfo>();
+  const [configValues, setConfigValues] = useState<AddonConfigValues>({});
+  const [secretValues, setSecretValues] = useState<Record<string, string>>({});
+  const [configOpen, setConfigOpen] = useState<{ origin: string; manifest: ManifestInfo }>();
   const [details, setDetails] = useState<{ type: "builtin" | "community"; id: string }>();
   const [removeTarget, setRemoveTarget] = useState<CommunityEntry>();
   const [testMessage, setTestMessage] = useState("");
   const refresh = useCallback(async () => {
+    if (localMode) { setLoading(false); setError(""); return; }
     setLoading(true); setError("");
     try {
-      const [r, list] = await Promise.all([api.providerRegistry(profile), api.community<CommunityEntry[]>(profile, { action: "list" })]);
+      const [r, list] = await Promise.all([api!.providerRegistry(profile!), api!.community<CommunityEntry[]>(profile!, { action: "list" })]);
       setRegistry(r); setEntries(Array.isArray(list) ? list : []);
     } catch (e) { setError(errorMessage(e)); }
     finally { setLoading(false); }
-  }, [api, profile]);
+  }, [api, profile, localMode]);
   useEffect(() => { void refresh(); }, [refresh]);
+  const displayRegistry: ProviderRegistry = localMode ? {
+    categories: [],
+    providers: (guest.providers ?? []).map((p): ProviderState => ({ id: p.id, name: p.name, kind: p.category, category: p.category, description: p.description, version: 1, builtin: p.builtin, enabled: p.enabled, installed: true, removed: p.removed, source: "builtin" })),
+  } : (registry ?? { providers: [], categories: [] });
+  const displayEntries: CommunityEntry[] = localMode ? (guest.addons ?? []).map((entry) => ({ manifest: entry.manifest, origin: entry.origin, checked: "", enabled: entry.enabled })) : entries;
   async function act(action: string, id?: string, extra: Record<string, unknown> = {}): Promise<boolean> {
+    if (!api || !profile) return false;
     setBusy(true); setError("");
     try {
-      const answer = await api.community<import("@movirune/api-client").ManifestInfo>(profile, { action, id, ...extra });
-      if (action === "preview") { setPreview(answer); return true; }
+      await api.community<ManifestInfo>(profile, { action, id, ...extra });
       await refresh();
       onToast(action === "install" ? "Add-on installed for this account. Enable it on the profiles that should use it." : action === "remove" ? "Add-on removed from the account." : "Add-on updated.");
       return true;
     } catch (e) { setError(errorMessage(e)); return false; }
     finally { setBusy(false); }
   }
+  function initConfig(manifest: ManifestInfo, origin: string) {
+    setConfigValues({ ...configDefaults(manifest), ...loadAddonConfig(account, origin) });
+    setSecretValues({});
+  }
+  async function prepareConfig(manifest: ManifestInfo, origin: string, values: AddonConfigValues, secrets: Record<string, string>): Promise<boolean> {
+    const issue = await validateAddonConfig(manifest, account, origin, values, secrets);
+    if (issue) { setError(issue); return false; }
+    try {
+      for (const field of manifest.configSchema ?? []) {
+        if (field.secret && secrets[field.key]) await saveAddonSecret(account, origin, field.key, secrets[field.key]);
+      }
+    } catch { setError("Secure OS credential storage is unavailable. Configure without secrets or check your system keyring."); return false; }
+    saveAddonConfig(account, origin, values);
+    return true;
+  }
+  async function previewUrl(raw: string) {
+    const value = raw.trim();
+    if (!value) return;
+    setBusy(true); setError("");
+    try {
+      const manifest = localMode ? await fetchManifestNative(value) : await api!.community<ManifestInfo>(profile!, { action: "preview", url: value });
+      setPreview(manifest); initConfig(manifest, value);
+      if (!localMode && manifest.id) setUrl(value);
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setBusy(false); }
+  }
+  async function installAddon() {
+    if (!preview || !url.trim()) return;
+    const origin = url.trim();
+    setBusy(true); setError("");
+    try {
+      if (!await prepareConfig(preview, origin, configValues, secretValues)) return;
+      if (localMode) {
+        onGuestChange({ ...guest, addons: [...(guest.addons ?? []).filter((entry) => entry.origin !== origin), { origin, manifest: preview, enabled: false }] });
+        onToast("Add-on installed locally on this device.");
+        setInstallOpen(false); setPreview(undefined); setUrl(""); setConfigValues({}); setSecretValues({});
+        return;
+      }
+      const ok = await act("install", preview.id, { url: origin });
+      if (ok) { setInstallOpen(false); setPreview(undefined); setUrl(""); setConfigValues({}); setSecretValues({}); }
+    } finally { setBusy(false); }
+  }
   async function toggleBuiltin(id: string, enabled: boolean) {
     setBusy(true); setError("");
-    try { await api.setProvider(profile, id, { enabled }); await refresh(); onToast(enabled ? "Provider enabled." : "Provider disabled."); }
-    catch (e) { setError(errorMessage(e)); }
+    try {
+      if (localMode) {
+        onGuestChange({ ...guest, providers: guest.providers.map((provider) => provider.id === id ? { ...provider, enabled } : provider) });
+        onToast(enabled ? "Provider enabled." : "Provider disabled.");
+      } else { await api!.setProvider(profile!, id, { enabled }); await refresh(); onToast(enabled ? "Provider enabled." : "Provider disabled."); }
+    } catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
   }
   async function toggleCommunity(entry: CommunityEntry) {
-    if (!entry.enabled && entry.manifest.needsConfig) { setDetails({ type: "community", id: entry.manifest.id }); setError("This provider requires configuration before it can be enabled. Secure provider configuration is not available in this build."); return; }
-    await act(entry.enabled ? "disable" : "enable", entry.manifest.id);
+    const nextEnabled = !entry.enabled;
+    if (nextEnabled) {
+      const config = { ...configDefaults(entry.manifest), ...loadAddonConfig(account, entry.origin) };
+      const issue = await validateAddonConfig(entry.manifest, account, entry.origin, config, {});
+      if (issue) { initConfig(entry.manifest, entry.origin); setConfigOpen({ origin: entry.origin, manifest: entry.manifest }); setError(issue + " Configure this provider before enabling it."); return; }
+    }
+    if (localMode) {
+      onGuestChange({ ...guest, addons: guest.addons.map((addon) => addon.origin === entry.origin ? { ...addon, enabled: nextEnabled } : addon) });
+      onToast(nextEnabled ? "Add-on enabled on this device." : "Add-on disabled on this device.");
+    } else { await act(nextEnabled ? "enable" : "disable", entry.manifest.id); }
+  }
+  async function removeAddon(target: CommunityEntry) {
+    if (localMode) {
+      onGuestChange({ ...guest, addons: guest.addons.filter((addon) => addon.origin !== target.origin) });
+      for (const field of target.manifest.configSchema ?? []) if (field.secret) await deleteAddonSecret(account, target.origin, field.key);
+      onToast("Add-on removed from this device.");
+      setRemoveTarget(undefined);
+    } else { await act("remove", target.manifest.id); setRemoveTarget(undefined); }
   }
   async function testConnection(entry: CommunityEntry) {
     setBusy(true); setError(""); setTestMessage("");
     try {
-      const checked = await api.community<import("@movirune/api-client").ManifestInfo>(profile, { action: "preview", url: entry.origin });
+      const checked = localMode ? await fetchManifestNative(entry.origin) : await api!.community<ManifestInfo>(profile!, { action: "preview", url: entry.origin });
       setTestMessage("Connection successful · " + checked.name + " v" + checked.version);
     } catch (e) { setTestMessage("Connection failed: " + errorMessage(e)); }
     finally { setBusy(false); }
   }
-  const selectedBuiltin = details?.type === "builtin" ? registry?.providers.find((p) => p.id === details.id) : undefined;
-  const selectedCommunity = details?.type === "community" ? entries.find((e) => e.manifest.id === details.id) : undefined;
+  const selectedBuiltin = details?.type === "builtin" ? displayRegistry.providers.find((p) => p.id === details.id) : undefined;
+  const selectedCommunity = details?.type === "community" ? displayEntries.find((e) => e.manifest.id === details.id) : undefined;
   return (
     <div className="mv-page mv-addons-view">
-      <div className="mv-page-head"><div><h1>Add-ons</h1><p>Manage metadata, catalogue and authorized playback extensions.</p></div>
-        <button className="mv-btn primary" onClick={() => { setInstallOpen(true); setPreview(undefined); setUrl(""); setError(""); }}><Icon name="Plus" size={16} /> Install add-on</button></div>
+      <div className="mv-page-head"><div><h1>Add-ons</h1><p>{localMode ? "Install and configure compatible providers locally for guest use on this device." : "Manage metadata, catalogue and authorized playback extensions across your account."}</p></div>
+        <button className="mv-btn primary" onClick={() => { setInstallOpen(true); setPreview(undefined); setUrl(""); setError(""); setConfigValues({}); setSecretValues({}); }}><Icon name="Plus" size={16} /> Install add-on</button></div>
       {error && <div className="mv-inline-error" role="alert">{error}</div>}
       <section className="mv-section">
-        <div className="mv-section-head"><h2>Installed</h2><span className="mv-section-note">Installed once for this account · enable separately per profile</span></div>
+        <div className="mv-section-head"><h2>Installed</h2><span className="mv-section-note">{localMode ? "Guest add-ons are stored locally on this device" : "Installed once for this account · enable separately per profile"}</span></div>
         {loading ? <SkeletonCards count={3} /> : (
           <div className="mv-provider-list">
-            {registry?.providers.map((p) => {
+            {displayRegistry.providers.map((p) => {
               const meta = howProvider(p);
               return (
                 <article className="mv-provider-row" key={p.id}>
@@ -1205,12 +1336,11 @@ function AddonsView({ api, profile, onToast }: { api: Accounts; profile: string;
                   <details className="mv-provider-menu"><summary aria-label={"Actions for " + p.name} title="Provider actions"><Icon name="More" size={18} /></summary><div className="mv-provider-menu-list">
                     <button type="button" onClick={() => { setDetails({ type: "builtin", id: p.id }); setTestMessage(""); }}>View details</button>
                     {p.removed && <button type="button" onClick={() => void toggleBuiltin(p.id, true)}>Restore</button>}
-                    {!p.removed && !p.builtin && <button type="button" onClick={() => { setRemoveTarget(entries.find((e) => e.manifest.id === p.id)); setDetails(undefined); }}>Uninstall</button>}
                   </div></details>
                 </article>
               );
             })}
-            {entries.map((entry) => {
+            {displayEntries.map((entry) => {
               const meta = howProvider({ id: entry.manifest.id, name: entry.manifest.name });
               const category = entry.manifest.resources.includes("stream") ? "Playback source" : entry.manifest.resources.includes("subtitles") ? "Subtitles" : entry.manifest.resources.includes("catalog") ? "Catalogue" : "Metadata";
               return (
@@ -1221,6 +1351,7 @@ function AddonsView({ api, profile, onToast }: { api: Accounts; profile: string;
                   <button type="button" role="switch" aria-checked={entry.enabled} aria-label={(entry.enabled ? "Disable on this profile " : "Enable on this profile ") + entry.manifest.name} className={"mv-provider-switch" + (entry.enabled ? " on" : "")} disabled={busy} onClick={() => void toggleCommunity(entry)}><span /></button>
                   <details className="mv-provider-menu"><summary aria-label={"Actions for " + entry.manifest.name} title="Provider actions"><Icon name="More" size={18} /></summary><div className="mv-provider-menu-list">
                     <button type="button" onClick={() => { setDetails({ type: "community", id: entry.manifest.id }); setTestMessage(""); }}>View details</button>
+                    {(entry.manifest.configSchema?.length ?? 0) > 0 && <button type="button" onClick={() => { initConfig(entry.manifest, entry.origin); setConfigOpen({ origin: entry.origin, manifest: entry.manifest }); }}>Configure</button>}
                     <button type="button" onClick={() => void testConnection(entry)}>Test connection</button>
                     <button type="button" className="danger" onClick={() => { setRemoveTarget(entry); setDetails(undefined); }}>Uninstall</button>
                   </div></details>
@@ -1229,7 +1360,7 @@ function AddonsView({ api, profile, onToast }: { api: Accounts; profile: string;
             })}
           </div>
         )}
-        {!loading && entries.length === 0 && (
+        {!loading && displayEntries.length === 0 && (
           <div className="mv-empty-compact mv-addons-empty"><div><h3>Extend Movirune</h3><p>Install a compatible declarative provider from a public HTTPS manifest URL.</p><button type="button" className="mv-btn primary" onClick={() => { setInstallOpen(true); setPreview(undefined); setUrl(""); }}><Icon name="Plus" size={16} /> Install add-on</button></div></div>
         )}
       </section>
@@ -1237,22 +1368,31 @@ function AddonsView({ api, profile, onToast }: { api: Accounts; profile: string;
       {installOpen && (
         <Modal title="Install add-on" onClose={() => { setInstallOpen(false); setError(""); }}>
           {!preview ? (
-            <form className="mv-form" onSubmit={(e) => { e.preventDefault(); if (url.trim()) void act("preview", undefined, { url: url.trim() }); }}>
+            <form className="mv-form" onSubmit={(e) => { e.preventDefault(); void previewUrl(url); }}>
               <label className="mv-field">Manifest URL<input autoFocus type="url" required value={url} placeholder="https://provider.example/manifest.json" onChange={(e) => setUrl(e.currentTarget.value)} /></label>
-              <p className="mv-muted">Enter a direct HTTPS URL ending in /manifest.json. Movirune checks public network access, certificate, size and schema before showing capabilities.</p>
+              <p className="mv-muted">Enter a direct HTTPS URL ending in /manifest.json. {localMode ? "Guest manifests are validated and stored locally on this device." : "Installed once for your account and available to all profiles."} Public network access, certificate, size and schema are checked before review.</p>
               {error && <div className="mv-inline-error" role="alert">{error}</div>}
-              <div className="mv-actions"><button className="mv-btn primary" disabled={busy || !url.trim()}>{busy ? "Reviewing…" : "Review manifest"}</button><button type="button" className="mv-btn" onClick={() => setInstallOpen(false)}>Cancel</button></div>
+              <div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => setInstallOpen(false)}>Cancel</button><button className="mv-btn primary" disabled={busy || !url.trim()}>{busy ? "Reviewing…" : "Review manifest"}</button></div>
             </form>
           ) : (
             <div className="mv-form">
               <div className="mv-provider-review-head"><span className="mv-provider-icon category-community"><Icon name="Add-ons" size={20} /></span><div><h3>{preview.name} <small>v{preview.version}</small></h3><p>{preview.author || "Unknown author"} · Manifest v{preview.manifestVersion ?? 1}</p></div></div>
               <p>{preview.description}</p>
               <dl className="mv-details"><div><dt>Media types</dt><dd>{preview.types.join(", ")}</dd></div><div><dt>Resources</dt><dd>{preview.resources.join(", ")}</dd></div><div><dt>Permissions</dt><dd>{(preview.permissions ?? []).length ? preview.permissions!.join(", ") : "No extra permissions"}</dd></div><div><dt>Platforms</dt><dd>{(preview.platforms ?? []).length ? preview.platforms!.join(", ") : "Default"}</dd></div><div><dt>Origin</dt><dd>{url}</dd></div></dl>
-              {preview.configSchema?.length ? <div className="mv-inline-error">Configuration required ({preview.configSchema.map((f) => f.label).join(", ")}). Secure configuration and OS credential storage are not available in this build, so this provider cannot be enabled yet.</div> : null}
+              <AddonConfigFields manifest={preview} values={configValues} secrets={secretValues} onValue={(key, value) => setConfigValues((current) => ({ ...current, [key]: value }))} onSecret={(key, value) => setSecretValues((current) => ({ ...current, [key]: value }))} />
               {error && <div className="mv-inline-error" role="alert">{error}</div>}
-              <div className="mv-actions"><button type="button" className="mv-btn" onClick={() => { setPreview(undefined); setError(""); }}>Back</button><button type="button" className="mv-btn primary" disabled={busy || preview.needsConfig} onClick={() => void act("install", preview.id, { url: url.trim() }).then((ok) => { if (ok) { setInstallOpen(false); setPreview(undefined); } })}>Install add-on</button><button type="button" className="mv-btn ghost" onClick={() => setInstallOpen(false)}>Cancel</button></div>
+              <div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => { setPreview(undefined); setError(""); }}>Back</button><button type="button" className="mv-btn primary" disabled={busy} onClick={() => void installAddon()}>{busy ? "Installing…" : "Install add-on"}</button><button type="button" className="mv-btn ghost" onClick={() => setInstallOpen(false)}>Cancel</button></div>
             </div>
           )}
+        </Modal>
+      )}
+      {configOpen && (
+        <Modal title={"Configure " + configOpen.manifest.name} onClose={() => { setConfigOpen(undefined); setError(""); }}>
+          <form className="mv-form" onSubmit={(e) => { e.preventDefault(); void (async () => { setBusy(true); const ok = await prepareConfig(configOpen.manifest, configOpen.origin, configValues, secretValues); setBusy(false); if (ok) { onToast("Provider configuration saved."); setConfigOpen(undefined); setError(""); } })(); }}>
+            <AddonConfigFields manifest={configOpen.manifest} values={configValues} secrets={secretValues} onValue={(key, value) => setConfigValues((current) => ({ ...current, [key]: value }))} onSecret={(key, value) => setSecretValues((current) => ({ ...current, [key]: value }))} />
+            {error && <div className="mv-inline-error" role="alert">{error}</div>}
+            <div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => { setConfigOpen(undefined); setError(""); }}>Cancel</button><button className="mv-btn primary" disabled={busy}>Save configuration</button></div>
+          </form>
         </Modal>
       )}
       {details && (selectedBuiltin || selectedCommunity) && (
@@ -1260,16 +1400,16 @@ function AddonsView({ api, profile, onToast }: { api: Accounts; profile: string;
           {selectedBuiltin ? (
             <div className="mv-form"><p>{selectedBuiltin.description}</p><dl className="mv-details"><div><dt>Category</dt><dd>{selectedBuiltin.category}</dd></div><div><dt>Version</dt><dd>{selectedBuiltin.version}</dd></div><div><dt>Type</dt><dd>Built-in provider</dd></div><div><dt>Status</dt><dd>{selectedBuiltin.removed ? "Removed" : selectedBuiltin.enabled ? "Enabled" : "Disabled"}</dd></div></dl></div>
           ) : selectedCommunity ? (
-            <div className="mv-form"><p>{selectedCommunity.manifest.description}</p><dl className="mv-details"><div><dt>Version</dt><dd>{selectedCommunity.manifest.version}</dd></div><div><dt>Author</dt><dd>{selectedCommunity.manifest.author || "Community"}</dd></div><div><dt>Resources</dt><dd>{selectedCommunity.manifest.resources.join(", ")}</dd></div><div><dt>Permissions</dt><dd>{(selectedCommunity.manifest.permissions ?? []).join(", ") || "None"}</dd></div><div><dt>Manifest URL</dt><dd>{selectedCommunity.origin}</dd></div><div><dt>Last checked</dt><dd>{selectedCommunity.checked ? new Date(selectedCommunity.checked).toLocaleString() : "Not checked"}</dd></div><div><dt>Configuration</dt><dd>{selectedCommunity.manifest.needsConfig ? "Required — secure configuration unavailable in this build" : "Not required"}</dd></div></dl>
+            <div className="mv-form"><p>{selectedCommunity.manifest.description}</p><dl className="mv-details"><div><dt>Version</dt><dd>{selectedCommunity.manifest.version}</dd></div><div><dt>Author</dt><dd>{selectedCommunity.manifest.author || "Community"}</dd></div><div><dt>Resources</dt><dd>{selectedCommunity.manifest.resources.join(", ")}</dd></div><div><dt>Permissions</dt><dd>{(selectedCommunity.manifest.permissions ?? []).join(", ") || "None"}</dd></div><div><dt>Manifest URL</dt><dd>{selectedCommunity.origin}</dd></div><div><dt>Last checked</dt><dd>{selectedCommunity.checked ? new Date(selectedCommunity.checked).toLocaleString() : "Local"}</dd></div><div><dt>Configuration</dt><dd>{selectedCommunity.manifest.needsConfig ? "Required — configure before enabling" : "Not required"}</dd></div></dl>
               {testMessage && <p role="status" className="mv-muted">{testMessage}</p>}
-              <div className="mv-actions"><button type="button" className="mv-btn" disabled={busy} onClick={() => void testConnection(selectedCommunity)}>Test connection</button><button type="button" className="mv-btn danger" disabled={busy} onClick={() => { setRemoveTarget(selectedCommunity); setDetails(undefined); }}>Uninstall</button></div>
+              <div className="mv-actions end">{(selectedCommunity.manifest.configSchema?.length ?? 0) > 0 && <button type="button" className="mv-btn" onClick={() => { setConfigOpen({ origin: selectedCommunity.origin, manifest: selectedCommunity.manifest }); initConfig(selectedCommunity.manifest, selectedCommunity.origin); setDetails(undefined); }}>Configure</button>}<button type="button" className="mv-btn" disabled={busy} onClick={() => void testConnection(selectedCommunity)}>Test connection</button><button type="button" className="mv-btn danger" disabled={busy} onClick={() => { setRemoveTarget(selectedCommunity); setDetails(undefined); }}>Uninstall</button></div>
             </div>
           ) : null}
         </Modal>
       )}
       {removeTarget && (
-        <Modal title={"Uninstall " + removeTarget.manifest.name + " for the whole account?"} onClose={() => setRemoveTarget(undefined)}>
-          <div className="mv-form"><p>This removes the provider for every profile on this account and stops its catalogue or source actions. Per-profile enable choices are cleared. No files or account data are deleted.</p><div className="mv-actions"><button type="button" className="mv-btn danger" disabled={busy} onClick={() => { const target = removeTarget; setRemoveTarget(undefined); void act("remove", target.manifest.id); }}>Uninstall</button><button type="button" className="mv-btn" onClick={() => setRemoveTarget(undefined)}>Cancel</button></div></div>
+        <Modal title={"Uninstall " + removeTarget.manifest.name + (localMode ? "?" : " for the whole account?")} onClose={() => setRemoveTarget(undefined)}>
+          <div className="mv-form"><p>{localMode ? "This removes the provider from this device and stops its catalogue or source actions. No files are changed." : "This removes the provider for every profile on this account and stops its catalogue or source actions. Per-profile enable choices are cleared. No files or account data are deleted."}</p><div className="mv-actions end"><button type="button" className="mv-btn ghost" onClick={() => setRemoveTarget(undefined)}>Cancel</button><button type="button" className="mv-btn danger" disabled={busy} onClick={() => void removeAddon(removeTarget)}>Uninstall</button></div></div>
         </Modal>
       )}
     </div>
@@ -1440,7 +1580,7 @@ export default function AppV3() {
   const [session, setSession] = useState<SessionState>();
   const [profile, setProfile] = useState<Profile>();
   const [store, setStore] = useState<ProfileStore | null>(null);
-  const [guest, setGuest] = useState<Guest>({ saved: [], favorites: [], collections: [], hidden: [], progress: {}, providers: [], error: false });
+  const [guest, setGuest] = useState<Guest>({ saved: [], favorites: [], collections: [], addons: [], hidden: [], progress: {}, providers: [], error: false });
   const [, setGuestMode] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
@@ -2104,7 +2244,7 @@ export default function AppV3() {
         ) : personId && discoveryApi ? (
           <PersonDetailsPage api={discoveryApi} profile={profileId} personId={personId} initial={personInitial} onBack={goBack} onOpenMedia={(id) => { pushView(); setPersonId(undefined); setPersonInitial(undefined); setDetailSummary(undefined); setDetailId(id); }} />
         ) : detailId && discoveryApi ? (
-          <DetailsView api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={(id, media) => void toggleSaved(id, media)} onToggleFavorite={(id, media) => void toggleFavorite(id, media)} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onClose={goBack} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
+          <DetailsView api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} account={session?.account} guestAddons={guest.addons} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={(id, media) => void toggleSaved(id, media)} onToggleFavorite={(id, media) => void toggleFavorite(id, media)} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onClose={goBack} language={preferredLanguage} sourceSort={currentPrefs.sourceSort ?? "best"} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
         ) : catalogueView && discoveryApi ? (
           <CatalogueView api={discoveryApi} profile={profileId} title={catalogueView.title} query={catalogueView.query} saved={saved} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} onBack={goBack} />
         ) : page === "Home" ? (
@@ -2205,7 +2345,7 @@ export default function AppV3() {
             {libraryTab === "local" && <div role="tabpanel"><LocalMediaPanel /></div>}
           </div>
         ) : page === "Add-ons" ? (
-          api && profileId ? <AddonsView api={api} profile={profileId} onToast={setToast} /> : <AuthRequired title="Configure add-ons" description="Sign in to install and configure declarative metadata and source providers for your profile." onSignIn={() => setStage("auth")} />
+          <AddonsView api={api} profile={profileId} guest={guest} onGuestChange={saveGuest} account={session?.account} onToast={setToast} />
         ) : page === "Settings" ? (
           <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} />
         ) : null}

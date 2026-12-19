@@ -1052,3 +1052,12 @@ button.mv-icon-btn svg, .mv-toast-close svg, .mv-btn svg, .mv-sidebar-toggle svg
 
 .mv-startup-detail { max-width: 54ch; text-align: center; color: #aaa6bc; font-size: .9rem; line-height: 1.55; margin: 0; }
 .mv-startup .mv-actions { margin-top: 8px; justify-content: center; }
+
+
+/* Alpha 56 add-on configuration fields */
+.mv-addon-config { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--mvs-border); border-radius: 12px; background: #0d0e17; }
+.mv-addon-config h3 { margin: 0; font-size: 1rem; font-weight: 600; }
+.mv-addon-config p { margin: 0; font-size: .84rem; }
+.mv-addon-config small { color: #9591a8; font-size: .78rem; font-weight: 400; }
+.mv-addon-config .mv-chip { cursor: pointer; }
+.mv-chip.active { border-color: #a78bfa99; background: #8b5cf624; color: #fff; }

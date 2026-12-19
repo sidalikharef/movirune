@@ -435,7 +435,7 @@ WHERE a.account_id=$1 AND a.addon=$3`, u.Account, id, input.ID).Scan(&row.Manife
 				return nil
 			}
 			enable := input.Action == "enable"
-			if enable && (row.Manifest.NeedsConfig || !approved(row.Origin, a.community.allowed)) {
+			if enable && !approved(row.Origin, a.community.allowed) {
 				return bad
 			}
 			_, err = tx.Exec(ctx, `INSERT INTO profile_addon_preferences(profile_id,addon,enabled,updated_at) VALUES($1,$2,$3,now())

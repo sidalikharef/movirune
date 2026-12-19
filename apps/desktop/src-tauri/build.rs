@@ -23,6 +23,10 @@ fn main() {
             "choose_local_file",
             "play_local",
             "play_stream",
+            "addon_fetch",
+            "addon_secret_set",
+            "addon_secret_lookup",
+            "addon_secret_delete",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

@@ -3,6 +3,7 @@ import type {
   Accounts,
   Change,
   Entry,
+  ManifestInfo,
   Preferences,
   Progress,
 } from "@movirune/api-client";
@@ -15,10 +16,12 @@ export type LocalProgress = {
 };
 export type GuestProvider = { id: string; name: string; category: string; enabled: boolean; removed: boolean; builtin: boolean; description: string };
 export type LocalCollection = { id: string; name: string; items: string[] };
+export type LocalAddon = { origin: string; manifest: ManifestInfo; enabled: boolean };
 export type Guest = {
   saved: string[];
   favorites: string[];
   collections: LocalCollection[];
+  addons: LocalAddon[];
   hidden: string[];
   progress: Record<string, LocalProgress>;
   providers: GuestProvider[];
@@ -149,7 +152,17 @@ function normalizeGuest(value: unknown): Guest {
     }
   }
   const favorites = strings(v.favorites).filter((id) => /^[A-Za-z0-9][A-Za-z0-9:._-]{0,89}$/.test(id)).slice(0, 512);
-  return { saved: strings(v.saved), favorites, collections, hidden: strings(v.hidden), progress, providers, error: false };
+  const addons: LocalAddon[] = [];
+  if (Array.isArray(v.addons)) {
+    for (const raw of v.addons.slice(0, 32)) {
+      const entry = (raw ?? {}) as Partial<LocalAddon>;
+      if (typeof entry.origin !== "string" || !entry.origin.startsWith("https://") || !entry.origin.endsWith("/manifest.json")) continue;
+      if (!entry.manifest || typeof entry.manifest !== "object" || typeof entry.manifest.id !== "string" || typeof entry.manifest.name !== "string") continue;
+      if (addons.some((item) => item.origin === entry.origin)) continue;
+      addons.push({ origin: entry.origin.slice(0, 300), manifest: entry.manifest, enabled: !!entry.enabled });
+    }
+  }
+  return { saved: strings(v.saved), favorites, collections, addons, hidden: strings(v.hidden), progress, providers, error: false };
 }
 export function persistGuest(guest: Guest) {
   const clean = normalizeGuest(guest);
@@ -170,7 +183,7 @@ export function persistGuest(guest: Guest) {
   return writes;
 }
 export async function loadGuest(): Promise<Guest> {
-  const empty: Guest = { saved: [], favorites: [], collections: [], hidden: [], progress: {}, providers: defaultGuestProviders, error: true };
+  const empty: Guest = { saved: [], favorites: [], collections: [], addons: [], hidden: [], progress: {}, providers: defaultGuestProviders, error: true };
   try {
     const pending = localStorage.getItem(journal);
     if (pending) {
