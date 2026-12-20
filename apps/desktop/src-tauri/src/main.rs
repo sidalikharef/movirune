@@ -7,6 +7,8 @@ mod account;
 mod addons;
 #[cfg(target_os = "linux")]
 mod p2p;
+#[cfg(target_os = "linux")]
+mod player;
 #[cfg(not(target_os = "linux"))]
 mod p2p {
     #[derive(Default)]
@@ -310,17 +312,25 @@ async fn play_local(
     external: Option<bool>,
 ) -> Result<bool, ()> {
     let path = guest::local_path(&app, &id).map_err(|_| ())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let output = if external.unwrap_or(false) {
-            movirune_mpv::Output::External
-        } else {
-            surface::output(window)
-        };
-        movirune_mpv::play_on(std::path::Path::new(&path), start.unwrap_or(0), output)
+    let start = start.unwrap_or(0);
+    if external.unwrap_or(false) {
+        tauri::async_runtime::spawn_blocking(move || {
+            movirune_mpv::play_on(
+                std::path::Path::new(&path),
+                start,
+                movirune_mpv::Output::External,
+            )
             .map_err(|_| ())
-    })
-    .await
-    .map_err(|_| ())?
+        })
+        .await
+        .map_err(|_| ())?
+    } else {
+        tauri::async_runtime::spawn_blocking(move || {
+            player::play_on(window, std::path::Path::new(&path), start).map_err(|_| ())
+        })
+        .await
+        .map_err(|_| ())?
+    }
 }
 #[cfg(not(target_os = "linux"))]
 #[tauri::command]
@@ -333,13 +343,29 @@ fn play_local(_app: tauri::AppHandle, _id: String, _start: Option<u32>) -> Resul
 async fn playback(
     window: tauri::WebviewWindow,
     action: movirune_mpv::Action,
-) -> Result<Option<movirune_mpv::Snapshot>, ()> {
+) -> Result<Option<serde_json::Value>, ()> {
     let toggle = matches!(action, movirune_mpv::Action::Fullscreen);
-    let state =
-        tauri::async_runtime::spawn_blocking(move || movirune_mpv::control(action).map_err(|_| ()))
-            .await
-            .map_err(|_| ())??;
-    if toggle && state.as_ref().is_some_and(|s| s.embedded) {
+    let state = if player::active() {
+        let target = window.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            player::control(&target, action).map_err(|_| ())
+        })
+        .await
+        .map_err(|_| ())??
+    } else {
+        tauri::async_runtime::spawn_blocking(move || {
+            movirune_mpv::control(action)
+                .map_err(|_| ())
+                .and_then(|state| serde_json::to_value(state).map(Some).map_err(|_| ()))
+        })
+        .await
+        .map_err(|_| ())??
+    };
+    if toggle
+        && state.as_ref().is_some_and(|value| {
+            value.get("embedded").and_then(serde_json::Value::as_bool) == Some(true)
+        })
+    {
         window
             .set_fullscreen(!window.is_fullscreen().map_err(|_| ())?)
             .map_err(|_| ())?;
@@ -360,20 +386,20 @@ async fn play_stream(
     start: Option<u32>,
     external: Option<bool>,
 ) -> Result<bool, ()> {
-    tauri::async_runtime::spawn_blocking(move || {
-        movirune_mpv::play_url(
-            &url,
-            start.unwrap_or(0),
-            if external.unwrap_or(false) {
-                movirune_mpv::Output::External
-            } else {
-                surface::output(window)
-            },
-        )
-        .map_err(|_| ())
-    })
-    .await
-    .map_err(|_| ())?
+    let start = start.unwrap_or(0);
+    if external.unwrap_or(false) {
+        tauri::async_runtime::spawn_blocking(move || {
+            movirune_mpv::play_url(&url, start, movirune_mpv::Output::External).map_err(|_| ())
+        })
+        .await
+        .map_err(|_| ())?
+    } else {
+        tauri::async_runtime::spawn_blocking(move || {
+            player::play_url(window, &url, start).map_err(|_| ())
+        })
+        .await
+        .map_err(|_| ())?
+    }
 }
 #[cfg(not(target_os = "linux"))]
 #[tauri::command]
@@ -385,9 +411,13 @@ fn play_stream(_url: String, _start: Option<u32>, _external: Option<bool>) -> Re
 #[tauri::command]
 async fn load_subtitle_url(url: String) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        movirune_mpv::load_remote_subtitle(&url)
-            .map(|snapshot| snapshot.is_some())
-            .map_err(|_| "The remote subtitle could not be loaded.".to_string())
+        if player::active() {
+            player::load_subtitle_url(&url)
+        } else {
+            movirune_mpv::load_remote_subtitle(&url)
+                .map(|snapshot| snapshot.is_some())
+                .map_err(|_| "The remote subtitle could not be loaded.".to_string())
+        }
     })
     .await
     .map_err(|_| "The remote subtitle could not be loaded.".to_string())?
@@ -441,6 +471,9 @@ fn allow_window_commands(
 }
 
 fn main() {
+    unsafe {
+        libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
+    }
     configure_graphics_compat();
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .ok()
@@ -478,11 +511,13 @@ fn main() {
                 ))?;
                 tauri::WebviewUrl::External(url)
             };
-            tauri::WebviewWindowBuilder::new(app, "main", url)
+            let window = tauri::WebviewWindowBuilder::new(app, "main", url)
                 .title("Movirune")
                 .inner_size(1100.0, 720.0)
-                .min_inner_size(720.0, 520.0)
-                .build()?;
+                .min_inner_size(720.0, 520.0);
+            #[cfg(target_os = "linux")]
+            let window = window.transparent(true);
+            window.build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -528,6 +563,9 @@ fn main() {
             if matches!(event, tauri::RunEvent::Exit) {
                 #[cfg(target_os = "linux")]
                 {
+                    if let Some(window) = app.get_webview_window("main") {
+                        player::shutdown(&window);
+                    }
                     let _ = movirune_mpv::control(movirune_mpv::Action::Stop);
                     let manager = tauri::Manager::state::<p2p::P2pManager>(app);
                     tauri::async_runtime::block_on(manager.stop_all());

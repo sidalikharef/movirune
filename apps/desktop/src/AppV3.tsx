@@ -779,7 +779,7 @@ type LocalFileEntry = { id: string; name: string; position: number; duration: nu
 type LocalFolderEntry = { id: string; name: string };
 type LocalScanStatus = { running: boolean; scanned: number; indexed: number; missing: number; cancelled: boolean; message: string };
 
-function LocalMediaPanel() {
+function LocalMediaPanel({ onPlay }: { onPlay: (file: LocalFileEntry) => void }) {
   const [files, setFiles] = useState<LocalFileEntry[]>([]);
   const [folders, setFolders] = useState<LocalFolderEntry[]>([]);
   const [query, setQuery] = useState("");
@@ -845,10 +845,7 @@ function LocalMediaPanel() {
   async function play(file: LocalFileEntry) {
     if (!isTauri()) return;
     setMessage("");
-    try {
-      await invoke("play_local", { id: file.id, start: Math.max(0, Math.floor(file.position)), external: localStorage.getItem("movirune:external") === "yes" });
-      await load();
-    } catch { setMessage("This file could not be played by the native player."); }
+    onPlay(file);
   }
   async function markWatched(file: LocalFileEntry) {
     await invoke("local_media_set_watched", { id: file.id, watched: !file.completed }).catch(() => setMessage("Playback state could not be updated."));
@@ -2056,7 +2053,7 @@ export default function AppV3() {
   const [searchPeopleLoading, setSearchPeopleLoading] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState("");
-  const [playing, setPlaying] = useState<{ id: string; title: string; source?: string; p2p?: { infoHash: string; fileHint?: string; fileIdx?: number; trackers?: string[]; optIn: boolean }; subtitle?: { url: string; label: string }; start?: number; episode?: string; overview?: string; logo?: string; backdrop?: string; provider?: string; quality?: string }>();
+  const [playing, setPlaying] = useState<{ id: string; title: string; source?: string; local?: { id: string; start?: number; external?: boolean }; p2p?: { infoHash: string; fileHint?: string; fileIdx?: number; trackers?: string[]; optIn: boolean }; subtitle?: { url: string; label: string }; start?: number; episode?: string; overview?: string; logo?: string; backdrop?: string; provider?: string; quality?: string }>();
   const [watchTarget, setWatchTarget] = useState<WatchTarget>();
   const [, setTick] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -2835,7 +2832,7 @@ export default function AppV3() {
               <div className="mv-section-head"><h2>Collections</h2></div>
               <CollectionsPanel collections={collections} mediaCache={mediaCache} availableIds={libraryIds} onOpen={openById} onSave={(collection, deleteId) => saveCollection(collection, deleteId)} />
             </section></div>}
-            {libraryTab === "local" && <div role="tabpanel"><LocalMediaPanel /></div>}
+            {libraryTab === "local" && <div role="tabpanel"><LocalMediaPanel onPlay={(file) => setPlaying({ id: file.id, title: file.name, local: { id: file.id, start: file.completed ? 0 : Math.max(0, Math.floor(file.position)), external: localStorage.getItem("movirune:external") === "yes" } })} /></div>}
           </div>
         ) : page === "Add-ons" ? (
           <AddonsView api={api} profile={profileId} guest={guest} onGuestChange={saveGuest} account={session?.account} onToast={setToast} onChanged={refreshAddons} />
@@ -2873,7 +2870,7 @@ export default function AppV3() {
       )}
       {playing && (
         <Library
-          stream={{ id: playing.id, name: playing.title, title: playing.title, source: playing.source, p2p: playing.p2p, subtitle: playing.subtitle, start: playing.start, episode: playing.episode, overview: playing.overview, logo: playing.logo, backdrop: playing.backdrop, provider: playing.provider, quality: playing.quality, close: () => setPlaying(undefined) }}
+          stream={{ id: playing.id, name: playing.title, title: playing.title, source: playing.source, local: playing.local, p2p: playing.p2p, subtitle: playing.subtitle, start: playing.start, episode: playing.episode, overview: playing.overview, logo: playing.logo, backdrop: playing.backdrop, provider: playing.provider, quality: playing.quality, close: () => setPlaying(undefined) }}
           onProgress={(id, entry) => handleProgress(id, entry)}
           onPlayerActive={() => undefined}
         />

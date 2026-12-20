@@ -99,6 +99,7 @@ type P2pPlayResponse = { sessionId: string; fileName: string; fileSize: number; 
 type P2pStatus = { sessionId: string; state: string; progress: number; downloadedBytes: number; uploadedBytes: number; totalBytes: number; downloadSpeed: number; uploadSpeed: number; peers: number; fileName: string; fileSize: number; error: string | null };
 export type PlayerStream = {
   id: string;
+  local?: { id: string; start?: number; external?: boolean };
   p2p?: P2pStream;
   subtitle?: { url: string; label: string };
   start?: number;
@@ -237,16 +238,29 @@ export function Library({
   }
   useEffect(() => {
     const p2pHash = stream?.p2p?.infoHash;
-    if (!stream?.source && !p2pHash) { streamLaunched.current = undefined; return; }
+    const local = stream?.local;
+    if (!stream?.source && !p2pHash && !local) { streamLaunched.current = undefined; return; }
     if (!isTauri()) return;
-    const launchKey = stream.id + ":" + (stream.source ?? "p2p:" + p2pHash + ":" + (stream.p2p?.fileIdx ?? "") + ":" + (stream.p2p?.fileHint ?? ""));
+    const launchKey = stream.id + ":" + (stream.source ?? (local ? "local:" + local.id + ":" + (local.external ? "external" : "embedded") : "p2p:" + p2pHash + ":" + (stream.p2p?.fileIdx ?? "") + ":" + (stream.p2p?.fileHint ?? "")));
     if (streamLaunched.current === launchKey) return;
     streamLaunched.current = launchKey;
     fail(false);
     setCurrent(stream.id);
     setP2pStatus(undefined);
     setStarting({ id: stream.id, name: stream.title ?? stream.name });
-    say(p2pHash ? "Resolving torrent metadata…" : "Initializing native playback…");
+    say(local ? "Opening local media…" : p2pHash ? "Resolving torrent metadata…" : "Initializing native playback…");
+    if (local) {
+      void invoke<boolean>("play_local", {
+        id: local.id,
+        start: local.start ?? 0,
+        external: local.external ?? false,
+      }).catch(() => {
+        fail(true);
+        say("Unable to start this local file.");
+        setStarting(undefined);
+      });
+      return;
+    }
     if (p2pHash && stream.p2p) {
       void invoke<P2pPlayResponse>("p2p_play", {
         request: {
@@ -279,7 +293,7 @@ export function Library({
       say("Unable to start the selected stream.");
       setStarting(undefined);
     });
-  }, [stream?.id, stream?.source, stream?.p2p?.infoHash, stream?.p2p?.fileHint, stream?.p2p?.fileIdx, stream?.start, external]);
+  }, [stream?.id, stream?.source, stream?.local?.id, stream?.local?.external, stream?.p2p?.infoHash, stream?.p2p?.fileHint, stream?.p2p?.fileIdx, stream?.start, external]);
 
   useEffect(() => {
     const active = Boolean(state || starting || stream);
@@ -359,6 +373,10 @@ export function Library({
     };
   }, []);
 
+  useEffect(() => {
+    document.documentElement.classList.add("native-video-active");
+    return () => document.documentElement.classList.remove("native-video-active");
+  }, []);
   useEffect(
     () => () => {
       clearInactivity();
@@ -747,13 +765,15 @@ export function Library({
     : "";
   const sourceLabel = stream?.p2p
     ? "BitTorrent P2P" + (p2pDetail ? " · " + p2pDetail : "")
-    : stream?.source ??
-      stream?.provider ??
-      (stream
-        ? "HTTPS stream"
-        : state?.embedded
-          ? "Movirune · native X11 surface"
-          : "mpv · separate window");
+    : stream?.local
+      ? "Local media"
+      : stream?.source ??
+        stream?.provider ??
+        (stream
+          ? "HTTPS stream"
+          : state?.embedded
+            ? "Movirune · native surface"
+            : "External player");
   const overview = stream?.overview;
   const backdrop = stream?.backdrop;
   const logo = stream?.logo;
