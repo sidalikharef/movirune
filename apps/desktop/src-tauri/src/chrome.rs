@@ -110,6 +110,7 @@ fn remove_class(widget: &impl IsA<gtk::Widget>, class: &str) {
 }
 fn label(text: &str, class: &str) -> Label {
     let widget = Label::new(Some(text));
+    widget.set_selectable(false);
     add_class(&widget, class);
     widget
 }
@@ -1757,7 +1758,7 @@ fn rebuild_diagnostics(content: &GtkBox, session: &Rc<Cell<u64>>) {
     text.set_line_wrap(true);
     text.set_line_wrap_mode(pango::WrapMode::WordChar);
     text.set_xalign(0.0);
-    text.set_selectable(true);
+    text.set_selectable(false);
     let scroller = ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
     scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
     scroller.set_min_content_height(320);

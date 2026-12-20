@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 
 export type StorageFailureDetails = {
   reason: string;
@@ -24,31 +24,33 @@ export type LoadingPhase =
   | "connecting"
   | "initializing"
   | "buffering"
+  | "reconnecting"
   | "ready"
   | "playing"
   | "failed"
   | "cancelled";
 
 const labels: Record<LoadingPhase, string> = {
-  resolving: "Resolving source",
-  connecting: "Connecting",
-  initializing: "Initializing decoder",
-  buffering: "Buffering",
-  ready: "Ready",
-  playing: "Playing",
+  resolving: "Preparing playback…",
+  connecting: "Connecting…",
+  initializing: "Preparing playback…",
+  buffering: "Buffering…",
+  reconnecting: "Reconnecting…",
+  ready: "Preparing playback…",
+  playing: "Preparing playback…",
   failed: "Playback failed",
-  cancelled: "Playback cancelled",
+  cancelled: "Playback stopped",
 };
 
 export function PlaybackLoading({
   title,
   episode,
-  source,
   backdrop,
   logo,
-  overview,
   phase,
   detail,
+  progress,
+  diagnostics,
   onCancel,
   onRetry,
   onChangeSource,
@@ -64,6 +66,8 @@ export function PlaybackLoading({
   overview?: string;
   phase: LoadingPhase;
   detail?: string;
+  progress?: number;
+  diagnostics?: string;
   onCancel?: () => void;
   onRetry?: () => void;
   onChangeSource?: () => void;
@@ -71,9 +75,21 @@ export function PlaybackLoading({
   storageFailure?: StorageFailureDetails | null;
   onManageStorage?: () => void;
 }) {
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const failed = phase === "failed";
   const status = labels[phase];
-  const nonRetryable = Boolean(storageFailure) || Boolean(detail && /empty|does not exist|not a supported media|unsafe|safety limit|invalid magnet|invalid bittorrent|exceeds the safe maximum|p2p playback has not been enabled|p2p_consent/i.test(detail));
+  const validProgress =
+    typeof progress === "number" && Number.isFinite(progress) && progress >= 0 && progress <= 1
+      ? progress
+      : undefined;
+  const nonRetryable =
+    Boolean(storageFailure) ||
+    Boolean(
+      detail &&
+        /empty|does not exist|not a supported media|unsafe|safety limit|invalid magnet|invalid bittorrent|exceeds the safe maximum|p2p playback has not been enabled|p2p_consent/i.test(
+          detail,
+        ),
+    );
   return (
     <section
       className={"playback-loading" + (failed ? " is-error" : "")}
@@ -81,31 +97,97 @@ export function PlaybackLoading({
       aria-live="polite"
       aria-label={status + " · " + title}
     >
-      {backdrop ? <img className="loading-backdrop scene" src={backdrop} alt="" /> : <div className="loading-backdrop loading-fallback" />}
+      {backdrop ? (
+        <img className="loading-backdrop scene" src={backdrop} alt="" />
+      ) : (
+        <div className="loading-backdrop loading-fallback" />
+      )}
       <div className="loading-shade" aria-hidden="true" />
       <div className="loading-content">
-        <small>{episode ? "Now playing · " + episode : "Preparing playback"}</small>
-        {logo ? <img className="title-logo loading-logo" src={logo} alt={title} /> : null}
-        {logo ? <h2 className="sr-only">{title}</h2> : <h1>{title}</h1>}
-        {episode && !logo ? <p className="loading-episode">{episode}</p> : null}
+        {logo ? (
+          <img className="title-logo loading-logo" src={logo} alt={title} />
+        ) : (
+          <h1>{title}</h1>
+        )}
+        {logo ? <h1 className="sr-only">{title}</h1> : null}
+        {episode ? <p className="loading-episode">{episode}</p> : null}
         <div className={"loading-state" + (failed ? " is-failed" : "")}>
-          {failed ? <span className="loading-error-icon" aria-hidden="true">!</span> : <span className="loading-orbit" aria-hidden="true" />}
+          {failed ? (
+            <span className="loading-error-icon" aria-hidden="true">
+              !
+            </span>
+          ) : (
+            <span className="loading-orbit" aria-hidden="true" />
+          )}
           <div>
             <strong>{status}</strong>
-            <p role={failed ? "alert" : undefined}>{detail || (source ? "Source · " + source : "Waiting for the native player.")}</p>
+            {failed && detail ? <p role="alert">{detail}</p> : null}
+            {!failed && validProgress !== undefined ? (
+              <div
+                className="loading-progress"
+                role="progressbar"
+                aria-label="Playback progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(validProgress * 100)}
+              >
+                <i style={{ width: Math.round(validProgress * 100) + "%" }} />
+                <span>{Math.round(validProgress * 100)}%</span>
+              </div>
+            ) : null}
           </div>
         </div>
         {storageFailure ? (
-          <dl className="loading-storage-details" aria-label="Storage requirement details">
-            <div><dt>Selected media</dt><dd>{storageFailure.selectedBytes > 0 ? formatBytes(storageFailure.selectedBytes) : "—"}</dd></div>
-            <div><dt>Required storage</dt><dd>{storageFailure.requiredBytes > 0 ? formatBytes(storageFailure.requiredBytes) : "—"}</dd></div>
-            <div><dt>Configured budget</dt><dd>{storageFailure.budgetBytes > 0 ? formatBytes(storageFailure.budgetBytes) : "—"}</dd></div>
-            <div><dt>Available disk space</dt><dd>{storageFailure.availableBytes > 0 ? formatBytes(storageFailure.availableBytes) : "—"}</dd></div>
-            {storageFailure.reserveBytes ? <div><dt>Safety reserve</dt><dd>{formatBytes(storageFailure.reserveBytes)}</dd></div> : null}
-            {storageFailure.maxBudgetBytes ? <div><dt>Safe maximum</dt><dd>{formatBytes(storageFailure.maxBudgetBytes)}</dd></div> : null}
+          <dl
+            className="loading-storage-details"
+            aria-label="Storage requirement details"
+          >
+            <div>
+              <dt>Selected media</dt>
+              <dd>
+                {storageFailure.selectedBytes > 0
+                  ? formatBytes(storageFailure.selectedBytes)
+                  : "—"}
+              </dd>
+            </div>
+            <div>
+              <dt>Required storage</dt>
+              <dd>
+                {storageFailure.requiredBytes > 0
+                  ? formatBytes(storageFailure.requiredBytes)
+                  : "—"}
+              </dd>
+            </div>
+            <div>
+              <dt>Configured budget</dt>
+              <dd>
+                {storageFailure.budgetBytes > 0
+                  ? formatBytes(storageFailure.budgetBytes)
+                  : "—"}
+              </dd>
+            </div>
+            <div>
+              <dt>Available disk space</dt>
+              <dd>
+                {storageFailure.availableBytes > 0
+                  ? formatBytes(storageFailure.availableBytes)
+                  : "—"}
+              </dd>
+            </div>
+            {storageFailure.reserveBytes ? (
+              <div>
+                <dt>Safety reserve</dt>
+                <dd>{formatBytes(storageFailure.reserveBytes)}</dd>
+              </div>
+            ) : null}
+            {storageFailure.maxBudgetBytes ? (
+              <div>
+                <dt>Safe maximum</dt>
+                <dd>{formatBytes(storageFailure.maxBudgetBytes)}</dd>
+              </div>
+            ) : null}
           </dl>
         ) : null}
-        {overview ? <p className="loading-overview">{overview.slice(0, 260)}</p> : null}
         <div className="actions loading-actions">
           {failed && !nonRetryable && onRetry ? (
             <button className="primary" onClick={onRetry}>
@@ -113,18 +195,51 @@ export function PlaybackLoading({
             </button>
           ) : null}
           {failed && onChangeSource ? (
-            <button className={storageFailure ? "primary" : ""} onClick={onChangeSource}>Change source</button>
+            <button
+              className={storageFailure ? "primary" : ""}
+              onClick={onChangeSource}
+            >
+              Change source
+            </button>
           ) : null}
           {failed && storageFailure && onManageStorage ? (
-            <button className={storageFailure ? "" : "primary"} onClick={onManageStorage}>Manage storage</button>
-          ) : null}
-          {failed && onCopyDiagnostics ? (
-            <button onClick={onCopyDiagnostics}>Copy diagnostics</button>
+            <button
+              className={storageFailure ? "" : "primary"}
+              onClick={onManageStorage}
+            >
+              Manage storage
+            </button>
           ) : null}
           {onCancel ? (
             <button onClick={onCancel}>{failed ? "Close" : "Cancel"}</button>
           ) : null}
         </div>
+        {diagnostics ? (
+          <div className="loading-diagnostics">
+            <button
+              type="button"
+              className="loading-diagnostics-toggle"
+              aria-expanded={showDiagnostics}
+              onClick={() => setShowDiagnostics((value) => !value)}
+            >
+              {showDiagnostics ? "Hide diagnostics" : "Diagnostics"}
+            </button>
+            {showDiagnostics ? (
+              <div className="loading-diagnostics-panel" role="dialog" aria-label="Playback diagnostics">
+                <pre>{diagnostics}</pre>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onCopyDiagnostics) onCopyDiagnostics();
+                    else void navigator.clipboard?.writeText(diagnostics).catch(() => undefined);
+                  }}
+                >
+                  Copy diagnostics
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </section>
   );

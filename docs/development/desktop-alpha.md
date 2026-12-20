@@ -35,6 +35,8 @@ GDK_BACKEND=x11 "$root/usr/bin/movirune-desktop"
 
 Expect missing OpenPGP signatures on local builds. For installation testing on a clean disposable Fedora VM, run `sudo dnf install "$rpmfile"`, launch `movirune-desktop`, then `sudo dnf remove movirune`. Stop if local policy requires a trusted signature. Never overwrite another installation. Uninstallation should preserve personal data in the XDG application data directory under org.movirune.desktop.
 
+The Linux integrated player uses bundled uosc 5.13.0 controls rendered by libmpv as OSD inside the existing GtkGLArea; the WebView remains opaque and hidden after the first frame. The embedded asset list is pinned in `crates/movirune-mpv/src/uosc.rs`, with license and font attribution in `crates/movirune-mpv/resources/uosc/`. `load-scripts=no`, `config=no` and `input-default-bindings=no` remain set: only the bundled entry script and reviewed input bindings load. Thumbfast and the uosc Ziggy helper binaries are not bundled, so timeline heatmaps and thumbnail requests stay disabled. The older custom GTK overlay is disabled by default and available only with `MOVIRUNE_LEGACY_CHROME=1` as a temporary comparison fallback.
+
 The RPM ships the Tauri executable, icon, desktop entry and GPL license. Fedora supplies WebKitGTK, Zenity, Secret Service tools, timeout, mpv and ffprobe. No media codec pack or libmpv DLL is redistributed. Examine `rpm -qpR`, `rpm -q --qf '%{NAME} %{LICENSE}\\n' mpv ffmpeg-free webkit2gtk4.1 libsecret zenity`, Cargo.lock and frontend license inventory for each build before distribution. This is not a distribution clearance. AppImage needs separate dependency and desktop portal review.
 
 ## Windows

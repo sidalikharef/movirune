@@ -1,5 +1,7 @@
 //! Linux mpv adapter for authorized local media.
 #![cfg(target_os = "linux")]
+mod uosc;
+pub use uosc::{license_notice, runtime as uosc_runtime};
 
 use std::{
     fs::{File, OpenOptions},
@@ -214,6 +216,7 @@ fn prepared_options(ext: &str) -> Vec<(String, String)> {
 pub fn prepare_url(url: &str, start: u32) -> io::Result<PreparedStream> {
     let stream = remote::Stream::open(url)?;
     let mut options = engine_base_options(start)?;
+    uosc::apply(&mut options)?;
     let ext = stream.ext;
     for (key, value) in prepared_options(ext) {
         replace_option(&mut options, &key, &value);
@@ -254,6 +257,7 @@ pub fn prepare_local_url(url: &str, ext: &str, start: u32) -> io::Result<Prepare
     };
     let stream = remote::Stream::trusted(url.to_owned(), ext);
     let mut options = engine_base_options(start)?;
+    uosc::apply(&mut options)?;
     for (key, value) in prepared_options(ext) {
         replace_option(&mut options, &key, &value);
     }
@@ -282,6 +286,7 @@ pub fn prepare_local(path: &Path, start: u32) -> io::Result<PreparedStream> {
     let file = selected(path)?;
     let address = format!("/proc/self/fd/{}", file.as_raw_fd());
     let mut options = engine_base_options(start)?;
+    uosc::apply(&mut options)?;
     for (key, value) in prepared_options(&ext) {
         replace_option(&mut options, &key, &value);
     }

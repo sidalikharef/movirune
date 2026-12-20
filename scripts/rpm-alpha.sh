@@ -10,6 +10,9 @@ trap 'rm -rf "$top"' EXIT
 mkdir -p "$top"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 cp target/release/movirune-desktop "$top/SOURCES/"
 cp assets/branding/icon-256.png LICENSE "$top/SOURCES/"
+cp crates/movirune-mpv/resources/uosc/LICENSE.LGPL "$top/SOURCES/LICENSE.uosc.LGPL"
+cp crates/movirune-mpv/resources/uosc/LICENSE-MaterialIcons.txt "$top/SOURCES/LICENSE.MaterialIcons.txt"
+cp crates/movirune-mpv/resources/uosc/NOTICE.md "$top/SOURCES/NOTICE.uosc.md"
 cat > "$top/SOURCES/org.movirune.desktop.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
@@ -26,7 +29,7 @@ Name: movirune
 Version: %{app_version}
 Release: 0.alpha.%{revision}%{?dist}
 Summary: Movirune desktop development build
-License: GPL-3.0-or-later
+License: GPL-3.0-or-later AND LGPL-2.1-only AND Apache-2.0
 URL: https://github.com/sidalikharef/movirune
 Requires: mpv, zenity, webkit2gtk4.1, /usr/bin/ffprobe, /usr/bin/secret-tool, /usr/bin/timeout
 %global debug_package %{nil}
@@ -37,11 +40,14 @@ install -Dm755 %{_sourcedir}/movirune-desktop %{buildroot}%{_bindir}/movirune-de
 install -Dm644 %{_sourcedir}/org.movirune.desktop.desktop %{buildroot}%{_datadir}/applications/org.movirune.desktop.desktop
 install -Dm644 %{_sourcedir}/icon-256.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/org.movirune.desktop.png
 install -Dm644 %{_sourcedir}/LICENSE %{buildroot}%{_licensedir}/movirune/LICENSE
+install -Dm644 %{_sourcedir}/LICENSE.uosc.LGPL %{buildroot}%{_licensedir}/movirune/uosc/LICENSE.LGPL
+install -Dm644 %{_sourcedir}/LICENSE.MaterialIcons.txt %{buildroot}%{_licensedir}/movirune/uosc/LICENSE-MaterialIcons.txt
+install -Dm644 %{_sourcedir}/NOTICE.uosc.md %{buildroot}%{_licensedir}/movirune/uosc/NOTICE.md
 %files
 %{_bindir}/movirune-desktop
 %{_datadir}/applications/org.movirune.desktop.desktop
 %{_datadir}/icons/hicolor/256x256/apps/org.movirune.desktop.png
-%license %{_licensedir}/movirune/LICENSE
+%license %{_licensedir}/movirune/LICENSE %{_licensedir}/movirune/uosc/LICENSE.LGPL %{_licensedir}/movirune/uosc/LICENSE-MaterialIcons.txt %{_licensedir}/movirune/uosc/NOTICE.md
 SPEC
 rpmbuild -bb --define "_topdir $top" --define "app_version $version" --define "revision $(git rev-list --count HEAD).$(git rev-parse --short HEAD)" "$top/SPECS/movirune.spec"
 mkdir -p target/alpha

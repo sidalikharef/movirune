@@ -764,10 +764,16 @@ impl P2pManager {
         let handle = response
             .into_handle()
             .ok_or_else(|| "Torrent media session was not created.".to_string())?;
-        // Establish the streaming file reader and verify that the torrent can actually
-        // deliver initial playable bytes before telling the UI the torrent is ready or
-        // launching libmpv against the loopback endpoint.
-        let prefetch_target = file_len.min(256 * 1024) as usize;
+        // Establish the streaming reader and build a bounded, adaptive playback
+        // reserve before launching libmpv. Piece selection is driven by the file
+        // stream (sequential prefix), and the reserve scales with measured
+        // transfer throughput while staying disk-backed and memory-bounded.
+        const MIN_PREFETCH_BYTES: u64 = 8 * 1024 * 1024;
+        const MAX_PREFETCH_BYTES: u64 = 48 * 1024 * 1024;
+        const STARTUP_CUSHION_SECS: f64 = 4.0;
+        let minimum_buffer = file_len.min(MIN_PREFETCH_BYTES);
+        let maximum_buffer = file_len.min(MAX_PREFETCH_BYTES).max(minimum_buffer);
+        let mut prefetch_target = minimum_buffer;
         let mut probe = tokio::select! {
             biased;
             _ = cancel.cancelled() => {
@@ -784,7 +790,7 @@ impl P2pManager {
                 }
             }
         };
-        let mut received = 0usize;
+        let mut received = 0u64;
         let mut probe_buffer = vec![0u8; READ_CHUNK];
         let started = std::time::Instant::now();
         const PROBE_STARTUP: Duration = Duration::from_secs(120);
@@ -794,7 +800,7 @@ impl P2pManager {
                 let _ = session.delete(handle.info_hash().into(), false).await;
                 return Err("Torrent peers did not deliver playable media within the startup allowance. Choose another source.".to_string());
             }
-            let want = (prefetch_target - received).min(probe_buffer.len());
+            let want = (prefetch_target - received).min(probe_buffer.len() as u64) as usize;
             let read = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => {
@@ -821,9 +827,17 @@ impl P2pManager {
                     }
                 }
             };
-            received = received.saturating_add(read);
-            if received > prefetch_target {
-                break;
+            received = received.saturating_add(read as u64);
+            if received >= prefetch_target {
+                let elapsed = started.elapsed().as_secs_f64().max(0.1);
+                let throughput = received as f64 / elapsed;
+                let adaptive = (throughput * STARTUP_CUSHION_SECS).ceil() as u64;
+                let next_target = adaptive.max(minimum_buffer).min(maximum_buffer);
+                if next_target > prefetch_target && elapsed < PROBE_STARTUP.as_secs_f64() {
+                    prefetch_target = next_target;
+                } else {
+                    break;
+                }
             }
         }
         drop(probe);

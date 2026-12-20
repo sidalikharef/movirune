@@ -43,8 +43,81 @@ pub struct ChromeMeta {
     pub channel_index: usize,
     pub channel_count: usize,
     pub live_status: String,
+    pub live_channels: Vec<ChromeLiveChannel>,
+    pub remote_subtitles: Vec<ChromeRemoteSubtitle>,
+}
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChromeLiveChannel {
+    pub index: usize,
+    pub name: String,
+    pub current: bool,
+}
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChromeRemoteSubtitle {
+    pub label: String,
 }
 static CHROME_META: Mutex<Option<ChromeMeta>> = Mutex::new(None);
+
+fn uosc_safe_line(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| !character.is_control() && *character != '\t')
+        .take(160)
+        .collect()
+}
+fn apply_uosc_meta(handle: Handle, meta: &ChromeMeta) {
+    let episodes = meta
+        .episodes
+        .iter()
+        .enumerate()
+        .map(|(index, episode)| {
+            format!(
+                "{}\t{}\t{}",
+                index,
+                if episode.current { "1" } else { "0" },
+                uosc_safe_line(&format!(
+                    "S{:02}E{:02} {}",
+                    episode.season, episode.number, episode.title
+                ))
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let channels = meta
+        .live_channels
+        .iter()
+        .enumerate()
+        .map(|(position, channel)| {
+            format!(
+                "{}\t{}\t{}",
+                if channel.index == 0 {
+                    position
+                } else {
+                    channel.index
+                },
+                if channel.current { "1" } else { "0" },
+                uosc_safe_line(&channel.name)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let remote = meta
+        .remote_subtitles
+        .iter()
+        .enumerate()
+        .map(|(index, subtitle)| format!("{}\t0\t{}", index, uosc_safe_line(&subtitle.label)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let _ = unsafe { set_property(handle, "user-data/movirune/episodes", &episodes) };
+    let _ = unsafe { set_property(handle, "user-data/movirune/channels", &channels) };
+    let _ = unsafe { set_property(handle, "user-data/movirune/remote_subtitles", &remote) };
+}
+fn sync_uosc_meta(handle: Handle) {
+    let meta = chrome_meta();
+    apply_uosc_meta(handle, &meta);
+}
 static SESSION: AtomicU64 = AtomicU64::new(1);
 static START_GENERATION: AtomicU64 = AtomicU64::new(1);
 const START_TIMEOUT: Duration = Duration::from_secs(25);
@@ -96,6 +169,8 @@ struct Shared {
     gl_version: String,
     paused: bool,
     buffering: bool,
+    buffering_since: Option<Instant>,
+    recovery_attempts: u8,
     last_progress_at: Instant,
     last_position: Option<f64>,
     last_cache: Option<f64>,
@@ -485,6 +560,8 @@ fn event_loop(handle: Handle, thread_shared: Arc<Mutex<Shared>>, thread_shutdown
                     state.has_video_seen = false;
                     state.audio_only = false;
                     state.buffering = false;
+                    state.buffering_since = None;
+                    state.recovery_attempts = 0;
                     state.last_position = None;
                     state.last_cache = None;
                     state.last_progress_at = Instant::now();
@@ -550,6 +627,7 @@ fn event_loop(handle: Handle, thread_shared: Arc<Mutex<Shared>>, thread_shutdown
                                 && state.buffering != value
                             {
                                 state.buffering = value;
+                                state.buffering_since = value.then(Instant::now);
                                 log_event(
                                     &mut state,
                                     if value {
@@ -753,6 +831,8 @@ impl Engine {
             gl_version: String::new(),
             paused: false,
             buffering: false,
+            buffering_since: None,
+            recovery_attempts: 0,
             last_progress_at: now,
             last_position: None,
             last_cache: None,
@@ -783,6 +863,7 @@ impl Engine {
             .name("movirune-mpv-events".into())
             .spawn(move || event_loop(handle, thread_shared, thread_shutdown))
             .map_err(|_| "Native player event loop could not start.".to_string())?;
+        sync_uosc_meta(handle);
         let address = prepared.address.clone();
         Ok(Self {
             handle,
@@ -830,7 +911,10 @@ impl Engine {
             Err(_) => return Outcome::Failed("Native player state is unavailable.".into()),
         };
         shared.paused = paused_now;
-        shared.buffering = buffering_now;
+        if shared.buffering != buffering_now {
+            shared.buffering = buffering_now;
+            shared.buffering_since = buffering_now.then(Instant::now);
+        }
         if track_has_video || !video_codec_now.is_empty() {
             shared.has_video_seen = true;
             shared.audio_only = false;
@@ -871,6 +955,7 @@ impl Engine {
         if cache_advanced || cache_speed > 1024.0 {
             shared.last_cache = cache_now;
             shared.last_progress_at = Instant::now();
+            shared.recovery_attempts = 0;
         }
         let is_p2p = self.transport == "p2p-loopback";
         let p2p_start_timeout = std::env::var("MOVIRUNE_P2P_STARTUP_SECS")
@@ -984,15 +1069,47 @@ impl Engine {
                     .unwrap_or_else(|| "Video rendering failed.".into()),
             );
         }
-        if shared.first_frame
+        let buffering_stalled = shared
+            .buffering
+            .then_some(shared.buffering_since)
+            .flatten()
+            .is_some_and(|since| since.elapsed() > stall_timeout);
+        let stalled_after_start = shared.first_frame
             && !shared.paused
-            && !shared.buffering
+            && !shared.seeking
             && shared.last_progress_at.elapsed() > stall_timeout
-        {
-            set_failed(
-                &mut shared,
-                "Playback stalled with no media progress. Retry the source.",
-            );
+            && (buffering_stalled || (!shared.buffering && cache_speed <= 1024.0));
+        if stalled_after_start {
+            if shared.recovery_attempts < 2 {
+                shared.recovery_attempts = shared.recovery_attempts.saturating_add(1);
+                shared.last_progress_at = Instant::now();
+                shared.buffering_since = Some(Instant::now());
+                let attempt = shared.recovery_attempts;
+                let position = position.unwrap_or(0.0).max(0.0);
+                let was_buffering = shared.buffering;
+                log_event(
+                    &mut shared,
+                    format!(
+                        "stall-recovery attempt={attempt} buffering={was_buffering} position={position:.2}",
+                    ),
+                );
+                drop(shared);
+                if attempt == 1 {
+                    let _ = unsafe { set_property(handle, "pause", "no") };
+                    let _ = unsafe {
+                        command(handle, &["seek", &format!("{position:.3}"), "absolute"])
+                    };
+                } else {
+                    let _ = unsafe { command(handle, &["loadfile", &self.address, "replace"]) };
+                }
+                return self.snapshot();
+            }
+            let stall_message = if shared.buffering || buffering_stalled {
+                "Playback stalled while buffering with no media progress. Retry or choose another source."
+            } else {
+                "Playback stalled with no media progress. Retry the source."
+            };
+            set_failed(&mut shared, stall_message);
             return Outcome::Failed(
                 shared
                     .failed
@@ -1127,6 +1244,8 @@ impl Engine {
                 if let Ok(mut state) = self.shared.lock() {
                     state.seeking = true;
                     state.seek_started_at = Some(Instant::now());
+                    state.last_progress_at = Instant::now();
+                    state.recovery_attempts = 0;
                     log_event(&mut state, format!("seek-requested target={target:.2}"));
                 }
                 let _ = unsafe { command(handle, &["seek", &target.to_string(), "absolute"]) };
@@ -1795,6 +1914,112 @@ pub fn chrome_control(session: u64, action: &Action) -> Result<Option<Box<Snapsh
     }
 }
 
+pub fn refresh_uosc_diagnostics(session: u64) {
+    let Some(handle) = ACTIVE.lock().ok().and_then(|slot| {
+        slot.as_ref()
+            .filter(|live| live.engine.session == session)
+            .map(|live| live.engine.handle)
+    }) else {
+        return;
+    };
+    let report = chrome_diagnostics(session);
+    let lines = report
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && *line != "{" && *line != "}")
+        .map(|line| line.trim_end_matches(','))
+        .take(36)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let _ = unsafe { set_property(handle, "user-data/movirune/diagnostics", &lines) };
+}
+pub fn take_uosc_action(session: u64) -> Option<String> {
+    let handle = ACTIVE.lock().ok().and_then(|slot| {
+        slot.as_ref()
+            .filter(|live| live.engine.session == session)
+            .map(|live| live.engine.handle)
+    })?;
+    let action = unsafe { get_string(handle, "user-data/movirune/action") }?;
+    let action = action.trim().to_string();
+    if action.is_empty() {
+        return None;
+    }
+    let _ = unsafe { set_property(handle, "user-data/movirune/action", "") };
+    if action.len() > 160
+        || !action
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '.'))
+    {
+        return None;
+    }
+    Some(action)
+}
+fn active_handle() -> Option<Handle> {
+    ACTIVE
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().map(|live| live.engine.handle))
+}
+fn input_command(arguments: &[String]) -> bool {
+    let Some(handle) = active_handle() else {
+        return false;
+    };
+    let Some(args) = arguments
+        .iter()
+        .map(|value| cstring(value))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let mut pointers: Vec<*const c_char> = args.iter().map(|value| value.as_ptr()).collect();
+    pointers.push(ptr::null());
+    unsafe { ffi::mpv_command(handle.0, pointers.as_mut_ptr()) >= 0 }
+}
+/// Send a pointer move to libmpv using physical render-surface coordinates.
+pub fn input_mouse(x: f64, y: f64) -> bool {
+    if !x.is_finite() || !y.is_finite() || x < 0.0 || y < 0.0 || x > 32768.0 || y > 32768.0 {
+        return false;
+    }
+    input_command(&["mouse".to_string(), format!("{x:.2}"), format!("{y:.2}")])
+}
+/// Forward a mouse button transition (0 left, 1 middle, 2 right) to uosc.
+pub fn input_button(button: u32, pressed: bool) -> bool {
+    let key = match button {
+        0 => "MBTN_LEFT",
+        1 => "MBTN_MID",
+        2 => "MBTN_RIGHT",
+        _ => return false,
+    };
+    input_command(&[
+        if pressed { "keydown" } else { "keyup" }.to_string(),
+        key.to_string(),
+    ])
+}
+pub fn input_scroll(up: bool, steps: u32) -> bool {
+    let key = if up { "WHEEL_UP" } else { "WHEEL_DOWN" };
+    let mut sent = false;
+    for _ in 0..steps.clamp(1, 8) {
+        sent |= input_command(&["keypress".to_string(), key.to_string()]);
+    }
+    sent
+}
+/// Forward a sanitized keyboard transition to libmpv. Modifiers use mpv's
+/// `ctrl+`, `alt+`, `shift+` prefix and key names are normalized by the surface.
+pub fn input_key(name: &str, pressed: bool) -> bool {
+    if name.is_empty()
+        || name.len() > 40
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '_' | '-'))
+    {
+        return false;
+    }
+    input_command(&[
+        if pressed { "keydown" } else { "keyup" }.to_string(),
+        name.to_string(),
+    ])
+}
+
 pub fn chrome_meta() -> ChromeMeta {
     CHROME_META
         .lock()
@@ -1869,7 +2094,12 @@ pub fn chrome_diagnostics(session: u64) -> String {
 
 #[tauri::command]
 pub fn player_ui_info(info: ChromeMeta) -> Result<(), String> {
-    set_chrome_meta(Some(info));
+    set_chrome_meta(Some(info.clone()));
+    if let Ok(slot) = ACTIVE.lock()
+        && let Some(live) = slot.as_ref()
+    {
+        apply_uosc_meta(live.engine.handle, &info);
+    }
     Ok(())
 }
 

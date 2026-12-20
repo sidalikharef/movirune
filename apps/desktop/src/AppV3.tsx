@@ -408,33 +408,38 @@ function SkeletonCards({ count = 8 }: { count?: number }) {
 type DiscoveryData = { Items: MediaRecord[]; More: boolean };
 const discoveryCache = new WeakMap<Accounts, Map<string, { expires: number; data: DiscoveryData }>>();
 function useDiscovery(api: Accounts | undefined, profile: string | undefined, query: Browse | undefined) {
-  const [state, set] = useState<{ data?: DiscoveryData; loading: boolean; error: string }>({ loading: !!query, error: "" });
+  const [state, set] = useState<{ key: string; data?: DiscoveryData; loading: boolean; error: string }>({ key: "", loading: !!query, error: "" });
   const key = query ? (profile ?? "public") + ":" + JSON.stringify(query) : "";
   useEffect(() => {
     if (!api || !query) {
-      set({ loading: false, error: "", data: undefined });
+      set({ key, loading: false, error: "", data: undefined });
       return;
     }
     let cache = discoveryCache.get(api);
     const hit = cache?.get(key);
     if (hit && hit.expires > Date.now()) {
-      set({ loading: false, error: "", data: hit.data });
+      set({ key, loading: false, error: "", data: hit.data });
       return;
     }
     const control = new AbortController();
-    set((current) => ({ loading: !current.data, error: "", data: current.data }));
+    set((current) => ({ key, loading: !current.data || current.key !== key, error: "", data: current.key === key ? current.data : undefined }));
     (profile ? api.discovery(profile, query, control.signal) : api.publicDiscovery(query, control.signal)).then(
       (data) => {
         if (control.signal.aborted) return;
         if (!cache) { cache = new Map(); discoveryCache.set(api, cache); }
         if (cache.size >= 64) cache.clear();
         cache.set(key, { expires: Date.now() + 60_000, data });
-        set({ loading: false, error: "", data });
+        set({ key, loading: false, error: "", data });
       },
-      (error) => { if (!control.signal.aborted) set({ loading: false, error: errorMessage(error) }); },
+      (error) => { if (!control.signal.aborted) set({ key, loading: false, error: errorMessage(error) }); },
     );
     return () => control.abort();
   }, [api, profile, key]);
+  if (state.key !== key) {
+    const cached = api && query ? discoveryCache.get(api)?.get(key) : undefined;
+    const usable = cached && cached.expires > Date.now() ? cached.data : undefined;
+    return { key, loading: !!query && !usable, error: "", data: usable };
+  }
   return state;
 }
 
@@ -478,7 +483,7 @@ function MediaRow({ title, query, api, profile, onOpen, onViewAll, saved = [], o
 function Hero({ media, onDetails, onPlay, saved, onWatchlist }: {
   media?: MediaRecord; onDetails: () => void; onPlay: () => void; saved: boolean; onWatchlist: () => void;
 }) {
-  if (!media) return <div className="mv-hero mv-hero-loading"><div className="mv-startup-mark"><Logo /><span>Preparing your library…</span></div></div>;
+  if (!media) return <div className="mv-hero mv-hero-loading" aria-busy="true"><div className="mv-hero-skeleton"><span /><span /><span /></div></div>;
   const backdrop = artwork(media.Backdrop, "backdrop");
   return (
     <section className="mv-hero">
@@ -1260,7 +1265,7 @@ function PersonDetailsPage({ api, profile, personId, initial, onBack, onOpenMedi
   return (
     <div className="mv-person-details-page">
       <PageBackButton onClick={onBack} />
-      {!shown && loading ? <div className="mv-startup-mark"><Logo /><span>Loading person…</span></div> : error ? <div className="mv-page"><div className="mv-inline-error" role="alert">{error}</div></div> : shown ? (
+      {!shown && loading ? <div className="mv-page"><div className="mv-hero-skeleton"><span /><span /><span /></div></div> : error ? <div className="mv-page"><div className="mv-inline-error" role="alert">{error}</div></div> : shown ? (
         <>
           <header className="mv-person-header">
             <div className="mv-person-portrait-frame">
@@ -2321,6 +2326,8 @@ export default function AppV3() {
   const [trailerPlayback, setTrailerPlayback] = useState<{ current: TrailerRecord; list: TrailerRecord[]; title: string }>();
   const [settingsStartSection, setSettingsStartSection] = useState("General");
   const [appLoading, setAppLoading] = useState(true);
+  const [preparingProfile, setPreparingProfile] = useState<{ name: string; avatar: string } | null>(null);
+  const readinessDeadline = useRef(Date.now() + 8000);
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   const [searchType, setSearchType] = useState<"all" | "movie" | "tv" | "anime" | "people">("all");
@@ -2544,7 +2551,10 @@ export default function AppV3() {
     finally { setBusy(false); }
   }
   async function continueGuest() {
-    setGuestMode(true); setSession(undefined); setStore(null); setProfile(undefined); setPage("Home"); setAppLoading(true); setStage("main");
+    setPreparingProfile({ name: "Guest", avatar: avatars[0] });
+    readinessDeadline.current = Date.now() + 8000;
+    setAppLoading(true); setGuestMode(true); setSession(undefined); setStore(null); setProfile(undefined); setPage("Home"); setStage("main");
+    setDetailId(undefined); setPersonId(undefined); setCatalogueView(undefined); setAddonDetail(undefined); setAddonCatalogueView(undefined);
   }
   async function chooseProfile(p: Profile) {
     if (!session) return;
@@ -2558,9 +2568,17 @@ export default function AppV3() {
     try {
       if (p.locked) await session.api.unlock(p.id, enteredPin);
       const next = new ProfileStore(session.api, session.account, p.id);
+      setPreparingProfile({ name: p.name, avatar: p.avatar });
+      readinessDeadline.current = Date.now() + 8000;
+      setAppLoading(true); setProfile(p); setGuestMode(false); setSelectedProfile(undefined); setPin(""); setParentalPassword("");
+      setPage("Home"); setStage("main"); setDetailId(undefined); setPersonId(undefined);
+      setCatalogueView(undefined); setAddonDetail(undefined); setAddonCatalogueView(undefined);
       await next.start();
-      setProfile(p); setStore(next); setGuestMode(false); setSelectedProfile(undefined); setPin(""); setParentalPassword(""); setPage("Home"); setAppLoading(true); setStage("main"); setDetailId(undefined); setPersonId(undefined);
-    } catch (e) { setError(errorMessage(e)); if (p.locked) setPin(""); }
+      setStore(next);
+    } catch (e) {
+      setError(errorMessage(e)); if (p.locked) setPin("");
+      setAppLoading(false); setPreparingProfile(null); setProfile(undefined); setStore(null); setStage("profiles");
+    }
     finally { setBusy(false); }
   }
   async function createProfile() {
@@ -2762,18 +2780,25 @@ export default function AppV3() {
   const movies = useDiscovery(discoveryApi, profileId, (page === "Movies" || appLoading) && discoveryApi ? { kind: "movie", feed: "popular", page: 1, language: preferredLanguage } : undefined);
   const series = useDiscovery(discoveryApi, profileId, (page === "Series" || appLoading) && discoveryApi ? { kind: "tv", feed: "trending", page: 1, language: preferredLanguage } : undefined);
   const posterWall = useDiscovery(discoveryApi, profileId, page === "Search" && !debounced && discoveryApi ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
+  const animeFeature = useDiscovery(discoveryApi, profileId, (page === "Anime" || appLoading) && discoveryApi ? { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", language: preferredLanguage, sort: "popularity.desc", voteMin: 20, page: 1 } : undefined);
+  const animeBrowse = useDiscovery(discoveryApi, profileId, (page === "Anime" || appLoading) && discoveryApi ? { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", language: preferredLanguage, sort: "popularity.desc", page: 1 } : undefined);
   useEffect(() => {
     if (stage !== "main" || !appLoading) return;
-    const started = Date.now();
     const check = () => {
-      const settled = (state: { loading: boolean; data?: unknown; error: string }) => !state.loading && Boolean(state.data || state.error);
-      const homeReady = page !== "Home" || !discoveryApi || (settled(trending) && settled(movies) && settled(series));
-      if (homeReady || Date.now() - started > 8000) setAppLoading(false);
+      const usable = (state: { key: string; loading: boolean; data?: unknown }) =>
+        !state.loading && Boolean(state.data);
+      const profileReady = profileId ? Boolean(store) : true;
+      const cacheReady = !discoveryApi || (usable(trending) && usable(movies) && usable(series) && usable(animeFeature) && usable(animeBrowse));
+      const ready = profileReady && cacheReady && page === "Home";
+      if (ready || Date.now() >= readinessDeadline.current) {
+        setAppLoading(false);
+        setPreparingProfile(null);
+      }
     };
     check();
-    const timer = window.setInterval(check, 100);
+    const timer = window.setInterval(check, 120);
     return () => window.clearInterval(timer);
-  }, [stage, appLoading, page, discoveryApi, trending, movies, series]);
+  }, [stage, appLoading, page, discoveryApi, profileId, store, trending, movies, series, animeFeature, animeBrowse]);
   useEffect(() => {
     if (!api || !profileId || profile?.system_kind === "kids") { setAccountAddons([]); return; }
     let active = true;
@@ -2825,17 +2850,15 @@ export default function AppV3() {
     return () => { active = false; };
   }, [page, debounced, searchType, localAddons, session?.account, profile?.system_kind]);
 
-  if (bootState !== "ready") return (
-    <div className="mv-startup" role="status" aria-live="polite">
-      <div className="mv-startup-mark"><Logo /><span className="mv-startup-line" /></div>
-      <p>{bootState === "restoring" ? "Restoring your session…" : bootState === "checking" ? "Checking your account service…" : bootState === "recoverable" ? "Account service unavailable" : "Starting Movirune…"}</p>
-      {(buildInfo.version || buildInfo.revision) && <p className="mv-startup-version">{[buildInfo.version ? "Version " + buildInfo.version : "", buildInfo.revision ? "revision " + buildInfo.revision : ""].filter(Boolean).join(" · ")}</p>}
-      {bootState === "recoverable" && <>
-        <p className="mv-startup-detail">{bootError}</p>
+  if (bootState !== "ready") {
+    if (bootState === "recoverable") return (
+      <div className="mv-startup" role="status" aria-live="polite">
+        <p>{bootError}</p>
         <div className="mv-actions"><button type="button" className="mv-btn primary" onClick={() => setBootRetry((value) => value + 1)}>Retry</button><button type="button" className="mv-btn ghost" onClick={() => { setBootState("ready"); setStage("auth"); }}>Continue to sign in</button></div>
-      </>}
-    </div>
-  );
+      </div>
+    );
+    return <LoadingScreen message={bootState === "restoring" ? "Restoring your session…" : "Starting Movirune…"} version={[buildInfo.version ? "Version " + buildInfo.version : "", buildInfo.revision ? "revision " + buildInfo.revision : ""].filter(Boolean).join(" · ") || undefined} />;
+  }
 
   if (stage === "auth") return (
     <div className="mv-auth">
@@ -3061,8 +3084,8 @@ export default function AppV3() {
       {appLoading && (
         <LoadingScreen
           message="Preparing your library…"
-          avatar={<ProfileAvatar id={profile?.avatar ?? selectedProfile?.avatar ?? avatars[0]} name={profile?.name ?? selectedProfile?.name ?? "Guest"} />}
-          profileName={profile?.name ?? selectedProfile?.name}
+          avatar={<ProfileAvatar id={preparingProfile?.avatar ?? profile?.avatar ?? avatars[0]} name={preparingProfile?.name ?? profile?.name ?? "Guest"} />}
+          profileName={preparingProfile?.name ?? profile?.name}
         />
       )}
       <aside className={"mv-sidebar" + (sidebarOpen ? " expanded" : "")} aria-label="Primary navigation">
@@ -3284,8 +3307,15 @@ export default function AppV3() {
                 programNext: current.next?.title,
                 channelIndex: index,
                 channelCount: context.channels.length,
+                channels: context.channels.map((item, position) => ({ name: item.name, current: position === index })),
                 onChannelUp: () => switchTo(-1),
                 onChannelDown: () => switchTo(1),
+                onSelectChannel: (target: number) => {
+                  const next = context.channels[target];
+                  if (!next || next.id === context.channel.id) return;
+                  const epgId = context.epg ? matchEpgChannel(next, context.epg) : null;
+                  setPlaying({ id: "live:" + next.id, title: next.name, source: next.url, provider: context.sourceName, live: { ...context, channel: next, epgId } });
+                },
                 onOpenSource: () => setPlaying(undefined),
               };
             })() : undefined,
