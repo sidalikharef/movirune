@@ -1066,6 +1066,7 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, onCache, onR
   }, [store?.view.history, guest.progress]);
   const [episodes, setEpisodes] = useState<Record<string, Chapter>>({});
   const [episodeLists, setEpisodeLists] = useState<Record<string, Chapter[]>>({});
+  const [unavailable, setUnavailable] = useState<Record<string, boolean>>({});
   useEffect(() => {
     if (!api) return;
     const request = (parentId: string, kind: "movie" | "tv", number: number, season?: number) => (profile ? api.discovery(profile, { kind, feed: "details", id: number, season, page: 1, language: "en" }, new AbortController().signal) : api.publicDiscovery({ kind, feed: "details", id: number, season, page: 1, language: "en" }));
@@ -1075,7 +1076,11 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, onCache, onR
       if (identity.provider !== "tmdb") continue;
       if (!mediaCache[identity.parentId]) {
         let active = true; cancels.add(() => { active = false; });
-        request(identity.parentId, identity.kind, identity.number).then((result) => { if (active && result.Items[0]) onCache(identity.parentId, result.Items[0]); }).catch(() => undefined);
+        request(identity.parentId, identity.kind, identity.number).then((result) => {
+          if (!active) return;
+          if (result.Items[0]) onCache(identity.parentId, result.Items[0]);
+          else setUnavailable((current) => ({ ...current, [identity.parentId]: true }));
+        }).catch(() => { if (active) setUnavailable((current) => ({ ...current, [identity.parentId]: true })); });
       }
       if (identity.kind === "tv" && identity.season !== undefined && identity.episode !== undefined) {
         const listKey = identity.parentId + ":s" + identity.season;
@@ -1105,10 +1110,25 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, onCache, onR
           const durationValid = Number.isFinite(entry.duration) && entry.duration > 0;
           const percent = durationValid ? Math.max(0, Math.min(100, Math.round((entry.position / entry.duration) * 100))) : 0;
           const episodeLabel = seasonNumber !== undefined && episodeNumber !== undefined ? "S" + seasonNumber + " E" + episodeNumber : "";
-          const title = media?.Name || (identity.provider === "tmdb" ? "Loading title…" : "Saved title");
-          const episodeTitle = episode?.Name || (episodeLabel ? (episodes[entry.id] ? "Episode " + episodeNumber : "Loading episode…") : "");
+          const isMovie = identity.kind === "movie";
+          const metadataUnavailable = Boolean(unavailable[parentId]) || (!media && identity.provider !== "tmdb");
+          const resolving = !media && identity.provider === "tmdb" && !metadataUnavailable;
+          if (resolving) {
+            return (
+              <article key={entry.id} className="mv-continue-card-wrap mv-continue-skeleton" aria-busy="true" aria-label="Loading continue watching item">
+                <div className="mv-continue-card" role="presentation">
+                  <span className="mv-continue-art mv-skeleton-art" />
+                  <span className="mv-skeleton-line wide" />
+                  <span className="mv-skeleton-line" />
+                  <span className="mv-skeleton-line short" />
+                </div>
+              </article>
+            );
+          }
+          const title = media?.Name || "Metadata unavailable";
+          const episodeTitle = episode?.Name || "";
           const art = episode ? artwork(episode.Still, "still") || artwork(media?.Backdrop, "backdrop") || artwork(media?.Poster, "poster") : artwork(media?.Backdrop, "backdrop") || artwork(media?.Poster, "poster");
-          const canResume = Boolean(media && (!episodeLabel || episode));
+          const canResume = Boolean(media && !metadataUnavailable && (!episodeLabel || episode));
           const resume = () => {
             if (media && canResume) onResume(entry.id, media, episode, episode && seasonNumber !== undefined ? episodeLists[parentId + ":s" + seasonNumber] : undefined);
             else onViewDetails(parentId);
@@ -1117,15 +1137,15 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, onCache, onR
             <article key={entry.id} className="mv-continue-card-wrap">
               <button type="button" className="mv-continue-card" aria-label={"Resume watching " + title + (episodeLabel ? " " + episodeLabel : "")} disabled={!media} onClick={resume}>
                 <span className="mv-continue-art">
-                  {art ? <img src={art} alt="" /> : <span className="mv-art-fallback"><Icon name="Play" /></span>}
-                  {durationValid && <span className="mv-progress" aria-hidden="true"><span style={{ width: percent + "%" }} /></span>}
+                  {art ? <img src={art} alt="" /> : <span className="mv-art-fallback"><Icon name={metadataUnavailable ? "Info" : "Play"} /></span>}
+                  {durationValid && !metadataUnavailable && <span className="mv-progress" aria-hidden="true"><span style={{ width: percent + "%" }} /></span>}
                 </span>
                 <b>{title}</b>
-                {episodeLabel && <small>{episodeLabel}{episodeTitle ? " · " + episodeTitle : ""}</small>}
-                <small>{durationValid ? remainingLabel({ position: entry.position, duration: entry.duration, completed: false }) : "Duration unavailable"}</small>
+                {metadataUnavailable ? <small>Metadata could not be resolved · {episodeLabel || (isMovie ? "Movie" : "Episode")}</small> : episodeLabel && <small>{episodeLabel}{episodeTitle ? " · " + episodeTitle : episodeTitle ? "" : " · Episode details pending"}</small>}
+                <small>{metadataUnavailable ? "Legacy progress recorded on this device" : durationValid ? remainingLabel({ position: entry.position, duration: entry.duration, completed: false }) : "Duration unavailable"}</small>
               </button>
               <div className="mv-continue-actions">
-                <button type="button" className="mv-btn compact" disabled={!media} onClick={() => onViewDetails(parentId)}>View series</button>
+                {!metadataUnavailable && <button type="button" className="mv-btn compact" disabled={!media} onClick={() => onViewDetails(parentId)}>{isMovie ? "View movie" : "View series"}</button>}
                 <button type="button" className="mv-btn compact" onClick={() => onMarkWatched(entry.id, title + (episodeLabel ? " " + episodeLabel : ""), durationValid ? entry.duration : Math.max(1, Math.floor(entry.position)))}>Mark watched</button>
                 <button type="button" className="mv-btn compact ghost" onClick={() => onRemove(entry.id)}>Remove</button>
               </div>
@@ -1948,7 +1968,7 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
     } catch { onToast("Hardware acceleration preference could not be saved."); }
   }
   const [storageUsage, setStorageUsage] = useState({ total: 0, mediaCache: 0, recent: 0, other: 0 });
-  type P2pStorageInfo = { cachePath: string; cacheUsageBytes: number; availableBytes: number; totalBytes: number; configuredBudgetBytes: number; defaultBudgetBytes: number; minBudgetBytes: number; maxBudgetBytes: number; reserveBytes: number; overheadBytes: number; autoCleanup: boolean; activeSessions: number; cacheEntries: number };
+  type P2pStorageInfo = { cachePath: string; cacheUsageBytes: number; availableBytes: number; totalBytes: number; configuredBudgetBytes: number; defaultBudgetBytes: number; minBudgetBytes: number; maxBudgetBytes: number; reserveBytes: number; overheadBytes: number; autoCleanup: boolean; activeSessions: number; cacheEntries: number; consentGranted: boolean; p2pEnabled: boolean; recoveryEnabled: boolean; fallbackEnabled: boolean; bandwidthLimitKbps: number };
   const [p2pStorage, setP2pStorage] = useState<P2pStorageInfo | null>(null);
   const [p2pBudgetGiB, setP2pBudgetGiB] = useState("");
   const [p2pStorageBusy, setP2pStorageBusy] = useState(false);
@@ -1969,7 +1989,16 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
       setP2pBudgetGiB((info.configuredBudgetBytes / (1 << 30)).toFixed(2).replace(/\.00$/, ""));
     } catch (error) { setP2pStorageError(error instanceof Error ? error.message : typeof error === "string" ? error : "P2P storage information is unavailable."); }
   }
-  useEffect(() => { if (section === "Storage") void loadP2pStorage(); }, [section]);
+  useEffect(() => { if (section === "Storage" || section === "Streaming") void loadP2pStorage(); }, [section]);
+  async function updateP2pStreaming(patch: Partial<{ consentGranted: boolean; p2pEnabled: boolean; recoveryEnabled: boolean; fallbackEnabled: boolean; bandwidthLimitKbps: number }>) {
+    if (!isTauri()) return;
+    setP2pStorageBusy(true); setP2pStorageError("");
+    try {
+      const info = await invoke<P2pStorageInfo>("p2p_streaming_set", patch);
+      setP2pStorage(info);
+    } catch (error) { setP2pStorageError(error instanceof Error ? error.message : typeof error === "string" ? error : "Streaming settings could not be saved."); }
+    finally { setP2pStorageBusy(false); }
+  }
   async function saveP2pBudget() {
     if (!p2pStorage) return;
     const gib = Number(p2pBudgetGiB);
@@ -2051,7 +2080,7 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
       setDiagnostics(next);
     });
   }, []);
-  const nav = ["General", "Account", "Profiles", "Playback", "Audio", "Subtitles", "Storage", "Devices", "Advanced", "About"];
+  const nav = ["General", "Account", "Profiles", "Playback", "Streaming", "Audio", "Subtitles", "Storage", "Devices", "Advanced", "About"];
   const currentPrefs = store?.view.prefs ?? defaults;
   return (
     <div className="mv-settings">
@@ -2095,6 +2124,36 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
         {section === "Playback" && (
           <section className="mv-settings-section"><h2>Playback</h2><label className="mv-field">Preferred language<select value={currentPrefs.language ?? "en"} onChange={(e) => void updatePrefs({ language: e.target.value })}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label><label className="mv-switch-row"><span>Autoplay next episode</span><input type="checkbox" checked={currentPrefs.autoplay ?? false} onChange={(e) => void updatePrefs({ autoplay: e.currentTarget.checked })} /></label><label className="mv-switch-row"><span>Open stream playback in a separate player window</span><input type="checkbox" checked={externalPlayer} onChange={(e) => { const next = e.currentTarget.checked; setExternalPlayer(next); localStorage.setItem("movirune:external", next ? "yes" : "no"); onToast("Player window preference saved."); }} /></label><label className="mv-field">Hardware acceleration<select value={hwdecPreference} onChange={(e) => updateHwdecPreference(e.currentTarget.value as "auto-safe" | "nvdec-copy" | "no")}><option value="auto-safe">Automatic (safe, NVIDIA NVDEC where available)</option><option value="nvdec-copy">NVIDIA NVDEC copy-back</option><option value="no">Software decoding</option></select></label><label className="mv-field">Source sorting<select value={currentPrefs.sourceSort ?? "best"} onChange={(e) => void updatePrefs({ sourceSort: e.currentTarget.value as "best" | "name" | "provider" })}><option value="best">Provider order</option><option value="name">Source name</option><option value="provider">Provider</option></select></label>
             <p className="mv-muted">Native hardware decoding and source selection use the active desktop player engine. Cinematic pause timers remain 2.5 s playing and 3 s paused.</p></section>
+        )}
+        {section === "Streaming" && (
+          <section className="mv-settings-section"><h2>Streaming</h2><p>Persistent device preferences for P2P playback, recovery and bandwidth. These settings apply across profiles and restarts.</p>
+            {!isTauri() ? <p className="mv-muted">Native P2P streaming controls are available in the Linux desktop application.</p> : p2pStorage ? (
+              <>
+                <div className="mv-p2p-consent-card">
+                  <h3>{p2pStorage.consentGranted && p2pStorage.p2pEnabled ? "BitTorrent P2P playback is enabled on this device" : "BitTorrent P2P playback is disabled"}</h3>
+                  <p className="mv-muted">P2P connects directly to peers and trackers, can expose your IP address to peers, downloads selected media into the local cache and may upload pieces while a session is active. Use it only for content you are authorized to access. Movirune does not relay media through its account service.</p>
+                  {p2pStorage.consentGranted && p2pStorage.p2pEnabled ? (
+                    <label className="mv-switch-row"><span>P2P playback enabled</span><input type="checkbox" disabled={p2pStorageBusy} checked={p2pStorage.p2pEnabled} onChange={(e) => void updateP2pStreaming({ p2pEnabled: e.currentTarget.checked })} /></label>
+                  ) : (
+                    <div className="mv-actions">
+                      <button type="button" className="mv-btn primary" disabled={p2pStorageBusy} onClick={() => void updateP2pStreaming({ consentGranted: true, p2pEnabled: true })}>Accept P2P disclosure and enable</button>
+                      <button type="button" className="mv-btn ghost" disabled={p2pStorageBusy} onClick={() => void updateP2pStreaming({ consentGranted: false, p2pEnabled: false })}>Reset P2P consent</button>
+                    </div>
+                  )}
+                </div>
+                <label className="mv-switch-row"><span>Connection recovery</span><input type="checkbox" disabled={p2pStorageBusy} checked={p2pStorage.recoveryEnabled} onChange={(e) => void updateP2pStreaming({ recoveryEnabled: e.currentTarget.checked })} /></label>
+                <label className="mv-switch-row"><span>Prefer automatic fallback to another compatible authorized source</span><input type="checkbox" disabled={p2pStorageBusy} checked={p2pStorage.fallbackEnabled} onChange={(e) => void updateP2pStreaming({ fallbackEnabled: e.currentTarget.checked })} /></label>
+                <label className="mv-field">Bandwidth limit (KiB/s, 0 = unlimited)<input type="number" min="0" max="10000000" step="100" defaultValue={p2pStorage.bandwidthLimitKbps} key={p2pStorage.bandwidthLimitKbps} onBlur={(e) => { const value = Number(e.currentTarget.value); if (Number.isFinite(value) && value >= 0) void updateP2pStreaming({ bandwidthLimitKbps: Math.floor(value) }); }} /></label>
+                <p className="mv-muted">Streaming cache budget: {byteLabel(p2pStorage.configuredBudgetBytes)} · current cache {byteLabel(p2pStorage.cacheUsageBytes)} · available disk {byteLabel(p2pStorage.availableBytes)}. Manage cache budget and cleanup in Storage.</p>
+                <div className="mv-actions">
+                  <button type="button" className="mv-btn" disabled={p2pStorageBusy} onClick={() => void loadP2pStorage()}>Refresh streaming diagnostics</button>
+                  {p2pStorage.consentGranted && <button type="button" className="mv-btn danger" disabled={p2pStorageBusy} onClick={() => void updateP2pStreaming({ consentGranted: false, p2pEnabled: false })}>Revoke P2P consent</button>}
+                </div>
+                <p className="mv-muted">Diagnostics: {p2pStorage.activeSessions} active session(s) · {p2pStorage.cacheEntries} cache entries · {byteLabel(p2pStorage.reserveBytes)} free-space reserve · native keyring/addon sources remain subject to their own consent checks.</p>
+                {p2pStorageError && <div className="mv-inline-error" role="alert">{p2pStorageError}</div>}
+              </>
+            ) : <p className="mv-muted">Loading streaming settings…</p>}
+          </section>
         )}
         {section === "Audio" && (
           <section className="mv-settings-section"><h2>Audio</h2><label className="mv-field">Preferred audio language<select value={currentPrefs.audio ?? "en"} onChange={(e) => void updatePrefs({ audio: e.target.value })}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label><p className="mv-muted">Preferred audio is used when matching available tracks and source preferences.</p></section>

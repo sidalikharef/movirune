@@ -258,16 +258,16 @@ try {
   sources.push({ provider: "Provider Beta", name: "P2P 1080p MKV", kind: "p2p", transport: "p2p", infoHash: "0123456789abcdef0123456789abcdef01234567", trackers: ["https://tracker.example/announce"], fileHint: "Starlight.S02E01.mkv", detail: "BitTorrent fixture · 1080p", resolution: "1080p", metadataSource: "provider" });
   await watch.locator(".mv-watch-refresh").click();
   await watch.getByText("5 sources").waitFor();
-  const p2pOptIn = watch.locator(".mv-watch-p2p input[type=checkbox]");
-  await p2pOptIn.waitFor();
-  assert.equal(await p2pOptIn.isChecked(), false, "P2P opt-in starts unchecked");
+  assert.equal(await watch.locator(".mv-watch-p2p input[type=checkbox]").count(), 0, "no repetitive per-session P2P checkbox");
   const gatedP2p = watch.locator(".mv-watch-source.is-unsupported").filter({ hasText: "P2P 1080p MKV" });
-  assert.match(await gatedP2p.innerText(), /Enable P2P opt-in/);
+  assert.match(await gatedP2p.innerText(), /Enable P2P/);
   assert.match(await gatedP2p.innerText(), /BitTorrent P2P · opt-in/);
-  await p2pOptIn.check();
+  await gatedP2p.click();
+  await watch.getByRole("dialog", { name: /Enable permanent P2P playback/i }).waitFor();
+  await watch.getByRole("button", { name: "Accept and enable P2P", exact: true }).click();
   const enabledP2p = watch.locator("button.mv-watch-source").filter({ hasText: "P2P 1080p MKV" });
   await enabledP2p.waitFor();
-  assert.equal(await enabledP2p.count(), 1, "P2P source becomes playable only after opt-in");
+  assert.equal(await enabledP2p.count(), 1, "P2P source becomes playable after persistent consent");
 
   // Playable source selection opens the browser fallback target; native path is covered by packaged tests.
   await page.evaluate(() => { window.__openedMedia = null; window.open = (url) => { window.__openedMedia = String(url); return null; }; });

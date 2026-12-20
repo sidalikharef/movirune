@@ -47,8 +47,10 @@ pub struct ChromeMeta {
 static CHROME_META: Mutex<Option<ChromeMeta>> = Mutex::new(None);
 static SESSION: AtomicU64 = AtomicU64::new(1);
 static START_GENERATION: AtomicU64 = AtomicU64::new(1);
-const START_TIMEOUT: Duration = Duration::from_secs(20);
+const START_TIMEOUT: Duration = Duration::from_secs(25);
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(12);
+const P2P_START_TIMEOUT: Duration = Duration::from_secs(120);
+const P2P_NO_PROGRESS_TIMEOUT: Duration = Duration::from_secs(45);
 const SEEK_TIMEOUT: Duration = Duration::from_secs(12);
 const STALL_TIMEOUT: Duration = Duration::from_secs(20);
 const DIAGNOSTIC_LIMIT: usize = 80;
@@ -96,6 +98,7 @@ struct Shared {
     buffering: bool,
     last_progress_at: Instant,
     last_position: Option<f64>,
+    last_cache: Option<f64>,
     last_error: Option<String>,
     started_at: Instant,
     diagnostics: VecDeque<String>,
@@ -483,6 +486,7 @@ fn event_loop(handle: Handle, thread_shared: Arc<Mutex<Shared>>, thread_shutdown
                     state.audio_only = false;
                     state.buffering = false;
                     state.last_position = None;
+                    state.last_cache = None;
                     state.last_progress_at = Instant::now();
                     log_event(&mut state, "start-file");
                 }
@@ -751,6 +755,7 @@ impl Engine {
             buffering: false,
             last_progress_at: now,
             last_position: None,
+            last_cache: None,
             last_error: None,
             started_at: now,
             diagnostics: VecDeque::new(),
@@ -856,13 +861,72 @@ impl Engine {
             log_event(&mut shared, "media-kind:audio-only");
         }
         let has_video = shared.has_video_seen && !shared.audio_only;
+        let cache_now = unsafe { get_double(handle, "demuxer-cache-time") };
+        let cache_speed = unsafe { get_double(handle, "cache-speed") }.unwrap_or(0.0);
+        let cache_advanced = cache_now.is_some_and(|value| {
+            shared
+                .last_cache
+                .is_none_or(|previous| (value - previous).abs() >= 0.05)
+        });
+        if cache_advanced || cache_speed > 1024.0 {
+            shared.last_cache = cache_now;
+            shared.last_progress_at = Instant::now();
+        }
+        let is_p2p = self.transport == "p2p-loopback";
+        let p2p_start_timeout = std::env::var("MOVIRUNE_P2P_STARTUP_SECS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(|seconds| Duration::from_secs(seconds.clamp(30, 300)))
+            .unwrap_or(P2P_START_TIMEOUT);
+        let p2p_no_progress = std::env::var("MOVIRUNE_P2P_NO_PROGRESS_SECS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(|seconds| Duration::from_secs(seconds.clamp(15, 120)))
+            .unwrap_or(P2P_NO_PROGRESS_TIMEOUT);
+        let start_timeout = if is_p2p {
+            p2p_start_timeout
+        } else {
+            START_TIMEOUT
+        };
+        let first_frame_timeout = if is_p2p {
+            p2p_start_timeout
+        } else {
+            FIRST_FRAME_TIMEOUT
+        };
+        let stall_timeout = if is_p2p {
+            p2p_no_progress
+        } else {
+            STALL_TIMEOUT
+        };
         if !shared.loaded
-            && shared.started_at.elapsed() > START_TIMEOUT
+            && shared.started_at.elapsed() > start_timeout
             && shared.last_error.is_none()
         {
             set_failed(
                 &mut shared,
-                "The source did not finish connecting. Check the source or retry.",
+                if is_p2p {
+                    "P2P peers did not deliver initial media within the startup allowance. Check peers or choose another source."
+                } else {
+                    "The source did not finish connecting. Check the source or retry."
+                },
+            );
+            return Outcome::Failed(
+                shared
+                    .failed
+                    .clone()
+                    .unwrap_or_else(|| "Playback failed.".into()),
+            );
+        }
+        if is_p2p
+            && !shared.loaded
+            && shared.started_at.elapsed() > p2p_no_progress
+            && shared.last_progress_at.elapsed() > p2p_no_progress
+            && cache_speed <= 1024.0
+            && shared.last_error.is_none()
+        {
+            set_failed(
+                &mut shared,
+                "P2P source made no data progress while connecting. Retry or choose another source.",
             );
             return Outcome::Failed(
                 shared
@@ -889,7 +953,7 @@ impl Engine {
             && !shared.first_frame
             && shared
                 .loaded_at
-                .is_some_and(|loaded| loaded.elapsed() > FIRST_FRAME_TIMEOUT)
+                .is_some_and(|loaded| loaded.elapsed() > first_frame_timeout)
         {
             let (draws, updates, configured, width, height, output) = (
                 shared.surface_draws,
@@ -907,7 +971,11 @@ impl Engine {
             );
             set_failed(
                 &mut shared,
-                "A video frame could not be presented. Use Retry or choose another source.",
+                if is_p2p {
+                    "P2P media data or the first video frame did not arrive within the configured allowance. Retry or choose another source."
+                } else {
+                    "A video frame could not be presented. Use Retry or choose another source."
+                },
             );
             return Outcome::Failed(
                 shared
@@ -919,7 +987,7 @@ impl Engine {
         if shared.first_frame
             && !shared.paused
             && !shared.buffering
-            && shared.last_progress_at.elapsed() > STALL_TIMEOUT
+            && shared.last_progress_at.elapsed() > stall_timeout
         {
             set_failed(
                 &mut shared,

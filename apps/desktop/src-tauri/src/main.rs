@@ -101,6 +101,17 @@ mod p2p {
     pub fn p2p_storage_clear() -> Result<serde_json::Value, String> {
         Err("P2P storage management is currently available in the Linux desktop build.".into())
     }
+    #[tauri::command]
+    #[allow(clippy::too_many_arguments)]
+    pub fn p2p_streaming_set(
+        _consent_granted: Option<bool>,
+        _p2p_enabled: Option<bool>,
+        _recovery_enabled: Option<bool>,
+        _fallback_enabled: Option<bool>,
+        _bandwidth_limit_kbps: Option<u64>,
+    ) -> Result<serde_json::Value, String> {
+        Err("P2P streaming settings are currently available in the Linux desktop build.".into())
+    }
 }
 #[cfg(not(target_os = "linux"))]
 mod addons {
@@ -537,6 +548,7 @@ fn allow_window_commands(
         "allow-p2p-storage-get",
         "allow-p2p-storage-set",
         "allow-p2p-storage-clear",
+        "allow-p2p-streaming-set",
     ] {
         capability = capability.permission(permission);
     }
@@ -668,7 +680,8 @@ fn main() {
             p2p::p2p_stop_all,
             p2p::p2p_storage_get,
             p2p::p2p_storage_set,
-            p2p::p2p_storage_clear
+            p2p::p2p_storage_clear,
+            p2p::p2p_streaming_set
         ])
         .manage(p2p_manager)
         .build(tauri::generate_context!())
