@@ -168,6 +168,7 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
         area.set_hexpand(true);
         area.set_vexpand(true);
         area.set_auto_render(true);
+        area.set_no_show_all(true);
         area.set_widget_name("movirune-video");
         overlay.set_child(Some(&area));
         webview.set_hexpand(true);
@@ -176,12 +177,9 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
         webview.set_valign(gtk::Align::Fill);
         overlay.add_overlay(&webview);
         webview.set_background_color(&gtk::gdk::RGBA::new(0.02, 0.02, 0.035, 1.0));
-        overlay.show_all();
-        area.hide();
         vbox.pack_start(&overlay, true, true, 0);
         vbox.reorder_child(&overlay, 0);
         overlay.show_all();
-        area.hide();
         vbox.queue_resize();
         area.connect_render(|area, _context| {
             draw(area);
