@@ -6,7 +6,7 @@
 
 # Your media. Every screen.
 
-An independent open-source media player, discovery platform and streaming ecosystem powered by Rust.
+An independent, open-source media player and discovery platform. A cinematic desktop experience with native playback, a personal library and user-configured add-ons.
 
 [![Foundation CI](https://github.com/sidalikharef/movirune/actions/workflows/foundation.yml/badge.svg?branch=develop)](https://github.com/sidalikharef/movirune/actions/workflows/foundation.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-6846bd)](LICENSE)
@@ -16,86 +16,128 @@ An independent open-source media player, discovery platform and streaming ecosys
 ![Status](https://img.shields.io/badge/status-in_development-6750bc)
 [![Discord](https://img.shields.io/badge/Discord-Join_the_community-5865F2?logo=discord&logoColor=white)](https://discord.gg/bcdaaJrh5)
 
-[Website (launch pending)](https://movirune.sidalikharef.cc) · [Docs](docs/architecture/overview.md) · [Discord](https://discord.gg/bcdaaJrh5) · [Discussions](https://github.com/sidalikharef/movirune/discussions) · [Issues](https://github.com/sidalikharef/movirune/issues) · [Roadmap](ROADMAP.md)
+[Website](https://movirune.sidalikharef.cc) · [Docs](docs/architecture/overview.md) · [Discord](https://discord.gg/bcdaaJrh5) · [Discussions](https://github.com/sidalikharef/movirune/discussions) · [Issues](https://github.com/sidalikharef/movirune/issues) · [Roadmap](ROADMAP.md)
 </div>
 
 **Development branch.** The default branch is `develop`. Stable releases are reserved for [main](https://github.com/sidalikharef/movirune/tree/main). Only founder Sid-Ali Kharef may authorize a release and personally merge develop into main.
 
 ## Stream freely. Watch anywhere.
 
-A movie can play on a laptop and fail on a TV because of a single audio track. Movirune aims to identify that mismatch, preserve quality where possible and give you control over where processing happens.
+Movirune brings movie, TV series and anime discovery, personal libraries, and native media playback into one desktop application. It is built around Tauri, Rust and libmpv, with Preact for the interface and an optional Go/PostgreSQL service for accounts and synchronization.
 
-Phase 1 includes a Rust playback planner, local FFprobe inspection, a Tauri discovery prototype and an HTML5 test client. There are no public binaries, embedded native player or working provider marketplace yet.
+The desktop app is in **active alpha development**. The current `develop` branch uses real metadata rather than the original fictional demo. It is not a stable release or a bundled streaming subscription.
 
-![Fedora desktop prototype](docs/screenshots/fedora.png)
+## What you can do today
 
-## Explore the offline demo
+- **Discover:** browse trending, popular, recent and upcoming movies, series and anime, with paginated shelves and genre and language filters.
+- **Search:** find movies, series, anime and people, including localized and original titles.
+- **Explore titles:** cinematic artwork, cast and filmographies, season artwork, episode metadata and trailers where available.
+- **Watch Now:** choose authorized sources in a dedicated cinematic page, filter by provider, quality, audio and subtitles, and distinguish provider-reported metadata from confirmed playback tracks.
+- **Play:** use the native player for local files, supported remote HTTPS streams and Linux opt-in P2P media. On Linux, the default integrated libmpv player renders in the same Tauri window with timeline, volume, audio-track, subtitle, speed, picture, fullscreen and episode controls.
+- **Build your library:** continue watching, watchlist, favorites, history, collections and local folders.
+- **Personalize:** guest mode or an account with profile avatars, PIN protection, preferences and a permanent Kids profile with content-certification filtering and restricted provider actions.
+- **Extend:** install compatible public HTTPS add-ons once per account, enable independently per profile, and configure providers locally. Guest installations also persist locally.
 
-The desktop app opens with eight fictional titles and original AI-generated artwork. Search by language, genre or title, browse seasons, save a guest watchlist and choose home rows. Ratings and rankings are illustrative. A title can have zero sources. No external catalogue, credentials or media streams are included.
-
-The [compact browser preview](docs/screenshots/compact.png) shows the responsive desktop client. Mobile apps remain planned. To exercise the built client, run `pnpm exec playwright install chromium` followed by `node tests/desktop.mjs`.
-
-An optional [Go API](docs/development/api.md) implements accounts, profiles and incremental synchronization in PostgreSQL. See [contracts and limitations](docs/architecture/accounts.md). In the browser, choose Profiles to review device sessions and Add-ons to enable [TVmaze](https://www.tvmaze.com/api) series search per profile. Search terms go to TVmaze through the API. Results are metadata only under CC BY-SA. In the Linux desktop app, use Library to play authorized local videos without signing in. The [player](docs/architecture/playback.md) embeds on GTK X11 and uses a separate mpv window on native Wayland. Native remote URL playback is disabled pending destination enforcement. See the [engineering backlog](docs/BACKLOG.md).
-
-The [browser profile screen](docs/screenshots/account.png) supports optional sign-in and explicit guest watchlist import. Native sign-in is pending. See the [performance measurements](docs/performance.md) for bundle savings and unmet memory targets.
-
-For configured browser profiles, Discover → Live discovery opens a separate [TMDB catalogue](docs/development/api.md). Movie and TV browsing, search, details and seasons have fixture coverage. Live TMDB access requires a server-side read token. The [poster interaction screenshot](docs/screenshots/poster-hover.png) shows the offline demo.
+Availability depends on the platform, configured metadata providers and authorized sources. Movie or series metadata does not mean a playable stream is available.
 
 ## Screenshots
 
-| Desktop (Fedora prototype) | Compact preview |
+Real Movirune desktop alpha captures from the Fedora GNOME application, supplied by the project owner on 20 December 2026. The catalogue uses live metadata; artwork belongs to its respective rights holders. Screenshots are cropped and optimized for documentation, with private profile details and desktop notifications removed.
+
+### Home & Continue Watching
+
+[![Movirune Home with cinematic discovery and episode resume cards](docs/screenshots/current/home.webp)](docs/screenshots/current/home.webp)
+
+### Discover
+
+[![Movirune Discover with new releases and trending titles](docs/screenshots/current/discover.webp)](docs/screenshots/current/discover.webp)
+
+### Browse series and anime
+
+| Series catalogue | Anime discovery |
 | --- | --- |
-| ![Fedora desktop prototype](docs/screenshots/fedora.png) | ![Compact preview](docs/screenshots/compact.png) |
+| [![Movirune TV series catalogue](docs/screenshots/current/series.webp)](docs/screenshots/current/series.webp) | [![Movirune anime discovery and filters](docs/screenshots/current/anime.webp)](docs/screenshots/current/anime.webp) |
 
-| Poster interaction | Account / profiles |
+### Accounts & profiles
+
+| Profile selection | Sign in and guest mode |
 | --- | --- |
-| ![Poster interaction](docs/screenshots/poster-hover.png) | ![Account and profiles](docs/screenshots/account.png) |
+| [![Movirune profile selection with Kids and PIN-protected profiles](docs/screenshots/current/profiles.webp)](docs/screenshots/current/profiles.webp) | [![Movirune sign-in and guest mode](docs/screenshots/current/sign-in.webp)](docs/screenshots/current/sign-in.webp) |
 
-## Where it runs
+[Capture notes and full-size gallery files](docs/screenshots/current/README.md). Earlier [prototype captures](docs/screenshots) are retained as development history. Integrated player and Live TV screenshots will be added after their respective native acceptance.
 
-| Target | Current evidence |
+## Playback and privacy
+
+| Transport / capability | Desktop alpha status |
 | --- | --- |
-| Fedora Linux | Experimental shell launched on Fedora 45 with a WebKit workaround |
-| Windows | In development, interactive testing pending |
-| Hisense VIDAA | Experimental web client, MP4 tested in desktop Chromium only |
-| Other TVs, mobile, macOS, browser player and servers | Planned, see the [platform matrix](ROADMAP.md) |
+| Local media | Native playback |
+| HTTPS progressive | Native playback for supported media |
+| HLS / DASH | Supported adaptive playback paths; full live-DASH refresh is not implemented |
+| BitTorrent / P2P | Linux, explicit per-session opt-in; bounded local cache and cleanup |
+| Audio and subtitles | Native track selection and supported local/remote subtitle files on Linux |
+| External / YouTube stream sources | Not supported by the native source player; trailer embedding is separate |
+| DRM-protected services | Not supported; no DRM bypass |
 
-Browser profiles can review and install [approved public manifests](docs/architecture/providers.md#restricted-community-catalogue-preview) and browse basic movie and series catalogues. These listings do not provide playback.
+Media requests, playback, optional P2P traffic and provider secrets remain client-side; the account service is not a media relay. P2P involves direct network participation and can expose your IP address to peers. Use only authorized sources. Linux integrated playback has automated native rendering evidence. Physical NVIDIA/Wayland testing has exposed a video-rendering/loading-overlay regression even while audio and the timeline advance; this remains a release blocker. Broader codec, GPU and physical display acceptance is still in progress.
 
-We plan personal libraries, cross-device discovery, subtitles, community add-ons for authorized sources and optional self-hosting. Basic local playback is intended to require no subscription. Local preferences and user-controlled network access guide the design. No mandatory analytics.
+See the [playback architecture](docs/architecture/playback.md), [provider architecture](docs/architecture/providers.md), [security threat model](docs/security/threat-model.md) and [desktop release checklist](docs/desktop-release-checklist.md) for implementation details and known limitations.
+
+## Platforms
+
+| Platform | Status |
+| --- | --- |
+| Fedora Linux | Primary desktop alpha; native same-window playback with Wayland/XWayland checks; physical GPU acceptance in progress |
+| Windows | CI builds; runtime player integration, credential storage and feature parity still in progress |
+| Hisense VIDAA | Experimental web client and platform investigation |
+| Android TV / Google TV, LG webOS, mobile, macOS and browser | Planned or experimental; see the [roadmap](ROADMAP.md) |
+
+Live TV and an electronic program guide are planned; do not assume an IPTV feature is included in the current alpha. There is no claim of device-store approval or universal codec compatibility.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  File[Authorized file] --> Probe[FFprobe] --> Tracks[Media descriptor]
-  Tracks --> Selection[Selected tracks]
-  Selection --> Planner[Rust planner]
-  Profile[Device profile] --> Planner
-  Planner --> Plan[Direct, remux, convert or reject]
-  Plan -. future .-> Backend[Native or HTML5 backend]
+  UI["Desktop UI · Tauri / Preact"] --> Native["Rust native playback and transport"]
+  UI --> API["Optional Go account and metadata API"]
+  API --> DB["PostgreSQL"]
+  API --> Metadata["Metadata services"]
+  Native --> Player["libmpv"]
+  Native --> Local["Local files"]
+  Native --> Sources["User-configured authorized providers"]
+  Native --> Vault["OS credential storage"]
 ```
 
-- `crates/` contains the Rust domain, backend contract, inspection and planning code plus reserved integration boundaries.
-- `apps/` contains the Go API, desktop, VIDAA, the Astro website and a reserved web client.
-- `packages/` contains shared React-compatible UI rendered with Preact, tokens, player hints, navigation, localization and TypeScript contracts.
-- `assets/branding/` holds [brand resources](BRAND_GUIDELINES.md). See [playback](docs/architecture/playback.md) and the [threat model](docs/security/threat-model.md).
+- `apps/desktop/` — desktop interface, Tauri native commands, transport and rendering integration.
+- `apps/api/` — Go account, profile, metadata and sync service backed by PostgreSQL.
+- `crates/` — Rust playback planning, inspection, backend contracts and native playback components.
+- `packages/` — shared UI, navigation, localization tokens and TypeScript contracts.
+- `apps/website/` — project website; platform experiments and future clients are kept separate from the desktop alpha.
+- `assets/branding/` — [brand resources](BRAND_GUIDELINES.md).
 
 ## Build locally
 
-Install stable Rust, Node 22.24+, pnpm 10.33.0 and the [Fedora](docs/development/fedora.md) or [Windows](docs/development/windows.md) prerequisites. Clone this repository and run from the root.
+Install stable Rust, Node 22.24+, pnpm 10.33.0 and the [Fedora](docs/development/fedora.md) or [Windows](docs/development/windows.md) prerequisites. Clone the development branch and run from the repository root.
 
 ```sh
+git clone --branch develop https://github.com/sidalikharef/movirune.git
+cd movirune
 pnpm install --frozen-lockfile
+pnpm desktop:dev:alpha
+```
+
+For Fedora X11 development, use `pnpm desktop:dev:alpha:x11`. To build a local alpha package, use `pnpm desktop:build:alpha` and follow the generated artifact path in the build output. Local builds are not signed stable releases; check the file exists before installing. The [API development guide](docs/development/api.md) describes server configuration and metadata credentials.
+
+Run the development checks:
+
+```sh
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
 cargo fmt --all -- --check
 cargo check --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-pnpm --filter @movirune/desktop tauri dev
 ```
 
-Run the [TV test](docs/platforms/vidaa.md) or [website](apps/website/README.md) separately.
+For platform experiments, see the [VIDAA test guide](docs/platforms/vidaa.md) or the [website](apps/website/README.md). See [performance measurements](docs/performance.md) and the [engineering backlog](docs/BACKLOG.md) for further work.
 
 ## Community
 
@@ -124,10 +166,10 @@ Founder, Project Lead &amp; Core Maintainer of Movirune.<br><br>
 </tr>
 </table>
 
-Thanks to our [contributors](CONTRIBUTORS.md) and the Rust, FFmpeg, Tauri, Preact and Astro communities.
+Thanks to our [contributors](CONTRIBUTORS.md) and the Rust, libmpv, FFmpeg, Tauri, Preact, Go and Astro communities.
 
 Report vulnerabilities privately through [GitHub Security](https://github.com/sidalikharef/movirune/security/advisories/new). Follow [SECURITY.md](SECURITY.md).
 
 ## License and content
 
-[GPL-3.0-or-later](LICENSE). Third-party components retain their respective licenses. See [NOTICE](NOTICE) and dependency lockfiles. Use only media you are authorized to access. Movirune supplies no unauthorized streams, subscriptions or copyrighted catalogs. No affiliation with Stremio or device manufacturers, certification or store approval is implied.
+[GPL-3.0-or-later](LICENSE). Third-party components retain their respective licenses. See [NOTICE](NOTICE) and dependency lockfiles. Use only media you are authorized to access. Movirune supplies no unauthorized streams, subscriptions or copyright-infringing media. No affiliation with Stremio or device manufacturers, certification or store approval is implied.
