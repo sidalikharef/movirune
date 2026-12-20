@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Details } from "@movirune/ui";
 import { formatClock } from "./cinematic";
-import { PlaybackLoading } from "./PlaybackLoading";
+import { PlaybackLoading, type StorageFailureDetails } from "./PlaybackLoading";
 import {
   bufferingIndicatorVisible,
   canSeek,
@@ -94,6 +94,7 @@ type Control =
   | { subtitleColor: number }
   | { subtitlePosition: number }
   | { aspect: number }
+  | { zoom: number }
   | { hwdec: number }
   | "status"
   | "pause"
@@ -200,6 +201,35 @@ function Icon({ path }: { path: string }) {
   );
 }
 
+function parseStorageFailure(error: unknown): StorageFailureDetails | null {
+  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const marker = raw.indexOf("P2P_STORAGE|");
+  if (marker < 0) return null;
+  try {
+    const parsed = JSON.parse(raw.slice(marker + "P2P_STORAGE|".length)) as Record<string, unknown>;
+    const number = (key: string) => typeof parsed[key] === "number" && Number.isFinite(parsed[key] as number) ? parsed[key] as number : 0;
+    const reason = typeof parsed.reason === "string" ? parsed.reason : "storage";
+    return {
+      reason,
+      selectedBytes: number("selectedBytes"),
+      requiredBytes: number("requiredBytes"),
+      budgetBytes: number("budgetBytes"),
+      availableBytes: number("availableBytes"),
+      reserveBytes: number("reserveBytes") || undefined,
+      maxBudgetBytes: number("maxBudgetBytes") || undefined,
+      message: typeof parsed.message === "string" ? parsed.message.slice(0, 240) : undefined,
+    };
+  } catch {
+    return { reason: "invalid", selectedBytes: 0, requiredBytes: 0, budgetBytes: 0, availableBytes: 0, message: "Storage validation failed." };
+  }
+}
+function storageFailureMessage(failure: StorageFailureDetails): string {
+  if (failure.reason === "disk") return "Not enough free disk space for this selected media file and the safety reserve.";
+  if (failure.reason === "invalid-budget") return "The configured cache budget is outside the safe range. Choose a valid budget in Settings.";
+  if (failure.reason === "invalid") return "Storage validation could not be completed.";
+  return "Selected media exceeds the configured P2P cache budget.";
+}
+
 export function Library({
   onProgress,
   stream,
@@ -210,8 +240,10 @@ export function Library({
   preferredAudio,
   preferredSubtitles,
   autoplay,
+  onManageStorage,
 }: {
   stream?: PlayerStream;
+  onManageStorage?: () => void;
   profile?: string;
   preferredAudio?: string;
   preferredSubtitles?: string;
@@ -247,13 +279,15 @@ export function Library({
     volume?: number; subFont?: number; subPos?: number; subColor?: number;
     subOutline?: number; subBackground?: number; aspectMode?: number; audioDevice?: string;
     hwdec?: "auto-safe" | "nvdec-copy" | "no";
+    zoom?: number;
   }>(() => {
-    const defaults = { subFont: 48, subPos: 100, subColor: 0, subOutline: 2, subBackground: 50, aspectMode: 0, hwdec: "auto-safe" as const };
+    const defaults = { subFont: 48, subPos: 100, subColor: 0, subOutline: 2, subBackground: 50, aspectMode: 0, hwdec: "auto-safe" as const, zoom: 100 };
     try { const raw = localStorage.getItem(settingsKey); return raw ? { ...defaults, ...JSON.parse(raw) } : defaults; } catch { return defaults; }
   });
   const [checking, check] = useState(false);
   const [failed, fail] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [storageFailure, setStorageFailure] = useState<StorageFailureDetails | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [launchStage, setLaunchStage] = useState<"resolving" | "connecting">("resolving");
   const [starting, setStarting] = useState<{ id: string; name: string }>();
@@ -566,6 +600,7 @@ export function Library({
     lastSave.current = undefined;
     fail(false);
     setErrorMessage("");
+    setStorageFailure(null);
     set(null);
     stateRef.current = null;
     setCurrent(streamValue.id);
@@ -657,7 +692,14 @@ export function Library({
     } catch (error) {
       window.clearTimeout(watchdog);
       if (cancelled()) return;
-      failPlayback(errorText(error, "Playback could not start. Retry or choose another source."));
+      const storage = parseStorageFailure(error);
+      if (storage) {
+        setStorageFailure(storage);
+        failPlayback(storageFailureMessage(storage));
+      } else {
+        setStorageFailure(null);
+        failPlayback(errorText(error, "Playback could not start. Retry or choose another source."));
+      }
     }
   }
   // The launch effect is defined below after local helpers; stream changes start one embedded session.
@@ -1067,6 +1109,25 @@ export function Library({
         stream?.live?.onChannelDown?.();
       } else if (commandName === "loadSubtitle") {
         void command("loadSubtitle");
+      } else if (commandName.startsWith("picture:")) {
+        const mode = Number(commandName.slice("picture:".length));
+        if ([0, 1, 2].includes(mode)) {
+          setSettings((current) => {
+            const next = { ...current, aspectMode: mode };
+            try { localStorage.setItem(settingsKey, JSON.stringify(next)); } catch { /* storage full */ }
+            return next;
+          });
+        }
+      } else if (commandName.startsWith("zoom:")) {
+        const zoom = Number(commandName.slice("zoom:".length));
+        if (Number.isFinite(zoom)) {
+          const clamped = Math.max(100, Math.min(300, Math.round(zoom)));
+          setSettings((current) => {
+            const next = { ...current, zoom: clamped };
+            try { localStorage.setItem(settingsKey, JSON.stringify(next)); } catch { /* storage full */ }
+            return next;
+          });
+        }
       } else if (commandName.startsWith("hwdec:")) {
         const value = commandName.slice("hwdec:".length);
         const preference = value === "2" ? "nvdec-copy" : value === "1" ? "no" : "auto-safe";
@@ -1273,6 +1334,7 @@ export function Library({
       lastSave.current = undefined;
       fail(false);
       setErrorMessage("");
+      setStorageFailure(null);
       set(null);
       stateRef.current = null;
       setCurrent(entry.id);
@@ -1298,7 +1360,13 @@ export function Library({
         say("Connecting to local media…");
       } catch (error) {
         if (token !== launchTokenRef.current) return;
-        failPlayback(errorText(error, "Unable to play this local file."));
+        const storage = parseStorageFailure(error);
+        if (storage) {
+          setStorageFailure(storage);
+          failPlayback(storageFailureMessage(storage));
+        } else {
+          failPlayback(errorText(error, "Unable to play this local file."));
+        }
       } finally {
         if (token === launchTokenRef.current) {
           setStarting(undefined);
@@ -1420,6 +1488,7 @@ export function Library({
     clearSeek();
     fail(false);
     setErrorMessage("");
+    setStorageFailure(null);
     fallbackAttempt.current = false;
     fallbackStart.current = undefined;
     hwdecOverride.current = undefined;
@@ -1445,6 +1514,7 @@ export function Library({
     if (settings.subBackground !== undefined) actions.push({ subtitleBackground: settings.subBackground });
     if (settings.aspectMode !== undefined) actions.push({ aspectMode: settings.aspectMode });
     if (settings.audioDevice) actions.push({ audioDevice: settings.audioDevice });
+    if (settings.zoom !== undefined && settings.zoom !== 100) actions.push({ zoom: Math.max(100, Math.min(300, Math.round(settings.zoom))) });
     if (actions.length) void (async () => { for (const action of actions) await invoke("playback", { action, session: expectedSession.current }).catch(() => undefined); })();
   }
   useEffect(() => {
@@ -1550,6 +1620,7 @@ export function Library({
       buffered: sample?.buffered ?? null,
       cacheSpeed: sample?.cache_speed ?? null,
       error: errorRef.current || sample?.error || null,
+      storageFailure,
       p2p: p2pStatus ? { state: p2pStatus.state, peers: p2pStatus.peers, speed: p2pStatus.downloadSpeed, error: p2pStatus.error } : null,
       nativeDiagnostics: sample?.diagnostics ?? [],
       frontendDiagnostics: diagnosticsLog.current.slice(-40),
@@ -1585,8 +1656,10 @@ export function Library({
               : undefined
           }
           onCopyDiagnostics={() => {
-            void navigator.clipboard?.writeText(JSON.stringify(diagnosticsReport(), null, 2)).catch(() => undefined);
+            void navigator.clipboard?.writeText(JSON.stringify({ ...diagnosticsReport(), storageFailure }, null, 2)).catch(() => undefined);
           }}
+          storageFailure={storageFailure}
+          onManageStorage={onManageStorage}
         />
         <p role="status">{status}</p>
       </>

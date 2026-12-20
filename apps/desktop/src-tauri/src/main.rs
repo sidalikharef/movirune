@@ -86,6 +86,21 @@ mod p2p {
     pub async fn p2p_stop_all(_manager: tauri::State<'_, P2pManager>) -> Result<(), String> {
         Ok(())
     }
+    #[tauri::command]
+    pub fn p2p_storage_get() -> Result<serde_json::Value, String> {
+        Err("P2P storage management is currently available in the Linux desktop build.".into())
+    }
+    #[tauri::command]
+    pub fn p2p_storage_set(
+        _budget_bytes: Option<u64>,
+        _auto_cleanup: Option<bool>,
+    ) -> Result<serde_json::Value, String> {
+        Err("P2P storage management is currently available in the Linux desktop build.".into())
+    }
+    #[tauri::command]
+    pub fn p2p_storage_clear() -> Result<serde_json::Value, String> {
+        Err("P2P storage management is currently available in the Linux desktop build.".into())
+    }
 }
 #[cfg(not(target_os = "linux"))]
 mod addons {
@@ -519,6 +534,9 @@ fn allow_window_commands(
         "allow-p2p-status",
         "allow-p2p-stop",
         "allow-p2p-stop-all",
+        "allow-p2p-storage-get",
+        "allow-p2p-storage-set",
+        "allow-p2p-storage-clear",
     ] {
         capability = capability.permission(permission);
     }
@@ -647,7 +665,10 @@ fn main() {
             p2p::p2p_play,
             p2p::p2p_status,
             p2p::p2p_stop,
-            p2p::p2p_stop_all
+            p2p::p2p_stop_all,
+            p2p::p2p_storage_get,
+            p2p::p2p_storage_set,
+            p2p::p2p_storage_clear
         ])
         .manage(p2p_manager)
         .build(tauri::generate_context!())

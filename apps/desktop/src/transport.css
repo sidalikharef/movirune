@@ -510,3 +510,15 @@ html.native-video-active .mv-main > .playback-loading { visibility: visible !imp
 @media (prefers-reduced-motion: reduce) {
   .player-glass-btn, .player-option, .player-chip, .player-surface .player-icon { transition: none; }
 }
+
+/* Alpha 76 cinematic loading/failure */
+.playback-loading.is-error .loading-orbit { display: none; }
+.loading-state.is-failed { align-items: flex-start; }
+.loading-error-icon { display: inline-grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: 50%; background: rgba(255,77,93,.16); border: 1px solid rgba(255,77,93,.5); color: #ffb3bb; font-size: 22px; font-weight: 800; }
+.loading-storage-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0 0; padding: 14px; border-radius: 14px; border: 1px solid rgba(255,255,255,.14); background: rgba(8,8,16,.62); text-align: left; max-width: 680px; }
+.loading-storage-details div { display: grid; gap: 2px; }
+.loading-storage-details dt { color: #a7a3bb; font-size: 11px; }
+.loading-storage-details dd { margin: 0; color: #f2effc; font-size: 13px; font-weight: 650; }
+.loading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: flex-start; }
+.loading-actions button { min-width: 0; padding: 10px 18px; width: auto; flex: 0 1 auto; }
+@media (max-width: 560px) { .loading-actions { width: 100%; } .loading-actions button { flex: 1 1 auto; } }
