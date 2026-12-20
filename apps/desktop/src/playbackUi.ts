@@ -15,7 +15,13 @@ export type LoadingStage = "resolving" | "connecting";
 export function videoReady(sample: NativePlaybackSnapshot | null | undefined): boolean {
   if (!sample) return false;
   if (typeof sample.first_frame === "boolean") return sample.first_frame;
-  return ["playing", "paused", "seeking", "buffering", "ready"].includes(sample.state ?? "");
+  if (sample.state) {
+    return ["playing", "paused", "seeking", "buffering", "ready"].includes(sample.state);
+  }
+  return Boolean(
+    (sample.position !== null && sample.position !== undefined) ||
+      (sample.duration !== null && sample.duration !== undefined),
+  );
 }
 
 export function loadingPhase(input: {
