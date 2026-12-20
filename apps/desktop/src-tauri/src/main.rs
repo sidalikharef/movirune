@@ -528,12 +528,20 @@ fn main() {
             #[cfg(target_os = "linux")]
             {
                 use gtk::prelude::*;
-                if let Ok(gtk_window) = window.gtk_window()
-                    && let Some(visual) =
-                        gtk::gdk::Screen::default().and_then(|screen| screen.rgba_visual())
-                {
-                    gtk_window.set_visual(Some(&visual));
-                    gtk_window.set_app_paintable(true);
+                if let Some(screen) = gtk::gdk::Screen::default() {
+                    let provider = gtk::CssProvider::new();
+                    let _ = provider.load_from_data(b"window{background-color:#07070c;}");
+                    gtk::StyleContext::add_provider_for_screen(
+                        &screen,
+                        &provider,
+                        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                    );
+                    if let Some(visual) = screen.rgba_visual()
+                        && let Ok(gtk_window) = window.gtk_window()
+                    {
+                        gtk_window.set_visual(Some(&visual));
+                        gtk_window.set_app_paintable(true);
+                    }
                 }
             }
             window.show()?;

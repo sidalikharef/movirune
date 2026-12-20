@@ -224,6 +224,8 @@ export function Library({
   });
   const [checking, check] = useState(false);
   const [failed, fail] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const launchStartedAt = useRef(0);
   const [starting, setStarting] = useState<{ id: string; name: string }>();
   const [fullscreen, setFullscreen] = useState(false);
   const [visibility, dispatch] = useReducer(reduceVisibility, initialVisibility);
@@ -286,7 +288,8 @@ export function Library({
     const local = stream?.local;
     if (!stream?.source && !p2pHash && !local) { streamLaunched.current = undefined; return; }
     if (!isTauri()) return;
-    const launchKey = stream.id + ":" + (stream.source ?? (local ? "local:" + local.id + ":" + (local.external ? "external" : "embedded") : "p2p:" + p2pHash + ":" + (stream.p2p?.fileIdx ?? "") + ":" + (stream.p2p?.fileHint ?? "")));
+    const launchKey = stream.id + ":" + retryNonce + ":" + (stream.source ?? (local ? "local:" + local.id + ":" + (local.external ? "external" : "embedded") : "p2p:" + p2pHash + ":" + (stream.p2p?.fileIdx ?? "") + ":" + (stream.p2p?.fileHint ?? "")));
+    launchStartedAt.current = Date.now();
     if (streamLaunched.current === launchKey) return;
     streamLaunched.current = launchKey;
     fail(false);
@@ -338,7 +341,7 @@ export function Library({
       say("Unable to start the selected stream.");
       setStarting(undefined);
     });
-  }, [stream?.id, stream?.source, stream?.local?.id, stream?.local?.external, stream?.p2p?.infoHash, stream?.p2p?.fileHint, stream?.p2p?.fileIdx, stream?.start, external]);
+  }, [stream?.id, stream?.source, stream?.local?.id, stream?.local?.external, stream?.p2p?.infoHash, stream?.p2p?.fileHint, stream?.p2p?.fileIdx, stream?.start, external, retryNonce]);
 
   useEffect(() => {
     const active = Boolean(state || starting || stream);
@@ -578,13 +581,14 @@ export function Library({
           lastSave.current = undefined;
         } else {
           pollMisses.current += 1;
-          if (pollMisses.current > 8) stopPeerSession();
+          const timeout = stream?.p2p ? 45000 : 15000;
+          if (Date.now() - launchStartedAt.current > timeout) stopPeerSession();
         }
       }
       if (!next && action !== "status") say("Player closed.");
-      else if (!next && stream && pollMisses.current > 8) {
+      else if (!next && stream && Date.now() - launchStartedAt.current > (stream.p2p ? 45000 : 15000)) {
         fail(true);
-        say("Player did not start. Retry or cancel.");
+        say(stream.p2p && p2pStatus?.error ? p2pStatus.error : "Playback did not start. Check the source or retry.");
       } else if (next && !stateRef.current) say("");
     } catch {
       if (action === "loadSubtitle") {
@@ -823,6 +827,16 @@ export function Library({
   const settingsApplied = useRef(false);
   const preferencesApplied = useRef(false);
   const autoAdvanced = useRef(false);
+  async function retryPlayback() {
+    stopPeerSession();
+    await invoke("playback", { action: "stop" }).catch(() => undefined);
+    fail(false);
+    seek(undefined);
+    set(null);
+    setStarting({ id: stream?.id ?? current ?? "retry", name: stream?.title ?? stream?.name ?? "Playback" });
+    setP2pStatus(undefined);
+    setRetryNonce((value) => value + 1);
+  }
   function changeSetting(patch: Partial<typeof settings>, action: Control) {
     const next = { ...settings, ...patch };
     setSettings(next);
@@ -938,14 +952,12 @@ export function Library({
             setStarting(undefined);
             void command("stop");
           }}
-          onRetry={
-            playingError && !stream?.p2p
-              ? () => {
-                  fail(false);
-                  void command("status");
-                }
-              : undefined
-          }
+          onRetry={playingError ? () => void retryPlayback() : undefined}
+          onChangeSource={() => void command("stop")}
+          onCopyDiagnostics={() => {
+            const report = { source: stream?.p2p ? "p2p" : stream?.local ? "local" : "https", state: stateRef.current?.state ?? "unavailable", transport: stateRef.current?.transport ?? null, p2p: p2pStatus ? { state: p2pStatus.state, peers: p2pStatus.peers, error: p2pStatus.error } : null, error: status };
+            void navigator.clipboard?.writeText(JSON.stringify(report, null, 2)).catch(() => undefined);
+          }}
         />
         <p role="status">{status}</p>
       </>

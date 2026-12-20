@@ -32,6 +32,8 @@ export function PlaybackLoading({
   detail,
   onCancel,
   onRetry,
+  onChangeSource,
+  onCopyDiagnostics,
 }: {
   title: string;
   episode?: string;
@@ -43,6 +45,8 @@ export function PlaybackLoading({
   detail?: string;
   onCancel?: () => void;
   onRetry?: () => void;
+  onChangeSource?: () => void;
+  onCopyDiagnostics?: () => void;
 }) {
   const failed = phase === "failed";
   const status = labels[phase];
@@ -73,6 +77,12 @@ export function PlaybackLoading({
             <button className="primary" onClick={onRetry}>
               Retry
             </button>
+          ) : null}
+          {failed && onChangeSource ? (
+            <button onClick={onChangeSource}>Change source</button>
+          ) : null}
+          {failed && onCopyDiagnostics ? (
+            <button onClick={onCopyDiagnostics}>Copy diagnostics</button>
           ) : null}
           {onCancel ? (
             <button onClick={onCancel}>{failed ? "Close" : "Cancel"}</button>
