@@ -6,7 +6,16 @@ mod account;
 #[cfg(target_os = "linux")]
 mod addons;
 #[cfg(target_os = "linux")]
+mod chrome;
+#[cfg(target_os = "linux")]
 mod p2p;
+#[cfg(not(target_os = "linux"))]
+mod player {
+    #[tauri::command]
+    pub fn player_ui_info(_info: serde_json::Value) -> Result<(), String> {
+        Ok(())
+    }
+}
 #[cfg(target_os = "linux")]
 mod player;
 #[cfg(not(target_os = "linux"))]
@@ -51,6 +60,7 @@ mod p2p {
         pub opt_in: bool,
         pub start: Option<u32>,
         pub external: Option<bool>,
+        pub hwdec: Option<String>,
     }
     #[tauri::command]
     pub async fn p2p_play(
@@ -311,6 +321,7 @@ async fn play_local(
     id: String,
     start: Option<u32>,
     external: Option<bool>,
+    hwdec: Option<String>,
 ) -> Result<u64, String> {
     let path =
         guest::local_path(&app, &id).map_err(|_| "Local media is unavailable.".to_string())?;
@@ -329,7 +340,7 @@ async fn play_local(
         .map_err(|_| "The external player task failed.".to_string())?
     } else {
         tauri::async_runtime::spawn_blocking(move || {
-            player::play_on(window, std::path::Path::new(&path), start)
+            player::play_on(window, std::path::Path::new(&path), start, hwdec.as_deref())
         })
         .await
         .map_err(|_| "The native player task failed.".to_string())?
@@ -411,6 +422,7 @@ async fn play_stream(
     url: String,
     start: Option<u32>,
     external: Option<bool>,
+    hwdec: Option<String>,
 ) -> Result<u64, String> {
     let start = start.unwrap_or(0);
     if external.unwrap_or(false) {
@@ -422,14 +434,21 @@ async fn play_stream(
         .await
         .map_err(|_| "The external player task failed.".to_string())?
     } else {
-        tauri::async_runtime::spawn_blocking(move || player::play_url(window, &url, start))
-            .await
-            .map_err(|_| "The native player task failed.".to_string())?
+        tauri::async_runtime::spawn_blocking(move || {
+            player::play_url(window, &url, start, hwdec.as_deref())
+        })
+        .await
+        .map_err(|_| "The native player task failed.".to_string())?
     }
 }
 #[cfg(not(target_os = "linux"))]
 #[tauri::command]
-fn play_stream(_url: String, _start: Option<u32>, _external: Option<bool>) -> Result<u64, String> {
+fn play_stream(
+    _url: String,
+    _start: Option<u32>,
+    _external: Option<bool>,
+    _hwdec: Option<String>,
+) -> Result<u64, String> {
     Err("Integrated playback is currently available in the Linux desktop build.".into())
 }
 
@@ -474,7 +493,9 @@ fn allow_window_commands(
         "allow-local-media-set-watched",
         "allow-local-folders",
         "allow-local-folder-remove",
+        "core:event:default",
         "allow-playback",
+        "allow-player-ui-info",
         "allow-local-mp4",
         "allow-choose-local-file",
         "allow-play-local",
@@ -593,6 +614,7 @@ fn main() {
             guest::local_folders,
             guest::local_folder_remove,
             playback,
+            player::player_ui_info,
             local_mp4,
             choose_local_file,
             play_local,

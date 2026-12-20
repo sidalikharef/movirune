@@ -44,6 +44,7 @@ fn main() {
             "local_folders",
             "local_folder_remove",
             "playback",
+            "player_ui_info",
             "local_mp4",
             "choose_local_file",
             "play_local",

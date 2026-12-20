@@ -1903,6 +1903,24 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
   const [passwordError, setPasswordError] = useState("");
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [externalPlayer, setExternalPlayer] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem("movirune:external") === "yes");
+  const [hwdecPreference, setHwdecPreference] = useState<"auto-safe" | "nvdec-copy" | "no">(() => {
+    if (typeof localStorage === "undefined") return "auto-safe";
+    try {
+      const raw = localStorage.getItem("movirune:player:" + (profile?.id ?? "guest"));
+      const stored = raw ? JSON.parse(raw) : {};
+      return stored.hwdec === "nvdec-copy" || stored.hwdec === "no" ? stored.hwdec : "auto-safe";
+    } catch { return "auto-safe"; }
+  });
+  function updateHwdecPreference(next: "auto-safe" | "nvdec-copy" | "no") {
+    setHwdecPreference(next);
+    try {
+      const key = "movirune:player:" + (profile?.id ?? "guest");
+      const raw = localStorage.getItem(key);
+      const stored = raw ? JSON.parse(raw) : {};
+      localStorage.setItem(key, JSON.stringify({ ...stored, hwdec: next }));
+      onToast("Hardware acceleration preference saved for the next playback.");
+    } catch { onToast("Hardware acceleration preference could not be saved."); }
+  }
   const [storageUsage, setStorageUsage] = useState({ total: 0, mediaCache: 0, recent: 0, other: 0 });
   useEffect(() => {
     if (section !== "Storage") return;
@@ -1978,7 +1996,7 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
           <section className="mv-settings-section"><h2>Profiles</h2><p>Current profile: <b>{profile?.name ?? "Guest"}</b></p><button className="mv-btn primary" onClick={onProfileSwitch}>Switch or manage profiles</button></section>
         )}
         {section === "Playback" && (
-          <section className="mv-settings-section"><h2>Playback</h2><label className="mv-field">Preferred language<select value={currentPrefs.language ?? "en"} onChange={(e) => void updatePrefs({ language: e.target.value })}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label><label className="mv-switch-row"><span>Autoplay next episode</span><input type="checkbox" checked={currentPrefs.autoplay ?? false} onChange={(e) => void updatePrefs({ autoplay: e.currentTarget.checked })} /></label><label className="mv-switch-row"><span>Open stream playback in a separate player window</span><input type="checkbox" checked={externalPlayer} onChange={(e) => { const next = e.currentTarget.checked; setExternalPlayer(next); localStorage.setItem("movirune:external", next ? "yes" : "no"); onToast("Player window preference saved."); }} /></label><label className="mv-field">Source sorting<select value={currentPrefs.sourceSort ?? "best"} onChange={(e) => void updatePrefs({ sourceSort: e.currentTarget.value as "best" | "name" | "provider" })}><option value="best">Provider order</option><option value="name">Source name</option><option value="provider">Provider</option></select></label>
+          <section className="mv-settings-section"><h2>Playback</h2><label className="mv-field">Preferred language<select value={currentPrefs.language ?? "en"} onChange={(e) => void updatePrefs({ language: e.target.value })}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label><label className="mv-switch-row"><span>Autoplay next episode</span><input type="checkbox" checked={currentPrefs.autoplay ?? false} onChange={(e) => void updatePrefs({ autoplay: e.currentTarget.checked })} /></label><label className="mv-switch-row"><span>Open stream playback in a separate player window</span><input type="checkbox" checked={externalPlayer} onChange={(e) => { const next = e.currentTarget.checked; setExternalPlayer(next); localStorage.setItem("movirune:external", next ? "yes" : "no"); onToast("Player window preference saved."); }} /></label><label className="mv-field">Hardware acceleration<select value={hwdecPreference} onChange={(e) => updateHwdecPreference(e.currentTarget.value as "auto-safe" | "nvdec-copy" | "no")}><option value="auto-safe">Automatic (safe, NVIDIA NVDEC where available)</option><option value="nvdec-copy">NVIDIA NVDEC copy-back</option><option value="no">Software decoding</option></select></label><label className="mv-field">Source sorting<select value={currentPrefs.sourceSort ?? "best"} onChange={(e) => void updatePrefs({ sourceSort: e.currentTarget.value as "best" | "name" | "provider" })}><option value="best">Provider order</option><option value="name">Source name</option><option value="provider">Provider</option></select></label>
             <p className="mv-muted">Native hardware decoding and source selection use the active desktop player engine. Cinematic pause timers remain 2.5 s playing and 3 s paused.</p></section>
         )}
         {section === "Audio" && (

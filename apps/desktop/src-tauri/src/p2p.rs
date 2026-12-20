@@ -646,6 +646,7 @@ pub struct P2pPlayRequest {
     pub opt_in: bool,
     pub start: Option<u32>,
     pub external: Option<bool>,
+    pub hwdec: Option<String>,
 }
 #[tauri::command]
 pub async fn p2p_play(
@@ -696,7 +697,13 @@ pub async fn p2p_play(
         .map(|ok| if ok { 0 } else { 1 })
         .map_err(|_| "The external player could not be opened.".to_string())
     } else {
-        crate::player::play_local_url(window, &local_url, &media_ext, request.start.unwrap_or(0))
+        crate::player::play_local_url(
+            window,
+            &local_url,
+            &media_ext,
+            request.start.unwrap_or(0),
+            request.hwdec.as_deref(),
+        )
     };
     let player_session = match played {
         Ok(player_session) if !local_url.is_empty() => player_session,

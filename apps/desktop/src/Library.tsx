@@ -1,5 +1,6 @@
 import React, { useEffect, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Details } from "@movirune/ui";
 import { formatClock } from "./cinematic";
 import { PlaybackLoading } from "./PlaybackLoading";
@@ -147,6 +148,15 @@ export type PlayerStream = {
   nextEpisode?: () => void;
   previousEpisode?: () => void;
   changeSource?: () => void;
+  live?: {
+    channelName: string;
+    sourceName: string;
+    programNow?: string;
+    programNext?: string;
+    onChannelUp?: () => void;
+    onChannelDown?: () => void;
+    onOpenSource?: () => void;
+  };
 };
 
 const icons = {
@@ -234,8 +244,9 @@ export function Library({
   const [settings, setSettings] = useState<{
     volume?: number; subFont?: number; subPos?: number; subColor?: number;
     subOutline?: number; subBackground?: number; aspectMode?: number; audioDevice?: string;
+    hwdec?: "auto-safe" | "nvdec-copy" | "no";
   }>(() => {
-    const defaults = { subFont: 48, subPos: 100, subColor: 0, subOutline: 2, subBackground: 50, aspectMode: 0 };
+    const defaults = { subFont: 48, subPos: 100, subColor: 0, subOutline: 2, subBackground: 50, aspectMode: 0, hwdec: "auto-safe" as const };
     try { const raw = localStorage.getItem(settingsKey); return raw ? { ...defaults, ...JSON.parse(raw) } : defaults; } catch { return defaults; }
   });
   const [checking, check] = useState(false);
@@ -271,6 +282,11 @@ export function Library({
   const activeNativeSession = useRef<number>();
   const expectedSession = useRef<number>();
   const launchDeadline = useRef(0);
+  const fallbackAttempt = useRef(false);
+  const fallbackStart = useRef<number | undefined>(undefined);
+  const hwdecOverride = useRef<"auto-safe" | "nvdec-copy" | "no" | undefined>(undefined);
+  const lastKnownPosition = useRef<number | undefined>(undefined);
+  const nativeStarted = useRef(false);
   const requestSeq = useRef(0);
   const appliedSeq = useRef(0);
   const seekRequestSeq = useRef(0);
@@ -303,6 +319,13 @@ export function Library({
 
   useEffect(() => {
     if (stream?.id) setCurrent(stream.id);
+  }, [stream?.id]);
+
+  useEffect(() => {
+    fallbackAttempt.current = false;
+    fallbackStart.current = undefined;
+    hwdecOverride.current = undefined;
+    lastKnownPosition.current = undefined;
   }, [stream?.id]);
 
   const p2pSession = useRef<string>();
@@ -345,8 +368,55 @@ export function Library({
     seekPending.current = undefined;
     seek(undefined);
   }
+  function completeNativeEnd() {
+    expectedSession.current = undefined;
+    activeNativeSession.current = undefined;
+    stopPeerSession();
+    if (stream?.nextEpisode && autoplay && !autoAdvanced.current) {
+      autoAdvanced.current = true;
+      const advance = stream.nextEpisode;
+      stream.close();
+      resetPlayback();
+      window.setTimeout(() => advance(), 0);
+    } else {
+      resetPlayback();
+      stream?.close();
+      say("Playback ended.");
+    }
+  }
   function failPlayback(message: string) {
     remember("failure: " + message.replace(/https?:\/\/\S+/gi, "[source]").slice(0, 160));
+    const currentHwdec = hwdecOverride.current ?? settings.hwdec ?? "auto-safe";
+    const sourceFailure = /source|connect|timed out|not found|format is unsupported|unavailable or/i.test(message);
+    if (
+      !fallbackAttempt.current &&
+      nativeStarted.current &&
+      currentHwdec !== "no" &&
+      Boolean(stream) &&
+      !sourceFailure
+    ) {
+      fallbackAttempt.current = true;
+      fallbackStart.current = lastKnownPosition.current;
+      hwdecOverride.current = "no";
+      remember("hardware decode/render fallback to software at " + Math.floor(lastKnownPosition.current ?? 0));
+      launchTokenRef.current += 1;
+      const session = expectedSession.current ?? activeNativeSession.current;
+      expectedSession.current = undefined;
+      activeNativeSession.current = undefined;
+      fail(false);
+      setErrorMessage("");
+      set(null);
+      stateRef.current = null;
+      clearSeek();
+      setStarting({ id: stream?.id ?? current ?? "retry", name: stream?.title ?? stream?.name ?? "Playback" });
+      setLaunchStage("resolving");
+      say("Hardware acceleration failed · retrying with software decoding…");
+      void (async () => {
+        await stopNative(session);
+        if (stream) setRetryNonce((value) => value + 1);
+      })();
+      return;
+    }
     const session = expectedSession.current;
     expectedSession.current = undefined;
     activeNativeSession.current = undefined;
@@ -460,7 +530,10 @@ export function Library({
     setLaunchStage("resolving");
     say(local ? "Opening local media…" : p2pHash ? "Resolving torrent metadata…" : "Resolving source…");
     launchDeadline.current = Date.now() + (p2pHash ? 45000 : 25000);
-    remember("launch transport=" + (p2pHash ? "p2p" : local ? "local" : "https") + " resume=" + (streamValue.start ?? 0));
+    const startAt = fallbackStart.current !== undefined ? Math.max(0, Math.floor(fallbackStart.current)) : streamValue.start ?? 0;
+    const hwdec = hwdecOverride.current ?? settings.hwdec ?? "auto-safe";
+    nativeStarted.current = false;
+    remember("launch transport=" + (p2pHash ? "p2p" : local ? "local" : "https") + " resume=" + startAt + " hwdec=" + hwdec);
     const cancelled = () => token !== launchTokenRef.current;
     const watchdog = window.setTimeout(() => {
       if (token !== launchTokenRef.current || expectedSession.current !== undefined) return;
@@ -474,8 +547,9 @@ export function Library({
       if (local) {
         session = await invoke<number>("play_local", {
           id: local.id,
-          start: local.start ?? 0,
+          start: startAt,
           external: local.external ?? false,
+          hwdec,
         });
         if (cancelled()) {
           if (session) await invoke("playback", { action: "stop", session }).catch(() => undefined);
@@ -483,6 +557,7 @@ export function Library({
         }
         activeNativeSession.current = session;
         expectedSession.current = session;
+        nativeStarted.current = true;
         setLaunchStage("connecting");
         say("Connecting to local media…");
       } else if (p2pHash && streamValue.p2p) {
@@ -494,8 +569,9 @@ export function Library({
             file_index: streamValue.p2p.fileIdx,
             trackers: streamValue.p2p.trackers ?? [],
             opt_in: streamValue.p2p.optIn,
-            start: streamValue.start ?? 0,
+            start: startAt,
             external,
+            hwdec,
           },
         });
         if (cancelled()) {
@@ -509,13 +585,15 @@ export function Library({
         session = response.playerSession ?? 0;
         activeNativeSession.current = session;
         expectedSession.current = session;
+        nativeStarted.current = true;
         setLaunchStage("connecting");
         say("Torrent ready · connecting native decoder…");
       } else {
         session = await invoke<number>("play_stream", {
           url: streamValue.source,
-          start: streamValue.start ?? 0,
+          start: startAt,
           external,
+          hwdec,
         });
         if (cancelled()) {
           if (session) await invoke("playback", { action: "stop", session }).catch(() => undefined);
@@ -523,6 +601,7 @@ export function Library({
         }
         activeNativeSession.current = session;
         expectedSession.current = session;
+        nativeStarted.current = true;
         setLaunchStage("connecting");
         say("Connecting to source…");
       }
@@ -707,7 +786,7 @@ export function Library({
   function videoReadyOf(sample: Playback | null | undefined): boolean {
     return isVideoReady(sample);
   }
-  function saveProgress(sample: Playback, media: string | undefined, force = false) {
+  function saveProgress(sample: { position: number | null; duration: number | null; paused: boolean }, media: string | undefined, force = false) {
     if (!media || !sample.duration || sample.position === null) return;
     const progress = {
       position: Math.min(Math.floor(sample.duration), Math.floor(sample.position)),
@@ -734,7 +813,7 @@ export function Library({
       at: now,
       completed: progress.completed,
     };
-    if (!stream) {
+    if (!stream || Boolean(stream.local)) {
       void invoke("local_media_progress", { id: media, ...progress }).catch(() => {
         lastSave.current = undefined;
         say("Local progress could not be saved.");
@@ -809,7 +888,9 @@ export function Library({
   async function command(action: Control, media = current) {
     if (action === "stop") {
       const previous = stateRef.current;
-      if (previous && current) saveProgress(previous, current, true);
+      if (previous && current) {
+        saveProgress({ ...previous, position: lastKnownPosition.current ?? previous.position }, current, true);
+      }
       launchTokenRef.current += 1;
       const session = expectedSession.current ?? activeNativeSession.current;
       expectedSession.current = undefined;
@@ -878,6 +959,99 @@ export function Library({
   }
 
   useEffect(() => {
+    if (!isTauri()) return;
+    const episode = stream?.episode;
+    const episodes = (stream?.episodes ?? []).map((item) => ({
+      season: item.season,
+      number: item.number,
+      title: item.title,
+      current: Boolean(item.current),
+    }));
+    const info = {
+      title: stream?.live ? stream.live.channelName : stream?.title ?? stream?.name ?? (current ? items.find((item) => item.id === current)?.name : undefined) ?? "Playing",
+      subtitle: stream?.live
+        ? [stream.live.programNow, stream.live.sourceName].filter(Boolean).join(" · ")
+        : episode ?? "",
+      episodes,
+      canPreviousEpisode: Boolean(stream?.previousEpisode),
+      canNextEpisode: Boolean(stream?.nextEpisode),
+      canChangeSource: Boolean(stream?.changeSource),
+      live: Boolean(stream?.live),
+      programNow: stream?.live?.programNow ?? "",
+      programNext: stream?.live?.programNext ?? "",
+      channelIndex: 0,
+      channelCount: 0,
+      liveStatus: "",
+    };
+    void invoke("player_ui_info", { info }).catch(() => undefined);
+  }, [stream?.id, stream?.title, stream?.episode, stream?.episodes, stream?.live?.channelName, stream?.live?.programNow, stream?.live?.programNext, current, items]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<string>("movirune-player-command", (event) => {
+      if (disposed) return;
+      const commandName = event.payload;
+      if (commandName === "close") {
+        void command("stop");
+      } else if (commandName === "ended") {
+        completeNativeEnd();
+      } else if (commandName.startsWith("failed:")) {
+        failPlayback(commandName.slice("failed:".length) || "Playback failed. Retry or choose another source.");
+      } else if (commandName === "changeSource") {
+        leaveTo(stream?.live ? stream.close : stream?.changeSource ?? stream?.close);
+      } else if (commandName === "prevEpisode") {
+        leaveTo(stream?.previousEpisode);
+      } else if (commandName === "nextEpisode") {
+        leaveTo(stream?.nextEpisode);
+      } else if (commandName === "prevChannel") {
+        stream?.live?.onChannelUp?.();
+      } else if (commandName === "nextChannel") {
+        stream?.live?.onChannelDown?.();
+      } else if (commandName === "loadSubtitle") {
+        void command("loadSubtitle");
+      } else if (commandName.startsWith("hwdec:")) {
+        const value = commandName.slice("hwdec:".length);
+        const preference = value === "2" ? "nvdec-copy" : value === "1" ? "no" : "auto-safe";
+        setSettings((current) => {
+          const next = { ...current, hwdec: preference as "auto-safe" | "nvdec-copy" | "no" };
+          try { localStorage.setItem(settingsKey, JSON.stringify(next)); } catch { /* storage full */ }
+          return next;
+        });
+      } else if (commandName.startsWith("episode:")) {
+        const index = Number(commandName.slice("episode:".length));
+        const selected = stream?.episodes?.[index];
+        if (selected) leaveTo(() => stream?.onSelectEpisode?.(selected.season, selected.number));
+      }
+    }).then((dispose) => { if (disposed) dispose(); else unlisten = dispose; }).catch(() => undefined);
+    return () => { disposed = true; unlisten?.(); };
+  }, [stream?.id, stream?.episodes, current]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<{ position?: number; duration?: number; paused?: boolean }>("movirune-player-progress", (event) => {
+      if (disposed) return;
+      const payload = event.payload;
+      if (typeof payload.position !== "number" || !Number.isFinite(payload.position)) return;
+      lastKnownPosition.current = payload.position;
+      const media = current;
+      if (!media) return;
+      saveProgress(
+        {
+          position: payload.position,
+          duration: typeof payload.duration === "number" ? payload.duration : stateRef.current?.duration ?? null,
+          paused: Boolean(payload.paused),
+        },
+        media,
+      );
+    }).then((dispose) => { if (disposed) dispose(); else unlisten = dispose; }).catch(() => undefined);
+    return () => { disposed = true; unlisten?.(); };
+  }, [current, stream?.id]);
+
+  useEffect(() => {
     if (!isTauri() || failed) return;
     if (!stream && !current) return;
     let cancelled = false;
@@ -907,20 +1081,7 @@ export function Library({
                 return;
               }
             } else {
-              expectedSession.current = undefined;
-              activeNativeSession.current = undefined;
-              stopPeerSession();
-              if (stream?.nextEpisode && autoplay && !autoAdvanced.current) {
-                autoAdvanced.current = true;
-                const advance = stream.nextEpisode;
-                stream.close();
-                resetPlayback();
-                window.setTimeout(() => advance(), 0);
-              } else {
-                resetPlayback();
-                stream?.close();
-                say("Playback ended.");
-              }
+              completeNativeEnd();
               return;
             }
           }
@@ -1065,14 +1226,18 @@ export function Library({
       launchDeadline.current = Date.now() + 25000;
       remember("launch transport=local resume=" + (entry.completed ? 0 : entry.position));
       try {
-        const start = entry.completed ? 0 : entry.position;
-        const session = await invoke<number>("play_local", { id: entry.id, start, external });
+        const start = fallbackStart.current !== undefined ? Math.max(0, Math.floor(fallbackStart.current)) : (entry.completed ? 0 : entry.position);
+        const hwdec = hwdecOverride.current ?? settings.hwdec ?? "auto-safe";
+        lastKnownPosition.current = undefined;
+        nativeStarted.current = false;
+        const session = await invoke<number>("play_local", { id: entry.id, start, external, hwdec });
         if (token !== launchTokenRef.current) {
           if (session) await invoke("playback", { action: "stop", session }).catch(() => undefined);
           return;
         }
         activeNativeSession.current = session;
         expectedSession.current = session;
+        nativeStarted.current = true;
         setLaunchStage("connecting");
         say("Connecting to local media…");
       } catch (error) {
@@ -1199,6 +1364,9 @@ export function Library({
     clearSeek();
     fail(false);
     setErrorMessage("");
+    fallbackAttempt.current = false;
+    fallbackStart.current = undefined;
+    hwdecOverride.current = undefined;
     if (stream) {
       setRetryNonce((value) => value + 1);
     } else if (current) {
@@ -1748,7 +1916,7 @@ export function Library({
                 <div className="player-setting-block"><span>Playback speed · {state.speed ?? 1}×</span><div className="player-chip-row">{[0.5, 0.75, 1, 1.25, 1.5, 2].map((speed) => <button type="button" key={speed} className={"player-chip" + ((state.speed ?? 1) === speed ? " selected" : "")} onClick={() => void command({ speed })}>{speed}×</button>)}</div></div>
                 <div className="player-setting-block"><span>Aspect ratio</span><div className="player-chip-row">{[["Original", 0], ["16:9", 1], ["4:3", 2], ["2.39:1", 3]].map(([label, index]) => <button type="button" key={String(label)} className="player-chip" onClick={() => void command({ aspect: Number(index) })}>{String(label)}</button>)}</div></div>
                 <div className="player-setting-block"><span>Video fit</span><div className="player-chip-row">{[["Fit", 0], ["Fill", 1], ["Original size", 2]].map(([label, index]) => <button type="button" key={String(label)} className={"player-chip" + ((settings.aspectMode ?? 0) === Number(index) ? " selected" : "")} onClick={() => changeSetting({ aspectMode: Number(index) }, { aspectMode: Number(index) })}>{String(label)}</button>)}</div></div>
-                <div className="player-setting-block"><span>Hardware decoding · {state.hw || "Unknown"}</span><div className="player-chip-row"><button type="button" className="player-chip" onClick={() => void command({ hwdec: 0 })}>Auto-safe</button><button type="button" className="player-chip" onClick={() => void command({ hwdec: 1 })}>Software</button></div></div>
+                <div className="player-setting-block"><span>Hardware decoding · {state.hw || "Unknown"}</span><div className="player-chip-row"><button type="button" className={"player-chip" + ((settings.hwdec ?? "auto-safe") === "auto-safe" ? " selected" : "")} onClick={() => changeSetting({ hwdec: "auto-safe" }, { hwdec: 0 })}>Auto-safe</button><button type="button" className={"player-chip" + ((settings.hwdec ?? "auto-safe") === "nvdec-copy" ? " selected" : "")} onClick={() => changeSetting({ hwdec: "nvdec-copy" }, { hwdec: 2 })}>NVIDIA NVDEC</button><button type="button" className={"player-chip" + ((settings.hwdec ?? "auto-safe") === "no" ? " selected" : "")} onClick={() => changeSetting({ hwdec: "no" }, { hwdec: 1 })}>Software</button></div></div>
                 <div className="player-setting-block"><span>Audio / subtitle sync</span><div className="player-chip-row"><button type="button" className="player-chip" onClick={() => void command({ audioDelay: Math.max(-10000, Math.round(1000 * (state.audio_delay ?? 0)) - 100) })}>Audio −100 ms</button><button type="button" className="player-chip" onClick={() => void command({ audioDelay: Math.min(10000, Math.round(1000 * (state.audio_delay ?? 0)) + 100) })}>Audio +100 ms</button><button type="button" className="player-chip" onClick={() => void command({ subtitleDelay: Math.max(-60000, Math.round(1000 * (state.subtitle_delay ?? 0)) - 100) })}>Subtitle −100 ms</button><button type="button" className="player-chip" onClick={() => void command({ subtitleDelay: Math.min(60000, Math.round(1000 * (state.subtitle_delay ?? 0)) + 100) })}>Subtitle +100 ms</button></div></div>
                 <div className="player-setting-block"><span>Advanced</span><div className="player-chip-row"><button type="button" className={"player-chip" + (infoOpen ? " selected" : "")} onClick={() => setInfoOpen((value) => !value)}>Playback diagnostics</button><button type="button" className="player-chip" onClick={() => leaveTo(stream?.changeSource)}>Change source</button></div></div>
               </div>

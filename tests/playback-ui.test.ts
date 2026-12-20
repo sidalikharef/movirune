@@ -30,6 +30,7 @@ test("loading overlay stays until first native video frame", () => {
 
 test("native playback states map to deterministic labels and visibility", () => {
   assert.equal(nativeStateLabel({ state: "buffering" }), "Buffering");
+  assert.equal(nativeStateLabel({ state: "buffering", rebuffering: true }), "Rebuffering");
   assert.equal(nativeStateLabel({ state: "initializing" }), "Initializing video");
   assert.equal(nativeStateLabel({ state: "seeking" }), "Seeking");
   assert.equal(nativeStateLabel({ state: "playing" }), "Playing");
