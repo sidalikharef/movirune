@@ -607,10 +607,17 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
       overview: episode.Overview || undefined, still: artwork(episode.Still, "still") || undefined,
       runtime: episode.Runtime > 0 ? episode.Runtime : undefined, date: episode.Date || undefined, rating: episode.Rating ?? null,
     } : undefined;
+    const seasonEpisodes = (seasonItems[0]?.Episodes ?? []).map((item) => ({
+      season: item.Season, number: item.Number, title: item.Name || "Episode " + item.Number,
+      id: item.ID !== undefined ? String(item.ID) : undefined, overview: item.Overview || undefined,
+      still: artwork(item.Still, "still") || undefined,
+      runtime: item.Runtime > 0 ? item.Runtime : undefined, date: item.Date || undefined, rating: item.Rating ?? null,
+    }));
     return {
       key: ep ? id + ":s" + ep.season + ":e" + ep.number : id, sourceKind: "tmdb", mediaId: id, mediaType: kind === "tv" ? "series" : "movie",
       title: media.Name, overview: media.Overview, logo: artwork(media.Logo, "logo") || undefined, backdrop: artwork(media.Backdrop, "backdrop") || undefined,
       originalLanguage: media.Language || undefined, anime: Boolean(media.Anime), imdbId: media.IMDB || undefined, episode: ep,
+      ...(seasonEpisodes.length ? { episodes: seasonEpisodes } : {}), ...(season !== undefined ? { season } : {}),
     };
   }
   function openEpisode(episode: Chapter) {
@@ -1349,6 +1356,15 @@ function AddonDetailsPage({ addon, initial, account, history, onWatch, onBack }:
         runtime: video.runtime ? Number(video.runtime.replace(/[^0-9]/g, "")) || undefined : undefined,
         date: video.released || undefined, rating: null,
       } : undefined,
+      ...(video ? {
+        season: video.season,
+        episodes: meta.videos.filter((item) => item.season === video.season).map((item) => ({
+          season: item.season, number: item.episode, title: item.title, id: item.id, overview: item.overview,
+          still: artwork(item.thumbnail, "still") || undefined,
+          runtime: item.runtime ? Number(item.runtime.replace(/[^0-9]/g, "")) || undefined : undefined,
+          date: item.released || undefined, rating: null,
+        })),
+      } : {}),
     };
   }
   function openWatch(video?: AddonVideo) {
@@ -2053,7 +2069,7 @@ export default function AppV3() {
   const [searchPeopleLoading, setSearchPeopleLoading] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState("");
-  const [playing, setPlaying] = useState<{ id: string; title: string; source?: string; local?: { id: string; start?: number; external?: boolean }; p2p?: { infoHash: string; fileHint?: string; fileIdx?: number; trackers?: string[]; optIn: boolean }; subtitle?: { url: string; label: string }; start?: number; episode?: string; overview?: string; logo?: string; backdrop?: string; provider?: string; quality?: string }>();
+  const [playing, setPlaying] = useState<{ id: string; title: string; source?: string; local?: { id: string; start?: number; external?: boolean }; p2p?: { infoHash: string; fileHint?: string; fileIdx?: number; trackers?: string[]; optIn: boolean }; subtitle?: { url: string; label: string }; subtitles?: Array<{ url: string; label: string }>; originalLanguage?: string; start?: number; episode?: string; overview?: string; logo?: string; backdrop?: string; provider?: string; quality?: string }>();
   const [watchTarget, setWatchTarget] = useState<WatchTarget>();
   const [, setTick] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -2696,6 +2712,29 @@ export default function AppV3() {
   const featured = trending.data?.Items?.[0];
   const kidsMode = profile?.system_kind === "kids";
   const navItems: Page[] = kidsMode ? ["Home", "Discover", "Movies", "Series", "Anime"] : ["Home", "Discover", "Search", "Movies", "Series", "Anime", "My Library", "Add-ons"];
+  const episodeIndex = watchTarget?.episodes && watchTarget.episode
+    ? watchTarget.episodes.findIndex((item) => item.season === watchTarget.episode?.season && item.number === watchTarget.episode?.number)
+    : -1;
+  const hasNextEpisode = episodeIndex >= 0 && Boolean(watchTarget?.episodes?.length) && episodeIndex + 1 < (watchTarget?.episodes?.length ?? 0);
+  const hasPreviousEpisode = episodeIndex > 0;
+  function targetForEpisode(seasonNumber: number, number: number): WatchTarget | undefined {
+    const target = watchTarget;
+    const episode = target?.episodes?.find((item) => item.season === seasonNumber && item.number === number);
+    if (!target || !episode) return undefined;
+    const key = target.sourceKind === "addon" && target.addon && episode.id
+      ? addonSourceId(target.addon.manifest.id, target.mediaType, episode.id)
+      : target.mediaId + ":s" + episode.season + ":e" + episode.number;
+    return { ...target, key, episode, ...(target.sourceKind === "addon" && episode.id ? { sourceBaseId: episode.id } : {}) };
+  }
+  function moveEpisode(delta: number) {
+    const target = watchTarget;
+    const episode = target?.episodes?.[episodeIndex + delta];
+    if (!target || !episode) return;
+    const next = targetForEpisode(episode.season, episode.number);
+    if (!next) return;
+    setWatchTarget(next);
+    setPlaying(undefined);
+  }
 
   return (
     <div className={"mv-app " + (sidebarOpen ? "sidebar-expanded" : "sidebar-collapsed") + (watchTarget ? " watch-open" : "") + (playing ? " player-open" : "")}>
@@ -2853,10 +2892,10 @@ export default function AppV3() {
           hidden={Boolean(playing)}
           onClose={() => setWatchTarget(undefined)}
           onManageAddons={() => { setWatchTarget(undefined); navigatePage("Add-ons"); }}
-          onPlay={(source, start, subtitle) => {
+          onPlay={(source, start, subtitle, subtitleChoices) => {
             const target = watchTarget;
             const ep = target.episode;
-            const common = { id: target.key, title: target.title, start, episode: ep ? "S" + ep.season + " E" + ep.number + " · " + ep.title : undefined, overview: ep?.overview ?? target.overview, logo: target.logo, backdrop: ep?.still || target.backdrop, provider: source.provider, quality: source.resolution, subtitle };
+            const common = { id: target.key, title: target.title, start, episode: ep ? "S" + ep.season + " E" + ep.number + " · " + ep.title : undefined, overview: ep?.overview ?? target.overview, logo: target.logo, backdrop: ep?.still || target.backdrop, provider: source.provider, quality: source.resolution, subtitle, subtitles: subtitleChoices, originalLanguage: target.originalLanguage };
             if (source.kind === "p2p") {
               if (!source.infoHash || !isTauri()) return;
               setPlaying({ ...common, p2p: { infoHash: source.infoHash, fileHint: source.fileHint, fileIdx: source.fileIdx, trackers: source.trackers, optIn: true } });
@@ -2870,7 +2909,24 @@ export default function AppV3() {
       )}
       {playing && (
         <Library
-          stream={{ id: playing.id, name: playing.title, title: playing.title, source: playing.source, local: playing.local, p2p: playing.p2p, subtitle: playing.subtitle, start: playing.start, episode: playing.episode, overview: playing.overview, logo: playing.logo, backdrop: playing.backdrop, provider: playing.provider, quality: playing.quality, close: () => setPlaying(undefined) }}
+          stream={{
+            id: playing.id, name: playing.title, title: playing.title, source: playing.source, local: playing.local, p2p: playing.p2p,
+            subtitle: playing.subtitle, subtitles: playing.subtitles, originalLanguage: playing.originalLanguage,
+            episodes: watchTarget?.episodes?.map((item) => ({
+              season: item.season, number: item.number, title: item.title,
+              current: item.season === watchTarget.episode?.season && item.number === watchTarget.episode?.number,
+            })),
+            nextEpisode: hasNextEpisode ? () => moveEpisode(1) : undefined,
+            previousEpisode: hasPreviousEpisode ? () => moveEpisode(-1) : undefined,
+            onSelectEpisode: (seasonNumber, number) => { const next = targetForEpisode(seasonNumber, number); if (next) { setWatchTarget(next); setPlaying(undefined); } },
+            changeSource: () => setPlaying(undefined),
+            start: playing.start, episode: playing.episode, overview: playing.overview, logo: playing.logo, backdrop: playing.backdrop,
+            provider: playing.provider, quality: playing.quality, close: () => setPlaying(undefined),
+          }}
+          profile={profileId}
+          preferredAudio={currentPrefs.audio}
+          preferredSubtitles={currentPrefs.subtitles}
+          autoplay={currentPrefs.autoplay}
           onProgress={(id, entry) => handleProgress(id, entry)}
           onPlayerActive={() => undefined}
         />

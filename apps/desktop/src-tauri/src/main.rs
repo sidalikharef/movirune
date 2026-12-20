@@ -518,7 +518,9 @@ fn main() {
                 .min_inner_size(720.0, 520.0);
             #[cfg(target_os = "linux")]
             let window = window.transparent(true);
-            window.build()?;
+            let window = window.build()?;
+            #[cfg(target_os = "linux")]
+            surface::install(&window);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

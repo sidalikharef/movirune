@@ -21,6 +21,8 @@ type Track = {
   layout: string;
   default: boolean;
   selected: boolean;
+  forced?: boolean;
+  external?: boolean;
 };
 type Playback = {
   embedded: boolean;
@@ -37,6 +39,7 @@ type Playback = {
   audio_rate?: number | null;
   audio_layout?: string | null;
   tracks?: Track[];
+  audio_devices?: Array<{ name: string; description: string }>;
   subtitle_delay: number | null;
   audio_delay: number | null;
   buffered: number | null;
@@ -55,12 +58,20 @@ type Playback = {
   height: number | null;
   fps: number | null;
   dropped: number | null;
+  seekable?: boolean;
+  bitrate?: number | null;
+  audio_codec?: string | null;
+  audio_device?: string | null;
 };
 type Control =
   | { audioTrack: number }
   | { subtitleTrack: number }
   | { audioDelay: number }
   | { subtitleDelay: number }
+  | { audioDevice: string }
+  | { subtitleOutline: number }
+  | { subtitleBackground: number }
+  | { aspectMode: number }
   | "loadSubtitle"
   | { fontSize: number }
   | { subtitleColor: number }
@@ -102,6 +113,10 @@ export type PlayerStream = {
   local?: { id: string; start?: number; external?: boolean };
   p2p?: P2pStream;
   subtitle?: { url: string; label: string };
+  subtitles?: Array<{ url: string; label: string }>;
+  originalLanguage?: string;
+  episodes?: Array<{ season: number; number: number; title: string; current?: boolean }>;
+  onSelectEpisode?: (season: number, number: number) => void;
   start?: number;
   name: string;
   close: () => void;
@@ -124,7 +139,19 @@ const icons = {
   stop: "M6 6l12 12M18 6L6 18",
   fullscreen: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
   volume: "M4 9h4l5-4v14l-5-4H4zM17 9a4 4 0 0 1 0 6",
+  mute: "M4 9h4l5-4v14l-5-4H4zM17 9l4 6M21 9l-4 6",
   back: "M9 6l-6 6 6 6M3 12h13a5 5 0 0 1 5 5",
+  skipBack: "M11 6l-6 6 6 6M19 6l-6 6 6 6",
+  skipForward: "M5 6l6 6-6 6M13 6l6 6-6 6",
+  audio: "M4 10v4h3l4 4V6l-4 4zM15 9a4 4 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11",
+  captions: "M4 5h16v14H4zM7 11h4M13 11h4M7 14h3M12 14h5",
+  settings: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1",
+  prev: "M6 5v14M19 6l-9 6 9 6z",
+  next: "M18 5v14M5 6l9 6-9 6z",
+  source: "M4 6h16M4 12h10M4 18h7M18 15l3 3-3 3",
+  info: "M12 8h.01M11 12h1v5h1M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
+  back10: "M4 10a8 8 0 1 1 1 5M4 5v5h5",
+  forward10: "M20 10a8 8 0 1 0-1 5M20 5v5h-5",
 };
 
 function Icon({ path }: { path: string }) {
@@ -151,8 +178,16 @@ export function Library({
   onPlayerActive,
   autoResumeId,
   onResumeHandled,
+  profile,
+  preferredAudio,
+  preferredSubtitles,
+  autoplay,
 }: {
   stream?: PlayerStream;
+  profile?: string;
+  preferredAudio?: string;
+  preferredSubtitles?: string;
+  autoplay?: boolean;
   onProgress?: (
     id: string,
     entry: {
@@ -177,6 +212,16 @@ export function Library({
   const [seeking, seek] = useState<number>();
   const [subtitleError, subtitleMessage] = useState("");
   const [p2pStatus, setP2pStatus] = useState<P2pStatus>();
+  const [menu, setMenu] = useState<"audio" | "subtitles" | "settings" | "episodes" | null>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const settingsKey = "movirune:player:" + (profile || "guest");
+  const [settings, setSettings] = useState<{
+    volume?: number; subFont?: number; subPos?: number; subColor?: number;
+    subOutline?: number; subBackground?: number; aspectMode?: number; audioDevice?: string;
+  }>(() => {
+    const defaults = { subFont: 48, subPos: 100, subColor: 0, subOutline: 2, subBackground: 50, aspectMode: 0 };
+    try { const raw = localStorage.getItem(settingsKey); return raw ? { ...defaults, ...JSON.parse(raw) } : defaults; } catch { return defaults; }
+  });
   const [checking, check] = useState(false);
   const [failed, fail] = useState(false);
   const [starting, setStarting] = useState<{ id: string; name: string }>();
@@ -448,6 +493,11 @@ export function Library({
     if (action === "stop") stopPeerSession();
     try {
       if (action === "loadSubtitle" || action === "stop") subtitleMessage("");
+      if (typeof action === "object" && "volume" in action) {
+        const nextSettings = { ...settings, volume: action.volume };
+        setSettings(nextSettings);
+        try { localStorage.setItem(settingsKey, JSON.stringify(nextSettings)); } catch { /* storage full */ }
+      }
       const next = await invoke<Playback | null>("playback", { action });
       if (action === "fullscreen" && next) setFullscreen((value) => !value);
       if (next && !stateRef.current) {
@@ -509,6 +559,15 @@ export function Library({
       }
       if (!next) {
         if (action === "stop" || hadState.current || !stream) {
+          if (action === "status" && hadState.current && stream?.nextEpisode && autoplay && !autoAdvanced.current) {
+            autoAdvanced.current = true;
+            const advance = stream.nextEpisode;
+            stream.close();
+            setCurrent(undefined); seek(undefined); setStarting(undefined); setFullscreen(false);
+            hadState.current = false; lastSave.current = undefined;
+            window.setTimeout(() => advance(), 0);
+            return;
+          }
           stopPeerSession();
           stream?.close();
           setCurrent(undefined);
@@ -552,11 +611,9 @@ export function Library({
   useEffect(() => {
     if (!state) return;
     function closeBack() {
-      const root = rootRef.current;
-      const open = root ? Array.from(root.querySelectorAll("details[open]")) : [];
-      if (open.length) {
-        for (const item of open) item.removeAttribute("open");
-        dispatch({ type: "menu", open: false });
+      if (menu !== null || infoOpen) {
+        setMenu(null);
+        setInfoOpen(false);
         return true;
       }
       if (fullscreen) {
@@ -634,7 +691,7 @@ export function Library({
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [state, current, fullscreen]);
+  }, [state, current, fullscreen, menu, infoOpen]);
 
   async function play(entry: LocalEntry) {
     if (entry.missing) {
@@ -743,11 +800,77 @@ export function Library({
     await refresh();
   }
 
-  function toggleMenus(event: React.SyntheticEvent<HTMLDetailsElement>) {
-    const parent = event.currentTarget.parentElement;
-    const open = Boolean(parent?.querySelector("details[open]"));
-    dispatch({ type: "menu", open });
+  useEffect(() => {
+    dispatch({ type: "menu", open: menu !== null || infoOpen });
+  }, [menu, infoOpen]);
+  useEffect(() => {
+    if (!menu && !infoOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest(".player-popover,.player-diagnostics,.player-icon,.player-glass-btn")) return;
+      setMenu(null);
+      setInfoOpen(false);
+    };
+    window.addEventListener("pointerdown", dismiss);
+    return () => window.removeEventListener("pointerdown", dismiss);
+  }, [menu, infoOpen]);
+  useEffect(() => {
+    setMenu(null);
+    setInfoOpen(false);
+    settingsApplied.current = false;
+    preferencesApplied.current = false;
+    autoAdvanced.current = false;
+  }, [stream?.id]);
+  const settingsApplied = useRef(false);
+  const preferencesApplied = useRef(false);
+  const autoAdvanced = useRef(false);
+  function changeSetting(patch: Partial<typeof settings>, action: Control) {
+    const next = { ...settings, ...patch };
+    setSettings(next);
+    try { localStorage.setItem(settingsKey, JSON.stringify(next)); } catch { /* storage full */ }
+    void command(action);
   }
+  function applyAppearance() {
+    const actions: Control[] = [];
+    if (settings.subFont !== undefined) actions.push({ fontSize: settings.subFont });
+    if (settings.subPos !== undefined) actions.push({ subtitlePosition: settings.subPos });
+    if (settings.subColor !== undefined) actions.push({ subtitleColor: settings.subColor });
+    if (settings.subOutline !== undefined) actions.push({ subtitleOutline: settings.subOutline });
+    if (settings.subBackground !== undefined) actions.push({ subtitleBackground: settings.subBackground });
+    if (settings.aspectMode !== undefined) actions.push({ aspectMode: settings.aspectMode });
+    if (settings.audioDevice) actions.push({ audioDevice: settings.audioDevice });
+    if (actions.length) void (async () => { for (const action of actions) await invoke("playback", { action }).catch(() => undefined); })();
+  }
+  useEffect(() => {
+    if (!state || settingsApplied.current) return;
+    settingsApplied.current = true;
+    applyAppearance();
+    if (settings.volume !== undefined && Math.abs((state.volume ?? 0) - settings.volume) > 1) void command({ volume: settings.volume });
+  }, [state]);
+  useEffect(() => {
+    if (!state || preferencesApplied.current || !state.tracks?.length) return;
+    const loaded = state.state === "playing" || state.state === "paused" || state.state === "seeking";
+    if (!loaded) return;
+    preferencesApplied.current = true;
+    const audio = state.tracks.filter((track) => track.kind === "audio");
+    if (preferredAudio && !audio.some((track) => track.selected)) {
+      const key = preferredAudio.toLowerCase();
+      const match = audio.find((track) => track.language.toLowerCase() === key || track.language.toLowerCase().split("-")[0] === key);
+      if (match) void command({ audioTrack: match.id });
+    }
+    const subtitles = state.tracks.filter((track) => track.kind === "sub");
+    if (preferredSubtitles) {
+      const key = preferredSubtitles.toLowerCase();
+      if (key === "off" || key === "none") { if (subtitles.some((track) => track.selected)) void command({ subtitleTrack: 0 }); }
+      else if (!subtitles.some((track) => track.selected)) {
+        const match = subtitles.find((track) => track.language.toLowerCase() === key || track.language.toLowerCase().split("-")[0] === key);
+        if (match) void command({ subtitleTrack: match.id });
+      }
+    }
+  }, [state]);
+  function leaveTo(callback?: () => void) {
+    void command("stop").finally(() => callback?.());
+  }
+  function toggleFullscreen() { void command("fullscreen"); }
 
   const title =
     stream?.title ??
@@ -973,34 +1096,57 @@ export function Library({
           style={{ cursor: visibility.cursor ? undefined : "none" }}
           onPointerMove={noteActivity}
           onPointerDown={noteActivity}
+          onDoubleClick={(event) => {
+            if (event.target instanceof Element && event.target.closest("button,input,select,label,a,[role=dialog],.player-popover")) return;
+            toggleFullscreen();
+          }}
           onKeyDown={noteActivity}
         >
+          {state.buffering || state.state === "buffering" || state.state === "initializing" || state.state === "seeking" ? (
+            <div className="player-buffer-chip" role="status">
+              <span className="mv-spinner" aria-hidden="true" />
+              {state.state === "seeking" ? "Seeking…" : state.state === "initializing" ? "Opening media…" : "Buffering…"}
+            </div>
+          ) : null}
           <div
             ref={controlsRef}
             className="player-chrome"
             aria-hidden={!visibility.controls}
           >
             <header className="player-top" aria-label="Playback actions">
-              <button
-                type="button"
-                className="player-icon"
-                aria-label="Stop"
-                title="Stop"
-                onClick={() => void command("stop")}
-              >
-                <Icon path={icons.back} />
-                <span>Stop</span>
-              </button>
-              <button
-                type="button"
-                className="player-icon"
-                aria-label="Toggle fullscreen"
-                title="Toggle fullscreen"
-                onClick={() => void command("fullscreen")}
-              >
-                <Icon path={icons.fullscreen} />
-                <span>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</span>
-              </button>
+              <div className="player-top-left">
+                <button
+                  type="button"
+                  className="player-glass-btn"
+                  aria-label="Back"
+                  title="Back to source selection"
+                  onClick={() => void command("stop")}
+                >
+                  <Icon path={icons.back} />
+                  <span>Back</span>
+                </button>
+                <div className="player-heading">
+                  <span className="player-eyebrow">{episode ? "Now playing" : "Playing"}</span>
+                  <strong>{title}</strong>
+                  {episode ? <small>{episode}</small> : null}
+                </div>
+              </div>
+              <div className="player-top-right">
+                <span className="player-state-chip">
+                  {fullscreen ? "Fullscreen" : "Windowed"} ·{" "}
+                  {state.buffering ? "Buffering" : state.paused ? "Paused" : "Playing"}
+                </span>
+                <button
+                  type="button"
+                  className="player-glass-btn"
+                  aria-label="Toggle fullscreen"
+                  title="Toggle fullscreen (F)"
+                  onClick={toggleFullscreen}
+                >
+                  <Icon path={icons.fullscreen} />
+                  <span>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</span>
+                </button>
+              </div>
             </header>
             <div
               className="player-bottom"
@@ -1017,287 +1163,241 @@ export function Library({
                   dispatch({ type: "controlFocus", focused: false });
               }}
             >
-              <div className="player-meta">
-                <h2>{title}</h2>
-                <small>
-                  {[episode, sourceLabel, stream?.quality]
-                    .filter(Boolean)
-                    .join(" · ") || (state.embedded ? "Movirune · X11" : "mpv")}
-                </small>
-              </div>
-              <div className="timeline">
-                <div className="timeline-track" aria-hidden="true">
-                  <span
-                    className="timeline-buffered"
-                    style={{ width: bufferedPercent + "%" }}
-                  />
-                  <span
-                    className="timeline-played"
-                    style={{ width: progressPercent + "%" }}
-                  />
+              <div className="player-timeline-row">
+                <span className="player-time" aria-label="Current position">
+                  {formatClock(seeking ?? position)}
+                </span>
+                <div className="timeline">
+                  <div className="timeline-track" aria-hidden="true">
+                    <span className="timeline-buffered" style={{ width: bufferedPercent + "%" }} />
+                    <span className="timeline-played" style={{ width: progressPercent + "%" }} />
+                  </div>
+                  {duration !== null && state.seekable !== false ? (
+                    <input
+                      aria-label="Seek in seconds"
+                      type="range"
+                      min="0"
+                      max={Math.floor(duration)}
+                      value={seeking ?? Math.floor(position ?? 0)}
+                      onPointerDown={() => dispatch({ type: "seeking", active: true })}
+                      onPointerUp={() => dispatch({ type: "seeking", active: false })}
+                      onInput={(event) => {
+                        dispatch({ type: "activity" });
+                        seek(+event.currentTarget.value);
+                      }}
+                      onChange={(event) => {
+                        const target = +event.currentTarget.value;
+                        seek(undefined);
+                        dispatch({ type: "seeking", active: false });
+                        void command({ seek: target });
+                      }}
+                    />
+                  ) : (
+                    <span className="timeline-unknown" role="presentation" />
+                  )}
                 </div>
-                {duration !== null ? (
-                  <input
-                    aria-label="Seek in seconds"
-                    type="range"
-                    min="0"
-                    max={Math.floor(duration)}
-                    value={seeking ?? Math.floor(position ?? 0)}
-                    onPointerDown={() => dispatch({ type: "seeking", active: true })}
-                    onPointerUp={() => dispatch({ type: "seeking", active: false })}
-                    onInput={(e) => {
-                      dispatch({ type: "activity" });
-                      seek(+e.currentTarget.value);
-                    }}
-                    onChange={(e) => {
-                      seek(undefined);
-                      dispatch({ type: "seeking", active: false });
-                      void command({ seek: +e.currentTarget.value });
-                    }}
-                  />
-                ) : (
-                  <span className="timeline-unknown" aria-hidden="true" />
-                )}
-                <div className="timeline-labels">
-                  <span>
-                    {formatClock(seeking ?? position)}
-                    {seeking !== undefined ? <em> · seek preview</em> : null}
-                  </span>
-                  <span>
-                    {state.buffering ? "Buffering" : state.paused ? "Paused" : "Playing"} ·{" "}
-                    {formatClock(duration)}
-                  </span>
-                </div>
+                <span className="player-time right" aria-label="Remaining time">
+                  {duration !== null
+                    ? "-" + formatClock(Math.max(0, duration - (seeking ?? position ?? 0)))
+                    : "–"}
+                </span>
               </div>
-              <div className="player-controls" role="group" aria-label="Playback controls">
-                <button
-                  type="button"
-                  className="player-icon primary-control"
-                  aria-label={state.paused ? "Play" : "Pause"}
-                  title={state.paused ? "Play" : "Pause"}
-                  onClick={() => void command("pause")}
-                >
-                  <Icon path={state.paused ? icons.play : icons.pause} />
-                  <span>{state.paused ? "Play" : "Pause"}</span>
-                </button>
-                <button
-                  type="button"
-                  className="player-icon"
-                  aria-label="Skip back 10 seconds"
-                  title="Skip back 10 seconds"
-                  onClick={() =>
-                    void command({
-                      seek: Math.max(0, Math.floor((position ?? 0) - 10)),
-                    })
-                  }
-                >
-                  <span aria-hidden="true">−10</span>
-                </button>
-                <button
-                  type="button"
-                  className="player-icon"
-                  aria-label="Skip forward 10 seconds"
-                  title="Skip forward 10 seconds"
-                  onClick={() =>
-                    void command({
-                      seek: Math.floor(
-                        Math.min((position ?? 0) + 10, duration ?? 0),
-                      ),
-                    })
-                  }
-                >
-                  <span aria-hidden="true">+10</span>
-                </button>
-                <button
-                  type="button"
-                  className="player-icon"
-                  aria-label={state.muted ? "Unmute" : "Mute"}
-                  title={state.muted ? "Unmute" : "Mute"}
-                  onClick={() => void command("mute")}
-                >
-                  <Icon path={icons.volume} />
-                  <span>{state.muted ? "Unmute" : "Mute"}</span>
-                </button>
-                <label className="volume-control">
-                  <span>Volume</span>
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={Math.round(state.volume ?? 0)}
-                    onChange={(e) => void command({ volume: +e.currentTarget.value })}
-                  />
-                </label>
+              <div className="player-status-row">
+                <span>
+                  {state.buffering
+                    ? "Buffering"
+                    : state.paused
+                      ? "Paused"
+                      : duration === null
+                        ? "Live or duration unavailable"
+                        : state.seekable === false
+                          ? "Live / non-seekable"
+                          : "Playing"}
+                </span>
+                <span>
+                  {formatClock(position)} / {formatClock(duration)}
+                </span>
               </div>
-              <div className="menus player-menus">
-                <details onToggle={toggleMenus}>
-                  <summary>Picture</summary>
-                  {["Original", "16:9", "4:3", "2.39:1"].map((label, aspect) => (
-                    <button key={label} onClick={() => void command({ aspect })}>
-                      {label}
+              <div className="player-control-bar">
+                <div className="player-controls left" role="group" aria-label="Transport controls">
+                  {stream?.previousEpisode ? (
+                    <button type="button" className="player-icon" aria-label="Previous episode" title="Previous episode" onClick={() => leaveTo(stream.previousEpisode)}>
+                      <Icon path={icons.prev} />
                     </button>
-                  ))}
-                  <p>
-                    Hardware decoding{" "}
-                    <button onClick={() => void command({ hwdec: 0 })}>Hardware auto</button>
-                    <button onClick={() => void command({ hwdec: 1 })}>Software decode</button>
-                  </p>
-                  <p className="player-note">Aspect override and decoder preference are applied by the native player.</p>
-                </details>
-                <details onToggle={toggleMenus}>
-                  <summary>Captions</summary>
-                  <button disabled={checking} onClick={() => void command("loadSubtitle")}>
-                    Open SRT file
+                  ) : null}
+                  <button type="button" className="player-icon" aria-label="Skip back 10 seconds" title="Skip back 10 seconds" onClick={() => void command({ seek: Math.max(0, Math.floor((position ?? 0) - 10)) })}>
+                    <Icon path={icons.back10} />
                   </button>
-                  {subtitleError && <p role="alert">{subtitleError}</p>}
-                  <p className="player-note">
-                    Plain UTF-8 text only. Embedded track styles may override these settings.
-                  </p>
-                  <p>
-                    Size{" "}
-                    {[28, 38, 48, 58].map((fontSize) => (
-                      <button key={fontSize} onClick={() => void command({ fontSize })}>
-                        {fontSize}
-                      </button>
-                    ))}
-                  </p>
-                  <p>
-                    Color{" "}
-                    {["White", "Yellow", "Cyan"].map((name, subtitleColor) => (
-                      <button key={name} onClick={() => void command({ subtitleColor })}>
-                        {name}
-                      </button>
-                    ))}
-                  </p>
-                  <p>
-                    Position{" "}
-                    {[100, 90, 80, 70].map((subtitlePosition) => (
-                      <button key={subtitlePosition} onClick={() => void command({ subtitlePosition })}>
-                        {subtitlePosition}%
-                      </button>
-                    ))}
-                  </p>
-                </details>
-                <details onToggle={toggleMenus}>
-                  <summary>Speed · {state.speed ?? 1}×</summary>
-                  {[0.5, 0.75, 1, 1.25, 1.5, 2].map((speed) => (
-                    <button
-                      key={speed}
-                      aria-pressed={speed === state.speed}
-                      onClick={() => void command({ speed })}
-                    >
-                      {speed}×
+                  <button type="button" className="player-icon primary-control" aria-label={state.paused ? "Play" : "Pause"} title={state.paused ? "Play (Space)" : "Pause (Space)"} onClick={() => void command("pause")}>
+                    <Icon path={state.paused ? icons.play : icons.pause} />
+                  </button>
+                  <button type="button" className="player-icon" aria-label="Skip forward 10 seconds" title="Skip forward 10 seconds" onClick={() => void command({ seek: Math.floor(Math.min((position ?? 0) + 10, duration ?? (position ?? 0) + 10)) })}>
+                    <Icon path={icons.forward10} />
+                  </button>
+                  {stream?.nextEpisode ? (
+                    <button type="button" className="player-icon" aria-label="Next episode" title="Next episode" onClick={() => leaveTo(stream.nextEpisode)}>
+                      <Icon path={icons.next} />
                     </button>
-                  ))}
-                </details>
-                {(["audio", "sub"] as const).map((kind) => {
-                  const rows = state.tracks?.filter((t) => t.kind === kind) ?? [];
-                  if (!rows.length) return null;
-                  const audio = kind === "audio";
-                  const delay = Math.round(
-                    1000 * ((audio ? state.audio_delay : state.subtitle_delay) ?? 0),
-                  );
-                  return (
-                    <details key={kind} onToggle={toggleMenus}>
-                      <summary>
-                        {audio ? "Audio" : "Subtitles"} · {rows.length}
-                      </summary>
-                      {!audio && (
-                        <button
-                          aria-pressed={!rows.some((t) => t.selected)}
-                          onClick={() => void command({ subtitleTrack: 0 })}
-                        >
-                          Off
-                        </button>
-                      )}
-                      {rows.map((t) => (
-                        <button
-                          key={t.id}
-                          aria-pressed={t.selected}
-                          onClick={() =>
-                            void command(
-                              audio ? { audioTrack: t.id } : { subtitleTrack: t.id },
-                            )
-                          }
-                        >
-                          {[
-                            t.language || "Track " + t.id,
-                            t.title,
-                            t.codec,
-                            t.layout || (t.channels ? t.channels + " channels" : ""),
-                            t.default ? "Default" : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </button>
-                      ))}
-                      <p>
-                        Delay {delay} ms{" "}
-                        {[-100, 100].map((delta) => (
-                          <button
-                            key={delta}
-                            disabled={Math.abs(delay + delta) > (audio ? 10000 : 60000)}
-                            onClick={() =>
-                              void command(
-                                audio
-                                  ? { audioDelay: delay + delta }
-                                  : { subtitleDelay: delay + delta },
-                              )
-                            }
-                          >
-                            {delta > 0 ? "+100" : "−100"} ms
-                          </button>
-                        ))}
-                      </p>
-                    </details>
-                  );
-                })}
-                <details onToggle={toggleMenus}>
-                  <summary>Playback information</summary>
-                  <Details
-                    values={{
-                      Title: title,
-                      ...(episode ? { Episode: episode } : {}),
-                      Source: sourceLabel,
-                      ...(stream?.quality ? { Quality: stream.quality } : {}),
-                      ...(state.session ? { Session: String(state.session) } : {}),
-                      State: state.state || "unknown",
-                      Transport: state.transport || (stream ? "https-loopback" : "local-file"),
-                      "Audio output": state.ao || "Unknown",
-                      Buffered: formatClock(buffered),
-                      Video: state.video || "Unknown",
-                      "Video codec": state.video_codec || "Unknown",
-                      "Pixel format": state.pixel_format || "Unknown",
-                      "Color primaries": state.primaries || "Unknown",
-                      "Transfer function": state.gamma || "Unknown",
-                      "Color matrix": state.color_matrix || "Unknown",
-                      Audio: state.audio || "Unknown",
-                      "Audio channels": state.audio_channels ? String(state.audio_channels) : "Unknown",
-                      "Audio sample rate": state.audio_rate ? state.audio_rate + " Hz" : "Unknown",
-                      "Audio layout": state.audio_layout || "Unknown",
-                      Acceleration: state.hw || "Unknown",
-                      Resolution:
-                        state.width && state.height
-                          ? state.width + " × " + state.height
-                          : "Unknown",
-                      "Frame rate": String(state.fps ?? "Unknown"),
-                      "Display FPS": String(state.display_fps ?? "Unknown"),
-                      "Dropped frames": String(state.dropped ?? "Unknown"),
-                    }}
-                  />
-                </details>
+                  ) : null}
+                </div>
+                <div className="player-controls right" role="group" aria-label="Playback options">
+                  <button type="button" className="player-icon" aria-label={state.muted ? "Unmute" : "Mute"} title={state.muted ? "Unmute (M)" : "Mute (M)"} onClick={() => void command("mute")}>
+                    <Icon path={state.muted ? icons.mute : icons.volume} />
+                  </button>
+                  <label className="volume-control compact">
+                    <span className="sr-only">Volume</span>
+                    <input type="range" aria-label="Volume" min="0" max="100" value={Math.round(state.volume ?? 0)} onChange={(event) => void command({ volume: +event.currentTarget.value })} />
+                  </label>
+                  <button type="button" className={"player-icon" + (menu === "audio" ? " active" : "")} aria-label="Audio tracks" aria-haspopup="dialog" aria-expanded={menu === "audio"} title="Audio and output" onClick={() => setMenu(menu === "audio" ? null : "audio")}>
+                    <Icon path={icons.audio} />
+                  </button>
+                  <button type="button" className={"player-icon" + (menu === "subtitles" ? " active" : "")} aria-label="Subtitles" aria-haspopup="dialog" aria-expanded={menu === "subtitles"} title="Subtitles" onClick={() => setMenu(menu === "subtitles" ? null : "subtitles")}>
+                    <Icon path={icons.captions} />
+                  </button>
+                  {stream?.episodes?.length ? (
+                    <button type="button" className={"player-icon" + (menu === "episodes" ? " active" : "")} aria-label="Episodes" aria-haspopup="dialog" aria-expanded={menu === "episodes"} title="Episodes" onClick={() => setMenu(menu === "episodes" ? null : "episodes")}>
+                      <Icon path={icons.next} />
+                    </button>
+                  ) : null}
+                  <button type="button" className="player-icon" aria-label="Change source" title="Change source" onClick={() => leaveTo(stream?.changeSource)}>
+                    <Icon path={icons.source} />
+                  </button>
+                  <button type="button" className={"player-icon" + (menu === "settings" ? " active" : "")} aria-label="Playback settings" aria-haspopup="dialog" aria-expanded={menu === "settings"} title="Playback settings" onClick={() => setMenu(menu === "settings" ? null : "settings")}>
+                    <Icon path={icons.settings} />
+                  </button>
+                </div>
               </div>
+              {subtitleError ? <p className="player-error" role="alert">{subtitleError}</p> : null}
             </div>
           </div>
+          {menu === "audio" ? (
+            <div className="player-popover" role="dialog" aria-label="Audio tracks" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setMenu(null); } }}>
+              <div className="player-popover-head"><strong>Audio</strong><button type="button" className="player-popover-close" aria-label="Close audio panel" onClick={() => setMenu(null)}><Icon path={icons.stop}/></button></div>
+              <div className="player-popover-scroll">
+                {(state.tracks ?? []).filter((track) => track.kind === "audio").map((track) => (
+                  <button type="button" key={track.id} className={"player-option" + (track.selected ? " selected" : "")} aria-pressed={track.selected} onClick={() => void command({ audioTrack: track.id })}>
+                    <span className="player-option-copy"><b>{[track.language || "Unknown language", track.title].filter(Boolean).join(" · ")}</b><small>{[stream?.originalLanguage && track.language.toLowerCase().startsWith(stream.originalLanguage.toLowerCase().slice(0, 2)) ? "Original language" : "", track.codec, track.layout || (track.channels ? track.channels + " channels" : ""), track.default ? "Default" : ""].filter(Boolean).join(" · ") || "Audio track " + track.id}</small></span>
+                    {track.selected ? <span className="player-option-check">✓</span> : null}
+                  </button>
+                ))}
+                {!(state.tracks ?? []).some((track) => track.kind === "audio") ? <p className="player-popover-note">No audio tracks reported yet.</p> : null}
+                <div className="player-setting-block">
+                  <span>Audio output</span>
+                  <select aria-label="Audio output device" value={state.audio_device || settings.audioDevice || "auto"} onChange={(event) => changeSetting({ audioDevice: event.currentTarget.value }, { audioDevice: event.currentTarget.value })}>
+                    {!(state.audio_devices ?? []).some((device) => device.name === "auto") ? <option value="auto">Automatic</option> : null}
+                    {(state.audio_devices ?? []).map((device) => <option key={device.name} value={device.name}>{device.description || device.name}</option>)}
+                  </select>
+                </div>
+                <div className="player-setting-block">
+                  <span>Audio delay · {Math.round(1000 * (state.audio_delay ?? 0))} ms</span>
+                  <div className="player-chip-row">
+                    {[-500, -100, 100, 500].map((delta) => {
+                      const current = Math.round(1000 * (state.audio_delay ?? 0));
+                      return <button type="button" key={delta} className="player-chip" onClick={() => void command({ audioDelay: Math.max(-10000, Math.min(10000, current + delta)) })}>{delta > 0 ? "+" + delta : delta}</button>;
+                    })}
+                    <button type="button" className="player-chip" onClick={() => void command({ audioDelay: 0 })}>Reset</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
+          {menu === "subtitles" ? (
+            <div className="player-popover" role="dialog" aria-label="Subtitles" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setMenu(null); } }}>
+              <div className="player-popover-head"><strong>Subtitles</strong><button type="button" className="player-popover-close" aria-label="Close subtitles panel" onClick={() => setMenu(null)}><Icon path={icons.stop}/></button></div>
+              <div className="player-popover-scroll">
+                <button type="button" className={"player-option" + (!(state.tracks ?? []).some((track) => track.kind === "sub" && track.selected) ? " selected" : "")} aria-pressed={!(state.tracks ?? []).some((track) => track.kind === "sub" && track.selected)} onClick={() => void command({ subtitleTrack: 0 })}><span className="player-option-copy"><b>Off</b><small>Hide all subtitles</small></span>{!(state.tracks ?? []).some((track) => track.kind === "sub" && track.selected) ? <span className="player-option-check">✓</span> : null}</button>
+                {(state.tracks ?? []).filter((track) => track.kind === "sub").map((track) => (
+                  <button type="button" key={track.id} className={"player-option" + (track.selected ? " selected" : "")} aria-pressed={track.selected} onClick={() => void command({ subtitleTrack: track.id })}>
+                    <span className="player-option-copy"><b>{[track.language || "Unknown language", track.title].filter(Boolean).join(" · ")}</b><small>{[track.external ? "External" : "Embedded", track.forced ? "Forced" : "", /sdh|cc/i.test(track.title) ? "SDH/CC" : "", track.codec, track.default ? "Default" : ""].filter(Boolean).join(" · ") || "Subtitle track " + track.id}</small></span>
+                    {track.selected ? <span className="player-option-check">✓</span> : null}
+                  </button>
+                ))}
+                <button type="button" className="player-secondary" disabled={checking} onClick={() => void command("loadSubtitle")}>Open local subtitle file…</button>
+                {(stream?.subtitles ?? []).length ? <div className="player-setting-block"><span>Available external subtitles</span>{stream!.subtitles!.map((item) => <button type="button" key={item.url} className="player-option" onClick={() => { void invoke("load_subtitle_url", { url: item.url }).then(() => void command("status")).catch(() => subtitleMessage("The remote subtitle could not be loaded.")); }}><span className="player-option-copy"><b>{item.label || "External subtitle"}</b><small>Fetched locally from the provider</small></span></button>)}</div> : null}
+                <div className="player-setting-block">
+                  <span>Subtitle appearance</span>
+                  <label className="player-range-row"><span>Size</span><input type="range" aria-label="Subtitle size" min="20" max="72" step="2" value={settings.subFont ?? 48} onChange={(event) => changeSetting({ subFont: +event.currentTarget.value }, { fontSize: +event.currentTarget.value })} /></label>
+                  <label className="player-range-row"><span>Position</span><input type="range" aria-label="Subtitle position" min="60" max="100" step="5" value={settings.subPos ?? 100} onChange={(event) => changeSetting({ subPos: +event.currentTarget.value }, { subtitlePosition: +event.currentTarget.value })} /></label>
+                  <label className="player-range-row"><span>Outline</span><input type="range" aria-label="Subtitle outline" min="0" max="6" step="1" value={settings.subOutline ?? 2} onChange={(event) => changeSetting({ subOutline: +event.currentTarget.value }, { subtitleOutline: +event.currentTarget.value })} /></label>
+                  <label className="player-range-row"><span>Background</span><input type="range" aria-label="Subtitle background opacity" min="0" max="100" step="5" value={settings.subBackground ?? 50} onChange={(event) => changeSetting({ subBackground: +event.currentTarget.value }, { subtitleBackground: +event.currentTarget.value })} /></label>
+                  <div className="player-chip-row" role="group" aria-label="Subtitle color">{[["White", 0], ["Yellow", 1], ["Cyan", 2]].map(([label, index]) => <button type="button" key={String(label)} className={"player-chip" + ((settings.subColor ?? 0) === index ? " selected" : "")} onClick={() => changeSetting({ subColor: Number(index) }, { subtitleColor: Number(index) })}>{String(label)}</button>)}</div>
+                </div>
+                <div className="player-setting-block">
+                  <span>Subtitle timing · {Math.round(1000 * (state.subtitle_delay ?? 0))} ms</span>
+                  <div className="player-chip-row">
+                    {[-500, -100, 100, 500].map((delta) => { const current = Math.round(1000 * (state.subtitle_delay ?? 0)); return <button type="button" key={delta} className="player-chip" onClick={() => void command({ subtitleDelay: Math.max(-60000, Math.min(60000, current + delta)) })}>{delta > 0 ? "+" + delta : delta}</button>; })}
+                    <button type="button" className="player-chip" onClick={() => void command({ subtitleDelay: 0 })}>Reset</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
+          {menu === "settings" ? (
+            <div className="player-popover settings" role="dialog" aria-label="Playback settings">
+              <div className="player-popover-head"><strong>Playback settings</strong><button type="button" className="player-popover-close" aria-label="Close playback settings" onClick={() => setMenu(null)}><Icon path={icons.stop}/></button></div>
+              <div className="player-popover-scroll">
+                <div className="player-setting-block"><span>Playback speed · {state.speed ?? 1}×</span><div className="player-chip-row">{[0.5, 0.75, 1, 1.25, 1.5, 2].map((speed) => <button type="button" key={speed} className={"player-chip" + ((state.speed ?? 1) === speed ? " selected" : "")} onClick={() => void command({ speed })}>{speed}×</button>)}</div></div>
+                <div className="player-setting-block"><span>Aspect ratio</span><div className="player-chip-row">{[["Original", 0], ["16:9", 1], ["4:3", 2], ["2.39:1", 3]].map(([label, index]) => <button type="button" key={String(label)} className="player-chip" onClick={() => void command({ aspect: Number(index) })}>{String(label)}</button>)}</div></div>
+                <div className="player-setting-block"><span>Video fit</span><div className="player-chip-row">{[["Fit", 0], ["Fill", 1], ["Original size", 2]].map(([label, index]) => <button type="button" key={String(label)} className={"player-chip" + ((settings.aspectMode ?? 0) === Number(index) ? " selected" : "")} onClick={() => changeSetting({ aspectMode: Number(index) }, { aspectMode: Number(index) })}>{String(label)}</button>)}</div></div>
+                <div className="player-setting-block"><span>Hardware decoding · {state.hw || "Unknown"}</span><div className="player-chip-row"><button type="button" className="player-chip" onClick={() => void command({ hwdec: 0 })}>Auto-safe</button><button type="button" className="player-chip" onClick={() => void command({ hwdec: 1 })}>Software</button></div></div>
+                <div className="player-setting-block"><span>Audio / subtitle sync</span><div className="player-chip-row"><button type="button" className="player-chip" onClick={() => void command({ audioDelay: Math.max(-10000, Math.round(1000 * (state.audio_delay ?? 0)) - 100) })}>Audio −100 ms</button><button type="button" className="player-chip" onClick={() => void command({ audioDelay: Math.min(10000, Math.round(1000 * (state.audio_delay ?? 0)) + 100) })}>Audio +100 ms</button><button type="button" className="player-chip" onClick={() => void command({ subtitleDelay: Math.max(-60000, Math.round(1000 * (state.subtitle_delay ?? 0)) - 100) })}>Subtitle −100 ms</button><button type="button" className="player-chip" onClick={() => void command({ subtitleDelay: Math.min(60000, Math.round(1000 * (state.subtitle_delay ?? 0)) + 100) })}>Subtitle +100 ms</button></div></div>
+                <div className="player-setting-block"><span>Advanced</span><div className="player-chip-row"><button type="button" className={"player-chip" + (infoOpen ? " selected" : "")} onClick={() => setInfoOpen((value) => !value)}>Playback diagnostics</button><button type="button" className="player-chip" onClick={() => leaveTo(stream?.changeSource)}>Change source</button></div></div>
+              </div>
+            </div>
+          ) : null}
+          {menu === "episodes" && stream?.episodes?.length ? (
+            <div className="player-popover" role="dialog" aria-label="Episodes">
+              <div className="player-popover-head"><strong>Episodes</strong><button type="button" className="player-popover-close" aria-label="Close episodes panel" onClick={() => setMenu(null)}><Icon path={icons.stop}/></button></div>
+              <div className="player-popover-scroll">
+                {stream.episodes.map((item) => (
+                  <button type="button" key={item.season + ":" + item.number} className={"player-option" + (item.current ? " selected" : "")} onClick={() => leaveTo(() => stream.onSelectEpisode?.(item.season, item.number))}>
+                    <span className="player-option-copy"><b>S{item.season} E{item.number} · {item.title}</b><small>{item.current ? "Now playing" : "Play episode"}</small></span>
+                    {item.current ? <span className="player-option-check">✓</span> : null}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {infoOpen ? (
+            <aside className="player-diagnostics" role="dialog" aria-label="Playback information">
+              <div className="player-popover-head"><strong>Playback diagnostics</strong><button type="button" className="player-popover-close" aria-label="Close playback diagnostics" onClick={() => setInfoOpen(false)}><Icon path={icons.stop}/></button></div>
+              <div className="player-popover-scroll">
+                <Details values={{
+                  Title: title,
+                  ...(episode ? { Episode: episode } : {}),
+                  Source: sourceLabel,
+                  ...(stream?.quality ? { Quality: stream.quality } : {}),
+                  ...(state.session ? { Session: String(state.session) } : {}),
+                  State: state.state || "unknown",
+                  Transport: state.transport || (stream ? "https-loopback" : "local-file"),
+                  "Audio output": state.ao || "Unknown",
+                  "Audio device": state.audio_device || "Automatic",
+                  Buffered: formatClock(buffered),
+                  Video: state.video || "Unknown",
+                  "Video codec": state.video_codec || "Unknown",
+                  "Pixel format": state.pixel_format || "Unknown",
+                  "Color primaries": state.primaries || "Unknown",
+                  "Transfer function": state.gamma || "Unknown",
+                  "Color matrix": state.color_matrix || "Unknown",
+                  Audio: state.audio_codec || state.audio || "Unknown",
+                  "Audio channels": state.audio_channels ? String(state.audio_channels) : "Unknown",
+                  "Audio sample rate": state.audio_rate ? state.audio_rate + " Hz" : "Unknown",
+                  "Audio layout": state.audio_layout || "Unknown",
+                  Acceleration: state.hw || "Unknown",
+                  Bitrate: state.bitrate ? Math.round(state.bitrate / 1000) + " kb/s" : "Unknown",
+                  Resolution: state.width && state.height ? state.width + " × " + state.height : "Unknown",
+                  "Frame rate": String(state.fps ?? "Unknown"),
+                  "Display FPS": String(state.display_fps ?? "Unknown"),
+                  "Dropped frames": String(state.dropped ?? "Unknown"),
+                }} />
+              </div>
+            </aside>
+          ) : null}
           {visibility.cinematicPause ? (
             <div className="cinematic-pause" role="status" aria-live="polite">
               <div className="cinematic-pause-content">
                 <p className="eyebrow">You're watching</p>
-                {logo ? (
-                  <img className="title-logo pause-logo" src={logo} alt={title} />
-                ) : (
-                  <h2>{title}</h2>
-                )}
+                {logo ? <img className="title-logo pause-logo" src={logo} alt={title} /> : <h2>{title}</h2>}
                 {logo ? <h2 className="sr-only">{title}</h2> : null}
                 {episode ? <p className="pause-episode">{episode}</p> : null}
                 {sourceLabel ? <p className="pause-source">{sourceLabel}</p> : null}

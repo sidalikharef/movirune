@@ -137,9 +137,18 @@ fn draw(area: &GLArea) -> bool {
     true
 }
 
-fn attach_inner(window: &tauri::WebviewWindow, handle: usize) -> Result<(), String> {
-    let initialized = HOST.with(|cell| cell.borrow().is_some());
-    if !initialized {
+pub fn install(window: &tauri::WebviewWindow) {
+    let target = window.clone();
+    let _ = on_main(window, move || {
+        let _ = ensure_host(&target);
+    });
+}
+
+fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if HOST.with(|cell| cell.borrow().is_some()) {
+        return Ok(());
+    }
+    {
         let vbox = window
             .default_vbox()
             .map_err(|_| "Window layout unavailable.".to_string())?;
@@ -188,6 +197,11 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize) -> Result<(), Stri
             });
         });
     }
+    Ok(())
+}
+
+fn attach_inner(window: &tauri::WebviewWindow, handle: usize) -> Result<(), String> {
+    ensure_host(window)?;
     HOST.with(|cell| {
         let mut borrow = cell.borrow_mut();
         let host = borrow
@@ -283,6 +297,19 @@ fn on_main<T: Send + 'static>(
 pub fn attach_embedded(window: tauri::WebviewWindow, handle: usize) -> Result<(), String> {
     let target = window.clone();
     on_main(&window, move || attach_inner(&target, handle))?
+}
+pub fn redraw(window: &tauri::WebviewWindow) {
+    let target = window.clone();
+    let _ = on_main(window, move || {
+        let _ = &target;
+        HOST.with(|cell| {
+            if let Some(host) = cell.borrow().as_ref()
+                && !host.render_ctx.is_null()
+            {
+                host.area.queue_render();
+            }
+        });
+    });
 }
 pub fn release_embedded(window: &tauri::WebviewWindow) -> Result<(), String> {
     let target = window.clone();

@@ -1,5 +1,5 @@
 export const PLAYER_TIMING = {
-  playingInactivityMs: 2500,
+  playingInactivityMs: 3000,
   pausedInactivityMs: 3000,
   fadeMs: 240,
 } as const;
@@ -81,8 +81,8 @@ export function reduceVisibility(state: VisibilityState, event: VisibilityEvent)
         if (!state.controls && !state.cinematicPause && !state.cursor) return state;
         return { ...state, controls: false, cinematicPause: false, cursor: false };
       }
-      if (!state.controls && state.cinematicPause && !state.cursor) return state;
-      return { ...state, controls: false, cinematicPause: true, cursor: false };
+      if (state.controls && !state.cinematicPause && state.cursor) return state;
+      return { ...state, controls: true, cinematicPause: false, cursor: true };
     }
     case "menu":
       if (event.open) {
@@ -129,6 +129,9 @@ export function reduceVisibility(state: VisibilityState, event: VisibilityEvent)
           cinematicPause: false,
           cursor: true,
         };
+      }
+      if (state.menuOpen || state.seeking || state.controlFocus || state.phase === "paused") {
+        return { ...state, windowFocused: false, seeking: false };
       }
       return {
         ...state,
