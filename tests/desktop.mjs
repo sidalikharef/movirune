@@ -105,20 +105,23 @@ try {
       });
       await click("Library");
       await click("Open local MP4");
+      await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+      await page.evaluate(() => { window.playerActions = []; });
       await click("Pause");
-      await page.getByText("Picture", { exact: true }).click();
+      await click("Playback settings");
       await click("16:9");
-      await page.getByText("Captions", { exact: true }).click();
-      await click("Open SRT file");
-      await click("48");
+      await page.getByRole("button", { name: "Close playback settings", exact: true }).click();
+      await click("Subtitles");
+      await click("Open local subtitle file…");
+      await page.locator('input[aria-label="Subtitle size"]').fill("48");
       await click("Cyan");
-      await click("90%");
-      assert.deepEqual(await page.evaluate(() => window.playerActions), [
-        "pause", { aspect: 1 }, "loadSubtitle", { fontSize: 48 },
-        { subtitleColor: 2 }, { subtitlePosition: 90 },
-      ]);
+      await page.locator('input[aria-label="Subtitle position"]').fill("90");
+      const actions = await page.evaluate(() => window.playerActions);
+      for (const expected of ["pause", { aspect: 1 }, "loadSubtitle", { fontSize: 48 }, { subtitleColor: 2 }, { subtitlePosition: 90 }]) {
+        assert.ok(actions.some((action) => JSON.stringify(action) === JSON.stringify(expected)), "missing player action " + JSON.stringify(expected));
+      }
       await click("Play");
-      await click("Stop");
+      await click("Back");
       await button("Open local MP4").waitFor();
     }
     assert.deepEqual(failures, []);

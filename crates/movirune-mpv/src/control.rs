@@ -30,6 +30,10 @@ pub enum Action {
     SubtitleDelay(i32),
     AudioDelay(i32),
     LoadSubtitle,
+    AudioDevice(String),
+    SubtitleOutline(u8),
+    SubtitleBackground(u8),
+    AspectMode(u8),
     FontSize(u8),
     SubtitlePosition(u8),
     SubtitleColor(u8),
@@ -40,6 +44,10 @@ pub enum Action {
 impl Action {
     fn command(self) -> io::Result<Value> {
         Ok(match self {
+            Self::AudioDevice(_)
+            | Self::SubtitleOutline(_)
+            | Self::SubtitleBackground(_)
+            | Self::AspectMode(_) => return Err(io::ErrorKind::InvalidInput.into()),
             Self::FontSize(v) if (18..=72).contains(&v) => {
                 json!(["set_property", "sub-font-size", v])
             }

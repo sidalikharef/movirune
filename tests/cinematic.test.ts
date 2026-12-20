@@ -82,7 +82,7 @@ test("player visibility shows controls while playing and hides them after inacti
   assert.equal(state.cinematicPause, false);
 });
 
-test("pausing starts with controls and later shows the cinematic overlay", () => {
+test("pausing keeps controls visible instead of showing a cinematic overlay", () => {
   let state: VisibilityState = reduceVisibility(initialVisibility, { type: "phase", phase: "playing" });
   state = reduceVisibility(state, { type: "inactivity" });
   assert.equal(state.controls, false);
@@ -91,16 +91,17 @@ test("pausing starts with controls and later shows the cinematic overlay", () =>
   assert.equal(state.cinematicPause, false);
   assert.equal(inactivityDelay(state), PLAYER_TIMING.pausedInactivityMs);
   state = reduceVisibility(state, { type: "inactivity" });
-  assert.equal(state.controls, false);
-  assert.equal(state.cinematicPause, true);
-  assert.equal(state.cursor, false);
-  assert.equal(inactivityDelay(state), null);
+  assert.equal(state.controls, true);
+  assert.equal(state.cinematicPause, false);
+  assert.equal(state.cursor, true);
+  assert.equal(inactivityDelay(state), PLAYER_TIMING.pausedInactivityMs);
 });
 
-test("mouse activity while paused restores controls without resuming playback", () => {
+test("mouse activity while paused keeps controls available without resuming playback", () => {
   let state: VisibilityState = reduceVisibility(initialVisibility, { type: "phase", phase: "paused" });
   state = reduceVisibility(state, { type: "inactivity" });
-  assert.equal(state.cinematicPause, true);
+  assert.equal(state.controls, true);
+  assert.equal(state.cinematicPause, false);
   state = reduceVisibility(state, { type: "activity" });
   assert.equal(state.phase, "paused");
   assert.equal(state.controls, true);
@@ -130,12 +131,16 @@ test("menus, seeking and focused controls prevent inactivity hiding", () => {
   assert.equal(state.controls, true);
 });
 
-test("window blur hides controls and teardown resets player state", () => {
-  let state: VisibilityState = reduceVisibility(initialVisibility, { type: "phase", phase: "paused" });
-  state = reduceVisibility(state, { type: "windowFocus", focused: false });
-  assert.equal(state.controls, false);
-  assert.equal(state.cinematicPause, false);
-  assert.equal(inactivityDelay(state), null);
-  state = reduceVisibility(state, { type: "teardown" });
-  assert.deepEqual(state, initialVisibility);
+test("window blur hides playing controls, preserves paused controls and teardown resets state", () => {
+  let playing: VisibilityState = reduceVisibility(initialVisibility, { type: "phase", phase: "playing" });
+  playing = reduceVisibility(playing, { type: "windowFocus", focused: false });
+  assert.equal(playing.controls, false);
+  assert.equal(playing.cinematicPause, false);
+  assert.equal(inactivityDelay(playing), null);
+  let paused: VisibilityState = reduceVisibility(initialVisibility, { type: "phase", phase: "paused" });
+  paused = reduceVisibility(paused, { type: "windowFocus", focused: false });
+  assert.equal(paused.controls, true);
+  assert.equal(paused.cinematicPause, false);
+  paused = reduceVisibility(paused, { type: "teardown" });
+  assert.deepEqual(paused, initialVisibility);
 });

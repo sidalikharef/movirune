@@ -63,6 +63,11 @@ pub struct Track {
 }
 
 #[derive(Clone, Serialize)]
+pub struct AudioDevice {
+    name: String,
+    description: String,
+}
+#[derive(Clone, Serialize)]
 pub struct Snapshot {
     pub embedded: bool,
     pub session: u64,
@@ -99,6 +104,7 @@ pub struct Snapshot {
     pub dropped: Option<u64>,
     pub bitrate: Option<f64>,
     pub audio_device: String,
+    pub audio_devices: Vec<AudioDevice>,
     pub subtitle_font_size: Option<u64>,
     pub subtitle_position: Option<u64>,
 }
@@ -363,6 +369,26 @@ fn event_loop(handle: Handle, thread_shared: Arc<Mutex<Shared>>, thread_shutdown
     }
 }
 
+fn audio_devices(handle: Handle) -> Vec<AudioDevice> {
+    let value = unsafe { get_node(handle, "audio-device-list") };
+    let Some(list) = value.as_ref().and_then(|value| value.as_array()) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|device| {
+            let name = clean(&device["name"], 120);
+            if name.is_empty() {
+                return None;
+            }
+            Some(AudioDevice {
+                name,
+                description: clean(&device["description"], 120),
+            })
+        })
+        .take(32)
+        .collect()
+}
+
 impl Engine {
     fn new(prepared: PreparedStream, transport: String) -> Result<Self, String> {
         unsafe { libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr()) };
@@ -504,6 +530,7 @@ impl Engine {
             dropped: number_u64("frame-drop-count"),
             bitrate: unsafe { get_double(handle, "video-bitrate") },
             audio_device: value("audio-device"),
+            audio_devices: audio_devices(handle),
             subtitle_font_size: number_u64("sub-font-size"),
             subtitle_position: number_u64("sub-pos"),
         }))
@@ -555,6 +582,35 @@ impl Engine {
                     set_property(handle, "audio-delay", &(*ms as f64 / 1000.).to_string())
                 };
             }
+            Action::AudioDevice(name) => {
+                if name.len() <= 120 && !name.chars().any(char::is_control) {
+                    let _ = unsafe { set_property(handle, "audio-device", name) };
+                }
+            }
+            Action::SubtitleOutline(v) => {
+                let _ = unsafe { set_property(handle, "sub-outline-size", &v.to_string()) };
+            }
+            Action::SubtitleBackground(v) => {
+                let alpha = (*v as u32).min(100) * 255 / 100;
+                let _ = unsafe {
+                    set_property(handle, "sub-back-color", &format!("#000000{alpha:02X}"))
+                };
+            }
+            Action::AspectMode(v) => match v {
+                0 => {
+                    let _ = unsafe { set_property(handle, "panscan", "0") };
+                    let _ = unsafe { set_property(handle, "video-unscaled", "no") };
+                }
+                1 => {
+                    let _ = unsafe { set_property(handle, "panscan", "1") };
+                    let _ = unsafe { set_property(handle, "video-unscaled", "no") };
+                }
+                2 => {
+                    let _ = unsafe { set_property(handle, "panscan", "0") };
+                    let _ = unsafe { set_property(handle, "video-unscaled", "yes") };
+                }
+                _ => {}
+            },
             Action::FontSize(v) => {
                 let _ = unsafe { set_property(handle, "sub-font-size", &v.to_string()) };
             }
@@ -731,6 +787,9 @@ pub fn control(
     match outcome {
         Outcome::State(snapshot) => {
             drop(slot);
+            if !matches!(action, Action::Status) {
+                crate::surface::redraw(window);
+            }
             serde_json::to_value(*snapshot).map(Some).map_err(|_| ())
         }
         Outcome::End => {

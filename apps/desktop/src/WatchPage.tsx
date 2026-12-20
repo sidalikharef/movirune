@@ -30,6 +30,8 @@ export type WatchTarget = {
   anime?: boolean;
   imdbId?: string;
   episode?: WatchEpisode;
+  episodes?: WatchEpisode[];
+  season?: number;
   sourceBaseId?: string;
   addon?: LocalAddon;
 };
@@ -149,7 +151,7 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
   preferredAudio?: string;
   preferredSubtitles?: string;
   hidden?: boolean;
-  onPlay: (source: ResolvedSource, start: number, subtitle?: { url: string; label: string }) => void;
+  onPlay: (source: ResolvedSource, start: number, subtitle?: { url: string; label: string }, subtitles?: Array<{ url: string; label: string }>) => void;
   onClose: () => void;
   onManageAddons: () => void;
 }) {
@@ -326,7 +328,8 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
     setSelectedKey(sourceKey(source));
     const start = progress && !progress.completed && !fromBeginning ? resumeSeconds(progress) : 0;
     const chosenSubtitle = subtitleOptions.find((item) => item.providerKey + ":" + item.id + ":" + item.url === subtitleKey);
-    onPlay(source, start, chosenSubtitle ? { url: chosenSubtitle.url, label: [chosenSubtitle.providerName, chosenSubtitle.lang, chosenSubtitle.id].filter(Boolean).join(" · ") } : undefined);
+    const choices = subtitleOptions.map((item) => ({ url: item.url, label: [item.providerName, item.lang || "Subtitle", item.id].filter(Boolean).join(" · ") }));
+    onPlay(source, start, chosenSubtitle ? { url: chosenSubtitle.url, label: [chosenSubtitle.providerName, chosenSubtitle.lang || "Subtitle", chosenSubtitle.id].filter(Boolean).join(" · ") } : undefined, choices);
   };
   const artworkUrl = target.episode?.still || target.backdrop || "";
   const isSeries = target.mediaType === "series";
