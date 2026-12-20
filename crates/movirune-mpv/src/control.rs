@@ -12,7 +12,7 @@ use std::{
 static SESSION: AtomicU64 = AtomicU64::new(1);
 
 /// Closed command vocabulary. No file paths, options or IPC strings from the UI.
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Action {
     Status,
@@ -65,6 +65,7 @@ impl Action {
                 ([-2., 16. / 9., 4. / 3., 2.39][v as usize])
             ]),
             Self::Hwdec(0) => json!(["set_property", "hwdec", "auto-safe"]),
+            Self::Hwdec(2) => json!(["set_property", "hwdec", "nvdec-copy"]),
             Self::Hwdec(1) => json!(["set_property", "hwdec", "no"]),
             Self::StopSession(_) => return Err(io::ErrorKind::InvalidInput.into()),
             Self::Pause => json!(["cycle", "pause"]),
@@ -440,7 +441,7 @@ fn command_limits() {
     assert!(Action::Volume(101).command().is_err());
     assert!(Action::Speed(f32::NAN).command().is_err());
     assert!(Action::Seek(u32::MAX).command().is_err());
-    assert!(Action::Hwdec(2).command().is_err());
+    assert!(Action::Hwdec(3).command().is_err());
     assert!(Action::StopSession(1).command().is_err());
     assert_eq!(
         Action::Hwdec(0).command().unwrap(),
@@ -449,6 +450,10 @@ fn command_limits() {
     assert_eq!(
         Action::Hwdec(1).command().unwrap(),
         json!(["set_property", "hwdec", "no"])
+    );
+    assert_eq!(
+        Action::Hwdec(2).command().unwrap(),
+        json!(["set_property", "hwdec", "nvdec-copy"])
     );
     assert!(serde_json::from_str::<Action>(r#"{"run":"anything"}"#).is_err());
 }

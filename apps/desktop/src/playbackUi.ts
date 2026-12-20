@@ -2,6 +2,7 @@ export type NativePlaybackSnapshot = {
   state?: string;
   session?: number;
   first_frame?: boolean;
+  rebuffering?: boolean;
   paused?: boolean;
   buffering?: boolean;
   seekable?: boolean | null;
@@ -53,6 +54,7 @@ export function nativeStateLabel(sample: NativePlaybackSnapshot | null | undefin
     cancelled: "Stopped",
     stopped: "Stopped",
   };
+  if (sample?.state === "buffering" && sample.rebuffering) return "Rebuffering";
   const phase = sample?.state ?? "";
   return labels[phase] ?? (sample?.buffering ? "Buffering" : sample?.paused ? "Paused" : "Playing");
 }

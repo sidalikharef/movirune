@@ -20,6 +20,31 @@ use std::{
 static ACTIVE: Mutex<Option<Arc<Live>>> = Mutex::new(None);
 static START: Mutex<()> = Mutex::new(());
 static SUBTITLE_PICKER: Mutex<()> = Mutex::new(());
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChromeEpisode {
+    pub season: u32,
+    pub number: u32,
+    pub title: String,
+    pub current: bool,
+}
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChromeMeta {
+    pub title: String,
+    pub subtitle: String,
+    pub episodes: Vec<ChromeEpisode>,
+    pub can_previous_episode: bool,
+    pub can_next_episode: bool,
+    pub can_change_source: bool,
+    pub live: bool,
+    pub program_now: String,
+    pub program_next: String,
+    pub channel_index: usize,
+    pub channel_count: usize,
+    pub live_status: String,
+}
+static CHROME_META: Mutex<Option<ChromeMeta>> = Mutex::new(None);
 static SESSION: AtomicU64 = AtomicU64::new(1);
 static START_GENERATION: AtomicU64 = AtomicU64::new(1);
 const START_TIMEOUT: Duration = Duration::from_secs(20);
@@ -59,6 +84,14 @@ struct Shared {
     video_configured: bool,
     video_width: u64,
     video_height: u64,
+    has_video_seen: bool,
+    audio_only: bool,
+    surface_draws: u64,
+    surface_updates: u64,
+    surface_presents: u64,
+    gl_vendor: String,
+    gl_renderer: String,
+    gl_version: String,
     paused: bool,
     buffering: bool,
     last_progress_at: Instant,
@@ -70,23 +103,23 @@ struct Shared {
 
 #[derive(Clone, Serialize)]
 pub struct Track {
-    id: u64,
-    kind: String,
-    language: String,
-    title: String,
-    codec: String,
-    channels: Option<u64>,
-    layout: String,
-    selected: bool,
-    default: bool,
-    forced: bool,
-    external: bool,
+    pub id: u64,
+    pub kind: String,
+    pub language: String,
+    pub title: String,
+    pub codec: String,
+    pub channels: Option<u64>,
+    pub layout: String,
+    pub selected: bool,
+    pub default: bool,
+    pub forced: bool,
+    pub external: bool,
 }
 
 #[derive(Clone, Serialize)]
 pub struct AudioDevice {
-    name: String,
-    description: String,
+    pub name: String,
+    pub description: String,
 }
 #[derive(Clone, Serialize)]
 pub struct Snapshot {
@@ -129,7 +162,15 @@ pub struct Snapshot {
     pub subtitle_font_size: Option<u64>,
     pub subtitle_position: Option<u64>,
     pub first_frame: bool,
+    pub rebuffering: bool,
+    pub media_kind: String,
     pub video_configured: bool,
+    pub video_width: Option<u64>,
+    pub video_height: Option<u64>,
+    pub surface_status: String,
+    pub gl_vendor: String,
+    pub gl_renderer: String,
+    pub gl_version: String,
     pub seekable: Option<bool>,
     pub cache_speed: Option<f64>,
     pub error: Option<String>,
@@ -349,6 +390,9 @@ fn redacted_log(input: &str) -> String {
 fn log_event(state: &mut Shared, message: impl AsRef<str>) {
     let elapsed = state.started_at.elapsed().as_millis();
     let text = format!("{elapsed}ms {}", redacted_log(message.as_ref()));
+    if std::env::var_os("MOVIRUNE_PLAYER_LOG").is_some() {
+        eprintln!("MVDIAG {text}");
+    }
     state.diagnostics.push_back(text);
     while state.diagnostics.len() > DIAGNOSTIC_LIMIT {
         state.diagnostics.pop_front();
@@ -433,6 +477,8 @@ fn event_loop(handle: Handle, thread_shared: Arc<Mutex<Shared>>, thread_shutdown
                     state.video_configured = false;
                     state.video_width = 0;
                     state.video_height = 0;
+                    state.has_video_seen = false;
+                    state.audio_only = false;
                     state.buffering = false;
                     state.last_position = None;
                     state.last_progress_at = Instant::now();
@@ -691,6 +737,14 @@ impl Engine {
             video_configured: false,
             video_width: 0,
             video_height: 0,
+            has_video_seen: false,
+            audio_only: false,
+            surface_draws: 0,
+            surface_updates: 0,
+            surface_presents: 0,
+            gl_vendor: String::new(),
+            gl_renderer: String::new(),
+            gl_version: String::new(),
             paused: false,
             buffering: false,
             last_progress_at: now,
@@ -759,19 +813,47 @@ impl Engine {
         let buffering_now = unsafe { get_flag(handle, "paused-for-cache") }.unwrap_or(false);
         let position = unsafe { get_double(handle, "time-pos") };
         let duration = unsafe { get_double(handle, "duration") };
-        let has_video = has_video_track(handle);
+        let track_has_video = has_video_track(handle);
+        let video_codec_now = unsafe { get_string(handle, "video-codec") }
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         let mut shared = match self.shared.lock() {
             Ok(guard) => guard,
             Err(_) => return Outcome::Failed("Native player state is unavailable.".into()),
         };
         shared.paused = paused_now;
         shared.buffering = buffering_now;
+        if track_has_video || !video_codec_now.is_empty() {
+            shared.has_video_seen = true;
+            shared.audio_only = false;
+        }
         if let Some(message) = shared.failed.clone() {
             return Outcome::Failed(message);
         }
         if shared.ended {
             return Outcome::End;
         }
+        let audio_observed = !unsafe { get_string(handle, "audio-codec-name") }
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+            || !unsafe { get_string(handle, "current-ao") }
+                .unwrap_or_default()
+                .trim()
+                .is_empty();
+        if shared.loaded
+            && !shared.has_video_seen
+            && !shared.audio_only
+            && audio_observed
+            && shared
+                .loaded_at
+                .is_some_and(|loaded| loaded.elapsed() > Duration::from_millis(1500))
+        {
+            shared.audio_only = true;
+            log_event(&mut shared, "media-kind:audio-only");
+        }
+        let has_video = shared.has_video_seen && !shared.audio_only;
         if !shared.loaded
             && shared.started_at.elapsed() > START_TIMEOUT
             && shared.last_error.is_none()
@@ -807,6 +889,20 @@ impl Engine {
                 .loaded_at
                 .is_some_and(|loaded| loaded.elapsed() > FIRST_FRAME_TIMEOUT)
         {
+            let (draws, updates, configured, width, height, output) = (
+                shared.surface_draws,
+                shared.surface_updates,
+                shared.video_configured,
+                shared.video_width,
+                shared.video_height,
+                shared.gl_renderer.clone(),
+            );
+            log_event(
+                &mut shared,
+                format!(
+                    "first-frame-timeout draws={draws} updates={updates} configured={configured} video={width}x{height} output={output}"
+                ),
+            );
             set_failed(
                 &mut shared,
                 "A video frame could not be presented. Use Retry or choose another source.",
@@ -835,7 +931,15 @@ impl Engine {
             );
         }
         let seeking = shared.seeking && shared.loaded;
-        let first_frame = shared.first_frame || (shared.loaded && !has_video);
+        let first_frame = shared.first_frame || (shared.loaded && shared.audio_only);
+        let media_kind = if shared.audio_only {
+            "audio"
+        } else if shared.has_video_seen {
+            "video"
+        } else {
+            "unknown"
+        }
+        .to_string();
         let state = derive_state(
             shared.loaded,
             has_video,
@@ -847,9 +951,25 @@ impl Engine {
         let value = |name: &str| unsafe { get_string(handle, name) }.unwrap_or_default();
         let number_u64 =
             |name: &str| unsafe { get_i64(handle, name) }.and_then(|v| u64::try_from(v).ok());
+        let rebuffering = shared.first_frame && buffering_now;
         let diagnostics = shared.diagnostics.iter().cloned().collect();
         let error = shared.failed.clone();
         let video_configured = shared.video_configured;
+        let surface_status = format!(
+            "draws={} updates={} frame={}",
+            shared.surface_draws,
+            shared.surface_updates,
+            if shared.first_frame {
+                "presented"
+            } else {
+                "waiting"
+            }
+        );
+        let gl_vendor = shared.gl_vendor.clone();
+        let gl_renderer = shared.gl_renderer.clone();
+        let gl_version = shared.gl_version.clone();
+        let observed_width = shared.video_width;
+        let observed_height = shared.video_height;
         drop(shared);
         Outcome::State(Box::new(Snapshot {
             embedded: true,
@@ -891,7 +1011,15 @@ impl Engine {
             subtitle_font_size: number_u64("sub-font-size"),
             subtitle_position: number_u64("sub-pos"),
             first_frame,
+            rebuffering,
+            media_kind,
             video_configured,
+            video_width: (observed_width > 0).then_some(observed_width),
+            video_height: (observed_height > 0).then_some(observed_height),
+            surface_status,
+            gl_vendor,
+            gl_renderer,
+            gl_version,
             seekable: unsafe { get_flag(handle, "seekable") },
             cache_speed: unsafe { get_double(handle, "cache-speed") },
             error,
@@ -1009,9 +1137,12 @@ impl Engine {
                 }
             }
             Action::Hwdec(v) => {
-                let _ = unsafe {
-                    set_property(handle, "hwdec", if *v == 0 { "auto-safe" } else { "no" })
+                let value = match v {
+                    0 => "auto-safe",
+                    2 => "nvdec-copy",
+                    _ => "no",
                 };
+                let _ = unsafe { set_property(handle, "hwdec", value) };
             }
             Action::LoadSubtitle => {}
             Action::Stop => {}
@@ -1078,13 +1209,29 @@ fn safe_open_error(context: &str, error: std::io::Error) -> String {
         _ => format!("{context}: the source could not be opened. Retry or choose another source."),
     }
 }
+fn sanitize_hwdec(value: Option<&str>) -> &'static str {
+    match value.unwrap_or("auto-safe").trim() {
+        "no" => "no",
+        "nvdec-copy" | "nvdec" | "cuda-copy" | "cuda" => "nvdec-copy",
+        _ => "auto-safe",
+    }
+}
 fn start_playback_locked(
     window: tauri::WebviewWindow,
-    prepared: PreparedStream,
+    mut prepared: PreparedStream,
     transport: &str,
+    hwdec: Option<&str>,
 ) -> Result<u64, String> {
     if active() {
         return Err("Another playback session is already active.".to_string());
+    }
+    let hwdec_value = sanitize_hwdec(hwdec);
+    if let Some(option) = prepared.options.iter_mut().find(|(key, _)| key == "hwdec") {
+        option.1 = hwdec_value.to_string();
+    } else {
+        prepared
+            .options
+            .push(("hwdec".to_string(), hwdec_value.to_string()));
     }
     let engine = Engine::new(prepared, transport.to_string()).map_err(|_| {
         "Native video renderer could not be initialized. Retry or restart Movirune.".to_string()
@@ -1132,17 +1279,27 @@ fn with_start_lock<T>(f: impl FnOnce(u64) -> Result<T, String>) -> Result<T, Str
     }
     Ok(result)
 }
-pub fn play_on(window: tauri::WebviewWindow, path: &Path, start: u32) -> Result<u64, String> {
+pub fn play_on(
+    window: tauri::WebviewWindow,
+    path: &Path,
+    start: u32,
+    hwdec: Option<&str>,
+) -> Result<u64, String> {
     with_start_lock(|token| {
         let prepared = movirune_mpv::prepare_local(path, start)
             .map_err(|error| safe_open_error("Unable to open local media", error))?;
         if token != START_GENERATION.load(Ordering::Acquire) {
             return Err("Playback was cancelled before it started.".to_string());
         }
-        start_playback_locked(window, prepared, "local-file")
+        start_playback_locked(window, prepared, "local-file", hwdec)
     })
 }
-pub fn play_url(window: tauri::WebviewWindow, url: &str, start: u32) -> Result<u64, String> {
+pub fn play_url(
+    window: tauri::WebviewWindow,
+    url: &str,
+    start: u32,
+    hwdec: Option<&str>,
+) -> Result<u64, String> {
     with_start_lock(|token| {
         let prepared = movirune_mpv::prepare_url(url, start)
             .map_err(|error| safe_open_error("Unable to open stream", error))?;
@@ -1154,7 +1311,7 @@ pub fn play_url(window: tauri::WebviewWindow, url: &str, start: u32) -> Result<u
         } else {
             "https-loopback"
         };
-        start_playback_locked(window, prepared, transport)
+        start_playback_locked(window, prepared, transport, hwdec)
     })
 }
 pub fn play_local_url(
@@ -1162,6 +1319,7 @@ pub fn play_local_url(
     url: &str,
     ext: &str,
     start: u32,
+    hwdec: Option<&str>,
 ) -> Result<u64, String> {
     with_start_lock(|token| {
         let prepared = movirune_mpv::prepare_local_url(url, ext, start)
@@ -1169,7 +1327,7 @@ pub fn play_local_url(
         if token != START_GENERATION.load(Ordering::Acquire) {
             return Err("Playback was cancelled before it started.".to_string());
         }
-        start_playback_locked(window, prepared, "p2p-loopback")
+        start_playback_locked(window, prepared, "p2p-loopback", hwdec)
     })
 }
 pub fn session_video_ready(session: u64) -> bool {
@@ -1182,13 +1340,156 @@ pub fn session_video_ready(session: u64) -> bool {
     if live.engine.session != session {
         return false;
     }
-    live.engine
-        .shared
-        .lock()
-        .map(|state| state.loaded && !state.ended && state.failed.is_none())
-        .unwrap_or(false)
+    let handle = live.engine.handle;
+    let direct_width = unsafe { get_i64(handle, "width") }.unwrap_or(0);
+    let direct_height = unsafe { get_i64(handle, "height") }.unwrap_or(0);
+    if let Ok(mut state) = live.engine.shared.lock() {
+        if direct_width > 0 && state.video_width == 0 {
+            state.video_width = direct_width as u64;
+            state.has_video_seen = true;
+        }
+        if direct_height > 0 && state.video_height == 0 {
+            state.video_height = direct_height as u64;
+            state.has_video_seen = true;
+        }
+        return state.loaded
+            && !state.ended
+            && state.failed.is_none()
+            && state.video_width > 0
+            && state.video_height > 0;
+    }
+    false
 }
-pub fn report_frame_presented(session: u64) {
+pub fn note_surface(session: u64, message: &str) {
+    let Ok(slot) = ACTIVE.lock() else {
+        return;
+    };
+    let Some(live) = slot.as_ref() else {
+        return;
+    };
+    if live.engine.session != session {
+        return;
+    }
+    if let Ok(mut state) = live.engine.shared.lock() {
+        log_event(&mut state, format!("surface:{message}"));
+    }
+}
+pub fn count_surface_draw(
+    session: u64,
+    mapped: bool,
+    realized: bool,
+    width: i32,
+    height: i32,
+) -> u64 {
+    let Ok(slot) = ACTIVE.lock() else {
+        return 0;
+    };
+    let Some(live) = slot.as_ref() else {
+        return 0;
+    };
+    if live.engine.session != session {
+        return 0;
+    }
+    if let Ok(mut state) = live.engine.shared.lock() {
+        state.surface_draws = state.surface_draws.saturating_add(1);
+        let draw = state.surface_draws;
+        if draw <= 3 || draw % 120 == 0 {
+            log_event(
+                &mut state,
+                format!("draw#{draw} mapped={mapped} realized={realized} size={width}x{height}"),
+            );
+        }
+        return draw;
+    }
+    0
+}
+pub fn count_surface_update(session: u64) -> u64 {
+    let Ok(slot) = ACTIVE.lock() else {
+        return 0;
+    };
+    let Some(live) = slot.as_ref() else {
+        return 0;
+    };
+    if live.engine.session != session {
+        return 0;
+    }
+    if let Ok(mut state) = live.engine.shared.lock() {
+        state.surface_updates = state.surface_updates.saturating_add(1);
+        let update = state.surface_updates;
+        if update <= 5 || update % 120 == 0 {
+            log_event(&mut state, format!("render-update#{update}"));
+        }
+        return update;
+    }
+    0
+}
+pub fn count_surface_present(session: u64) -> u64 {
+    let Ok(slot) = ACTIVE.lock() else {
+        return 0;
+    };
+    let Some(live) = slot.as_ref() else {
+        return 0;
+    };
+    if live.engine.session != session {
+        return 0;
+    }
+    if let Ok(mut state) = live.engine.shared.lock() {
+        state.surface_presents = state.surface_presents.saturating_add(1);
+        return state.surface_presents;
+    }
+    0
+}
+pub fn note_surface_draw_result(
+    session: u64,
+    width: i32,
+    height: i32,
+    fbo: i32,
+    flags: u32,
+    new_frame: bool,
+) {
+    let Ok(slot) = ACTIVE.lock() else {
+        return;
+    };
+    let Some(live) = slot.as_ref() else {
+        return;
+    };
+    if live.engine.session != session {
+        return;
+    }
+    if let Ok(mut state) = live.engine.shared.lock() {
+        let count = state.surface_draws;
+        let first_frame = state.first_frame;
+        if new_frame && (count <= 3 || count % 120 == 0) {
+            log_event(
+                &mut state,
+                format!(
+                    "draw-result#{count} size={width}x{height} fbo={fbo} flags={flags} first_frame={first_frame}"
+                ),
+            );
+        }
+    }
+}
+pub fn report_surface_environment(session: u64, vendor: String, renderer: String, version: String) {
+    let Ok(slot) = ACTIVE.lock() else {
+        return;
+    };
+    let Some(live) = slot.as_ref() else {
+        return;
+    };
+    if live.engine.session != session {
+        return;
+    }
+    if let Ok(mut state) = live.engine.shared.lock() {
+        state.gl_vendor = vendor.clone();
+        state.gl_renderer = renderer.clone();
+        state.gl_version = version.clone();
+        log_event(
+            &mut state,
+            format!("surface:gl vendor={vendor} renderer={renderer} version={version}"),
+        );
+    }
+}
+pub fn report_frame_presented(session: u64, width: i32, height: i32) {
     let Ok(slot) = ACTIVE.lock() else {
         return;
     };
@@ -1201,9 +1502,21 @@ pub fn report_frame_presented(session: u64) {
     if let Ok(mut state) = live.engine.shared.lock()
         && !state.first_frame
         && state.loaded
+        && !state.audio_only
     {
         state.first_frame = true;
-        log_event(&mut state, "first-video-frame-presented");
+        let (video_width, video_height, draws, updates) = (
+            state.video_width,
+            state.video_height,
+            state.surface_draws,
+            state.surface_updates,
+        );
+        log_event(
+            &mut state,
+            format!(
+                "first-video-frame-presented size={width}x{height} width={video_width} height={video_height} draws={draws} updates={updates}"
+            ),
+        );
     }
 }
 pub fn report_renderer_error(session: u64, message: &str) {
@@ -1325,6 +1638,148 @@ pub fn shutdown(window: &tauri::WebviewWindow) {
     let live = ACTIVE.lock().ok().and_then(|mut slot| slot.take());
     let _ = crate::surface::release_embedded(window);
     drop(live);
+}
+
+pub fn ui_snapshot(session: u64) -> Option<Box<Snapshot>> {
+    let live = {
+        let slot = ACTIVE.lock().ok()?;
+        let live = slot.as_ref()?.clone();
+        if live.engine.session != session {
+            return None;
+        }
+        live
+    };
+    match live.engine.snapshot() {
+        Outcome::State(snapshot) => Some(snapshot),
+        _ => None,
+    }
+}
+
+pub enum UiStatus {
+    State(Box<Snapshot>),
+    Ended,
+    Failed(String),
+}
+
+pub fn ui_status(session: u64) -> Option<UiStatus> {
+    let live = {
+        let slot = ACTIVE.lock().ok()?;
+        let live = slot.as_ref()?.clone();
+        if live.engine.session != session {
+            return None;
+        }
+        live
+    };
+    match live.engine.snapshot() {
+        Outcome::State(snapshot) => Some(UiStatus::State(snapshot)),
+        Outcome::End => Some(UiStatus::Ended),
+        Outcome::Failed(message) => Some(UiStatus::Failed(message)),
+    }
+}
+
+pub fn chrome_control(session: u64, action: &Action) -> Result<Option<Box<Snapshot>>, String> {
+    if matches!(
+        action,
+        Action::Stop | Action::LoadSubtitle | Action::Fullscreen | Action::StopSession(_)
+    ) {
+        return Err("This control is handled by the application shell.".to_string());
+    }
+    let live = {
+        let slot = ACTIVE
+            .lock()
+            .map_err(|_| "Native player unavailable.".to_string())?;
+        let live = slot
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| "No active native playback session.".to_string())?;
+        if live.engine.session != session {
+            return Err("Playback session is no longer active.".into());
+        }
+        live
+    };
+    match live.engine.control(action) {
+        Outcome::State(snapshot) => Ok(Some(snapshot)),
+        Outcome::End => Ok(None),
+        Outcome::Failed(message) => Err(message),
+    }
+}
+
+pub fn chrome_meta() -> ChromeMeta {
+    CHROME_META
+        .lock()
+        .ok()
+        .and_then(|value| value.clone())
+        .unwrap_or_default()
+}
+
+pub fn set_chrome_meta(meta: Option<ChromeMeta>) {
+    if let Ok(mut slot) = CHROME_META.lock() {
+        *slot = meta;
+    }
+}
+
+pub fn chrome_diagnostics(session: u64) -> String {
+    let meta = chrome_meta();
+    let Some(snapshot) = ui_snapshot(session) else {
+        return serde_json::to_string_pretty(&serde_json::json!({
+            "session": session,
+            "state": "unavailable",
+            "error": "No active native playback snapshot.",
+        }))
+        .unwrap_or_else(|_| "{}".to_string());
+    };
+    let report = serde_json::json!({
+        "media": {
+            "title": meta.title,
+            "episode": meta.subtitle,
+            "live": meta.live,
+            "transport": snapshot.transport,
+        },
+        "native": {
+            "session": snapshot.session,
+            "state": snapshot.state,
+            "mediaKinds": snapshot.media_kind,
+            "firstFrame": snapshot.first_frame,
+            "videoConfigured": snapshot.video_configured,
+            "videoWidth": snapshot.video_width,
+            "videoHeight": snapshot.video_height,
+            "surface": snapshot.surface_status,
+            "glVendor": snapshot.gl_vendor,
+            "glRenderer": snapshot.gl_renderer,
+            "glVersion": snapshot.gl_version,
+            "paused": snapshot.paused,
+            "buffering": snapshot.buffering,
+            "seekable": snapshot.seekable,
+            "position": snapshot.position,
+            "duration": snapshot.duration,
+            "buffered": snapshot.buffered,
+            "cacheSpeed": snapshot.cache_speed,
+            "speed": snapshot.speed,
+            "volume": snapshot.volume,
+            "hardwareDecoding": snapshot.hw,
+            "videoCodec": snapshot.video_codec,
+            "pixelFormat": snapshot.pixel_format,
+            "audioCodec": snapshot.audio_codec,
+            "width": snapshot.width,
+            "height": snapshot.height,
+            "fps": snapshot.fps,
+            "displayFps": snapshot.display_fps,
+            "droppedFrames": snapshot.dropped,
+            "bitrate": snapshot.bitrate,
+            "audioOutput": snapshot.ao,
+            "audioDevice": snapshot.audio_device,
+            "error": snapshot.error,
+        },
+        "nativeEvents": snapshot.diagnostics,
+        "redacted": true,
+    });
+    serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string())
+}
+
+#[tauri::command]
+pub fn player_ui_info(info: ChromeMeta) -> Result<(), String> {
+    set_chrome_meta(Some(info));
+    Ok(())
 }
 
 #[cfg(test)]
