@@ -1,5 +1,24 @@
 import React from "react";
 
+export type StorageFailureDetails = {
+  reason: string;
+  selectedBytes: number;
+  requiredBytes: number;
+  budgetBytes: number;
+  availableBytes: number;
+  reserveBytes?: number;
+  maxBudgetBytes?: number;
+  message?: string;
+};
+
+function formatBytes(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return "Unavailable";
+  if (value >= 1 << 30) return (value / (1 << 30)).toFixed(2) + " GiB";
+  if (value >= 1 << 20) return (value / (1 << 20)).toFixed(1) + " MiB";
+  if (value >= 1 << 10) return (value / (1 << 10)).toFixed(1) + " KiB";
+  return Math.round(value) + " bytes";
+}
+
 export type LoadingPhase =
   | "resolving"
   | "connecting"
@@ -34,6 +53,8 @@ export function PlaybackLoading({
   onRetry,
   onChangeSource,
   onCopyDiagnostics,
+  storageFailure,
+  onManageStorage,
 }: {
   title: string;
   episode?: string;
@@ -47,9 +68,12 @@ export function PlaybackLoading({
   onRetry?: () => void;
   onChangeSource?: () => void;
   onCopyDiagnostics?: () => void;
+  storageFailure?: StorageFailureDetails | null;
+  onManageStorage?: () => void;
 }) {
   const failed = phase === "failed";
   const status = labels[phase];
+  const nonRetryable = Boolean(storageFailure) || Boolean(detail && /empty|does not exist|not a supported media|unsafe|safety limit|invalid magnet|invalid bittorrent|exceeds the safe maximum/i.test(detail));
   return (
     <section
       className={"playback-loading" + (failed ? " is-error" : "")}
@@ -64,22 +88,35 @@ export function PlaybackLoading({
         {logo ? <img className="title-logo loading-logo" src={logo} alt={title} /> : null}
         {logo ? <h2 className="sr-only">{title}</h2> : <h1>{title}</h1>}
         {episode && !logo ? <p className="loading-episode">{episode}</p> : null}
-        <div className="loading-state">
-          <span className={"loading-orbit" + (failed ? " is-error" : "")} aria-hidden="true" />
+        <div className={"loading-state" + (failed ? " is-failed" : "")}>
+          {failed ? <span className="loading-error-icon" aria-hidden="true">!</span> : <span className="loading-orbit" aria-hidden="true" />}
           <div>
             <strong>{status}</strong>
             <p role={failed ? "alert" : undefined}>{detail || (source ? "Source · " + source : "Waiting for the native player.")}</p>
           </div>
         </div>
+        {storageFailure ? (
+          <dl className="loading-storage-details" aria-label="Storage requirement details">
+            <div><dt>Selected media</dt><dd>{storageFailure.selectedBytes > 0 ? formatBytes(storageFailure.selectedBytes) : "—"}</dd></div>
+            <div><dt>Required storage</dt><dd>{storageFailure.requiredBytes > 0 ? formatBytes(storageFailure.requiredBytes) : "—"}</dd></div>
+            <div><dt>Configured budget</dt><dd>{storageFailure.budgetBytes > 0 ? formatBytes(storageFailure.budgetBytes) : "—"}</dd></div>
+            <div><dt>Available disk space</dt><dd>{storageFailure.availableBytes > 0 ? formatBytes(storageFailure.availableBytes) : "—"}</dd></div>
+            {storageFailure.reserveBytes ? <div><dt>Safety reserve</dt><dd>{formatBytes(storageFailure.reserveBytes)}</dd></div> : null}
+            {storageFailure.maxBudgetBytes ? <div><dt>Safe maximum</dt><dd>{formatBytes(storageFailure.maxBudgetBytes)}</dd></div> : null}
+          </dl>
+        ) : null}
         {overview ? <p className="loading-overview">{overview.slice(0, 260)}</p> : null}
         <div className="actions loading-actions">
-          {failed && onRetry ? (
+          {failed && !nonRetryable && onRetry ? (
             <button className="primary" onClick={onRetry}>
               Retry
             </button>
           ) : null}
           {failed && onChangeSource ? (
-            <button onClick={onChangeSource}>Change source</button>
+            <button className={storageFailure ? "primary" : ""} onClick={onChangeSource}>Change source</button>
+          ) : null}
+          {failed && storageFailure && onManageStorage ? (
+            <button className={storageFailure ? "" : "primary"} onClick={onManageStorage}>Manage storage</button>
           ) : null}
           {failed && onCopyDiagnostics ? (
             <button onClick={onCopyDiagnostics}>Copy diagnostics</button>

@@ -1891,13 +1891,14 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
   );
 }
 
-function SettingsView({ api, session, profile, store, environment, endpoint, onProfileSwitch, onSignOut, onGuest, onToast, updatePrefs, interfaceLanguage, onLanguageChange, onPasswordChanged }: {
+function SettingsView({ api, session, profile, store, environment, endpoint, onProfileSwitch, onSignOut, onGuest, onToast, updatePrefs, interfaceLanguage, onLanguageChange, onPasswordChanged, initialSection }: {
   api?: Accounts; session?: SessionState; profile?: Profile; store: ProfileStore | null; environment: string; endpoint: string;
   onProfileSwitch: () => void; onSignOut: () => void; onGuest: () => void;
   onToast: (m: string) => void; updatePrefs: (next: Partial<typeof defaults>) => Promise<void> | void;
   interfaceLanguage: string; onLanguageChange: (language: string) => void; onPasswordChanged: () => void;
+  initialSection?: string;
 }) {
-  const [section, setSection] = useState("General");
+  const [section, setSection] = useState(initialSection || "General");
   const [sessions, setSessions] = useState<DeviceSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [diagnostics, setDiagnostics] = useState<Record<string, string>>({});
@@ -1947,6 +1948,64 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
     } catch { onToast("Hardware acceleration preference could not be saved."); }
   }
   const [storageUsage, setStorageUsage] = useState({ total: 0, mediaCache: 0, recent: 0, other: 0 });
+  type P2pStorageInfo = { cachePath: string; cacheUsageBytes: number; availableBytes: number; totalBytes: number; configuredBudgetBytes: number; defaultBudgetBytes: number; minBudgetBytes: number; maxBudgetBytes: number; reserveBytes: number; overheadBytes: number; autoCleanup: boolean; activeSessions: number; cacheEntries: number };
+  const [p2pStorage, setP2pStorage] = useState<P2pStorageInfo | null>(null);
+  const [p2pBudgetGiB, setP2pBudgetGiB] = useState("");
+  const [p2pStorageBusy, setP2pStorageBusy] = useState(false);
+  const [p2pStorageError, setP2pStorageError] = useState("");
+  function byteLabel(value: number | undefined) {
+    if (value === undefined || !Number.isFinite(value)) return "Unavailable";
+    if (value >= 1 << 30) return (value / (1 << 30)).toFixed(2) + " GiB";
+    if (value >= 1 << 20) return (value / (1 << 20)).toFixed(1) + " MiB";
+    if (value >= 1 << 10) return (value / (1 << 10)).toFixed(1) + " KiB";
+    return Math.round(value) + " bytes";
+  }
+  async function loadP2pStorage() {
+    if (!isTauri()) return;
+    setP2pStorageError("");
+    try {
+      const info = await invoke<P2pStorageInfo>("p2p_storage_get");
+      setP2pStorage(info);
+      setP2pBudgetGiB((info.configuredBudgetBytes / (1 << 30)).toFixed(2).replace(/\.00$/, ""));
+    } catch (error) { setP2pStorageError(error instanceof Error ? error.message : typeof error === "string" ? error : "P2P storage information is unavailable."); }
+  }
+  useEffect(() => { if (section === "Storage") void loadP2pStorage(); }, [section]);
+  async function saveP2pBudget() {
+    if (!p2pStorage) return;
+    const gib = Number(p2pBudgetGiB);
+    if (!Number.isFinite(gib) || gib <= 0) { setP2pStorageError("Enter a valid storage budget in GiB."); return; }
+    const bytes = Math.floor(gib * (1 << 30));
+    if (bytes < p2pStorage.minBudgetBytes || bytes > p2pStorage.maxBudgetBytes) {
+      setP2pStorageError("Budget must be between " + byteLabel(p2pStorage.minBudgetBytes) + " and " + byteLabel(p2pStorage.maxBudgetBytes) + ".");
+      return;
+    }
+    setP2pStorageBusy(true); setP2pStorageError("");
+    try {
+      const info = await invoke<P2pStorageInfo>("p2p_storage_set", { budgetBytes: bytes, autoCleanup: p2pStorage.autoCleanup });
+      setP2pStorage(info);
+      onToast("P2P cache budget saved.");
+    } catch (error) { setP2pStorageError(error instanceof Error ? error.message : typeof error === "string" ? error : "P2P cache budget could not be saved."); }
+    finally { setP2pStorageBusy(false); }
+  }
+  async function toggleP2pAutoCleanup(next: boolean) {
+    if (!p2pStorage) return;
+    setP2pStorageBusy(true); setP2pStorageError("");
+    try {
+      const info = await invoke<P2pStorageInfo>("p2p_storage_set", { budgetBytes: p2pStorage.configuredBudgetBytes, autoCleanup: next });
+      setP2pStorage(info);
+    } catch (error) { setP2pStorageError(error instanceof Error ? error.message : typeof error === "string" ? error : "Automatic cleanup preference could not be saved."); }
+    finally { setP2pStorageBusy(false); }
+  }
+  async function clearP2pCache() {
+    if (!window.confirm("Clear completed P2P cache? Active playback sessions are preserved.")) return;
+    setP2pStorageBusy(true); setP2pStorageError("");
+    try {
+      const info = await invoke<P2pStorageInfo>("p2p_storage_clear");
+      setP2pStorage(info);
+      onToast("Completed P2P cache cleared.");
+    } catch (error) { setP2pStorageError(error instanceof Error ? error.message : typeof error === "string" ? error : "Completed P2P cache could not be cleared."); }
+    finally { setP2pStorageBusy(false); }
+  }
   useEffect(() => {
     if (section !== "Storage") return;
     let total = 0; let mediaCache = 0; let recent = 0;
@@ -2047,7 +2106,33 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
           <section className="mv-settings-section"><h2>Storage</h2><p>Local profile state is stored in local browser/native storage; guest state uses bounded SQLite/local persistence. Clearing account data is available from sign-out.</p>
             <dl className="mv-details"><div><dt>Local storage reported by WebView</dt><dd>{(storageUsage.total / 1024).toFixed(1)} KB</dd></div><div><dt>Saved metadata cache</dt><dd>{(storageUsage.mediaCache / 1024).toFixed(1)} KB</dd></div><div><dt>Recent searches</dt><dd>{(storageUsage.recent / 1024).toFixed(1)} KB</dd></div><div><dt>Other local preferences</dt><dd>{(storageUsage.other / 1024).toFixed(1)} KB</dd></div></dl>
             <div className="mv-actions"><button type="button" className="mv-btn" disabled={storageUsage.mediaCache === 0 && storageUsage.recent === 0} onClick={() => { if (!window.confirm("Clear cached metadata and recent searches? Saved titles, watchlist, progress and settings are preserved.")) return; for (let index = localStorage.length - 1; index >= 0; index -= 1) { const key = localStorage.key(index) ?? ""; if (key.startsWith("movirune:media-cache:") || key === "movirune:recent-searches") localStorage.removeItem(key); } setMessage("Metadata cache and recent searches cleared."); onToast("Cache cleared."); }}>Clear metadata cache</button></div>
-            <p className="mv-muted">No centralized media or artwork files are stored by Movirune. Local database usage is managed by the native app data directory.</p></section>
+            <p className="mv-muted">No centralized media or artwork files are stored by Movirune. Local database usage is managed by the native app data directory.</p>
+            <div className="mv-p2p-storage">
+              <h3>P2P playback cache</h3>
+              {!isTauri() ? <p className="mv-muted">Native P2P storage controls are available in the Linux desktop application.</p> : p2pStorage ? (
+                <>
+                  <dl className="mv-details">
+                    <div><dt>Current cache usage</dt><dd>{byteLabel(p2pStorage.cacheUsageBytes)}</dd></div>
+                    <div><dt>Available disk space</dt><dd>{byteLabel(p2pStorage.availableBytes)}</dd></div>
+                    <div><dt>Configured cache budget</dt><dd>{byteLabel(p2pStorage.configuredBudgetBytes)}</dd></div>
+                    <div><dt>Cache location</dt><dd><code>{p2pStorage.cachePath}</code></dd></div>
+                    <div><dt>Automatic cleanup</dt><dd>{p2pStorage.autoCleanup ? "Enabled for stale inactive sessions" : "Disabled"}</dd></div>
+                    <div><dt>Storage diagnostics</dt><dd>{byteLabel(p2pStorage.cacheUsageBytes)} used · {p2pStorage.cacheEntries} cache entries · {p2pStorage.activeSessions} active sessions · reserve {byteLabel(p2pStorage.reserveBytes)} · metadata overhead {byteLabel(p2pStorage.overheadBytes)} · disk total {byteLabel(p2pStorage.totalBytes)}</dd></div>
+                  </dl>
+                  <label className="mv-field">Cache budget (GiB)<input type="number" min={(p2pStorage.minBudgetBytes / (1 << 30))} max={(p2pStorage.maxBudgetBytes / (1 << 30))} step="0.5" value={p2pBudgetGiB} onChange={(e) => setP2pBudgetGiB(e.currentTarget.value)} /></label>
+                  <p className="mv-muted">Allowed range: {byteLabel(p2pStorage.minBudgetBytes)} to {byteLabel(p2pStorage.maxBudgetBytes)}. Only the selected media file is requested from a torrent; a {byteLabel(p2pStorage.reserveBytes)} free-space safety reserve is preserved.</p>
+                  <label className="mv-switch-row"><span>Automatically clean expired inactive P2P sessions</span><input type="checkbox" disabled={p2pStorageBusy} checked={p2pStorage.autoCleanup} onChange={(e) => void toggleP2pAutoCleanup(e.currentTarget.checked)} /></label>
+                  <div className="mv-actions">
+                    <button type="button" className="mv-btn primary" disabled={p2pStorageBusy} onClick={() => void saveP2pBudget()}>Save budget</button>
+                    <button type="button" className="mv-btn" disabled={p2pStorageBusy || (p2pStorage.cacheUsageBytes === 0 && p2pStorage.cacheEntries === 0)} onClick={() => void clearP2pCache()}>Clear completed cache</button>
+                    <button type="button" className="mv-btn" disabled={p2pStorageBusy} onClick={() => void loadP2pStorage()}>Refresh storage diagnostics</button>
+                  </div>
+                  {p2pStorageError && <div className="mv-inline-error" role="alert">{p2pStorageError}</div>}
+                </>
+              ) : <p className="mv-muted">Loading P2P storage information…</p>}
+              {!p2pStorage && p2pStorageError && <div className="mv-inline-error" role="alert">{p2pStorageError}</div>}
+            </div>
+          </section>
         )}
         {section === "Devices" && (
           <section className="mv-settings-section"><h2>Connected devices</h2>{session ? <>{sessionsLoading && <p className="mv-muted">Loading sessions…</p>}{sessions.length === 0 && !sessionsLoading ? <p className="mv-muted">No active sessions were returned.</p> : null}{sessions.map((d) => <article className="mv-card" key={d.id}><b>{d.device}</b><small>{session.current === d.id ? "This device" : d.id} · expires {new Date(d.expires_at).toLocaleString()}</small>{session.current !== d.id && <button className="mv-btn" onClick={() => void api?.revoke(d.id).then(() => { setSessions(sessions.filter((x) => x.id !== d.id)); onToast("Session revoked."); }, () => setMessage("Unable to revoke that session."))}>Revoke</button>}</article>)}<p role="status">{message}</p><button className="mv-btn" onClick={() => { setSessionsLoading(true); api?.sessions().then(setSessions, () => setMessage("Unable to load sessions.")).finally(() => setSessionsLoading(false)); }}>Refresh sessions</button></> : <p>Sign in to manage device sessions.</p>}</section>
@@ -2167,6 +2252,7 @@ export default function AppV3() {
     return typeof matchMedia === "function" ? matchMedia("(min-width: 1000px)").matches : true;
   });
   const [trailerPlayback, setTrailerPlayback] = useState<{ current: TrailerRecord; list: TrailerRecord[]; title: string }>();
+  const [settingsStartSection, setSettingsStartSection] = useState("General");
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   const [searchType, setSearchType] = useState<"all" | "movie" | "tv" | "anime" | "people">("all");
@@ -2901,7 +2987,7 @@ export default function AppV3() {
           {navItems.map((item) => <button key={item} aria-label={item} title={sidebarOpen ? undefined : item} className={page === item && !detailId && !personId ? "active" : ""} onClick={() => navigatePage(item)}><Icon name={item} /><span>{item}</span></button>)}
         </nav>
         <div className="mv-sidebar-bottom">
-          {!kidsMode && <button aria-label="Settings" title={sidebarOpen ? undefined : "Settings"} className={page === "Settings" && !detailId && !personId ? "active" : ""} onClick={() => navigatePage("Settings")}><Icon name="Settings" /><span>Settings</span></button>}
+          {!kidsMode && <button aria-label="Settings" title={sidebarOpen ? undefined : "Settings"} className={page === "Settings" && !detailId && !personId ? "active" : ""} onClick={() => { setSettingsStartSection("General"); navigatePage("Settings"); }}><Icon name="Settings" /><span>Settings</span></button>}
           {kidsMode ? (
             <button className="mv-avatar-menu" aria-label="Exit Kids mode" title={sidebarOpen ? undefined : "Exit Kids mode"} onClick={() => { setParentalOpen(true); setParentalPassword(""); setParentalError(""); }}><span className={"mv-avatar avatar-" + (profile?.avatar ?? avatars[0])}>{(profile?.name ?? "K").slice(0, 1).toUpperCase()}</span><span>Exit Kids</span></button>
           ) : profile ? (
@@ -3041,7 +3127,7 @@ export default function AppV3() {
         ) : page === "Add-ons" ? (
           <AddonsView api={api} profile={profileId} guest={guest} onGuestChange={saveGuest} account={session?.account} onToast={setToast} onChanged={refreshAddons} />
         ) : page === "Settings" ? (
-          <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} />
+          <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} initialSection={settingsStartSection} />
         ) : null}
       </main>
       {watchTarget && (
@@ -3123,6 +3209,14 @@ export default function AppV3() {
           autoplay={currentPrefs.autoplay}
           onProgress={(id, entry) => handleProgress(id, entry)}
           onPlayerActive={() => undefined}
+          onManageStorage={() => {
+            setSettingsStartSection("Storage");
+            setPlaying(undefined);
+            setWatchTarget(undefined);
+            setCatalogueView(undefined); setAddonCatalogueView(undefined); setAddonDetail(undefined);
+            setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined);
+            setPage("Settings");
+          }}
         />
       )}
       {parentalOpen && (

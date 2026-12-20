@@ -172,6 +172,8 @@ pub struct Snapshot {
     pub gl_renderer: String,
     pub gl_version: String,
     pub seekable: Option<bool>,
+    pub panscan: Option<f64>,
+    pub video_zoom: Option<f64>,
     pub cache_speed: Option<f64>,
     pub error: Option<String>,
     pub diagnostics: Vec<String>,
@@ -1021,6 +1023,8 @@ impl Engine {
             gl_renderer,
             gl_version,
             seekable: unsafe { get_flag(handle, "seekable") },
+            panscan: unsafe { get_double(handle, "panscan") },
+            video_zoom: unsafe { get_double(handle, "video-zoom") },
             cache_speed: unsafe { get_double(handle, "cache-speed") },
             error,
             diagnostics,
@@ -1134,6 +1138,12 @@ impl Engine {
                     let _ = unsafe {
                         set_property(handle, "video-aspect-override", &value.to_string())
                     };
+                }
+            }
+            Action::Zoom(v) => {
+                if (100..=300).contains(v) {
+                    let zoom = (*v as f64 / 100.0).log2();
+                    let _ = unsafe { set_property(handle, "video-zoom", &zoom.to_string()) };
                 }
             }
             Action::Hwdec(v) => {

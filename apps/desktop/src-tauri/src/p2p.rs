@@ -12,7 +12,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr},
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
@@ -25,7 +25,11 @@ const MAX_MEDIA_FILES: usize = 512;
 const MAX_FILE_NAME: usize = 240;
 const MAX_PEERS: usize = 32;
 const DEFAULT_MAX_BYTES: u64 = 8 << 30;
-const HARD_MAX_BYTES: u64 = 32 << 30;
+const MIN_BUDGET_BYTES: u64 = 128 << 20;
+const HARD_MAX_BYTES: u64 = 512 << 30;
+const STORAGE_RESERVE_BYTES: u64 = 512 << 20;
+const STORAGE_OVERHEAD_BYTES: u64 = 16 << 20;
+const AUTO_CLEANUP_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const MAX_CONNECTIONS: usize = 8;
 const MAX_REQUEST: usize = 8192;
 const READ_CHUNK: usize = 64 * 1024;
@@ -157,23 +161,37 @@ fn choose_file(
     preferred_index: Option<usize>,
     max_bytes: u64,
 ) -> Result<(usize, PathBuf, u64, String), String> {
-    if files.is_empty() || files.len() > MAX_MEDIA_FILES {
-        return Err("Torrent file list is empty or exceeds the safety limit.".to_string());
+    if files.is_empty() {
+        return Err("Torrent contains no files.".to_string());
     }
-    let total: u64 = files.iter().map(|(_, _, len)| *len).sum();
-    if total == 0 || total > max_bytes {
-        return Err(
-            "Torrent exceeds the configured storage limit or contains no data.".to_string(),
-        );
+    if files.len() > MAX_MEDIA_FILES {
+        return Err("Torrent file list exceeds the safety limit.".to_string());
+    }
+    let mut total = 0u64;
+    for (_, _, len) in files {
+        total = total
+            .checked_add(*len)
+            .ok_or_else(|| "Torrent size calculation overflowed.".to_string())?;
+    }
+    if total == 0 {
+        return Err("Torrent media is empty.".to_string());
     }
     if let Some(preferred) = preferred_index {
         let Some((index, path, len)) = files.iter().find(|(index, _, _)| *index == preferred)
         else {
             return Err("Selected torrent file does not exist.".to_string());
         };
+        if !safe_relative_path(path) {
+            return Err("Selected torrent file path is unsafe.".to_string());
+        }
         let ext = media_extension(path)
-            .filter(|_| safe_relative_path(path) && *len > 0)
             .ok_or_else(|| "Selected torrent file is not a supported media file.".to_string())?;
+        if *len == 0 {
+            return Err("Selected torrent media file is empty.".to_string());
+        }
+        if *len > max_bytes {
+            return Err(storage_budget_error(*len, max_bytes));
+        }
         return Ok((*index, path.clone(), *len, ext));
     }
     let hint_lower = hint.to_ascii_lowercase();
@@ -211,8 +229,226 @@ fn choose_file(
             best = Some((score, *index, path.clone(), *len, ext));
         }
     }
-    best.map(|(_, index, path, len, ext)| (index, path, len, ext))
-        .ok_or_else(|| "Torrent contains no supported media file.".to_string())
+    let (index, path, len, ext) = best
+        .map(|(_, index, path, len, ext)| (index, path, len, ext))
+        .ok_or_else(|| "Torrent contains no supported media file.".to_string())?;
+    if len > max_bytes {
+        return Err(storage_budget_error(len, max_bytes));
+    }
+    Ok((index, path, len, ext))
+}
+
+fn storage_budget_error_with_available(selected: u64, budget: u64, available: u64) -> String {
+    let required = selected.saturating_add(STORAGE_OVERHEAD_BYTES);
+    let payload = serde_json::json!({
+        "code": "P2P_STORAGE",
+        "reason": "budget",
+        "selectedBytes": selected,
+        "requiredBytes": required,
+        "budgetBytes": budget,
+        "availableBytes": available,
+        "reserveBytes": STORAGE_RESERVE_BYTES,
+        "message": "Selected media exceeds the configured P2P storage budget.",
+    });
+    format!("P2P_STORAGE|{payload}")
+}
+fn storage_budget_error(selected: u64, budget: u64) -> String {
+    storage_budget_error_with_available(selected, budget, 0)
+}
+
+fn storage_disk_error(selected: u64, required: u64, budget: u64, available: u64) -> String {
+    let payload = serde_json::json!({
+        "code": "P2P_STORAGE",
+        "reason": "disk",
+        "selectedBytes": selected,
+        "requiredBytes": required,
+        "budgetBytes": budget,
+        "availableBytes": available,
+        "reserveBytes": STORAGE_RESERVE_BYTES,
+        "message": "Not enough free disk space for the selected media and safety reserve.",
+    });
+    format!("P2P_STORAGE|{payload}")
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct StorageConfig {
+    budget_bytes: u64,
+    auto_cleanup: bool,
+}
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self {
+            budget_bytes: DEFAULT_MAX_BYTES,
+            auto_cleanup: true,
+        }
+    }
+}
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct P2pStorageInfo {
+    cache_path: String,
+    cache_usage_bytes: u64,
+    available_bytes: u64,
+    total_bytes: u64,
+    configured_budget_bytes: u64,
+    default_budget_bytes: u64,
+    min_budget_bytes: u64,
+    max_budget_bytes: u64,
+    reserve_bytes: u64,
+    overhead_bytes: u64,
+    auto_cleanup: bool,
+    active_sessions: u64,
+    cache_entries: u64,
+}
+fn storage_config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager as _;
+    app.path()
+        .app_config_dir()
+        .map(|directory| directory.join("p2p-storage.json"))
+        .map_err(|_| "Storage configuration directory is unavailable.".to_string())
+}
+fn load_storage_config(app: &tauri::AppHandle) -> StorageConfig {
+    let mut config = storage_config_path(app)
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<StorageConfig>(&text).ok())
+        .unwrap_or_default();
+    if config.budget_bytes < MIN_BUDGET_BYTES || config.budget_bytes > HARD_MAX_BYTES {
+        config.budget_bytes = DEFAULT_MAX_BYTES;
+    }
+    config
+}
+fn save_storage_config(app: &tauri::AppHandle, config: &StorageConfig) -> Result<(), String> {
+    let path = storage_config_path(app)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|_| "Storage configuration directory could not be created.".to_string())?;
+    }
+    std::fs::write(
+        path,
+        serde_json::to_vec_pretty(config)
+            .map_err(|_| "Storage configuration could not be encoded.".to_string())?,
+    )
+    .map_err(|_| "Storage configuration could not be saved.".to_string())
+}
+fn disk_space(path: &Path) -> Result<(u64, u64), String> {
+    std::fs::create_dir_all(path)
+        .map_err(|_| "Storage cache directory could not be created.".to_string())?;
+    let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+        .map_err(|_| "Storage cache path is invalid.".to_string())?;
+    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c_path.as_ptr(), &mut stats) } != 0 {
+        return Err("Available disk space could not be read.".to_string());
+    }
+    let block = (stats.f_frsize as u64).max(stats.f_bsize as u64).max(1);
+    let available = (stats.f_bavail as u64).saturating_mul(block);
+    let total = (stats.f_blocks as u64).saturating_mul(block);
+    Ok((available, total))
+}
+fn directory_size(path: &Path, depth: usize) -> u64 {
+    if depth > 8 {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() {
+            continue;
+        }
+        if kind.is_dir() {
+            total = total.saturating_add(directory_size(&entry.path(), depth + 1));
+        } else if kind.is_file() {
+            total = total.saturating_add(entry.metadata().map(|value| value.len()).unwrap_or(0));
+        }
+    }
+    total
+}
+fn cleanup_cache(
+    base: &Path,
+    active: &[PathBuf],
+    older_than: Option<Duration>,
+) -> Result<(), String> {
+    let entries = match std::fs::read_dir(base) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err("P2P cache directory could not be read.".to_string()),
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if active.iter().any(|item| item == &path) {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if !kind.is_dir() || kind.is_symlink() {
+            continue;
+        }
+        if let Some(limit) = older_than {
+            let modified = entry.metadata().and_then(|meta| meta.modified()).ok();
+            if modified
+                .and_then(|time| now.duration_since(time).ok())
+                .is_some_and(|age| age < limit)
+            {
+                continue;
+            }
+        }
+        let _ = std::fs::remove_dir_all(path);
+    }
+    Ok(())
+}
+fn active_directories(manager: &P2pManager) -> Vec<PathBuf> {
+    manager
+        .sessions
+        .lock()
+        .map(|map| {
+            map.values()
+                .map(|session| session.directory.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+fn storage_info(
+    _app: &tauri::AppHandle,
+    manager: &P2pManager,
+    base: &Path,
+    config: &StorageConfig,
+) -> Result<P2pStorageInfo, String> {
+    let (available, total) = disk_space(base)?;
+    let usage = directory_size(base, 0);
+    let active = active_directories(manager);
+    let entries = std::fs::read_dir(base)
+        .map(|items| items.flatten().count() as u64)
+        .unwrap_or(0);
+    Ok(P2pStorageInfo {
+        cache_path: base.to_string_lossy().to_string(),
+        cache_usage_bytes: usage,
+        available_bytes: available,
+        total_bytes: total,
+        configured_budget_bytes: config.budget_bytes,
+        default_budget_bytes: DEFAULT_MAX_BYTES,
+        min_budget_bytes: MIN_BUDGET_BYTES,
+        max_budget_bytes: HARD_MAX_BYTES,
+        reserve_bytes: STORAGE_RESERVE_BYTES,
+        overhead_bytes: STORAGE_OVERHEAD_BYTES,
+        auto_cleanup: config.auto_cleanup,
+        active_sessions: active.len() as u64,
+        cache_entries: entries,
+    })
+}
+fn cache_base(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager as _;
+    app.path()
+        .app_cache_dir()
+        .map(|directory| directory.join("p2p"))
+        .map_err(|_| "Torrent cache directory unavailable.".to_string())
 }
 
 struct PendingDirectory {
@@ -284,9 +520,24 @@ impl P2pManager {
         let magnet = validate_magnet(&options)?;
         let max_bytes = if options.max_bytes == 0 {
             DEFAULT_MAX_BYTES
+        } else if options.max_bytes > HARD_MAX_BYTES {
+            return Err(format!(
+                "P2P_STORAGE|{}",
+                serde_json::json!({
+                    "code": "P2P_STORAGE",
+                    "reason": "invalid-budget",
+                    "selectedBytes": 0,
+                    "requiredBytes": 0,
+                    "budgetBytes": options.max_bytes,
+                    "availableBytes": 0,
+                    "maxBudgetBytes": HARD_MAX_BYTES,
+                    "message": "Configured P2P storage budget exceeds the safe maximum.",
+                })
+            ));
         } else {
-            options.max_bytes.min(HARD_MAX_BYTES)
+            options.max_bytes
         };
+        let _ = std::fs::create_dir_all(base_dir);
         let timeout = if options.metadata_timeout.is_zero() {
             Duration::from_secs(25)
         } else {
@@ -375,7 +626,29 @@ impl P2pManager {
             .collect();
         let hint = bounded_text(options.file_hint.or(options.name), 120);
         let (file_id, selected_path, file_len, media_ext) =
-            choose_file(&files, &hint, options.file_index, max_bytes)?;
+            choose_file(&files, &hint, options.file_index, u64::MAX)?;
+        let required = file_len
+            .checked_add(STORAGE_OVERHEAD_BYTES)
+            .ok_or_else(|| "Selected media storage calculation overflowed.".to_string())?;
+        let (available_disk, _) = disk_space(base_dir)?;
+        if required > max_bytes {
+            return Err(storage_budget_error_with_available(
+                file_len,
+                max_bytes,
+                available_disk,
+            ));
+        }
+        let required_free = required
+            .checked_add(STORAGE_RESERVE_BYTES)
+            .ok_or_else(|| "Required free disk calculation overflowed.".to_string())?;
+        if available_disk < required_free {
+            return Err(storage_disk_error(
+                file_len,
+                required,
+                max_bytes,
+                available_disk,
+            ));
+        }
         let file_name = selected_path
             .file_name()
             .and_then(|value| value.to_str())
@@ -655,15 +928,19 @@ pub async fn p2p_play(
     manager: tauri::State<'_, P2pManager>,
     request: P2pPlayRequest,
 ) -> Result<P2pPlayResponse, String> {
-    use tauri::Manager as _;
     if !request.opt_in {
         return Err("Peer-to-peer networking requires explicit opt-in.".to_string());
     }
-    let base = app
-        .path()
-        .app_cache_dir()
-        .map_err(|_| "Torrent cache directory unavailable.".to_string())?
-        .join("p2p");
+    let base = cache_base(&app)?;
+    let config = load_storage_config(&app);
+    if config.auto_cleanup {
+        let active = active_directories(&manager);
+        let _ = cleanup_cache(&base, &active, Some(AUTO_CLEANUP_AGE));
+    }
+    let requested_budget = request
+        .max_bytes
+        .filter(|value| *value > 0)
+        .unwrap_or(config.budget_bytes);
     let options = StartOptions {
         magnet: request.magnet,
         info_hash: request.info_hash,
@@ -671,7 +948,7 @@ pub async fn p2p_play(
         file_hint: request.file_hint,
         file_index: request.file_index,
         trackers: request.trackers.unwrap_or_default(),
-        max_bytes: request.max_bytes.unwrap_or(0),
+        max_bytes: requested_budget,
         initial_peers: Vec::new(),
         disable_trackers: false,
         disable_dht: false,
@@ -740,6 +1017,61 @@ pub async fn p2p_stop_all(manager: tauri::State<'_, P2pManager>) -> Result<(), S
     Ok(())
 }
 
+#[tauri::command]
+pub fn p2p_storage_get(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, P2pManager>,
+) -> Result<P2pStorageInfo, String> {
+    let base = cache_base(&app)?;
+    let config = load_storage_config(&app);
+    if config.auto_cleanup {
+        let active = active_directories(&manager);
+        let _ = cleanup_cache(&base, &active, Some(AUTO_CLEANUP_AGE));
+    }
+    storage_info(&app, &manager, &base, &config)
+}
+
+#[tauri::command]
+pub fn p2p_storage_set(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, P2pManager>,
+    budget_bytes: Option<u64>,
+    auto_cleanup: Option<bool>,
+) -> Result<P2pStorageInfo, String> {
+    let mut config = load_storage_config(&app);
+    if let Some(budget) = budget_bytes {
+        if !(MIN_BUDGET_BYTES..=HARD_MAX_BYTES).contains(&budget) {
+            return Err(format!(
+                "P2P storage budget must be between {} and {} bytes.",
+                MIN_BUDGET_BYTES, HARD_MAX_BYTES
+            ));
+        }
+        config.budget_bytes = budget;
+    }
+    if let Some(auto) = auto_cleanup {
+        config.auto_cleanup = auto;
+    }
+    save_storage_config(&app, &config)?;
+    let base = cache_base(&app)?;
+    if config.auto_cleanup {
+        let active = active_directories(&manager);
+        let _ = cleanup_cache(&base, &active, Some(AUTO_CLEANUP_AGE));
+    }
+    storage_info(&app, &manager, &base, &config)
+}
+
+#[tauri::command]
+pub fn p2p_storage_clear(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, P2pManager>,
+) -> Result<P2pStorageInfo, String> {
+    let base = cache_base(&app)?;
+    let active = active_directories(&manager);
+    cleanup_cache(&base, &active, None)?;
+    let config = load_storage_config(&app);
+    storage_info(&app, &manager, &base, &config)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -774,6 +1106,24 @@ mod tests {
             .map(|index| (index, PathBuf::from(format!("video-{index}.mp4")), 10))
             .collect::<Vec<_>>();
         assert!(choose_file(&many, "", None, 100000).is_err());
+        let season = vec![
+            (0, PathBuf::from("Show/S01E01.mkv"), 8 << 30),
+            (1, PathBuf::from("Show/S01E02.mkv"), 200 << 20),
+        ];
+        let selected = choose_file(&season, "S01E02.mkv", None, 256 << 20).unwrap();
+        assert_eq!(selected.0, 1);
+        assert_eq!(selected.2, 200 << 20);
+        assert!(
+            choose_file(
+                &[(0, PathBuf::from("Show/S01E01.mkv"), 300 << 20)],
+                "",
+                Some(0),
+                256 << 20
+            )
+            .unwrap_err()
+            .contains("P2P_STORAGE|")
+        );
+        assert!(choose_file(&[(0, PathBuf::from("empty.mp4"), 0)], "", None, 1024).is_err());
     }
 
     #[test]

@@ -38,6 +38,7 @@ pub enum Action {
     SubtitlePosition(u8),
     SubtitleColor(u8),
     Aspect(u8),
+    Zoom(u16),
     Hwdec(u8),
     StopSession(u64),
 }
@@ -64,6 +65,9 @@ impl Action {
                 "video-aspect-override",
                 ([-2., 16. / 9., 4. / 3., 2.39][v as usize])
             ]),
+            Self::Zoom(v) if (100..=300).contains(&v) => {
+                json!(["set_property", "video-zoom", ((v as f32 / 100.0).log2())])
+            }
             Self::Hwdec(0) => json!(["set_property", "hwdec", "auto-safe"]),
             Self::Hwdec(2) => json!(["set_property", "hwdec", "nvdec-copy"]),
             Self::Hwdec(1) => json!(["set_property", "hwdec", "no"]),
@@ -442,6 +446,8 @@ fn command_limits() {
     assert!(Action::Speed(f32::NAN).command().is_err());
     assert!(Action::Seek(u32::MAX).command().is_err());
     assert!(Action::Hwdec(3).command().is_err());
+    assert!(Action::Zoom(99).command().is_err());
+    assert!(Action::Zoom(301).command().is_err());
     assert!(Action::StopSession(1).command().is_err());
     assert_eq!(
         Action::Hwdec(0).command().unwrap(),
