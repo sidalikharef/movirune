@@ -386,3 +386,11 @@
     animation: none;
   }
 }
+
+html.native-video-active,
+html.native-video-active body,
+html.native-video-active #root,
+html.native-video-active .mv-app { background: transparent !important; }
+html.native-video-active .mv-app > .mv-sidebar,
+html.native-video-active .mv-app > .mv-main { visibility: hidden !important; }
+.player-surface.is-embedded { background: transparent; }

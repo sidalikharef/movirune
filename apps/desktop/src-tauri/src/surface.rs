@@ -1,73 +1,297 @@
-//! All GTK objects live on the main thread. Only a native-generated XID crosses
-//! into the player. The weak lease expires on failed startup, exit or stop.
-use gtk::prelude::*;
-use movirune_mpv::Output;
-use std::{sync::Arc, time::Duration};
-use tauri::WebviewWindow;
+//! In-window libmpv rendering surface. A GtkGLArea is placed behind the
+//! application web view in a GtkOverlay; libmpv renders directly to the
+//! GLArea OpenGL framebuffer while the web view supplies transparent controls.
+use gtk::{GLArea, Overlay, glib, prelude::*};
+use libmpv_sys as ffi;
+use std::{
+    cell::RefCell,
+    ffi::{c_char, c_int, c_ulong, c_void},
+    ptr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use webkit2gtk::WebViewExt;
 
-fn attach(window: &WebviewWindow) -> Option<Output> {
-    let container = window.default_vbox().ok()?;
-    let parent = container.window()?;
-    if !parent.is::<gdkx11::X11Window>() {
+struct Wake {
+    area: glib::SendWeakRef<GLArea>,
+    queued: Arc<AtomicBool>,
+}
+
+struct Host {
+    overlay: Overlay,
+    area: GLArea,
+    webview: webkit2gtk::WebView,
+    render_ctx: *mut ffi::mpv_render_context,
+    wake: Option<Box<Wake>>,
+}
+
+thread_local! {
+    static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
+}
+
+unsafe extern "C" fn gl_proc_address(_ctx: *mut c_void, name: *const c_char) -> *mut c_void {
+    if name.is_null() {
+        return ptr::null_mut();
+    }
+    let direct = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name) };
+    if !direct.is_null() {
+        return direct;
+    }
+    let egl = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"eglGetProcAddress".as_ptr()) };
+    if !egl.is_null() {
+        let getter: unsafe extern "C" fn(*const c_char) -> *mut c_void =
+            unsafe { std::mem::transmute(egl) };
+        let result = unsafe { getter(name) };
+        if !result.is_null() {
+            return result;
+        }
+    }
+    let glx = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"glXGetProcAddressARB".as_ptr()) };
+    if !glx.is_null() {
+        let getter: unsafe extern "C" fn(*const c_char) -> *mut c_void =
+            unsafe { std::mem::transmute(glx) };
+        let result = unsafe { getter(name) };
+        if !result.is_null() {
+            return result;
+        }
+    }
+    ptr::null_mut()
+}
+
+fn gl_integer() -> Option<unsafe extern "C" fn(c_ulong, *mut c_int)> {
+    let name = c"glGetIntegerv";
+    let ptr = unsafe { gl_proc_address(ptr::null_mut(), name.as_ptr()) };
+    if ptr.is_null() {
         return None;
     }
-    let area = gtk::DrawingArea::new();
-    area.set_widget_name("movirune-video");
-    area.set_height_request((container.allocated_height() - 260).max(120));
-    container.pack_start(&area, false, true, 0);
-    container.reorder_child(&area, 0);
-    area.show();
-    let xid = area
-        .window()
-        .filter(|w| w.ensure_native() && w != &parent)
-        .and_then(|w| w.downcast::<gdkx11::X11Window>().ok())
-        .map(|w| w.xid());
-    let Some(xid) = xid.filter(|x| *x != 0) else {
-        container.remove(&area);
-        return None;
-    };
-    let lease = Arc::new(());
-    let alive = Arc::downgrade(&lease);
-    gtk::glib::timeout_add_local(Duration::from_millis(200), move || {
-        if alive.upgrade().is_none() {
-            container.remove(&area);
-            return gtk::glib::ControlFlow::Break;
+    Some(unsafe {
+        std::mem::transmute::<*mut c_void, unsafe extern "C" fn(c_ulong, *mut c_int)>(ptr)
+    })
+}
+
+unsafe extern "C" fn render_update(data: *mut c_void) {
+    let wake = unsafe { &*(data as *const Wake) };
+    if wake.queued.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let area = wake.area.clone();
+    let queued = wake.queued.clone();
+    glib::MainContext::default().invoke(move || {
+        queued.store(false, Ordering::Release);
+        if let Some(area) = area.upgrade() {
+            area.queue_render();
         }
-        let h = (container.allocated_height() - 260).max(120);
-        if h != area.height_request() {
-            area.set_height_request(h)
-        }
-        gtk::glib::ControlFlow::Continue
     });
-    Some(Output::X11 { xid, lease })
-}
-pub fn output(window: WebviewWindow) -> Output {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let target = window.clone();
-    if window
-        .run_on_main_thread(move || {
-            let _ = tx.send(attach(&target));
-        })
-        .is_err()
-    {
-        return Output::External;
-    }
-    rx.recv_timeout(Duration::from_secs(2))
-        .ok()
-        .flatten()
-        .unwrap_or(Output::External)
 }
 
-pub fn render_mode(window: &WebviewWindow) -> &'static str {
-    let parent = window
-        .default_vbox()
-        .ok()
-        .and_then(|container| container.window());
-    if parent.as_ref().is_some_and(|w| w.is::<gdkx11::X11Window>()) {
-        "native-x11-embedded"
-    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        "external-mpv-wayland-fallback"
-    } else {
-        "external-mpv-window"
+fn free_render_context(host: &mut Host) {
+    if host.render_ctx.is_null() {
+        return;
     }
+    host.area.make_current();
+    unsafe {
+        ffi::mpv_render_context_set_update_callback(host.render_ctx, None, ptr::null_mut());
+        ffi::mpv_render_context_free(host.render_ctx);
+    }
+    host.render_ctx = ptr::null_mut();
+    host.wake = None;
+}
+
+fn draw(area: &GLArea) -> bool {
+    let ctx = HOST.with(|host| host.borrow().as_ref().map(|host| host.render_ctx));
+    let Some(ctx) = ctx.filter(|ctx| !ctx.is_null()) else {
+        return false;
+    };
+    area.make_current();
+    let width = (area.allocated_width().max(1)) * area.scale_factor();
+    let height = (area.allocated_height().max(1)) * area.scale_factor();
+    let mut fbo: c_int = 0;
+    if let Some(get_integer) = gl_integer() {
+        unsafe { get_integer(0x8CA6, &mut fbo) };
+    }
+    let mut framebuffer = ffi::mpv_opengl_fbo {
+        fbo,
+        w: width.max(1),
+        h: height.max(1),
+        internal_format: 0,
+    };
+    let mut flip_y: c_int = 1;
+    let mut params = [
+        ffi::mpv_render_param {
+            type_: ffi::mpv_render_param_type_MPV_RENDER_PARAM_OPENGL_FBO,
+            data: &mut framebuffer as *mut _ as *mut c_void,
+        },
+        ffi::mpv_render_param {
+            type_: ffi::mpv_render_param_type_MPV_RENDER_PARAM_FLIP_Y,
+            data: &mut flip_y as *mut _ as *mut c_void,
+        },
+        ffi::mpv_render_param {
+            type_: ffi::mpv_render_param_type_MPV_RENDER_PARAM_INVALID,
+            data: ptr::null_mut(),
+        },
+    ];
+    let _ = unsafe { ffi::mpv_render_context_render(ctx, params.as_mut_ptr()) };
+    true
+}
+
+fn attach_inner(window: &tauri::WebviewWindow, handle: usize) -> Result<(), String> {
+    let initialized = HOST.with(|cell| cell.borrow().is_some());
+    if !initialized {
+        let vbox = window
+            .default_vbox()
+            .map_err(|_| "Window layout unavailable.".to_string())?;
+        let webview_widget = vbox
+            .children()
+            .into_iter()
+            .find(|child| child.is::<webkit2gtk::WebView>())
+            .ok_or_else(|| "Application web view unavailable.".to_string())?;
+        let webview = webview_widget
+            .downcast::<webkit2gtk::WebView>()
+            .map_err(|_| "Application web view type mismatch.".to_string())?;
+        vbox.remove(&webview);
+        let overlay = Overlay::new();
+        overlay.set_hexpand(true);
+        overlay.set_vexpand(true);
+        let area = GLArea::new();
+        area.set_hexpand(true);
+        area.set_vexpand(true);
+        area.set_auto_render(true);
+        area.set_widget_name("movirune-video");
+        overlay.set_child(Some(&area));
+        webview.set_hexpand(true);
+        webview.set_vexpand(true);
+        webview.set_halign(gtk::Align::Fill);
+        webview.set_valign(gtk::Align::Fill);
+        overlay.add_overlay(&webview);
+        webview.set_background_color(&gtk::gdk::RGBA::new(0.02, 0.02, 0.035, 1.0));
+        overlay.show_all();
+        area.hide();
+        vbox.pack_start(&overlay, true, true, 0);
+        vbox.reorder_child(&overlay, 0);
+        overlay.show_all();
+        area.hide();
+        vbox.queue_resize();
+        area.connect_render(|area, _context| {
+            draw(area);
+            glib::Propagation::Proceed
+        });
+        HOST.with(|cell| {
+            *cell.borrow_mut() = Some(Host {
+                overlay,
+                area,
+                webview,
+                render_ctx: ptr::null_mut(),
+                wake: None,
+            });
+        });
+    }
+    HOST.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let host = borrow
+            .as_mut()
+            .ok_or_else(|| "Video surface unavailable.".to_string())?;
+        free_render_context(host);
+        host.area.show();
+        host.overlay.show();
+        host.area.realize();
+        host.area.make_current();
+        if host.area.error().is_some() {
+            host.area.hide();
+            return Err("OpenGL video rendering is unavailable on this display.".to_string());
+        }
+        let init = ffi::mpv_opengl_init_params {
+            get_proc_address: Some(gl_proc_address),
+            get_proc_address_ctx: ptr::null_mut(),
+            extra_exts: ptr::null(),
+        };
+        let wake = Box::new(Wake {
+            area: host.area.downgrade().into(),
+            queued: Arc::new(AtomicBool::new(false)),
+        });
+        let wake_ptr = (&*wake) as *const Wake as *mut c_void;
+        let mut params = [
+            ffi::mpv_render_param {
+                type_: ffi::mpv_render_param_type_MPV_RENDER_PARAM_API_TYPE,
+                data: ffi::MPV_RENDER_API_TYPE_OPENGL.as_ptr() as *mut c_void,
+            },
+            ffi::mpv_render_param {
+                type_: ffi::mpv_render_param_type_MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
+                data: &init as *const _ as *mut c_void,
+            },
+            ffi::mpv_render_param {
+                type_: ffi::mpv_render_param_type_MPV_RENDER_PARAM_INVALID,
+                data: ptr::null_mut(),
+            },
+        ];
+        let mut render_ctx: *mut ffi::mpv_render_context = ptr::null_mut();
+        let result = unsafe {
+            ffi::mpv_render_context_create(
+                &mut render_ctx,
+                handle as *mut ffi::mpv_handle,
+                params.as_mut_ptr(),
+            )
+        };
+        if result < 0 || render_ctx.is_null() {
+            host.area.hide();
+            return Err("Native video renderer could not be initialized.".to_string());
+        }
+        host.render_ctx = render_ctx;
+        host.wake = Some(wake);
+        unsafe {
+            ffi::mpv_render_context_set_update_callback(render_ctx, Some(render_update), wake_ptr);
+        }
+        host.webview
+            .set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+        if let Some(window) = host.webview.window() {
+            window.raise();
+        }
+        host.webview.queue_draw();
+        host.overlay.queue_draw();
+        host.area.queue_render();
+        Ok(())
+    })
+}
+
+fn release_inner() {
+    HOST.with(|cell| {
+        if let Some(host) = cell.borrow_mut().as_mut() {
+            free_render_context(host);
+            host.area.hide();
+            host.webview
+                .set_background_color(&gtk::gdk::RGBA::new(0.02, 0.02, 0.035, 1.0));
+        }
+    });
+}
+
+fn on_main<T: Send + 'static>(
+    window: &tauri::WebviewWindow,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(f());
+        })
+        .map_err(|_| "Main window thread unavailable.".to_string())?;
+    rx.recv_timeout(Duration::from_secs(3))
+        .map_err(|_| "Main window thread timed out.".to_string())
+}
+
+pub fn attach_embedded(window: tauri::WebviewWindow, handle: usize) -> Result<(), String> {
+    let target = window.clone();
+    on_main(&window, move || attach_inner(&target, handle))?
+}
+pub fn release_embedded(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let target = window.clone();
+    on_main(window, move || {
+        let _ = &target;
+        release_inner();
+    })
+}
+
+pub fn render_mode(_window: &tauri::WebviewWindow) -> &'static str {
+    "native-libmpv-glarea"
 }

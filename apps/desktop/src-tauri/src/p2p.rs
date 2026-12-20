@@ -685,15 +685,18 @@ pub async fn p2p_play(
                 .map(|session| session.local_url.clone())
         })
         .unwrap_or_default();
-    let output = if request.external.unwrap_or(false) {
-        movirune_mpv::Output::External
+    let played = if request.external.unwrap_or(false) {
+        movirune_mpv::play_local_url(
+            &local_url,
+            &media_ext,
+            request.start.unwrap_or(0),
+            movirune_mpv::Output::External,
+        )
+        .map_err(|_| ())
     } else {
-        crate::surface::output(window)
+        crate::player::play_local_url(window, &local_url, &media_ext, request.start.unwrap_or(0))
     };
-    if local_url.is_empty()
-        || movirune_mpv::play_local_url(&local_url, &media_ext, request.start.unwrap_or(0), output)
-            .is_err()
-    {
+    if local_url.is_empty() || played.is_err() {
         manager.stop(&session_id).await;
         return Err("Torrent started but native playback could not be opened.".to_string());
     }
