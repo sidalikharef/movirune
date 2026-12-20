@@ -486,6 +486,13 @@ fn main() {
     #[cfg(not(target_os = "linux"))]
     let p2p_manager = p2p::P2pManager;
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(
             tauri_plugin_localhost::Builder::new(port)
                 .host("127.0.0.1")
@@ -515,12 +522,21 @@ fn main() {
             let window = tauri::WebviewWindowBuilder::new(app, "main", url)
                 .title("Movirune")
                 .inner_size(1100.0, 720.0)
-                .min_inner_size(720.0, 520.0);
+                .min_inner_size(720.0, 520.0)
+                .visible(false)
+                .build()?;
             #[cfg(target_os = "linux")]
-            let window = window.transparent(true);
-            let window = window.build()?;
-            #[cfg(target_os = "linux")]
-            surface::install(&window);
+            {
+                use gtk::prelude::*;
+                if let Ok(gtk_window) = window.gtk_window()
+                    && let Some(visual) =
+                        gtk::gdk::Screen::default().and_then(|screen| screen.rgba_visual())
+                {
+                    gtk_window.set_visual(Some(&visual));
+                    gtk_window.set_app_paintable(true);
+                }
+            }
+            window.show()?;
             #[cfg(not(target_os = "linux"))]
             let _ = window;
             Ok(())
