@@ -79,6 +79,7 @@ pub struct P2pPlayResponse {
     pub file_name: String,
     pub file_size: u64,
     pub media_ext: String,
+    pub player_session: u64,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -645,6 +646,7 @@ pub struct P2pPlayRequest {
     pub opt_in: bool,
     pub start: Option<u32>,
     pub external: Option<bool>,
+    pub hwdec: Option<String>,
 }
 #[tauri::command]
 pub async fn p2p_play(
@@ -692,19 +694,32 @@ pub async fn p2p_play(
             request.start.unwrap_or(0),
             movirune_mpv::Output::External,
         )
-        .map_err(|_| ())
+        .map(|ok| if ok { 0 } else { 1 })
+        .map_err(|_| "The external player could not be opened.".to_string())
     } else {
-        crate::player::play_local_url(window, &local_url, &media_ext, request.start.unwrap_or(0))
+        crate::player::play_local_url(
+            window,
+            &local_url,
+            &media_ext,
+            request.start.unwrap_or(0),
+            request.hwdec.as_deref(),
+        )
     };
-    if local_url.is_empty() || played.is_err() {
-        manager.stop(&session_id).await;
-        return Err("Torrent started but native playback could not be opened.".to_string());
-    }
+    let player_session = match played {
+        Ok(player_session) if !local_url.is_empty() => player_session,
+        Ok(_) | Err(_) => {
+            manager.stop(&session_id).await;
+            return Err(
+                "The torrent started, but native playback could not be opened.".to_string(),
+            );
+        }
+    };
     Ok(P2pPlayResponse {
         session_id,
         file_name,
         file_size,
         media_ext,
+        player_session,
     })
 }
 #[tauri::command]

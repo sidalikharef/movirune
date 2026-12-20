@@ -391,8 +391,11 @@ html.native-video-active,
 html.native-video-active body,
 html.native-video-active #root,
 html.native-video-active .mv-app { background: transparent !important; }
-html.native-video-active .mv-app > .mv-sidebar,
-html.native-video-active .mv-app > .mv-main { visibility: hidden !important; }
+html.native-video-active .mv-app > .mv-sidebar { visibility: hidden !important; }
+html.native-video-active .mv-main { visibility: visible !important; background: transparent !important; }
+html.native-video-active .mv-main > :not(.player-surface):not(.playback-loading) { visibility: hidden !important; }
+html.native-video-active .mv-main > .player-surface,
+html.native-video-active .mv-main > .playback-loading { visibility: visible !important; }
 .player-surface.is-embedded { background: transparent; }
 
 /* Alpha 68 integrated cinematic player */

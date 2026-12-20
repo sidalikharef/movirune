@@ -6,7 +6,16 @@ mod account;
 #[cfg(target_os = "linux")]
 mod addons;
 #[cfg(target_os = "linux")]
+mod chrome;
+#[cfg(target_os = "linux")]
 mod p2p;
+#[cfg(not(target_os = "linux"))]
+mod player {
+    #[tauri::command]
+    pub fn player_ui_info(_info: serde_json::Value) -> Result<(), String> {
+        Ok(())
+    }
+}
 #[cfg(target_os = "linux")]
 mod player;
 #[cfg(not(target_os = "linux"))]
@@ -20,6 +29,7 @@ mod p2p {
         pub file_name: String,
         pub file_size: u64,
         pub media_ext: String,
+        pub player_session: u64,
     }
     #[derive(serde::Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -50,6 +60,7 @@ mod p2p {
         pub opt_in: bool,
         pub start: Option<u32>,
         pub external: Option<bool>,
+        pub hwdec: Option<String>,
     }
     #[tauri::command]
     pub async fn p2p_play(
@@ -310,8 +321,10 @@ async fn play_local(
     id: String,
     start: Option<u32>,
     external: Option<bool>,
-) -> Result<bool, ()> {
-    let path = guest::local_path(&app, &id).map_err(|_| ())?;
+    hwdec: Option<String>,
+) -> Result<u64, String> {
+    let path =
+        guest::local_path(&app, &id).map_err(|_| "Local media is unavailable.".to_string())?;
     let start = start.unwrap_or(0);
     if external.unwrap_or(false) {
         tauri::async_runtime::spawn_blocking(move || {
@@ -320,22 +333,28 @@ async fn play_local(
                 start,
                 movirune_mpv::Output::External,
             )
-            .map_err(|_| ())
+            .map(|ok| if ok { 0 } else { 1 })
+            .map_err(|_| "The external player could not be opened.".to_string())
         })
         .await
-        .map_err(|_| ())?
+        .map_err(|_| "The external player task failed.".to_string())?
     } else {
         tauri::async_runtime::spawn_blocking(move || {
-            player::play_on(window, std::path::Path::new(&path), start).map_err(|_| ())
+            player::play_on(window, std::path::Path::new(&path), start, hwdec.as_deref())
         })
         .await
-        .map_err(|_| ())?
+        .map_err(|_| "The native player task failed.".to_string())?
     }
 }
 #[cfg(not(target_os = "linux"))]
 #[tauri::command]
-fn play_local(_app: tauri::AppHandle, _id: String, _start: Option<u32>) -> Result<bool, ()> {
-    Err(())
+fn play_local(
+    _app: tauri::AppHandle,
+    _id: String,
+    _start: Option<u32>,
+    _external: Option<bool>,
+) -> Result<u64, String> {
+    Err("Integrated playback is currently available in the Linux desktop build.".into())
 }
 
 #[cfg(target_os = "linux")]
@@ -343,23 +362,34 @@ fn play_local(_app: tauri::AppHandle, _id: String, _start: Option<u32>) -> Resul
 async fn playback(
     window: tauri::WebviewWindow,
     action: movirune_mpv::Action,
-) -> Result<Option<serde_json::Value>, ()> {
+    session: Option<u64>,
+) -> Result<Option<serde_json::Value>, String> {
     let toggle = matches!(action, movirune_mpv::Action::Fullscreen);
     let state = if player::active() {
         let target = window.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            player::control(&target, action).map_err(|_| ())
-        })
-        .await
-        .map_err(|_| ())??
+        tauri::async_runtime::spawn_blocking(move || player::control(&target, action, session))
+            .await
+            .map_err(|_| "The native player task failed.".to_string())??
+    } else if matches!(session, Some(value) if value != 0) {
+        if matches!(action, movirune_mpv::Action::Stop) {
+            player::cancel_pending();
+        }
+        return Ok(None);
     } else {
         tauri::async_runtime::spawn_blocking(move || {
+            if matches!(action, movirune_mpv::Action::Stop) {
+                player::cancel_pending();
+            }
             movirune_mpv::control(action)
-                .map_err(|_| ())
-                .and_then(|state| serde_json::to_value(state).map(Some).map_err(|_| ()))
+                .map_err(|_| "The player could not complete that action.".to_string())
+                .and_then(|state| {
+                    serde_json::to_value(state)
+                        .map(Some)
+                        .map_err(|_| "The player response could not be encoded.".to_string())
+                })
         })
         .await
-        .map_err(|_| ())??
+        .map_err(|_| "The native player task failed.".to_string())??
     };
     if toggle
         && state.as_ref().is_some_and(|value| {
@@ -367,15 +397,22 @@ async fn playback(
         })
     {
         window
-            .set_fullscreen(!window.is_fullscreen().map_err(|_| ())?)
-            .map_err(|_| ())?;
+            .set_fullscreen(
+                !window
+                    .is_fullscreen()
+                    .map_err(|_| "Fullscreen state is unavailable.".to_string())?,
+            )
+            .map_err(|_| "Fullscreen could not be toggled.".to_string())?;
     }
     Ok(state)
 }
 #[cfg(not(target_os = "linux"))]
 #[tauri::command]
-fn playback() -> Result<(), ()> {
-    Err(())
+fn playback(
+    _action: serde_json::Value,
+    _session: Option<u64>,
+) -> Result<Option<serde_json::Value>, String> {
+    Err("Integrated playback is currently available in the Linux desktop build.".into())
 }
 
 #[cfg(target_os = "linux")]
@@ -385,26 +422,34 @@ async fn play_stream(
     url: String,
     start: Option<u32>,
     external: Option<bool>,
-) -> Result<bool, ()> {
+    hwdec: Option<String>,
+) -> Result<u64, String> {
     let start = start.unwrap_or(0);
     if external.unwrap_or(false) {
         tauri::async_runtime::spawn_blocking(move || {
-            movirune_mpv::play_url(&url, start, movirune_mpv::Output::External).map_err(|_| ())
+            movirune_mpv::play_url(&url, start, movirune_mpv::Output::External)
+                .map(|ok| if ok { 0 } else { 1 })
+                .map_err(|_| "The external player could not be opened.".to_string())
         })
         .await
-        .map_err(|_| ())?
+        .map_err(|_| "The external player task failed.".to_string())?
     } else {
         tauri::async_runtime::spawn_blocking(move || {
-            player::play_url(window, &url, start).map_err(|_| ())
+            player::play_url(window, &url, start, hwdec.as_deref())
         })
         .await
-        .map_err(|_| ())?
+        .map_err(|_| "The native player task failed.".to_string())?
     }
 }
 #[cfg(not(target_os = "linux"))]
 #[tauri::command]
-fn play_stream(_url: String, _start: Option<u32>, _external: Option<bool>) -> Result<bool, ()> {
-    Err(())
+fn play_stream(
+    _url: String,
+    _start: Option<u32>,
+    _external: Option<bool>,
+    _hwdec: Option<String>,
+) -> Result<u64, String> {
+    Err("Integrated playback is currently available in the Linux desktop build.".into())
 }
 
 #[cfg(target_os = "linux")]
@@ -448,7 +493,9 @@ fn allow_window_commands(
         "allow-local-media-set-watched",
         "allow-local-folders",
         "allow-local-folder-remove",
+        "core:event:default",
         "allow-playback",
+        "allow-player-ui-info",
         "allow-local-mp4",
         "allow-choose-local-file",
         "allow-play-local",
@@ -567,6 +614,7 @@ fn main() {
             guest::local_folders,
             guest::local_folder_remove,
             playback,
+            player::player_ui_info,
             local_mp4,
             choose_local_file,
             play_local,

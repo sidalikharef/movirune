@@ -1,6 +1,9 @@
-//! In-window libmpv rendering surface. A GtkGLArea is placed behind the
-//! application web view in a GtkOverlay; libmpv renders directly to the
-//! GLArea OpenGL framebuffer while the web view supplies transparent controls.
+//! In-window libmpv rendering surface. libmpv renders directly to a GtkGLArea
+//! framebuffer. While loading, the WebView displays the loading/error UI; once
+//! the first video frame is presented, the WebView is hidden and native GTK
+//! controls are shown above the GLArea. This avoids relying on transparent
+//! WebKit surfaces over OpenGL, which retain stale pixels on NVIDIA systems.
+use glib::ControlFlow;
 use gtk::{GLArea, Overlay, glib, prelude::*};
 use libmpv_sys as ffi;
 use std::{
@@ -11,13 +14,21 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
+use tauri::Emitter;
 use webkit2gtk::WebViewExt;
+
+fn cancel_source(id: glib::SourceId) {
+    unsafe {
+        let _ = glib::ffi::g_source_remove(id.as_raw());
+    }
+}
 
 struct Wake {
     area: glib::SendWeakRef<GLArea>,
     queued: Arc<AtomicBool>,
+    pending_update: Arc<AtomicBool>,
 }
 
 struct Host {
@@ -26,6 +37,16 @@ struct Host {
     webview: webkit2gtk::WebView,
     render_ctx: *mut ffi::mpv_render_context,
     wake: Option<Box<Wake>>,
+    session: u64,
+    pending_update: Arc<AtomicBool>,
+    chrome: crate::chrome::Chrome,
+    gate_timer: Option<glib::SourceId>,
+    gl_vendor: String,
+    gl_renderer: String,
+    gl_version: String,
+    environment_reported: bool,
+    terminal_reported: bool,
+    last_progress_emit: Instant,
 }
 
 thread_local! {
@@ -74,6 +95,7 @@ fn gl_integer() -> Option<unsafe extern "C" fn(c_ulong, *mut c_int)> {
 
 unsafe extern "C" fn render_update(data: *mut c_void) {
     let wake = unsafe { &*(data as *const Wake) };
+    wake.pending_update.store(true, Ordering::Release);
     if wake.queued.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -98,24 +120,83 @@ fn free_render_context(host: &mut Host) {
     }
     host.render_ctx = ptr::null_mut();
     host.wake = None;
+    host.pending_update.store(false, Ordering::Release);
 }
 
+fn gl_string(name: c_ulong) -> String {
+    let symbol = c"glGetString";
+    let pointer = unsafe { gl_proc_address(ptr::null_mut(), symbol.as_ptr()) };
+    if pointer.is_null() {
+        return "Unavailable".to_string();
+    }
+    let getter: unsafe extern "C" fn(c_ulong) -> *const c_char =
+        unsafe { std::mem::transmute(pointer) };
+    let value = unsafe { getter(name) };
+    if value.is_null() {
+        return "Unavailable".to_string();
+    }
+    unsafe { std::ffi::CStr::from_ptr(value) }
+        .to_string_lossy()
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(160)
+        .collect()
+}
 fn draw(area: &GLArea) -> bool {
-    let ctx = HOST.with(|host| host.borrow().as_ref().map(|host| host.render_ctx));
-    let Some(ctx) = ctx.filter(|ctx| !ctx.is_null()) else {
+    let info = HOST.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map(|host| (host.render_ctx, host.session, host.pending_update.clone()))
+    });
+    let Some((ctx, session, pending_update)) = info else {
         return false;
     };
-    area.make_current();
+    let realized = area.is_realized();
+    let mapped = area.is_mapped();
     let width = (area.allocated_width().max(1)) * area.scale_factor();
     let height = (area.allocated_height().max(1)) * area.scale_factor();
-    let mut fbo: c_int = 0;
+    if session != 0 {
+        crate::player::count_surface_draw(session, mapped, realized, width, height);
+    }
+    if ctx.is_null() || !realized || !mapped {
+        if session != 0 {
+            crate::player::note_surface(
+                session,
+                &format!(
+                    "draw-skipped ctx={} realized={realized} mapped={mapped}",
+                    !ctx.is_null()
+                ),
+            );
+        }
+        return false;
+    }
+    area.make_current();
+    if let Some(error) = area.error() {
+        if session != 0 {
+            crate::player::report_renderer_error(session, error.message());
+        }
+        return false;
+    }
+    if width <= 1 || height <= 1 {
+        if session != 0 {
+            crate::player::note_surface(session, "draw-skipped zero-size viewport");
+        }
+        return false;
+    }
+    let flags = unsafe { ffi::mpv_render_context_update(ctx) } as u32;
+    let new_frame = (flags & ffi::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME) != 0;
+    let queued_update = pending_update.swap(false, Ordering::AcqRel);
+    if (new_frame || queued_update) && session != 0 {
+        crate::player::count_surface_update(session);
+    }
+    let mut fbo: c_int = -1;
     if let Some(get_integer) = gl_integer() {
         unsafe { get_integer(0x8CA6, &mut fbo) };
     }
     let mut framebuffer = ffi::mpv_opengl_fbo {
         fbo,
-        w: width.max(1),
-        h: height.max(1),
+        w: width,
+        h: height,
         internal_format: 0,
     };
     let mut flip_y: c_int = 1;
@@ -133,10 +214,32 @@ fn draw(area: &GLArea) -> bool {
             data: ptr::null_mut(),
         },
     ];
-    let _ = unsafe { ffi::mpv_render_context_render(ctx, params.as_mut_ptr()) };
+    let result = unsafe { ffi::mpv_render_context_render(ctx, params.as_mut_ptr()) };
+    if result < 0 {
+        if session != 0 {
+            crate::player::report_renderer_error(
+                session,
+                &format!("OpenGL frame presentation failed with libmpv code {result}."),
+            );
+        }
+        return false;
+    }
+    if session != 0 {
+        if crate::player::session_video_ready(session) {
+            let present = if new_frame {
+                crate::player::count_surface_present(session);
+                true
+            } else {
+                false
+            };
+            if present {
+                crate::player::report_frame_presented(session, width, height);
+            }
+        }
+        crate::player::note_surface_draw_result(session, width, height, fbo, flags, new_frame);
+    }
     true
 }
-
 fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
     if HOST.with(|cell| cell.borrow().is_some()) {
         return Ok(());
@@ -169,19 +272,29 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
         webview.set_halign(gtk::Align::Fill);
         webview.set_valign(gtk::Align::Fill);
         overlay.add_overlay(&webview);
-        if let Some(visual) = gtk::gdk::Screen::default().and_then(|screen| screen.rgba_visual()) {
-            webview.set_visual(Some(&visual));
-        }
-        webview.set_app_paintable(true);
-        webview.set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+        webview.set_background_color(&gtk::gdk::RGBA::new(0.027, 0.027, 0.047, 1.0));
         vbox.pack_start(&overlay, true, true, 0);
         vbox.reorder_child(&overlay, 0);
         overlay.show_all();
         vbox.queue_resize();
         area.connect_render(|area, _context| {
-            draw(area);
-            glib::Propagation::Proceed
+            if draw(area) {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
         });
+        area.connect_map(|area| {
+            area.queue_render();
+        });
+        area.connect_realize(|area| {
+            area.queue_render();
+        });
+        let chrome = crate::chrome::Chrome::new(window.clone());
+        overlay.add_overlay(chrome.widget());
+        chrome.widget().hide();
+        chrome.widget().set_halign(gtk::Align::Fill);
+        chrome.widget().set_valign(gtk::Align::Fill);
         HOST.with(|cell| {
             *cell.borrow_mut() = Some(Host {
                 overlay,
@@ -189,13 +302,23 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
                 webview,
                 render_ctx: ptr::null_mut(),
                 wake: None,
+                session: 0,
+                pending_update: Arc::new(AtomicBool::new(false)),
+                chrome,
+                gate_timer: None,
+                gl_vendor: String::new(),
+                gl_renderer: String::new(),
+                gl_version: String::new(),
+                environment_reported: false,
+                terminal_reported: false,
+                last_progress_emit: Instant::now(),
             });
         });
     }
     Ok(())
 }
 
-fn attach_inner(window: &tauri::WebviewWindow, handle: usize) -> Result<(), String> {
+fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> Result<(), String> {
     ensure_host(window)?;
     HOST.with(|cell| {
         let mut borrow = cell.borrow_mut();
@@ -203,13 +326,39 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize) -> Result<(), Stri
             .as_mut()
             .ok_or_else(|| "Video surface unavailable.".to_string())?;
         free_render_context(host);
+        if let Some(timer) = host.gate_timer.take() {
+            cancel_source(timer);
+        }
+        host.session = session;
+        host.pending_update.store(false, Ordering::Release);
+        host.environment_reported = false;
+        host.terminal_reported = false;
+        host.last_progress_emit = Instant::now();
+        host.chrome.set_session(session);
+        host.chrome.deactivate();
+        host.webview.set_visible(true);
+        host.webview
+            .set_background_color(&gtk::gdk::RGBA::new(0.027, 0.027, 0.047, 1.0));
         host.area.show();
         host.overlay.show();
         host.area.realize();
         host.area.make_current();
-        if host.area.error().is_some() {
+        crate::player::note_surface(
+            session,
+            &format!(
+                "attach realized={} mapped={} visible={}",
+                host.area.is_realized(),
+                host.area.is_mapped(),
+                host.area.is_visible()
+            ),
+        );
+        if let Some(error) = host.area.error() {
+            host.session = 0;
             host.area.hide();
-            return Err("OpenGL video rendering is unavailable on this display.".to_string());
+            return Err(format!(
+                "OpenGL video rendering is unavailable on this display: {}.",
+                error.message()
+            ));
         }
         let init = ffi::mpv_opengl_init_params {
             get_proc_address: Some(gl_proc_address),
@@ -219,6 +368,7 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize) -> Result<(), Stri
         let wake = Box::new(Wake {
             area: host.area.downgrade().into(),
             queued: Arc::new(AtomicBool::new(false)),
+            pending_update: host.pending_update.clone(),
         });
         let wake_ptr = (&*wake) as *const Wake as *mut c_void;
         let mut params = [
@@ -244,22 +394,122 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize) -> Result<(), Stri
             )
         };
         if result < 0 || render_ctx.is_null() {
+            host.session = 0;
             host.area.hide();
             return Err("Native video renderer could not be initialized.".to_string());
         }
         host.render_ctx = render_ctx;
         host.wake = Some(wake);
+        host.gl_vendor = gl_string(0x1F00);
+        host.gl_renderer = gl_string(0x1F01);
+        host.gl_version = gl_string(0x1F02);
         unsafe {
             ffi::mpv_render_context_set_update_callback(render_ctx, Some(render_update), wake_ptr);
         }
         host.webview
-            .set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+            .set_background_color(&gtk::gdk::RGBA::new(0.027, 0.027, 0.047, 1.0));
         if let Some(window) = host.webview.window() {
             window.raise();
         }
         host.webview.queue_draw();
         host.overlay.queue_draw();
         host.area.queue_render();
+        let timer_session = session;
+        let timer_window = window.clone();
+        let timer = glib::timeout_add_local(Duration::from_millis(150), move || {
+            let mut keep_running = true;
+            HOST.with(|cell| {
+                let borrow = cell.borrow();
+                if borrow.as_ref().is_none_or(|host| host.session != timer_session) {
+                    keep_running = false;
+                }
+            });
+            if !keep_running {
+                return ControlFlow::Break;
+            }
+            HOST.with(|cell| {
+                let mut borrow = cell.borrow_mut();
+                let Some(host) = borrow.as_mut() else {
+                    return;
+                };
+                if host.session != timer_session {
+                    return;
+                }
+                if !host.environment_reported {
+                    host.environment_reported = true;
+                    crate::player::report_surface_environment(
+                        timer_session,
+                        host.gl_vendor.clone(),
+                        host.gl_renderer.clone(),
+                        host.gl_version.clone(),
+                    );
+                }
+                if !host.chrome.is_active() {
+                    if let Some(crate::player::UiStatus::State(snapshot)) =
+                        crate::player::ui_status(timer_session)
+                        && snapshot.first_frame
+                    {
+                        host.webview.set_visible(false);
+                        host.chrome.activate();
+                        host.chrome.sync(&snapshot);
+                        if let Some(position) = snapshot.position
+                            && let Some(duration) = snapshot.duration
+                            && duration > 0.0
+                        {
+                            let _ = timer_window.emit(
+                                "movirune-player-progress",
+                                serde_json::json!({
+                                    "position": position,
+                                    "duration": duration,
+                                    "paused": snapshot.paused,
+                                    "completed": position >= duration - duration.min(2.0).max(duration * 0.02),
+                                }),
+                            );
+                            host.last_progress_emit = Instant::now();
+                        }
+                    }
+                    return;
+                }
+                if host.terminal_reported {
+                    return;
+                }
+                match crate::player::ui_status(timer_session) {
+                    Some(crate::player::UiStatus::State(snapshot)) => {
+                        host.chrome.sync(&snapshot);
+                        if host.last_progress_emit.elapsed() >= Duration::from_secs(1)
+                            && let Some(position) = snapshot.position
+                            && let Some(duration) = snapshot.duration
+                            && duration > 0.0
+                        {
+                            let _ = timer_window.emit(
+                                "movirune-player-progress",
+                                serde_json::json!({
+                                    "position": position,
+                                    "duration": duration,
+                                    "paused": snapshot.paused,
+                                    "completed": position >= duration - duration.min(2.0).max(duration * 0.02),
+                                }),
+                            );
+                            host.last_progress_emit = Instant::now();
+                        }
+                    }
+                    Some(crate::player::UiStatus::Ended) => {
+                        host.terminal_reported = true;
+                        let _ = timer_window.emit("movirune-player-command", "ended".to_string());
+                    }
+                    Some(crate::player::UiStatus::Failed(message)) => {
+                        host.terminal_reported = true;
+                        let _ = timer_window.emit(
+                            "movirune-player-command",
+                            format!("failed:{message}"),
+                        );
+                    }
+                    None => {}
+                }
+            });
+            ControlFlow::Continue
+        });
+        host.gate_timer = Some(timer);
         Ok(())
     })
 }
@@ -267,10 +517,22 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize) -> Result<(), Stri
 fn release_inner() {
     HOST.with(|cell| {
         if let Some(host) = cell.borrow_mut().as_mut() {
+            if host.session != 0 {
+                crate::player::note_surface(host.session, "release");
+            }
+            if let Some(timer) = host.gate_timer.take() {
+                cancel_source(timer);
+            }
+            host.chrome.deactivate();
             free_render_context(host);
+            host.session = 0;
+            host.pending_update.store(false, Ordering::Release);
             host.area.hide();
+            host.webview.set_visible(true);
             host.webview
-                .set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+                .set_background_color(&gtk::gdk::RGBA::new(0.027, 0.027, 0.047, 1.0));
+            host.webview.queue_draw();
+            host.webview.grab_focus();
         }
     });
 }
@@ -289,9 +551,13 @@ fn on_main<T: Send + 'static>(
         .map_err(|_| "Main window thread timed out.".to_string())
 }
 
-pub fn attach_embedded(window: tauri::WebviewWindow, handle: usize) -> Result<(), String> {
+pub fn attach_embedded(
+    window: tauri::WebviewWindow,
+    handle: usize,
+    session: u64,
+) -> Result<(), String> {
     let target = window.clone();
-    on_main(&window, move || attach_inner(&target, handle))?
+    on_main(&window, move || attach_inner(&target, handle, session))?
 }
 pub fn redraw(window: &tauri::WebviewWindow) {
     let target = window.clone();
