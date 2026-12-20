@@ -137,13 +137,6 @@ fn draw(area: &GLArea) -> bool {
     true
 }
 
-pub fn install(window: &tauri::WebviewWindow) {
-    let target = window.clone();
-    let _ = on_main(window, move || {
-        let _ = ensure_host(&target);
-    });
-}
-
 fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
     if HOST.with(|cell| cell.borrow().is_some()) {
         return Ok(());
@@ -176,7 +169,11 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
         webview.set_halign(gtk::Align::Fill);
         webview.set_valign(gtk::Align::Fill);
         overlay.add_overlay(&webview);
-        webview.set_background_color(&gtk::gdk::RGBA::new(0.02, 0.02, 0.035, 1.0));
+        if let Some(visual) = gtk::gdk::Screen::default().and_then(|screen| screen.rgba_visual()) {
+            webview.set_visual(Some(&visual));
+        }
+        webview.set_app_paintable(true);
+        webview.set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
         vbox.pack_start(&overlay, true, true, 0);
         vbox.reorder_child(&overlay, 0);
         overlay.show_all();
@@ -273,7 +270,7 @@ fn release_inner() {
             free_render_context(host);
             host.area.hide();
             host.webview
-                .set_background_color(&gtk::gdk::RGBA::new(0.02, 0.02, 0.035, 1.0));
+                .set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
         }
     });
 }
