@@ -141,7 +141,7 @@ export const product: ProductItem[] = [
     image: "/images/playback.webp",
     alt: "Movirune playback controls and diagnostics",
     status: "implemented",
-    note: "Local MP4 playback launched through a separate system mpv window on Linux.",
+    note: "Integrated in-window libmpv playback with native GTK controls on Linux; full physical display acceptance remains in progress.",
   },
 ];
 
@@ -161,8 +161,14 @@ export const features: FeatureItem[] = [
   {
     title: "Native playback architecture",
     description:
-      "A Rust playback planner with FFprobe inspection and system mpv integration for direct local playback.",
-    status: "experimental",
+      "In-process libmpv rendering in the Movirune window, validated HTTPS/HLS/DASH and live MPEG-TS client-side transport, opt-in Linux P2P and native playback controls.",
+    status: "implemented",
+  },
+  {
+    title: "Live TV and XMLTV guide",
+    description:
+      "User-supplied authorized HTTPS M3U/M3U8 sources and XMLTV guides with profile favorites, categories/countries/languages, a time-based guide and integrated live channel playback.",
+    status: "implemented",
   },
   {
     title: "Personal media discovery",
@@ -232,7 +238,7 @@ export const platforms: PlatformItem[] = [
     name: "Linux (Fedora)",
     status: "experimental",
     icon: "🐧",
-    note: "Experimental Tauri shell launched on Fedora 45.",
+    note: "Primary Fedora 45 desktop alpha with integrated libmpv playback and Live TV.",
   },
   {
     name: "Windows",

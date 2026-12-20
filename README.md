@@ -33,7 +33,8 @@ The desktop app is in **active alpha development**. The current `develop` branch
 - **Search:** find movies, series, anime and people, including localized and original titles.
 - **Explore titles:** cinematic artwork, cast and filmographies, season artwork, episode metadata and trailers where available.
 - **Watch Now:** choose authorized sources in a dedicated cinematic page, filter by provider, quality, audio and subtitles, and distinguish provider-reported metadata from confirmed playback tracks.
-- **Play:** use the native player for local files, supported remote HTTPS streams and Linux opt-in P2P media. On Linux, the default integrated libmpv player renders in the same Tauri window with timeline, volume, audio-track, subtitle, speed, picture, fullscreen and episode controls.
+- **Play:** use the native player for local files, supported remote HTTPS streams, adaptive HLS/DASH, live MPEG-TS where supported and Linux opt-in P2P media. On Linux the default integrated libmpv player renders inside the Movirune window with native controls for timeline, volume, audio tracks/output, subtitles and appearance, speed, picture fitting, fullscreen, episodes and playback diagnostics.
+- **Live TV:** import your own authorized public HTTPS M3U/M3U8 playlists and optional XMLTV guides, keep source credentials in OS secure storage, browse by favorites, recents, categories, countries and languages, read a timezone-aware programme guide, and watch live channels in the integrated native player with channel switching, LIVE connection status and bounded reconnection. Compatible installed TV add-on catalogues can also supply channels. No channel lists or provider credentials are bundled.
 - **Build your library:** continue watching, watchlist, favorites, history, collections and local folders.
 - **Personalize:** guest mode or an account with profile avatars, PIN protection, preferences and a permanent Kids profile with content-certification filtering and restricted provider actions.
 - **Extend:** install compatible public HTTPS add-ons once per account, enable independently per profile, and configure providers locally. Guest installations also persist locally.
@@ -64,7 +65,7 @@ Real Movirune desktop alpha captures from the Fedora GNOME application, supplied
 | --- | --- |
 | [![Movirune profile selection with Kids and PIN-protected profiles](docs/screenshots/current/profiles.webp)](docs/screenshots/current/profiles.webp) | [![Movirune sign-in and guest mode](docs/screenshots/current/sign-in.webp)](docs/screenshots/current/sign-in.webp) |
 
-[Capture notes and full-size gallery files](docs/screenshots/current/README.md). Earlier [prototype captures](docs/screenshots) are retained as development history. Integrated player and Live TV screenshots will be added after their respective native acceptance.
+[Capture notes and full-size gallery files](docs/screenshots/current/README.md). Earlier [prototype captures](docs/screenshots) are retained as development history. Integrated player and Live TV documentation captures will be added only after the remaining physical acceptance checks; external provider content is not published in documentation.
 
 ## Playback and privacy
 
@@ -72,13 +73,13 @@ Real Movirune desktop alpha captures from the Fedora GNOME application, supplied
 | --- | --- |
 | Local media | Native playback |
 | HTTPS progressive | Native playback for supported media |
-| HLS / DASH | Supported adaptive playback paths; full live-DASH refresh is not implemented |
+| HLS / DASH | Validated adaptive playback; rolling live HLS token reuse/eviction and bounded reconnection are implemented, while full live-DASH refresh is not implemented |
 | BitTorrent / P2P | Linux, explicit per-session opt-in; bounded local cache and cleanup |
 | Audio and subtitles | Native track selection and supported local/remote subtitle files on Linux |
 | External / YouTube stream sources | Not supported by the native source player; trailer embedding is separate |
 | DRM-protected services | Not supported; no DRM bypass |
 
-Media requests, playback, optional P2P traffic and provider secrets remain client-side; the account service is not a media relay. P2P involves direct network participation and can expose your IP address to peers. Use only authorized sources. Linux integrated playback has automated native rendering evidence. Physical NVIDIA/Wayland testing has exposed a video-rendering/loading-overlay regression even while audio and the timeline advance; this remains a release blocker. Broader codec, GPU and physical display acceptance is still in progress.
+Media requests, playback, optional P2P traffic and provider secrets remain client-side; the account service is not a media relay. P2P involves direct network participation and can expose your IP address to peers. Use only authorized sources. The earlier invisible-video/loading-overlay regression was traced to GtkGLArea framebuffer clearing and unreliable transparent WebKit compositing over OpenGL, and replaced with a native GLArea video path plus native GTK player controls while the WebView is hidden during playback. Automated native checks and physical Fedora 45 NVIDIA X11 playback validation have passed for the tested local/HLS paths; full Wayland/X11, codec, GPU, live-switching and extended-session acceptance remains in progress.
 
 See the [playback architecture](docs/architecture/playback.md), [provider architecture](docs/architecture/providers.md), [security threat model](docs/security/threat-model.md) and [desktop release checklist](docs/desktop-release-checklist.md) for implementation details and known limitations.
 
@@ -91,7 +92,7 @@ See the [playback architecture](docs/architecture/playback.md), [provider archit
 | Hisense VIDAA | Experimental web client and platform investigation |
 | Android TV / Google TV, LG webOS, mobile, macOS and browser | Planned or experimental; see the [roadmap](ROADMAP.md) |
 
-Live TV and an electronic program guide are planned; do not assume an IPTV feature is included in the current alpha. There is no claim of device-store approval or universal codec compatibility.
+Live TV and an electronic programme guide are included for user-authorized public HTTPS playlists and XMLTV data; Movirune does not bundle channel lists or provider credentials. There is no claim of device-store approval or universal codec compatibility.
 
 ## Architecture
 
