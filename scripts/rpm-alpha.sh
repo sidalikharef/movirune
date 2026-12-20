@@ -47,7 +47,10 @@ install -Dm644 %{_sourcedir}/NOTICE.uosc.md %{buildroot}%{_licensedir}/movirune/
 %{_bindir}/movirune-desktop
 %{_datadir}/applications/org.movirune.desktop.desktop
 %{_datadir}/icons/hicolor/256x256/apps/org.movirune.desktop.png
-%license %{_licensedir}/movirune/LICENSE %{_licensedir}/movirune/uosc/LICENSE.LGPL %{_licensedir}/movirune/uosc/LICENSE-MaterialIcons.txt %{_licensedir}/movirune/uosc/NOTICE.md
+%license %{_licensedir}/movirune/LICENSE
+%license %{_licensedir}/movirune/uosc/LICENSE.LGPL
+%license %{_licensedir}/movirune/uosc/LICENSE-MaterialIcons.txt
+%license %{_licensedir}/movirune/uosc/NOTICE.md
 SPEC
 rpmbuild -bb --define "_topdir $top" --define "app_version $version" --define "revision $(git rev-list --count HEAD).$(git rev-parse --short HEAD)" "$top/SPECS/movirune.spec"
 mkdir -p target/alpha
