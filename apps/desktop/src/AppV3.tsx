@@ -24,7 +24,8 @@ import { nativeAccount } from "./nativeAccount";
 import { loadGuest, persistGuest, ProfileStore, defaults, type Guest, type LocalAddon, type LocalCollection, type LocalProgress } from "./local";
 import { addonPlaybackSummary, addonSourceId, addonSupports, deleteAddonSecret, fetchAddonCatalog, fetchAddonMeta, fetchManifestNative, loadAddonConfig, saveAddonConfig, saveAddonSecret, testAddon, validateAddonConfig, type AddonCatalogResult, type AddonConfigValues, type AddonDiagnostic, type AddonMeta, type AddonVideo } from "./addonTransport";
 import { Library } from "./Library";
-import { WatchPage, type WatchTarget } from "./WatchPage";
+import { WatchPage, type WatchEpisode, type WatchTarget } from "./WatchPage";
+import { canonicalMediaIdentity } from "./mediaIdentity";
 import { FloatingTrailer } from "./Trailer";
 import { formatClock, remainingLabel, type TrailerRecord } from "./cinematic";
 import "./discovery.css";
@@ -100,6 +101,8 @@ function mediaKind(id: string): "tv" | "movie" {
 function mediaNumber(id: string) {
   return Number(id.split(":")[2] ?? 0);
 }
+
+
 function foldTitle(value: string): string {
   return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().replace(/\s+/g, " ").trim();
 }
@@ -1040,47 +1043,94 @@ function DiscoverView({ api, profile, saved, onOpen, onToggleSaved, onViewAll, l
   );
 }
 
-function ContinueWatching({ store, guest, api, profile, onOpen }: { store: ProfileStore | null; guest: Guest; api?: Accounts; profile?: string; onOpen: (id: string) => void }) {
+function ContinueWatching({ store, guest, api, profile, mediaCache, onCache, onResume, onViewDetails, onMarkWatched, onRemove }: {
+  store: ProfileStore | null; guest: Guest; api?: Accounts; profile?: string;
+  mediaCache: Record<string, MediaRecord>;
+  onCache: (id: string, media: MediaRecord) => void;
+  onResume: (entryId: string, media: MediaRecord, episode?: Chapter, episodes?: Chapter[]) => void;
+  onViewDetails: (parentId: string) => void;
+  onMarkWatched: (entryId: string, name: string, duration: number) => void;
+  onRemove: (entryId: string) => void;
+}) {
   const entries = useMemo(() => {
-    if (store) return Array.from(store.view.history, ([id, p]) => ({ id, ...p, name: id })).filter((e) => e.position > 0 && !e.completed);
-    return Object.entries(guest.progress).map(([id, p]) => ({ id, ...p })).filter((e) => e.position > 0 && !e.completed);
+    const raw = store
+      ? Array.from(store.view.history, ([id, p]) => ({ id, ...p, name: id }))
+      : Object.entries(guest.progress).map(([id, p]) => ({ id, ...p }));
+    const seen = new Set<string>();
+    return raw.filter((entry) => Number.isFinite(entry.position) && entry.position > 0 && !entry.completed && !!entry.id && !seen.has(entry.id) && seen.add(entry.id)).slice(0, 12);
   }, [store?.view.history, guest.progress]);
-  const [names, setNames] = useState<Record<string, MediaRecord>>({});
+  const [episodes, setEpisodes] = useState<Record<string, Chapter>>({});
+  const [episodeLists, setEpisodeLists] = useState<Record<string, Chapter[]>>({});
   useEffect(() => {
-    if (!api || !profile) return;
-    let active = true;
-    for (const entry of entries.slice(0, 6)) {
-      if (!/^tmdb:(movie|tv):\d+$/.test(entry.id) || names[entry.id]) continue;
-      const kind = mediaKind(entry.id);
-      api.discovery(profile, { kind, feed: "details", id: mediaNumber(entry.id), page: 1, language: "en" }, new AbortController().signal)
-        .then((r) => { if (active && r.Items[0]) setNames((n) => ({ ...n, [entry.id]: r.Items[0] })); })
-        .catch(() => undefined);
+    if (!api) return;
+    const request = (parentId: string, kind: "movie" | "tv", number: number, season?: number) => (profile ? api.discovery(profile, { kind, feed: "details", id: number, season, page: 1, language: "en" }, new AbortController().signal) : api.publicDiscovery({ kind, feed: "details", id: number, season, page: 1, language: "en" }));
+    const cancels = new Set<() => void>();
+    for (const entry of entries) {
+      const identity = canonicalMediaIdentity(entry.id);
+      if (identity.provider !== "tmdb") continue;
+      if (!mediaCache[identity.parentId]) {
+        let active = true; cancels.add(() => { active = false; });
+        request(identity.parentId, identity.kind, identity.number).then((result) => { if (active && result.Items[0]) onCache(identity.parentId, result.Items[0]); }).catch(() => undefined);
+      }
+      if (identity.kind === "tv" && identity.season !== undefined && identity.episode !== undefined) {
+        const listKey = identity.parentId + ":s" + identity.season;
+        let active = true; cancels.add(() => { active = false; });
+        request(identity.parentId, "tv", identity.number, identity.season).then((result) => {
+          if (!active) return;
+          const list = result.Items[0]?.Episodes ?? [];
+          if (list.length) setEpisodeLists((current) => ({ ...current, [listKey]: list }));
+          const found = list.find((item) => item.Season === identity.season && item.Number === identity.episode);
+          if (found) setEpisodes((current) => ({ ...current, [entry.id]: found }));
+        }).catch(() => undefined);
+      }
     }
-    return () => { active = false; };
-  }, [entries.map((e) => e.id).join(","), api, profile]);
+    return () => { for (const cancel of cancels) cancel(); };
+  }, [entries.map((entry) => entry.id).join(","), api, profile, mediaCache]);
   if (!entries.length) return null;
   return (
     <section className="mv-row">
       <ContentShelf label="Continue Watching" header={<h2>Continue Watching</h2>}>
         {entries.map((entry) => {
-          const media = names[entry.id];
-          const percent = Math.round((entry.position / entry.duration) * 100);
+          const identity = canonicalMediaIdentity(entry.id);
+          const parentId = identity.parentId;
+          const media = mediaCache[parentId];
+          const episode = episodes[entry.id];
+          const seasonNumber = identity.season;
+          const episodeNumber = identity.episode;
+          const durationValid = Number.isFinite(entry.duration) && entry.duration > 0;
+          const percent = durationValid ? Math.max(0, Math.min(100, Math.round((entry.position / entry.duration) * 100))) : 0;
+          const episodeLabel = seasonNumber !== undefined && episodeNumber !== undefined ? "S" + seasonNumber + " E" + episodeNumber : "";
+          const title = media?.Name || (identity.provider === "tmdb" ? "Loading title…" : "Saved title");
+          const episodeTitle = episode?.Name || (episodeLabel ? (episodes[entry.id] ? "Episode " + episodeNumber : "Loading episode…") : "");
+          const art = episode ? artwork(episode.Still, "still") || artwork(media?.Backdrop, "backdrop") || artwork(media?.Poster, "poster") : artwork(media?.Backdrop, "backdrop") || artwork(media?.Poster, "poster");
+          const canResume = Boolean(media && (!episodeLabel || episode));
+          const resume = () => {
+            if (media && canResume) onResume(entry.id, media, episode, episode && seasonNumber !== undefined ? episodeLists[parentId + ":s" + seasonNumber] : undefined);
+            else onViewDetails(parentId);
+          };
           return (
-            <button key={entry.id} className="mv-continue-card" aria-label={"Resume watching " + (media?.Name ?? entry.name)} onClick={() => onOpen(entry.id)}>
-              <span className="mv-continue-art">
-                {media ? artwork(media.Backdrop, "backdrop") || artwork(media.Poster) ? <img src={artwork(media.Backdrop, "backdrop") || artwork(media.Poster)} alt="" /> : <span className="mv-art-fallback"><Icon name="Play" /></span> : <span className="mv-art-fallback"><Icon name="Play" /></span>}
-                <span className="mv-progress"><span style={{ width: percent + "%" }} /></span>
-              </span>
-              <b>{media?.Name ?? entry.name}</b>
-              <small>{remainingLabel({ position: entry.position, duration: entry.duration, completed: false })}</small>
-            </button>
+            <article key={entry.id} className="mv-continue-card-wrap">
+              <button type="button" className="mv-continue-card" aria-label={"Resume watching " + title + (episodeLabel ? " " + episodeLabel : "")} disabled={!media} onClick={resume}>
+                <span className="mv-continue-art">
+                  {art ? <img src={art} alt="" /> : <span className="mv-art-fallback"><Icon name="Play" /></span>}
+                  {durationValid && <span className="mv-progress" aria-hidden="true"><span style={{ width: percent + "%" }} /></span>}
+                </span>
+                <b>{title}</b>
+                {episodeLabel && <small>{episodeLabel}{episodeTitle ? " · " + episodeTitle : ""}</small>}
+                <small>{durationValid ? remainingLabel({ position: entry.position, duration: entry.duration, completed: false }) : "Duration unavailable"}</small>
+              </button>
+              <div className="mv-continue-actions">
+                <button type="button" className="mv-btn compact" disabled={!media} onClick={() => onViewDetails(parentId)}>View series</button>
+                <button type="button" className="mv-btn compact" onClick={() => onMarkWatched(entry.id, title + (episodeLabel ? " " + episodeLabel : ""), durationValid ? entry.duration : Math.max(1, Math.floor(entry.position)))}>Mark watched</button>
+                <button type="button" className="mv-btn compact ghost" onClick={() => onRemove(entry.id)}>Remove</button>
+              </div>
+            </article>
           );
         })}
       </ContentShelf>
     </section>
   );
 }
-
 function personAge(birthday?: string, deathday?: string): number | undefined {
   if (!birthday) return undefined;
   const birth = new Date(birthday);
@@ -2200,9 +2250,14 @@ export default function AppV3() {
     ? Array.from(store.view.history.entries()).map(([id, progress]) => ({ id, ...progress }))
     : Object.entries(guest.progress).map(([id, progress]) => ({ id, ...progress })), [store?.view.history, guest.progress]);
   const libraryIds = useMemo(() => {
-    const ids = new Set([...saved, ...favorites, ...historyEntries.map((entry) => entry.id)]);
-    for (const collection of collections) for (const id of collection.items) ids.add(id);
-    return Array.from(ids).filter((id) => /^tmdb:(movie|tv):\d+$/.test(id));
+    const ids = new Set<string>();
+    const collectionIds: string[] = [];
+    for (const collection of collections) collectionIds.push(...collection.items);
+    for (const id of [...saved, ...favorites, ...historyEntries.map((entry) => entry.id), ...collectionIds]) {
+      const identity = canonicalMediaIdentity(id);
+      if (identity.provider === "tmdb") ids.add(identity.parentId);
+    }
+    return Array.from(ids);
   }, [saved.join(","), favorites.join(","), historyEntries.map((entry) => entry.id).join(","), collections.map((collection) => collection.id + ":" + collection.items.join(",")).join("|")]);
   const mediaCacheKey = "movirune:media-cache:" + (session?.account ?? "guest") + ":" + (profileId ?? "local");
   useEffect(() => {
@@ -2726,6 +2781,29 @@ export default function AppV3() {
       : target.mediaId + ":s" + episode.season + ":e" + episode.number;
     return { ...target, key, episode, ...(target.sourceKind === "addon" && episode.id ? { sourceBaseId: episode.id } : {}) };
   }
+  function resumeContinue(entryId: string, media: MediaRecord, episode?: Chapter, list?: Chapter[]) {
+    const identity = canonicalMediaIdentity(entryId);
+    if (identity.provider !== "tmdb") { openById(identity.parentId); return; }
+    const episodesForTarget: WatchEpisode[] = (list ?? (episode ? [episode] : [])).map((item) => ({
+      season: item.Season, number: item.Number, title: item.Name || "Episode " + item.Number,
+      id: item.ID !== undefined ? String(item.ID) : undefined, overview: item.Overview || undefined,
+      still: artwork(item.Still, "still") || undefined, runtime: item.Runtime > 0 ? item.Runtime : undefined,
+      date: item.Date || undefined, rating: item.Rating ?? null,
+    }));
+    const selected: WatchEpisode | undefined = episode ? {
+      season: episode.Season, number: episode.Number, title: episode.Name || "Episode " + episode.Number,
+      id: episode.ID !== undefined ? String(episode.ID) : undefined, overview: episode.Overview || undefined,
+      still: artwork(episode.Still, "still") || undefined, runtime: episode.Runtime > 0 ? episode.Runtime : undefined,
+      date: episode.Date || undefined, rating: episode.Rating ?? null,
+    } : undefined;
+    setWatchTarget({
+      key: entryId, sourceKind: "tmdb", mediaId: identity.parentId, mediaType: identity.kind === "tv" ? "series" : "movie",
+      title: media.Name, overview: media.Overview, logo: artwork(media.Logo, "logo") || undefined,
+      backdrop: artwork(media.Backdrop, "backdrop") || undefined, originalLanguage: media.Language || undefined,
+      anime: Boolean(media.Anime), imdbId: media.IMDB || undefined, episode: selected,
+      ...(episodesForTarget.length ? { episodes: episodesForTarget } : {}), ...(selected ? { season: selected.season } : {}),
+    });
+  }
   function moveEpisode(delta: number) {
     const target = watchTarget;
     const episode = target?.episodes?.[episodeIndex + delta];
@@ -2776,7 +2854,7 @@ export default function AppV3() {
             {!profileId && <div className="mv-inline-signin"><span>Browsing live metadata as a guest. Sign in to sync watchlists, profiles and progress across devices.</span><button className="mv-btn" onClick={() => { setStage("auth"); setGuestMode(false); }}>Sign in</button></div>}
             <Hero media={featured} saved={featured ? saved.includes(featured.id) : false} onDetails={() => featured && openDetails(featured)} onPlay={() => featured && openDetails(featured)} onWatchlist={() => featured && void toggleSaved(featured.id, featured)} />
             {trending.error && <div className="mv-inline-error">{trending.error}</div>}
-            <ContinueWatching store={store} guest={guest} api={discoveryApi} profile={profileId} onOpen={openById} />
+            <ContinueWatching store={store} guest={guest} api={discoveryApi} profile={profileId} mediaCache={mediaCache} onCache={(id, item) => setMediaCache((previous) => previous[id] ? previous : { ...previous, [id]: item })} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onRemove={(id) => handleProgress(id, null)} />
             {discoveryApi && <><MediaRow title="Trending movies" query={{ kind: "movie", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
             <MediaRow title="Popular movies" query={{ kind: "movie", feed: "popular", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
             <MediaRow title="Trending series" query={{ kind: "tv", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} /></>}
@@ -2823,7 +2901,7 @@ export default function AppV3() {
               {([["continue", "Continue Watching"], ["watchlist", "Watchlist"], ["favorites", "Favorites"], ["history", "History"], ["collections", "Collections"], ["local", "Local Media"]] as const).map(([key, label]) => <button type="button" role="tab" aria-selected={libraryTab === key} key={key} className={libraryTab === key ? "active" : ""} onClick={() => setLibraryTab(key)}>{key === "watchlist" ? label + " (" + saved.length + ")" : key === "favorites" ? label + " (" + favorites.length + ")" : key === "collections" ? label + " (" + collections.length + ")" : label}</button>)}
             </div>
             {!profileId && <div className="mv-inline-signin"><span>Local media works without an account. Sign in to sync your watchlist and profiles.</span><button className="mv-btn" onClick={() => setStage("auth")}>Sign in</button></div>}
-            {libraryTab === "continue" && <div role="tabpanel"><ContinueWatching store={store} guest={guest} api={api} profile={profileId} onOpen={openById} /></div>}
+            {libraryTab === "continue" && <div role="tabpanel"><ContinueWatching store={store} guest={guest} api={api} profile={profileId} mediaCache={mediaCache} onCache={(id, item) => setMediaCache((previous) => previous[id] ? previous : { ...previous, [id]: item })} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onRemove={(id) => handleProgress(id, null)} /></div>}
             {libraryTab === "watchlist" && <div role="tabpanel"><section className="mv-section">
               <div className="mv-section-head"><h2>Watchlist</h2></div>
               <div className="mv-watchlist-toolbar">
