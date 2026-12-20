@@ -27,6 +27,7 @@ import { addonPlaybackSummary, addonSourceId, addonSupports, deleteAddonSecret, 
 import { Library } from "./Library";
 import { WatchPage, type WatchEpisode, type WatchTarget } from "./WatchPage";
 import { canonicalMediaIdentity } from "./mediaIdentity";
+import { LoadingScreen } from "./LoadingScreen";
 import { LiveTvPage } from "./LiveTvPage";
 import { matchEpgChannel, nowNext, type EpgData, type LiveChannel } from "./liveTv";
 import { FloatingTrailer } from "./Trailer";
@@ -1096,11 +1097,18 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, onCache, onR
     }
     return () => { for (const cancel of cancels) cancel(); };
   }, [entries.map((entry) => entry.id).join(","), api, profile, mediaCache]);
-  if (!entries.length) return null;
+  const visibleEntries = entries.filter((entry) => {
+    const identity = canonicalMediaIdentity(entry.id);
+    const media = mediaCache[identity.parentId];
+    if (!media || unavailable[identity.parentId]) return false;
+    if (identity.kind === "tv" && identity.season !== undefined && identity.episode !== undefined && !episodes[entry.id]) return false;
+    return true;
+  });
+  if (!visibleEntries.length) return null;
   return (
     <section className="mv-row">
       <ContentShelf label="Continue Watching" header={<h2>Continue Watching</h2>}>
-        {entries.map((entry) => {
+        {visibleEntries.map((entry) => {
           const identity = canonicalMediaIdentity(entry.id);
           const parentId = identity.parentId;
           const media = mediaCache[parentId];
@@ -2312,6 +2320,7 @@ export default function AppV3() {
   });
   const [trailerPlayback, setTrailerPlayback] = useState<{ current: TrailerRecord; list: TrailerRecord[]; title: string }>();
   const [settingsStartSection, setSettingsStartSection] = useState("General");
+  const [appLoading, setAppLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   const [searchType, setSearchType] = useState<"all" | "movie" | "tv" | "anime" | "people">("all");
@@ -2535,7 +2544,7 @@ export default function AppV3() {
     finally { setBusy(false); }
   }
   async function continueGuest() {
-    setGuestMode(true); setSession(undefined); setStore(null); setProfile(undefined); setPage("Home"); setStage("main");
+    setGuestMode(true); setSession(undefined); setStore(null); setProfile(undefined); setPage("Home"); setAppLoading(true); setStage("main");
   }
   async function chooseProfile(p: Profile) {
     if (!session) return;
@@ -2550,7 +2559,7 @@ export default function AppV3() {
       if (p.locked) await session.api.unlock(p.id, enteredPin);
       const next = new ProfileStore(session.api, session.account, p.id);
       await next.start();
-      setProfile(p); setStore(next); setGuestMode(false); setSelectedProfile(undefined); setPin(""); setParentalPassword(""); setStage("main"); setPage("Home"); setDetailId(undefined); setPersonId(undefined);
+      setProfile(p); setStore(next); setGuestMode(false); setSelectedProfile(undefined); setPin(""); setParentalPassword(""); setPage("Home"); setAppLoading(true); setStage("main"); setDetailId(undefined); setPersonId(undefined);
     } catch (e) { setError(errorMessage(e)); if (p.locked) setPin(""); }
     finally { setBusy(false); }
   }
@@ -2750,9 +2759,21 @@ export default function AppV3() {
     return () => { control.abort(); setSearchPeopleLoading(false); };
   }, [debounced, searchType, page, discoveryApi, preferredLanguage]);
   const trending = useDiscovery(discoveryApi, profileId, page === "Home" && discoveryApi ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
-  const movies = useDiscovery(discoveryApi, profileId, page === "Movies" && discoveryApi ? { kind: "movie", feed: "popular", page: 1, language: preferredLanguage } : undefined);
-  const series = useDiscovery(discoveryApi, profileId, page === "Series" && discoveryApi ? { kind: "tv", feed: "trending", page: 1, language: preferredLanguage } : undefined);
+  const movies = useDiscovery(discoveryApi, profileId, (page === "Movies" || appLoading) && discoveryApi ? { kind: "movie", feed: "popular", page: 1, language: preferredLanguage } : undefined);
+  const series = useDiscovery(discoveryApi, profileId, (page === "Series" || appLoading) && discoveryApi ? { kind: "tv", feed: "trending", page: 1, language: preferredLanguage } : undefined);
   const posterWall = useDiscovery(discoveryApi, profileId, page === "Search" && !debounced && discoveryApi ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
+  useEffect(() => {
+    if (stage !== "main" || !appLoading) return;
+    const started = Date.now();
+    const check = () => {
+      const settled = (state: { loading: boolean; data?: unknown; error: string }) => !state.loading && Boolean(state.data || state.error);
+      const homeReady = page !== "Home" || !discoveryApi || (settled(trending) && settled(movies) && settled(series));
+      if (homeReady || Date.now() - started > 8000) setAppLoading(false);
+    };
+    check();
+    const timer = window.setInterval(check, 100);
+    return () => window.clearInterval(timer);
+  }, [stage, appLoading, page, discoveryApi, trending, movies, series]);
   useEffect(() => {
     if (!api || !profileId || profile?.system_kind === "kids") { setAccountAddons([]); return; }
     let active = true;
@@ -3037,6 +3058,13 @@ export default function AppV3() {
 
   return (
     <div className={"mv-app " + (sidebarOpen ? "sidebar-expanded" : "sidebar-collapsed") + (watchTarget ? " watch-open" : "") + (playing ? " player-open" : "")}>
+      {appLoading && (
+        <LoadingScreen
+          message="Preparing your library…"
+          avatar={<ProfileAvatar id={profile?.avatar ?? selectedProfile?.avatar ?? avatars[0]} name={profile?.name ?? selectedProfile?.name ?? "Guest"} />}
+          profileName={profile?.name ?? selectedProfile?.name}
+        />
+      )}
       <aside className={"mv-sidebar" + (sidebarOpen ? " expanded" : "")} aria-label="Primary navigation">
         <div className="mv-sidebar-top">
           <button type="button" className="mv-sidebar-brand" aria-label="Movirune home" onClick={() => navigatePage("Home")}><Logo compact={!sidebarOpen} /></button>

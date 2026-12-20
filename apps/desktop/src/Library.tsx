@@ -614,7 +614,7 @@ export function Library({
     setP2pStatus(undefined);
     setStarting({ id: streamValue.id, name: streamValue.title ?? streamValue.name });
     setLaunchStage("resolving");
-    say(local ? "Opening local media…" : p2pHash ? "Resolving torrent metadata…" : "Resolving source…");
+    say(local ? "Opening local media…" : p2pHash ? "Resolving torrent metadata · connecting to peers and waiting for media data…" : "Resolving source…");
     launchDeadline.current = Date.now() + (p2pHash ? 125000 : 25000);
     const startAt = fallbackStart.current !== undefined ? Math.max(0, Math.floor(fallbackStart.current)) : streamValue.start ?? 0;
     const hwdec = hwdecOverride.current ?? settings.hwdec ?? "auto-safe";
@@ -673,7 +673,7 @@ export function Library({
         expectedSession.current = session;
         nativeStarted.current = true;
         setLaunchStage("connecting");
-        say("Torrent ready · connecting native decoder…");
+        say("Torrent media bytes ready · starting native decoder…");
       } else {
         session = await invoke<number>("play_stream", {
           url: streamValue.source,
