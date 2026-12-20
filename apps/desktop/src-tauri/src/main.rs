@@ -9,6 +9,7 @@ mod addons;
 mod p2p;
 #[cfg(target_os = "linux")]
 mod player;
+mod tray;
 #[cfg(not(target_os = "linux"))]
 mod p2p {
     #[derive(Default)]
@@ -499,6 +500,9 @@ fn main() {
                 .build(),
         )
         .setup(move |app| {
+            let desktop_config = tray::init(app).unwrap_or_default();
+            let start_minimized =
+                desktop_config.start_minimized || std::env::args().any(|arg| arg == "--minimized");
             #[cfg(dev)]
             let url = {
                 let origin: tauri::Url = "http://localhost:5173".parse()?;
@@ -544,13 +548,19 @@ fn main() {
                     }
                 }
             }
-            window.show()?;
+            tray::install_close_handler(&window);
+            let keep_hidden = start_minimized && desktop_config.tray_enabled;
+            if !keep_hidden {
+                window.show()?;
+            }
             #[cfg(not(target_os = "linux"))]
             let _ = window;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             diagnostics,
+            tray::desktop_config_get,
+            tray::desktop_config_set,
             playback_capabilities,
             account::account_origin,
             account::account_environment_command,

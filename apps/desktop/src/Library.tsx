@@ -1,5 +1,6 @@
 import React, { useEffect, useReducer, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Details } from "@movirune/ui";
 import { formatClock } from "./cinematic";
 import { PlaybackLoading } from "./PlaybackLoading";
@@ -131,6 +132,15 @@ export type PlayerStream = {
   nextEpisode?: () => void;
   previousEpisode?: () => void;
   changeSource?: () => void;
+  live?: {
+    channelName: string;
+    sourceName: string;
+    programNow?: string;
+    programNext?: string;
+    onChannelUp?: () => void;
+    onChannelDown?: () => void;
+    onOpenSource?: () => void;
+  };
 };
 
 const icons = {
@@ -291,8 +301,16 @@ export function Library({
     const launchKey = stream.id + ":" + retryNonce + ":" + (stream.source ?? (local ? "local:" + local.id + ":" + (local.external ? "external" : "embedded") : "p2p:" + p2pHash + ":" + (stream.p2p?.fileIdx ?? "") + ":" + (stream.p2p?.fileHint ?? "")));
     launchStartedAt.current = Date.now();
     if (streamLaunched.current === launchKey) return;
+    const previousLaunch = streamLaunched.current;
+    const switchingStream = Boolean(previousLaunch && !previousLaunch.startsWith(stream.id + ":"));
     streamLaunched.current = launchKey;
     fail(false);
+    if (switchingStream) {
+      seek(undefined);
+      set(null);
+      setMenu(null);
+      setInfoOpen(false);
+    }
     setCurrent(stream.id);
     setP2pStatus(undefined);
     setStarting({ id: stream.id, name: stream.title ?? stream.name });
@@ -332,15 +350,23 @@ export function Library({
       });
       return;
     }
-    void invoke<boolean>("play_stream", {
-      url: stream.source,
-      start: stream.start ?? 0,
-      external,
-    }).catch(() => {
-      fail(true);
-      say("Unable to start the selected stream.");
-      setStarting(undefined);
-    });
+    void (async () => {
+      try {
+        if (switchingStream) {
+          await invoke("playback", { action: "stop" }).catch(() => undefined);
+          await new Promise((resolve) => window.setTimeout(resolve, 140));
+        }
+        await invoke<boolean>("play_stream", {
+          url: stream.source,
+          start: stream.start ?? 0,
+          external,
+        });
+      } catch {
+        fail(true);
+        say("Unable to start the selected stream.");
+        setStarting(undefined);
+      }
+    })();
   }, [stream?.id, stream?.source, stream?.local?.id, stream?.local?.external, stream?.p2p?.infoHash, stream?.p2p?.fileHint, stream?.p2p?.fileIdx, stream?.start, external, retryNonce]);
 
   useEffect(() => {
@@ -436,6 +462,16 @@ export function Library({
     },
     [],
   );
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen("movirune-hidden", () => {
+      if (disposed) return;
+      void command("stop").finally(() => setStarting(undefined));
+    }).then((dispose) => { if (disposed) dispose(); else unlisten = dispose; });
+    return () => { disposed = true; unlisten?.(); };
+  }, []);
   useEffect(() => {
     if (!stream?.p2p) { setP2pStatus(undefined); return; }
     let active = true;
@@ -1138,9 +1174,9 @@ export function Library({
                   <span>Back</span>
                 </button>
                 <div className="player-heading">
-                  <span className="player-eyebrow">{episode ? "Now playing" : "Playing"}</span>
-                  <strong>{title}</strong>
-                  {episode ? <small>{episode}</small> : null}
+                  <span className="player-eyebrow">{stream?.live ? "Live TV" : episode ? "Now playing" : "Playing"}</span>
+                  <strong>{stream?.live ? stream.live.channelName : title}</strong>
+                  {stream?.live ? <small>{[stream.live.programNow, stream.live.sourceName].filter(Boolean).join(" · ")}</small> : episode ? <small>{episode}</small> : null}
                 </div>
               </div>
               <div className="player-top-right">
@@ -1216,22 +1252,33 @@ export function Library({
               </div>
               <div className="player-status-row">
                 <span>
+                  {stream?.live ? <span className="mv-live-badge">LIVE</span> : null}
+                  {" "}
                   {state.buffering
                     ? "Buffering"
                     : state.paused
                       ? "Paused"
-                      : duration === null
-                        ? "Live or duration unavailable"
-                        : state.seekable === false
-                          ? "Live / non-seekable"
-                          : "Playing"}
+                      : stream?.live
+                        ? "Live channel"
+                        : duration === null
+                          ? "Live or duration unavailable"
+                          : state.seekable === false
+                            ? "Live / non-seekable"
+                            : "Playing"}
                 </span>
                 <span>
-                  {formatClock(position)} / {formatClock(duration)}
+                  {stream?.live
+                    ? (stream.live.programNext ? "Next: " + stream.live.programNext : stream.live.programNow ?? "Live stream")
+                    : formatClock(position) + " / " + formatClock(duration)}
                 </span>
               </div>
               <div className="player-control-bar">
                 <div className="player-controls left" role="group" aria-label="Transport controls">
+                  {stream?.live?.onChannelUp ? (
+                    <button type="button" className="player-icon" aria-label="Previous live channel" title="Previous channel" onClick={stream.live.onChannelUp}>
+                      <Icon path={icons.prev} />
+                    </button>
+                  ) : null}
                   {stream?.previousEpisode ? (
                     <button type="button" className="player-icon" aria-label="Previous episode" title="Previous episode" onClick={() => leaveTo(stream.previousEpisode)}>
                       <Icon path={icons.prev} />
@@ -1243,6 +1290,11 @@ export function Library({
                   <button type="button" className="player-icon primary-control" aria-label={state.paused ? "Play" : "Pause"} title={state.paused ? "Play (Space)" : "Pause (Space)"} onClick={() => void command("pause")}>
                     <Icon path={state.paused ? icons.play : icons.pause} />
                   </button>
+                  {stream?.live?.onChannelDown ? (
+                    <button type="button" className="player-icon" aria-label="Next live channel" title="Next channel" onClick={stream.live.onChannelDown}>
+                      <Icon path={icons.next} />
+                    </button>
+                  ) : null}
                   <button type="button" className="player-icon" aria-label="Skip forward 10 seconds" title="Skip forward 10 seconds" onClick={() => void command({ seek: Math.floor(Math.min((position ?? 0) + 10, duration ?? (position ?? 0) + 10)) })}>
                     <Icon path={icons.forward10} />
                   </button>
@@ -1271,7 +1323,7 @@ export function Library({
                       <Icon path={icons.next} />
                     </button>
                   ) : null}
-                  <button type="button" className="player-icon" aria-label="Change source" title="Change source" onClick={() => leaveTo(stream?.changeSource)}>
+                  <button type="button" className="player-icon" aria-label={stream?.live ? "Browse live channels" : "Change source"} title={stream?.live ? "Browse live channels" : "Change source"} onClick={() => { if (stream?.live) leaveTo(stream.live.onOpenSource ?? stream.close); else leaveTo(stream?.changeSource); }}>
                     <Icon path={icons.source} />
                   </button>
                   <button type="button" className={"player-icon" + (menu === "settings" ? " active" : "")} aria-label="Playback settings" aria-haspopup="dialog" aria-expanded={menu === "settings"} title="Playback settings" onClick={() => setMenu(menu === "settings" ? null : "settings")}>
