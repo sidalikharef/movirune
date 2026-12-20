@@ -521,6 +521,8 @@ fn main() {
             let window = window.build()?;
             #[cfg(target_os = "linux")]
             surface::install(&window);
+            #[cfg(not(target_os = "linux"))]
+            let _ = window;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
