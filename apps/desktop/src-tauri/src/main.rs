@@ -471,6 +471,7 @@ fn allow_window_commands(
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
     unsafe {
         libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
     }
