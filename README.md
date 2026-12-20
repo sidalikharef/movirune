@@ -42,9 +42,29 @@ Availability depends on the platform, configured metadata providers and authoriz
 
 ## Screenshots
 
-The current desktop screenshot gallery is being refreshed from the actual packaged app. Earlier [prototype captures](docs/screenshots) are retained as development history, not as previews of the current release.
+Real Movirune desktop alpha captures from the Fedora GNOME application, supplied by the project owner on 20 December 2026. The catalogue uses live metadata; artwork belongs to its respective rights holders. Screenshots are cropped and optimized for documentation, with private profile details and desktop notifications removed.
 
-<!-- Add verified, current native app captures here: Home, Discover, movie details, anime seasons/episodes, Watch Now, integrated playback, library, profiles and add-ons. Do not use prototype/demo or third-party application screenshots as current product imagery. -->
+### Home & Continue Watching
+
+[![Movirune Home with cinematic discovery and episode resume cards](docs/screenshots/current/home.webp)](docs/screenshots/current/home.webp)
+
+### Discover
+
+[![Movirune Discover with new releases and trending titles](docs/screenshots/current/discover.webp)](docs/screenshots/current/discover.webp)
+
+### Browse series and anime
+
+| Series catalogue | Anime discovery |
+| --- | --- |
+| [![Movirune TV series catalogue](docs/screenshots/current/series.webp)](docs/screenshots/current/series.webp) | [![Movirune anime discovery and filters](docs/screenshots/current/anime.webp)](docs/screenshots/current/anime.webp) |
+
+### Accounts & profiles
+
+| Profile selection | Sign in and guest mode |
+| --- | --- |
+| [![Movirune profile selection with Kids and PIN-protected profiles](docs/screenshots/current/profiles.webp)](docs/screenshots/current/profiles.webp) | [![Movirune sign-in and guest mode](docs/screenshots/current/sign-in.webp)](docs/screenshots/current/sign-in.webp) |
+
+[Capture notes and full-size gallery files](docs/screenshots/current/README.md). Earlier [prototype captures](docs/screenshots) are retained as development history. Integrated player and Live TV screenshots will be added after their respective native acceptance.
 
 ## Playback and privacy
 
@@ -58,7 +78,7 @@ The current desktop screenshot gallery is being refreshed from the actual packag
 | External / YouTube stream sources | Not supported by the native source player; trailer embedding is separate |
 | DRM-protected services | Not supported; no DRM bypass |
 
-Media requests, playback, optional P2P traffic and provider secrets remain client-side; the account service is not a media relay. P2P involves direct network participation and can expose your IP address to peers. Use only authorized sources. Linux integrated playback has automated native rendering evidence, but broader codec, GPU and physical display acceptance remains in progress.
+Media requests, playback, optional P2P traffic and provider secrets remain client-side; the account service is not a media relay. P2P involves direct network participation and can expose your IP address to peers. Use only authorized sources. Linux integrated playback has automated native rendering evidence. Physical NVIDIA/Wayland testing has exposed a video-rendering/loading-overlay regression even while audio and the timeline advance; this remains a release blocker. Broader codec, GPU and physical display acceptance is still in progress.
 
 See the [playback architecture](docs/architecture/playback.md), [provider architecture](docs/architecture/providers.md), [security threat model](docs/security/threat-model.md) and [desktop release checklist](docs/desktop-release-checklist.md) for implementation details and known limitations.
 
