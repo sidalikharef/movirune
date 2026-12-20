@@ -741,3 +741,87 @@ export async function testAddon(addon: LocalAddon, account?: string, values?: Ad
   } else result.addonCatalog = "Unsupported";
   return result;
 }
+
+
+export type AddonTvChannel = {
+  id: string;
+  name: string;
+  url: string;
+  tvgId?: string;
+  tvgName?: string;
+  logo?: string;
+  group?: string;
+  language?: string;
+  country?: string;
+  quality?: "HD" | "4K";
+};
+
+function publicHttpsMedia(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const value = raw.trim();
+  if (!value || value.length > 4096 || /[\u0000-\u001f\u007f\s]/.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || !url.hostname || url.username || url.password) return null;
+    if (!publicHostname(url.hostname)) return null;
+    return url.toString();
+  } catch { return null; }
+}
+
+export async function fetchAddonTvChannels(
+  addon: LocalAddon,
+  catalog: ManifestCatalog,
+  account?: string,
+): Promise<{ channels: AddonTvChannel[]; epgUrl?: string }> {
+  if (!isTauri()) throw Error("Live TV add-on catalogues require the Movirune desktop application.");
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(catalog.type) || !["tv", "live"].includes(catalog.type)) {
+    throw Error("This add-on does not expose a Live TV catalogue.");
+  }
+  if (!addon.manifest.resources.includes("catalog")) throw Error("This add-on does not declare catalogue support.");
+  const catalogUrl = await resourceUrl(addon, "/catalog/" + catalog.type + "/" + encodeURIComponent(catalog.id) + ".json", account);
+  const reply = await fetchJsonNative(catalogUrl) as Record<string, unknown>;
+  const metas = Array.isArray(reply.metas) ? (reply.metas as unknown[]).slice(0, 120) : [];
+  if (!metas.length) throw Error("The add-on returned no Live TV channels.");
+  const channels: AddonTvChannel[] = [];
+  let epgUrl = publicHttpsMedia(reply.epgUrl) || undefined;
+  for (const entry of metas) {
+    const meta = (entry ?? {}) as Record<string, unknown>;
+    const id = typeof meta.id === "string" ? meta.id.slice(0, 200) : "";
+    const name = typeof meta.name === "string" ? meta.name.slice(0, 200).trim() : "";
+    if (!id || !name) continue;
+    let streamUrl = publicHttpsMedia(meta.url) || undefined;
+    if (!streamUrl && addon.manifest.resources.includes("stream")) {
+      try {
+        const streamUrlResponse = await resourceUrl(addon, "/stream/" + catalog.type + "/" + encodeURIComponent(id) + ".json", account);
+        const streamsReply = await fetchJsonNative(streamUrlResponse) as Record<string, unknown>;
+        const streams = Array.isArray(streamsReply.streams) ? streamsReply.streams as Array<Record<string, unknown>> : [];
+        for (const stream of streams.slice(0, 20)) {
+          const candidate = publicHttpsMedia(stream.url);
+          if (candidate) { streamUrl = candidate; break; }
+        }
+      } catch { /* Isolate missing stream for this channel. */ }
+    }
+    if (!streamUrl) continue;
+    if (!epgUrl) {
+      const candidate = publicHttpsMedia(meta.epgUrl);
+      if (candidate) epgUrl = candidate;
+    }
+    const rawQuality = typeof meta.quality === "string" ? meta.quality.trim().toLowerCase() : "";
+    const quality = ["4k", "uhd", "2160p"].includes(rawQuality) ? "4K" as const : ["hd", "fhd", "1080p", "720p"].includes(rawQuality) ? "HD" as const : undefined;
+    const genres = Array.isArray(meta.genres) ? meta.genres.filter((value): value is string => typeof value === "string") : [];
+    channels.push({
+      id,
+      name,
+      url: streamUrl,
+      tvgId: typeof meta.tvgId === "string" ? meta.tvgId.slice(0, 160) : undefined,
+      tvgName: typeof meta.tvgName === "string" ? meta.tvgName.slice(0, 200) : undefined,
+      logo: imageUrl(meta.logo) || undefined,
+      group: (typeof meta.group === "string" ? meta.group : genres[0])?.slice(0, 120),
+      language: typeof meta.language === "string" ? meta.language.slice(0, 80) : undefined,
+      country: typeof meta.country === "string" ? meta.country.slice(0, 80) : undefined,
+      quality,
+    });
+  }
+  if (!channels.length) throw Error("The add-on returned no playable HTTPS Live TV channels.");
+  return { channels, epgUrl };
+}

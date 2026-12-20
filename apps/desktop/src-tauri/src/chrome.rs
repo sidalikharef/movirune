@@ -40,6 +40,7 @@ const CSS: &str = r#"
 .mv-native-btn:disabled { color: rgba(242,239,252,0.36); background-color: rgba(255,255,255,0.04); }
 .mv-native-btn.mv-primary { color: #17112d; background-color: #f6f3ff; border-color: transparent; min-width: 46px; min-height: 46px; padding: 0; font-size: 16px; font-weight: 800; }
 .mv-native-btn.mv-primary:hover { background-color: #fff; color: #0f0b22; }
+.mv-native-btn.mv-primary:disabled { opacity: 0.42; }
 .mv-native-btn.mv-active { color: #fff; background-color: rgba(109,75,216,0.68); border-color: rgba(183,164,255,0.6); }
 .mv-native-btn.mv-option { border-radius: 10px; padding: 7px 10px; }
 .mv-native-btn.mv-option.mv-selected { background-color: rgba(109,75,216,0.45); border-color: rgba(183,164,255,0.55); }
@@ -864,11 +865,13 @@ impl Chrome {
             )
         };
         self.status_right.set_text(&right_text);
-        self.timeline_row.set_visible(!meta.live);
         let position = snapshot.position.unwrap_or(0.0).max(0.0);
         let duration = snapshot.duration.unwrap_or(0.0).max(0.0);
         let seekable = snapshot.seekable != Some(false) && duration > 0.0;
-        self.timeline.set_sensitive(seekable && !meta.live);
+        let live_timeshift = meta.live && snapshot.seekable == Some(true) && duration > 0.0;
+        self.timeline_row.set_visible(!meta.live || live_timeshift);
+        self.timeline
+            .set_sensitive(seekable && (!meta.live || live_timeshift));
         self.timeline_adj.set_upper(duration.max(1.0));
         self.timeline_adj.set_value(position.min(duration.max(1.0)));
         let buffered_fraction = if duration > 0.0 {
@@ -880,7 +883,8 @@ impl Chrome {
             0.0
         };
         self.buffered_bar.set_fraction(buffered_fraction);
-        self.buffered_bar.set_visible(!meta.live && duration > 0.0);
+        self.buffered_bar
+            .set_visible((!meta.live || live_timeshift) && duration > 0.0);
         self.current.set_text(&label_hms(snapshot.position));
         self.remaining.set_text(&if snapshot.duration.is_some() {
             format!("-{}", label_hms(Some((duration - position).max(0.0))))
@@ -888,11 +892,20 @@ impl Chrome {
             "–".into()
         });
         set_button_label(&self.play_pause, if snapshot.paused { "▶" } else { "II" });
-        self.back10.set_sensitive(seekable && !meta.live);
-        self.forward10.set_sensitive(seekable);
-        self.back10.set_visible(!meta.live);
-        self.forward10.set_visible(!meta.live);
-        self.go_live.set_visible(meta.live && seekable);
+        let live_pausable = !meta.live || live_timeshift;
+        self.play_pause.set_sensitive(live_pausable);
+        self.play_pause.set_tooltip_text(if live_pausable {
+            None
+        } else {
+            Some("This live provider does not support pausing or timeshift.")
+        });
+        self.back10
+            .set_sensitive(seekable && (!meta.live || live_timeshift));
+        self.forward10
+            .set_sensitive(seekable && (!meta.live || live_timeshift));
+        self.back10.set_visible(!meta.live || live_timeshift);
+        self.forward10.set_visible(!meta.live || live_timeshift);
+        self.go_live.set_visible(live_timeshift);
         self.prev_episode.set_visible(if meta.live {
             meta.channel_count > 1
         } else {
@@ -1540,7 +1553,13 @@ fn chrome_key_handler(
                 Propagation::Stop
             }
             Some(' ') | Some('k') => {
-                control(session.clone(), Action::Pause);
+                let meta = player::chrome_meta();
+                let pausable = !meta.live
+                    || latest_snapshot(&latest).and_then(|snapshot| snapshot.seekable)
+                        == Some(true);
+                if pausable {
+                    control(session.clone(), Action::Pause);
+                }
                 Propagation::Stop
             }
             _ => Propagation::Proceed,

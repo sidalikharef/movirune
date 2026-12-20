@@ -8,7 +8,7 @@ use reqwest::{
     header::*,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     sync::{
@@ -21,7 +21,7 @@ use std::{
 const MAX_PLAYLIST: usize = 2 << 20;
 const MAX_RESOURCE: u64 = 128 << 20;
 const MAX_CONNECTIONS: usize = 16;
-const MAX_TOKENS: usize = 16384;
+const MAX_TOKENS: usize = 8192;
 const MAX_HEADER: usize = 8192;
 
 fn invalid(_: impl std::fmt::Debug) -> io::Error {
@@ -195,23 +195,59 @@ enum Entry {
 struct Tokens {
     entries: HashMap<String, Entry>,
     local: String,
+    reverse: HashMap<String, String>,
+    token_keys: HashMap<String, String>,
+    order: VecDeque<String>,
 }
 impl Tokens {
-    fn insert(&mut self, entry: Entry) -> io::Result<String> {
-        if self.entries.len() >= MAX_TOKENS {
-            return Err(invalid("tokens"));
+    #[cfg(test)]
+    fn empty(local: &str) -> Self {
+        Self {
+            entries: HashMap::new(),
+            local: local.to_owned(),
+            reverse: HashMap::new(),
+            token_keys: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+    fn insert(&mut self, entry: Entry, key: String) -> io::Result<String> {
+        if let Some(existing) = self.reverse.get(&key)
+            && self.entries.contains_key(existing)
+        {
+            return Ok(existing.clone());
+        }
+        while self.entries.len() >= MAX_TOKENS {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+            if let Some(old_key) = self.token_keys.remove(&oldest) {
+                self.reverse.remove(&old_key);
+            }
         }
         for _ in 0..8 {
             let token = random_hex()?;
             if !self.entries.contains_key(&token) {
                 self.entries.insert(token.clone(), entry);
+                self.reverse.insert(key.clone(), token.clone());
+                self.token_keys.insert(token.clone(), key);
+                self.order.push_back(token.clone());
                 return Ok(token);
             }
         }
         Err(invalid("token"))
     }
+    fn touch(&mut self, token: &str) {
+        if self.entries.contains_key(token) {
+            if let Some(position) = self.order.iter().position(|item| item == token) {
+                self.order.remove(position);
+            }
+            self.order.push_back(token.to_owned());
+        }
+    }
     fn base(&mut self, url: Url) -> io::Result<String> {
-        let token = self.insert(Entry::Base(directory_url(url)))?;
+        let directory = directory_url(url);
+        let token = self.insert(Entry::Base(directory.clone()), format!("base:{directory}"))?;
         Ok(format!("{}/{}/", self.local, token))
     }
     fn file(&mut self, url: Url) -> io::Result<String> {
@@ -226,7 +262,8 @@ impl Tokens {
             })
             .map(|ext| format!(".{ext}"))
             .unwrap_or_default();
-        let token = self.insert(Entry::File(url))?;
+        let key = format!("file:{url}");
+        let token = self.insert(Entry::File(url), key)?;
         Ok(format!("{}/{}/media{}", self.local, token, extension))
     }
 }
@@ -610,13 +647,14 @@ fn serve_path(
     let entry: Option<Entry> = match token {
         None => None,
         Some(token) => {
-            let map = tokens.lock().map_err(|_| invalid("lock"))?;
-            Some(
-                map.entries
-                    .get(&token)
-                    .cloned()
-                    .ok_or_else(|| invalid("token"))?,
-            )
+            let mut map = tokens.lock().map_err(|_| invalid("lock"))?;
+            let entry = map
+                .entries
+                .get(&token)
+                .cloned()
+                .ok_or_else(|| invalid("token"))?;
+            map.touch(&token);
+            Some(entry)
         }
     };
     if entry.is_none() {
@@ -723,6 +761,9 @@ pub(super) fn open(raw: &str) -> io::Result<(String, Arc<AtomicBool>, &'static s
     let tokens = Arc::new(Mutex::new(Tokens {
         entries: HashMap::new(),
         local: local.clone(),
+        reverse: HashMap::new(),
+        token_keys: HashMap::new(),
+        order: VecDeque::new(),
     }));
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
@@ -788,10 +829,7 @@ mod tests {
     #[test]
     fn rewrites_hls_and_rejects_external_leaks() {
         let _base = Url::parse("https://media.example/show/master.m3u8").unwrap();
-        let mut tokens = Tokens {
-            entries: HashMap::new(),
-            local: "http://127.0.0.1:9/root".into(),
-        };
+        let mut tokens = Tokens::empty("http://127.0.0.1:9/root");
         let input = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXT-X-MAP:URI=\"https://media.example/init.mp4\"\n#EXTINF:4,\nseg-1.ts\n";
         // Public validation requires resolved DNS; use a literal public address in tests only when network is absent.
         let input = input.replace("media.example", "93.184.216.34");
@@ -802,12 +840,28 @@ mod tests {
         assert!(reject_external("https://evil.example/x", "http://127.0.0.1:9/root").is_err());
     }
     #[test]
+    fn reuses_tokens_and_evicts_oldest_when_bounded() {
+        let mut tokens = Tokens::empty("http://127.0.0.1:9/root");
+        let first = tokens
+            .file(Url::parse("https://93.184.216.34/live/seg1.ts").unwrap())
+            .unwrap();
+        let again = tokens
+            .file(Url::parse("https://93.184.216.34/live/seg1.ts").unwrap())
+            .unwrap();
+        assert_eq!(first, again);
+        assert_eq!(tokens.entries.len(), 1);
+        for index in 0..MAX_TOKENS {
+            let _ = tokens
+                .file(Url::parse(&format!("https://93.184.216.34/live/seg{index}.ts")).unwrap())
+                .unwrap();
+        }
+        assert!(tokens.entries.len() <= MAX_TOKENS);
+        assert!(!tokens.entries.is_empty());
+    }
+    #[test]
     fn rewrites_dash_base_and_templates() {
         let base = Url::parse("https://93.184.216.34/vod/manifest.mpd").unwrap();
-        let mut tokens = Tokens {
-            entries: HashMap::new(),
-            local: "http://127.0.0.1:9/root".into(),
-        };
+        let mut tokens = Tokens::empty("http://127.0.0.1:9/root");
         let input = r#"<MPD type="static"><Period><BaseURL>https://93.184.216.34/vod/</BaseURL><AdaptationSet><SegmentTemplate media="chunk-$Number$.m4s" initialization="init.mp4"/></AdaptationSet></Period></MPD>"#;
         let rewritten = rewrite_dash(input, &base, &mut tokens).unwrap();
         assert!(rewritten.contains("<BaseURL>http://127.0.0.1:9/root/"));

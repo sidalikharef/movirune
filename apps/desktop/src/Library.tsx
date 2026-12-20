@@ -153,6 +153,8 @@ export type PlayerStream = {
     sourceName: string;
     programNow?: string;
     programNext?: string;
+    channelIndex?: number;
+    channelCount?: number;
     onChannelUp?: () => void;
     onChannelDown?: () => void;
     onOpenSource?: () => void;
@@ -287,6 +289,8 @@ export function Library({
   const hwdecOverride = useRef<"auto-safe" | "nvdec-copy" | "no" | undefined>(undefined);
   const lastKnownPosition = useRef<number | undefined>(undefined);
   const nativeStarted = useRef(false);
+  const liveReconnectAttempt = useRef(0);
+  const liveReconnectTimer = useRef<number>();
   const requestSeq = useRef(0);
   const appliedSeq = useRef(0);
   const seekRequestSeq = useRef(0);
@@ -326,6 +330,11 @@ export function Library({
     fallbackStart.current = undefined;
     hwdecOverride.current = undefined;
     lastKnownPosition.current = undefined;
+    liveReconnectAttempt.current = 0;
+    if (liveReconnectTimer.current !== undefined) {
+      window.clearTimeout(liveReconnectTimer.current);
+      liveReconnectTimer.current = undefined;
+    }
   }, [stream?.id]);
 
   const p2pSession = useRef<string>();
@@ -368,7 +377,37 @@ export function Library({
     seekPending.current = undefined;
     seek(undefined);
   }
+  function reconnectLive(reason: string): boolean {
+    if (!stream?.live || liveReconnectAttempt.current >= 3) return false;
+    liveReconnectAttempt.current += 1;
+    const attempt = liveReconnectAttempt.current;
+    launchTokenRef.current += 1;
+    const session = expectedSession.current ?? activeNativeSession.current;
+    expectedSession.current = undefined;
+    activeNativeSession.current = undefined;
+    nativeStarted.current = false;
+    fail(false);
+    setErrorMessage("");
+    set(null);
+    stateRef.current = null;
+    clearSeek();
+    setStarting({ id: stream.id, name: stream.title ?? stream.name });
+    setLaunchStage("resolving");
+    say(`Connection lost · reconnecting ${attempt} of 3…`);
+    remember(`live reconnect ${attempt}/3: ${reason.replace(/https?:\/\/\S+/gi, "[source]").slice(0, 100)}`);
+    void (async () => {
+      await stopNative(session);
+      const delay = [1000, 2000, 4000][attempt - 1] ?? 4000;
+      liveReconnectTimer.current = window.setTimeout(() => {
+        liveReconnectTimer.current = undefined;
+        if (stream?.id) setRetryNonce((value) => value + 1);
+      }, delay);
+    })();
+    return true;
+  }
+
   function completeNativeEnd() {
+    if (stream?.live && reconnectLive("live stream ended")) return;
     expectedSession.current = undefined;
     activeNativeSession.current = undefined;
     stopPeerSession();
@@ -387,7 +426,7 @@ export function Library({
   function failPlayback(message: string) {
     remember("failure: " + message.replace(/https?:\/\/\S+/gi, "[source]").slice(0, 160));
     const currentHwdec = hwdecOverride.current ?? settings.hwdec ?? "auto-safe";
-    const sourceFailure = /source|connect|timed out|not found|format is unsupported|unavailable or/i.test(message);
+    const sourceFailure = /source|connect|timed out|not found|format is unsupported|unavailable or|network|resolve|http|stream ended/i.test(message);
     if (
       !fallbackAttempt.current &&
       nativeStarted.current &&
@@ -400,6 +439,10 @@ export function Library({
       hwdecOverride.current = "no";
       remember("hardware decode/render fallback to software at " + Math.floor(lastKnownPosition.current ?? 0));
       launchTokenRef.current += 1;
+      if (liveReconnectTimer.current !== undefined) {
+        window.clearTimeout(liveReconnectTimer.current);
+        liveReconnectTimer.current = undefined;
+      }
       const session = expectedSession.current ?? activeNativeSession.current;
       expectedSession.current = undefined;
       activeNativeSession.current = undefined;
@@ -417,6 +460,7 @@ export function Library({
       })();
       return;
     }
+    if (reconnectLive(message)) return;
     const session = expectedSession.current;
     expectedSession.current = undefined;
     activeNativeSession.current = undefined;
@@ -714,6 +758,7 @@ export function Library({
     () => () => {
       clearInactivity();
       launchTokenRef.current += 1;
+      if (liveReconnectTimer.current !== undefined) window.clearTimeout(liveReconnectTimer.current);
       if (seekTimer.current !== undefined) window.clearTimeout(seekTimer.current);
       const session = activeNativeSession.current ?? expectedSession.current;
       if (session !== undefined) {
@@ -960,6 +1005,17 @@ export function Library({
 
   useEffect(() => {
     if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen("movirune-hidden", () => {
+      if (disposed) return;
+      void command("stop");
+    }).then((dispose) => { if (disposed) dispose(); else unlisten = dispose; }).catch(() => undefined);
+    return () => { disposed = true; unlisten?.(); };
+  }, [current]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
     const episode = stream?.episode;
     const episodes = (stream?.episodes ?? []).map((item) => ({
       season: item.season,
@@ -979,8 +1035,8 @@ export function Library({
       live: Boolean(stream?.live),
       programNow: stream?.live?.programNow ?? "",
       programNext: stream?.live?.programNext ?? "",
-      channelIndex: 0,
-      channelCount: 0,
+      channelIndex: stream?.live?.channelIndex ?? 0,
+      channelCount: stream?.live?.channelCount ?? 0,
       liveStatus: "",
     };
     void invoke("player_ui_info", { info }).catch(() => undefined);

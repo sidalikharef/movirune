@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-livetv-fetch"
+description = "Enables the livetv_fetch command without any pre-configured scope."
+commands.allow = ["livetv_fetch"]
+
+[[permission]]
+identifier = "deny-livetv-fetch"
+description = "Denies the livetv_fetch command without any pre-configured scope."
+commands.deny = ["livetv_fetch"]

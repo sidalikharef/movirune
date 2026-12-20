@@ -18,6 +18,7 @@ mod player {
 }
 #[cfg(target_os = "linux")]
 mod player;
+mod tray;
 #[cfg(not(target_os = "linux"))]
 mod p2p {
     #[derive(Default)]
@@ -90,6 +91,10 @@ mod p2p {
 mod addons {
     #[tauri::command]
     pub async fn addon_fetch(_url: String) -> Result<String, u16> {
+        Err(501)
+    }
+    #[tauri::command]
+    pub async fn livetv_fetch(_url: String) -> Result<String, u16> {
         Err(501)
     }
     #[tauri::command]
@@ -496,12 +501,15 @@ fn allow_window_commands(
         "core:event:default",
         "allow-playback",
         "allow-player-ui-info",
+        "allow-desktop-config-get",
+        "allow-desktop-config-set",
         "allow-local-mp4",
         "allow-choose-local-file",
         "allow-play-local",
         "allow-play-stream",
         "allow-load-subtitle-url",
         "allow-addon-fetch",
+        "allow-livetv-fetch",
         "allow-addon-secret-set",
         "allow-addon-secret-lookup",
         "allow-addon-secret-delete",
@@ -546,6 +554,9 @@ fn main() {
                 .build(),
         )
         .setup(move |app| {
+            let desktop_config = tray::init(app).unwrap_or_default();
+            let start_minimized =
+                desktop_config.start_minimized || std::env::args().any(|arg| arg == "--minimized");
             #[cfg(dev)]
             let url = {
                 let origin: tauri::Url = "http://localhost:5173".parse()?;
@@ -591,7 +602,11 @@ fn main() {
                     }
                 }
             }
-            window.show()?;
+            tray::install_close_handler(&window);
+            let keep_hidden = start_minimized && desktop_config.tray_enabled;
+            if !keep_hidden {
+                window.show()?;
+            }
             #[cfg(not(target_os = "linux"))]
             let _ = window;
             Ok(())
@@ -615,12 +630,15 @@ fn main() {
             guest::local_folder_remove,
             playback,
             player::player_ui_info,
+            tray::desktop_config_get,
+            tray::desktop_config_set,
             local_mp4,
             choose_local_file,
             play_local,
             play_stream,
             load_subtitle_url,
             addons::addon_fetch,
+            addons::livetv_fetch,
             addons::addon_secret_set,
             addons::addon_secret_lookup,
             addons::addon_secret_delete,
