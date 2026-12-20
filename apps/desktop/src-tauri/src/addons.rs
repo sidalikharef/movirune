@@ -170,6 +170,118 @@ pub async fn addon_fetch(url: String) -> Result<String> {
     String::from_utf8(body).map_err(|_| 463u16)
 }
 
+#[tauri::command]
+pub async fn livetv_fetch(url: String) -> Result<String> {
+    use std::io::Read;
+    if url.len() > 8192 {
+        return Err(400);
+    }
+    let host = host_for(&url)?;
+    let endpoint = Url::parse(&url).map_err(|_| 400u16)?;
+    let addresses = tokio::net::lookup_host((host.as_str(), 443))
+        .await
+        .map_err(|_| 460u16)?;
+    let mut pinned: Option<SocketAddr> = None;
+    for address in addresses {
+        if let IpAddr::V4(ip) = address.ip()
+            && public_ip(ip)
+        {
+            pinned = Some(SocketAddr::new(IpAddr::V4(ip), 443));
+            break;
+        }
+    }
+    let pinned = pinned.ok_or(460u16)?;
+    let client = Client::builder()
+        .redirect(Policy::none())
+        .no_proxy()
+        .timeout(Duration::from_secs(20))
+        .connect_timeout(Duration::from_secs(4))
+        .resolve(&host, pinned)
+        .build()
+        .map_err(|_| 468u16)?;
+    let mut response = client
+        .get(endpoint)
+        .header("Accept", "application/xml,text/xml,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain,*/*;q=0.1")
+        .header("Accept-Encoding", "identity")
+        .header(
+            "User-Agent",
+            "Movirune/0.1 (github.com/sidalikharef/movirune)",
+        )
+        .send()
+        .await
+        .map_err(|error| {
+            if error.is_timeout() {
+                461u16
+            } else {
+                463u16
+            }
+        })?;
+    if response.status().is_redirection() {
+        return Err(466);
+    }
+    if response.status() != 200 {
+        return Err(463);
+    }
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let allowed_type = content_type.is_empty()
+        || content_type.starts_with("text/plain")
+        || content_type.starts_with("text/xml")
+        || content_type.starts_with("application/xml")
+        || content_type.starts_with("audio/x-mpegurl")
+        || content_type.starts_with("audio/mpegurl")
+        || content_type.starts_with("application/x-mpegurl")
+        || content_type.starts_with("application/vnd.apple.mpegurl")
+        || content_type.starts_with("application/octet-stream")
+        || content_type.starts_with("application/gzip")
+        || content_type.starts_with("application/x-gzip");
+    if !allowed_type || content_type.starts_with("text/html") {
+        return Err(463);
+    }
+    let compressed = response
+        .headers()
+        .get("content-encoding")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.to_ascii_lowercase().contains("gzip"))
+        || content_type.contains("gzip")
+        || content_type.contains("x-gzip");
+    if response.headers().contains_key("content-encoding") && !compressed {
+        return Err(463);
+    }
+    const LIMIT: usize = 40 * 1024 * 1024;
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| if error.is_timeout() { 461u16 } else { 463u16 })?
+    {
+        if body.len() + chunk.len() > LIMIT {
+            return Err(465);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    if compressed || body.starts_with(&[0x1f, 0x8b]) {
+        let decoder = flate2::read::GzDecoder::new(&body[..]);
+        let mut decoded = Vec::new();
+        decoder
+            .take((LIMIT + 1) as u64)
+            .read_to_end(&mut decoded)
+            .map_err(|_| 463u16)?;
+        if decoded.len() > LIMIT {
+            return Err(465);
+        }
+        body = decoded;
+    }
+    if body.contains(&0) {
+        return Err(463);
+    }
+    String::from_utf8(body).map_err(|_| 463u16)
+}
+
 // secrets are passed on stdin only; values are never logged or placed in argv.
 async fn keyring(
     scope: String,

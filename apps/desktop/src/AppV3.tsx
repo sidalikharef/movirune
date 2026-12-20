@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import {
   Accounts,
   AccountError,
@@ -26,6 +27,8 @@ import { addonPlaybackSummary, addonSourceId, addonSupports, deleteAddonSecret, 
 import { Library } from "./Library";
 import { WatchPage, type WatchEpisode, type WatchTarget } from "./WatchPage";
 import { canonicalMediaIdentity } from "./mediaIdentity";
+import { LiveTvPage } from "./LiveTvPage";
+import { matchEpgChannel, nowNext, type EpgData, type LiveChannel } from "./liveTv";
 import { FloatingTrailer } from "./Trailer";
 import { formatClock, remainingLabel, type TrailerRecord } from "./cinematic";
 import "./discovery.css";
@@ -47,7 +50,8 @@ const avatarEntries = Object.entries(avatarModules).map(([path, url]) => {
 }).sort((a, b) => a.id.localeCompare(b.id));
 function avatarSrc(id?: string) { return avatarEntries.find((entry) => entry.id === id)?.url; }
 function avatarLabel(id: string) { return id.split("-").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" "); }
-type Page = "Home" | "Discover" | "Search" | "Movies" | "Series" | "Anime" | "My Library" | "Add-ons" | "Settings";
+type Page = "Home" | "Discover" | "Search" | "Movies" | "Series" | "Anime" | "Live TV" | "My Library" | "Add-ons" | "Settings";
+type LivePlayback = { channel: LiveChannel; channels: LiveChannel[]; sourceName: string; epg: EpgData | null; epgId: string | null };
 const iconPaths: Record<string, string> = {
   Home: "M3 10L12 3l9 7v11h-6v-7H9v7H3z",
   Discover: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 8l-3 6-5 2 3-6z",
@@ -56,6 +60,7 @@ const iconPaths: Record<string, string> = {
   Series: "M3 5h18v13H3zM8 21h8",
   Anime: "M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z",
   Panel: "M3 5h18v14H3zM9 5v14M17 9l-3 3 3 3",
+  "Live TV": "M3 6h18v12H3zM8 21h8M12 18v3M8 10l3 2-3 2z",
   "My Library": "M4 5h3v14H4zM9 5h3v14H9zM14.5 5.5l3.8-.8 2.2 13.2-3.8 1z",
   "Add-ons": "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6m-3-3h6",
   Settings: "M3 7h5m4 0h9M3 17h10m4 0h4M8 4h4v6H8zM13 14h4v6h-4z",
@@ -1903,6 +1908,26 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
   const [passwordError, setPasswordError] = useState("");
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [externalPlayer, setExternalPlayer] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem("movirune:external") === "yes");
+  const [desktopConfig, setDesktopConfig] = useState<{ trayEnabled: boolean; hideOnClose: boolean; startMinimized: boolean; autostart: boolean } | null>(null);
+  const [desktopConfigBusy, setDesktopConfigBusy] = useState(false);
+  useEffect(() => {
+    if (!isTauri()) return;
+    invoke<{ trayEnabled: boolean; hideOnClose: boolean; startMinimized: boolean; autostart: boolean }>("desktop_config_get")
+      .then(setDesktopConfig)
+      .catch(() => setDesktopConfig(null));
+  }, []);
+  async function updateDesktopConfig(patch: Partial<{ trayEnabled: boolean; hideOnClose: boolean; startMinimized: boolean; autostart: boolean }>) {
+    if (!isTauri() || !desktopConfig) return;
+    const next = { ...desktopConfig, ...patch };
+    setDesktopConfigBusy(true);
+    try {
+      const saved = await invoke<typeof next>("desktop_config_set", { config: next });
+      setDesktopConfig(saved);
+      onToast("Desktop startup and system tray behaviour saved.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : typeof error === "string" ? error : "Unable to save desktop settings.");
+    } finally { setDesktopConfigBusy(false); }
+  }
   const [hwdecPreference, setHwdecPreference] = useState<"auto-safe" | "nvdec-copy" | "no">(() => {
     if (typeof localStorage === "undefined") return "auto-safe";
     try {
@@ -1977,6 +2002,19 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
           <section className="mv-settings-section"><h2>General</h2><p>Application language and startup behaviour for this device.</p>
             <label className="mv-field">Interface language<select value={interfaceLanguage} onChange={(e) => { onLanguageChange(e.currentTarget.value); onToast("Interface language preference saved."); }}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
             <button className="mv-btn" onClick={onProfileSwitch}>Switch profile</button>
+            <div className="mv-desktop-settings">
+              <h3>System tray and startup</h3>
+              {desktopConfig ? (
+                <>
+                  <label className="mv-switch-row"><span>Keep Movirune in the system tray</span><input type="checkbox" disabled={desktopConfigBusy} checked={desktopConfig.trayEnabled} onChange={(e) => void updateDesktopConfig({ trayEnabled: e.currentTarget.checked })} /></label>
+                  <label className="mv-switch-row"><span>Hide to tray when closing the window</span><input type="checkbox" disabled={desktopConfigBusy || !desktopConfig.trayEnabled} checked={desktopConfig.hideOnClose} onChange={(e) => void updateDesktopConfig({ hideOnClose: e.currentTarget.checked })} /></label>
+                  <label className="mv-switch-row"><span>Start minimized to tray</span><input type="checkbox" disabled={desktopConfigBusy || !desktopConfig.trayEnabled} checked={desktopConfig.startMinimized} onChange={(e) => void updateDesktopConfig({ startMinimized: e.currentTarget.checked })} /></label>
+                  <label className="mv-switch-row"><span>Launch Movirune at system startup</span><input type="checkbox" disabled={desktopConfigBusy} checked={desktopConfig.autostart} onChange={(e) => void updateDesktopConfig({ autostart: e.currentTarget.checked })} /></label>
+                  <p className="mv-muted">Closing with tray enabled hides the window and safely stops active playback. Use “Quit Movirune” from the tray menu to exit completely.</p>
+                </>
+              ) : <p className="mv-muted">System tray and startup controls are available in the native desktop application.</p>}
+              {message && <p className="mv-inline-error" role="alert">{message}</p>}
+            </div>
           </section>
         )}
         {section === "Account" && (
@@ -2137,7 +2175,7 @@ export default function AppV3() {
   const [searchPeopleLoading, setSearchPeopleLoading] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState("");
-  const [playing, setPlaying] = useState<{ id: string; title: string; source?: string; local?: { id: string; start?: number; external?: boolean }; p2p?: { infoHash: string; fileHint?: string; fileIdx?: number; trackers?: string[]; optIn: boolean }; subtitle?: { url: string; label: string }; subtitles?: Array<{ url: string; label: string }>; originalLanguage?: string; start?: number; episode?: string; overview?: string; logo?: string; backdrop?: string; provider?: string; quality?: string }>();
+  const [playing, setPlaying] = useState<{ id: string; title: string; source?: string; local?: { id: string; start?: number; external?: boolean }; p2p?: { infoHash: string; fileHint?: string; fileIdx?: number; trackers?: string[]; optIn: boolean }; subtitle?: { url: string; label: string }; subtitles?: Array<{ url: string; label: string }>; originalLanguage?: string; start?: number; episode?: string; overview?: string; logo?: string; backdrop?: string; provider?: string; quality?: string; live?: LivePlayback }>();
   const [watchTarget, setWatchTarget] = useState<WatchTarget>();
   const [, setTick] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -2182,6 +2220,12 @@ export default function AppV3() {
       return next;
     });
   }
+
+  useEffect(() => {
+    if (!playing?.live) return;
+    const timer = window.setInterval(() => setTick((value) => value + 1), 30_000);
+    return () => window.clearInterval(timer);
+  }, [playing?.live?.channel.id]);
 
   useEffect(() => {
     if (!toast) return;
@@ -2773,6 +2817,20 @@ export default function AppV3() {
     pushView(); setPage(item); setCatalogueView(undefined); setAddonCatalogueView(undefined); setAddonDetail(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined);
   }
   useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let cleanups: Array<() => void> = [];
+    const goTo = (target: Page) => {
+      setPage(target); setCatalogueView(undefined); setAddonCatalogueView(undefined); setAddonDetail(undefined);
+      setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); setWatchTarget(undefined);
+    };
+    void Promise.all([
+      listen("movirune-tray-resume", () => { if (disposed) return; goTo("My Library"); setLibraryTab("continue"); }),
+      listen("movirune-tray-settings", () => { if (disposed) return; goTo("Settings"); }),
+    ]).then((unlisteners) => { if (disposed) unlisteners.forEach((unlisten) => unlisten()); else cleanups = unlisteners; }).catch(() => undefined);
+    return () => { disposed = true; cleanups.forEach((unlisten) => unlisten()); };
+  }, []);
+  useEffect(() => {
     const onBack = (event: KeyboardEvent) => { if (event.altKey && event.key === "ArrowLeft" && stage === "main") { event.preventDefault(); if (watchTarget) setWatchTarget(undefined); else goBack(); } };
     window.addEventListener("keydown", onBack);
     return () => window.removeEventListener("keydown", onBack);
@@ -2784,7 +2842,7 @@ export default function AppV3() {
   const openById = (id: string) => { pushView(); setAddonDetail(undefined); setAddonCatalogueView(undefined); setDetailSummary(undefined); setDetailId(id); setPersonId(undefined); };
   const featured = trending.data?.Items?.[0];
   const kidsMode = profile?.system_kind === "kids";
-  const navItems: Page[] = kidsMode ? ["Home", "Discover", "Movies", "Series", "Anime"] : ["Home", "Discover", "Search", "Movies", "Series", "Anime", "My Library", "Add-ons"];
+  const navItems: Page[] = kidsMode ? ["Home", "Discover", "Movies", "Series", "Anime"] : ["Home", "Discover", "Search", "Movies", "Series", "Anime", "Live TV", "My Library", "Add-ons"];
   const episodeIndex = watchTarget?.episodes && watchTarget.episode
     ? watchTarget.episodes.findIndex((item) => item.season === watchTarget.episode?.season && item.number === watchTarget.episode?.number)
     : -1;
@@ -2969,6 +3027,17 @@ export default function AppV3() {
             </section></div>}
             {libraryTab === "local" && <div role="tabpanel"><LocalMediaPanel onPlay={(file) => setPlaying({ id: file.id, title: file.name, local: { id: file.id, start: file.completed ? 0 : Math.max(0, Math.floor(file.position)), external: localStorage.getItem("movirune:external") === "yes" } })} /></div>}
           </div>
+        ) : page === "Live TV" ? (
+          <LiveTvPage
+            profileKey={profileId ?? "guest"}
+            kidsMode={kidsMode}
+            addons={localAddons}
+            account={session?.account}
+            onToast={setToast}
+            onPlay={(channel, sourceName, channels, epg, epgId) => {
+              setPlaying({ id: "live:" + channel.id, title: channel.name, source: channel.url, provider: sourceName, live: { channel, channels, sourceName, epg, epgId } });
+            }}
+          />
         ) : page === "Add-ons" ? (
           <AddonsView api={api} profile={profileId} guest={guest} onGuestChange={saveGuest} account={session?.account} onToast={setToast} onChanged={refreshAddons} />
         ) : page === "Settings" ? (
@@ -3018,6 +3087,35 @@ export default function AppV3() {
             changeSource: () => setPlaying(undefined),
             start: playing.start, episode: playing.episode, overview: playing.overview, logo: playing.logo, backdrop: playing.backdrop,
             provider: playing.provider, quality: playing.quality, close: () => setPlaying(undefined),
+            live: playing.live ? (() => {
+              const context = playing.live;
+              const index = context.channels.findIndex((item) => item.id === context.channel.id);
+              const current = context.epg && context.epgId ? nowNext(context.epg.programmes, context.epgId, Date.now()) : { now: null, next: null };
+              const switchTo = (delta: number) => {
+                if (context.channels.length < 2) return;
+                const next = context.channels[(index + delta + context.channels.length) % context.channels.length];
+                if (!next || next.id === context.channel.id) return;
+                try {
+                  const key = "movirune:livetv:v1:" + (profileId ?? "guest");
+                  const raw = JSON.parse(localStorage.getItem(key) || "{}");
+                  const recent = [next.id, ...(Array.isArray(raw.recent) ? raw.recent.filter((id: unknown) => id !== next.id) : [])].slice(0, 150);
+                  localStorage.setItem(key, JSON.stringify({ ...raw, recent }));
+                } catch { /* storage unavailable */ }
+                const epgId = context.epg ? matchEpgChannel(next, context.epg) : null;
+                setPlaying({ id: "live:" + next.id, title: next.name, source: next.url, provider: context.sourceName, live: { ...context, channel: next, epgId } });
+              };
+              return {
+                channelName: context.channel.name,
+                sourceName: context.sourceName,
+                programNow: current.now?.title,
+                programNext: current.next?.title,
+                channelIndex: index,
+                channelCount: context.channels.length,
+                onChannelUp: () => switchTo(-1),
+                onChannelDown: () => switchTo(1),
+                onOpenSource: () => setPlaying(undefined),
+              };
+            })() : undefined,
           }}
           profile={profileId}
           preferredAudio={currentPrefs.audio}

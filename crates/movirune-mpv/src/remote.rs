@@ -300,6 +300,101 @@ impl Drop for Stream {
         self.stop.store(true, Ordering::Relaxed)
     }
 }
+fn live_builder() -> ClientBuilder {
+    Client::builder()
+        .no_proxy()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(12))
+        .connect_timeout(Duration::from_secs(4))
+}
+
+fn open_live_upstream(raw: &str) -> io::Result<reqwest::blocking::Response> {
+    let mut target = raw.to_owned();
+    for _ in 0..=3 {
+        let (url, addresses) = pinned(&target)?;
+        let client = live_builder()
+            .resolve_to_addrs(url.host_str().ok_or_else(|| invalid(()))?, &addresses)
+            .build()
+            .map_err(invalid)?;
+        let response = client
+            .get(url.clone())
+            .header(ACCEPT_ENCODING, "identity")
+            .send()
+            .map_err(invalid)?;
+        if response.status().is_redirection() {
+            let location = response
+                .headers()
+                .get(LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .ok_or_else(|| invalid("redirect"))?;
+            let next = url.join(location).map_err(invalid)?.to_string();
+            pinned(&next)?;
+            target = next;
+            continue;
+        }
+        if !response.status().is_success() {
+            return Err(invalid("status"));
+        }
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if response.headers().contains_key(CONTENT_ENCODING)
+            || content_type.starts_with("text/")
+            || content_type.starts_with("application/json")
+            || (content_type.contains("mpegurl"))
+        {
+            return Err(invalid("content"));
+        }
+        return Ok(response);
+    }
+    Err(invalid("redirects"))
+}
+
+fn serve_live_connection(
+    raw: &str,
+    mut stream: TcpStream,
+    path: &str,
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    let _ = read_request(&mut stream, path)?;
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    let mut response = open_live_upstream(raw)?;
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("video/mp2t")
+        .to_owned();
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nAccept-Ranges: none\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    )?;
+    const LIVE_MAX: u64 = 32 << 30;
+    let mut total = 0u64;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let read = response.read(&mut buffer).map_err(invalid)?;
+        if read == 0 {
+            break;
+        }
+        total += read as u64;
+        if total > LIVE_MAX {
+            return Err(invalid("live size"));
+        }
+        stream.write_all(&buffer[..read]).map_err(invalid)?;
+    }
+    Ok(())
+}
+
 impl Stream {
     pub(super) fn trusted(address: String, ext: &'static str) -> Self {
         Self {
@@ -317,12 +412,78 @@ impl Stream {
             let (address, stop, ext) = crate::adaptive::open(raw)?;
             return Ok(Self { stop, address, ext });
         }
+        if lower.ends_with(".ts") || lower.ends_with(".mpegts") || lower.ends_with(".m2ts") {
+            return Self::start_live(raw);
+        }
         let (url, ips) = pinned(raw)?;
         let client = builder()
             .resolve_to_addrs(url.host_str().unwrap(), &ips)
             .build()
             .map_err(invalid)?;
-        Self::start(client, url)
+        match Self::start(client, url) {
+            Ok(stream) => Ok(stream),
+            Err(error) => {
+                let known_vod = [".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi"]
+                    .iter()
+                    .any(|extension| lower.ends_with(extension));
+                if known_vod {
+                    Err(error)
+                } else {
+                    Self::start_live(raw).map_err(|_| error)
+                }
+            }
+        }
+    }
+    fn start_live(raw: &str) -> io::Result<Self> {
+        let _ = pinned(raw)?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let mut key = [0u8; 32];
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut key)?;
+        let path: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+        let address = format!("http://{}/{path}", listener.local_addr()?);
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let active = Arc::new(AtomicUsize::new(0));
+        let capability = path.clone();
+        let source = raw.to_owned();
+        std::thread::Builder::new()
+            .name("movirune-live".into())
+            .spawn(move || {
+                while !flag.load(Ordering::Relaxed) {
+                    match listener.accept() {
+                        Ok((stream, _)) => {
+                            if active.fetch_add(1, Ordering::Relaxed) >= MAX_CONNECTIONS {
+                                active.fetch_sub(1, Ordering::Relaxed);
+                                drop(stream);
+                                continue;
+                            }
+                            let source = source.clone();
+                            let path = capability.clone();
+                            let stop = Arc::clone(&flag);
+                            let active = Arc::clone(&active);
+                            let spawned = std::thread::Builder::new()
+                                .name("movirune-live-conn".into())
+                                .spawn(move || {
+                                    let _guard = ConnectionGuard(active);
+                                    let _ = serve_live_connection(&source, stream, &path, &stop);
+                                });
+                            if spawned.is_err() {
+                                std::thread::sleep(Duration::from_millis(25));
+                            }
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(25));
+                        }
+                        _ => break,
+                    }
+                }
+            })?;
+        Ok(Self {
+            stop,
+            address,
+            ext: "live",
+        })
     }
     fn start(client: Client, url: Url) -> io::Result<Self> {
         let mut source = Source {

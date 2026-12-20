@@ -1306,8 +1306,21 @@ pub fn play_url(
         if token != START_GENERATION.load(Ordering::Acquire) {
             return Err("Playback was cancelled before it started.".to_string());
         }
-        let transport = if url.contains(".m3u8") || url.contains(".mpd") {
+        let lower_path = url
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(url)
+            .to_ascii_lowercase();
+        let transport = if lower_path.ends_with(".m3u8")
+            || lower_path.ends_with(".m3u")
+            || lower_path.ends_with(".mpd")
+        {
             "adaptive"
+        } else if lower_path.ends_with(".ts")
+            || lower_path.ends_with(".mpegts")
+            || lower_path.ends_with(".m2ts")
+        {
+            "live-ts"
         } else {
             "https-loopback"
         };
