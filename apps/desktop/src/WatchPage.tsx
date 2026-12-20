@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Accounts, CommunityEntry, ResolvedSource } from "@movirune/api-client";
 import { addonStreamRequestId, fetchAddonStreams, fetchAddonSubtitles, languageDisplayName, languageFlag, languageKey, type AddonSubtitle, type LocalAddon } from "./addonTransport";
 import { formatClock } from "./cinematic";
@@ -169,7 +169,43 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
   const [sortMode, setSortMode] = useState<SortMode>("recommended");
   const [fromBeginning, setFromBeginning] = useState(false);
   const [selectedKey, setSelectedKey] = useState("");
-  const [p2pOptIn, setP2pOptIn] = useState(false);
+  const [p2pEnabled, setP2pEnabled] = useState(false);
+  const [consentOpen, setConsentOpen] = useState(false);
+  const [consentBusy, setConsentBusy] = useState(false);
+  const [consentError, setConsentError] = useState("");
+  const p2pEnabledRef = useRef(false);
+  p2pEnabledRef.current = p2pEnabled;
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        if (isTauri()) {
+          const info = await invoke<{ consentGranted?: boolean; p2pEnabled?: boolean }>("p2p_storage_get");
+          const enabled = Boolean(info.consentGranted && info.p2pEnabled);
+          if (active) setP2pEnabled(enabled);
+          return;
+        }
+      } catch { /* fall back to device preference in browser previews */ }
+      try {
+        if (active && localStorage.getItem("movirune:p2p-enabled") === "yes") setP2pEnabled(true);
+      } catch { /* storage unavailable */ }
+    })();
+    return () => { active = false; };
+  }, []);
+  async function enableP2pPlayback() {
+    setConsentBusy(true); setConsentError("");
+    try {
+      if (isTauri()) {
+        await invoke("p2p_streaming_set", { consentGranted: true, p2pEnabled: true });
+      } else {
+        localStorage.setItem("movirune:p2p-enabled", "yes");
+      }
+      setP2pEnabled(true);
+      setConsentOpen(false);
+    } catch (error) {
+      setConsentError(error instanceof Error ? error.message : typeof error === "string" ? error : "P2P playback could not be enabled.");
+    } finally { setConsentBusy(false); }
+  }
   const [subtitleOptions, setSubtitleOptions] = useState<WatchSubtitle[]>([]);
   const [subtitleKey, setSubtitleKey] = useState("");
   const [animePreference, setAnimePreference] = useState<"any" | "sub" | "dub">(() => {
@@ -223,7 +259,7 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
 
   useEffect(() => {
     const generation = ++requestId.current;
-    setSources([]); setProviders([]); setFatal(""); setEmptyReason(""); setLoading(true); setSelectedKey(""); setP2pOptIn(false); setSubtitleOptions([]); setSubtitleKey("");
+    setSources([]); setProviders([]); setFatal(""); setEmptyReason(""); setLoading(true); setSelectedKey(""); setSubtitleOptions([]); setSubtitleKey("");
     const run = async () => {
       let discovered: ProviderItem[] = [];
       if (target.sourceKind === "addon") {
@@ -323,7 +359,7 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
   };
   const startPlayback = (source: WatchSource) => {
     if (!playable(source)) return;
-    if (source.kind === "p2p" && (!p2pOptIn || !source.infoHash)) return;
+    if (source.kind === "p2p" && (!p2pEnabledRef.current || !source.infoHash)) { setConsentOpen(true); return; }
     if (source.kind === "https" && !source.url) return;
     setSelectedKey(sourceKey(source));
     const start = progress && !progress.completed && !fromBeginning ? resumeSeconds(progress) : 0;
@@ -368,7 +404,7 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
             {target.anime && <label className="mv-watch-filter"><span>Anime preference</span><select aria-label="Anime preference" value={animePreference} onChange={(event) => { const next = event.currentTarget.value as "any" | "sub" | "dub"; setAnimePreference(next); try { if (next === "any") localStorage.removeItem("movirune:anime-mode"); else localStorage.setItem("movirune:anime-mode", next); } catch { /* best effort */ } if (next === "sub") setAudioMode("subbed"); else if (next === "dub") setAudioMode("dubbed"); else setAudioMode("any"); }}><option value="any">Any experience</option><option value="sub">Subtitled</option><option value="dub">Dubbed</option></select></label>}
           </div>
           {subtitleOptions.length > 0 && <label className="mv-watch-filter mv-watch-subtitle-file"><span>Subtitle file</span><select aria-label="Subtitle file" value={subtitleKey} onChange={(event) => setSubtitleKey(event.currentTarget.value)}><option value="">None</option>{subtitleOptions.map((item) => <option key={item.providerKey + ":" + item.id + ":" + item.url} value={item.providerKey + ":" + item.id + ":" + item.url}>{[item.providerName, item.lang || "Subtitle", item.id].filter(Boolean).join(" · ")}</option>)}</select></label>}
-          {sources.some((source) => source.kind === "p2p") && <div className="mv-watch-p2p"><label><input type="checkbox" checked={p2pOptIn} onChange={(event) => setP2pOptIn(event.currentTarget.checked)} /><span>Allow BitTorrent/P2P playback for this session</span></label><p>Opt-in only. Movirune contacts peers, trackers or DHT directly, other peers can see your IP address, media downloads to the app cache and pieces may be uploaded to peers. Nothing is relayed through Movirune.</p></div>}
+
           <p className="mv-watch-note">Source details are provider-reported until native playback confirms tracks and decoding.</p>
         </div>
 
@@ -384,7 +420,7 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
             <div className="mv-watch-sources">
               {filtered.map((source, index) => {
                 const supported = playable(source);
-                const allowed = supported && (source.kind !== "p2p" || p2pOptIn);
+                const allowed = supported && (source.kind !== "p2p" || p2pEnabled);
                 const key = sourceKey(source);
                 const flagLabels = sourceFlagLabels(source, target);
                 const technical = [source.resolution, ...(source.hdr ?? []), source.videoCodec, source.audioCodec ? source.audioCodec + (source.audioChannels ? " " + source.audioChannels : "") : source.audioChannels, source.size].filter(Boolean) as string[];
@@ -393,7 +429,7 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
                   <div className="mv-watch-source-head">
                     <span className="mv-watch-provider-icon">{logo ? <img src={logo} alt="" /> : providerName(source.providerKey).slice(0, 1).toUpperCase()}</span>
                     <div className="mv-watch-source-title"><b>{source.provider || providerName(source.providerKey)}</b><small>{source.name}</small></div>
-                    <span className="mv-watch-source-play">{allowed ? <Icon name="Play" size={18} /> : <span>{supported ? "Enable P2P opt-in" : "Unsupported"}</span>}</span>
+                    <span className="mv-watch-source-play">{allowed ? <Icon name="Play" size={18} /> : <span>{supported && source.kind === "p2p" ? "Enable P2P" : "Unsupported"}</span>}</span>
                   </div>
                   {technical.length > 0 && <div className="mv-watch-tags">{technical.map((item) => <span key={item}>{item}</span>)}</div>}
                   {flagLabels.length > 0 && <div className="mv-watch-flags">{flagLabels.map((label) => <span key={label}>{label}</span>)}</div>}
@@ -404,12 +440,36 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
                 </>;
                 return allowed
                   ? <button type="button" className={"mv-watch-source" + (selectedKey === key ? " selected" : "")} key={key + ":" + index} aria-label={"Play " + source.name + " from " + (source.provider || providerName(source.providerKey)) + (source.resolution ? " " + source.resolution : "")} onClick={() => startPlayback(source)}>{content}</button>
-                  : <div className="mv-watch-source is-unsupported" key={key + ":" + index} aria-disabled="true">{content}</div>;
+                  : source.kind === "p2p"
+                    ? <button type="button" className="mv-watch-source is-unsupported" key={key + ":" + index} aria-label={"Enable P2P playback for " + source.name} onClick={() => { setConsentError(""); setConsentOpen(true); }}>{content}</button>
+                    : <div className="mv-watch-source is-unsupported" key={key + ":" + index} aria-disabled="true">{content}</div>;
               })}
             </div>
           </>}
         </div>
       </aside>
+      {consentOpen && (
+        <div className="mv-watch-consent-backdrop" role="presentation" onClick={() => { if (!consentBusy) setConsentOpen(false); }}>
+          <div className="mv-watch-consent" role="dialog" aria-modal="true" aria-labelledby="p2p-consent-title" onClick={(event) => event.stopPropagation()}>
+            <span className="mv-eyebrow">BitTorrent / P2P playback</span>
+            <h2 id="p2p-consent-title">Enable permanent P2P playback on this device?</h2>
+            <p>P2P lets Movirune stream authorized torrent sources directly from other peers. Please review this disclosure before enabling it:</p>
+            <ul>
+              <li>Movirune connects directly to peers, trackers or the DHT; no media is relayed through the Movirune account server.</li>
+              <li>Other peers can see your IP address while you participate in a torrent.</li>
+              <li>Media pieces download into the local app cache and may be uploaded to peers while a session is active.</li>
+              <li>Storage budgets, free-space reserves and cleanup are managed in Settings &gt; Storage.</li>
+              <li>Use P2P only for content you are authorized to access.</li>
+            </ul>
+            {consentError && <div className="mv-inline-error" role="alert">{consentError}</div>}
+            <div className="mv-actions">
+              <button type="button" className="mv-btn primary" disabled={consentBusy} onClick={() => void enableP2pPlayback()}>{consentBusy ? "Enabling…" : "Accept and enable P2P"}</button>
+              <button type="button" className="mv-btn ghost" disabled={consentBusy} onClick={() => setConsentOpen(false)}>Cancel</button>
+            </div>
+            <p className="mv-muted">You can disable P2P and reset this consent at any time in Settings &gt; Streaming.</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -125,7 +125,7 @@ type ScanState = {
 };
 type P2pStream = { infoHash: string; fileHint?: string; fileIdx?: number; trackers?: string[]; optIn: boolean };
 type P2pPlayResponse = { sessionId: string; playerSession?: number; fileName: string; fileSize: number; mediaExt: string };
-type P2pStatus = { sessionId: string; state: string; progress: number; downloadedBytes: number; uploadedBytes: number; totalBytes: number; downloadSpeed: number; uploadSpeed: number; peers: number; fileName: string; fileSize: number; error: string | null };
+type P2pStatus = { sessionId: string; state: string; progress: number; downloadedBytes: number; uploadedBytes: number; totalBytes: number; downloadSpeed: number; uploadSpeed: number; peers: number; peersDiscovered?: number; peersConnecting?: number; peersConnected?: number; peersTransferring?: number; timeConnectingMs?: number; cacheUsageBytes?: number; fileName: string; fileSize: number; error: string | null };
 export type PlayerStream = {
   id: string;
   local?: { id: string; start?: number; external?: boolean };
@@ -327,6 +327,7 @@ export function Library({
   const liveReconnectTimer = useRef<number>();
   const requestSeq = useRef(0);
   const appliedSeq = useRef(0);
+  const lastNativeSnapshot = useRef<Playback | null>(null);
   const seekRequestSeq = useRef(0);
   const seekPending = useRef<{ target: number; acknowledged: boolean }>();
   const seekTimer = useRef<number>();
@@ -412,9 +413,14 @@ export function Library({
     seek(undefined);
   }
   function reconnectLive(reason: string): boolean {
-    if (!stream?.live || liveReconnectAttempt.current >= 3) return false;
+    const streamValue = stream;
+    const maxAttempts = streamValue?.live ? 3 : streamValue?.p2p ? 2 : 0;
+    if (!streamValue || !maxAttempts || liveReconnectAttempt.current >= maxAttempts) return false;
     liveReconnectAttempt.current += 1;
     const attempt = liveReconnectAttempt.current;
+    if (!streamValue.live && lastKnownPosition.current !== undefined) {
+      fallbackStart.current = lastKnownPosition.current;
+    }
     launchTokenRef.current += 1;
     const session = expectedSession.current ?? activeNativeSession.current;
     expectedSession.current = undefined;
@@ -427,8 +433,8 @@ export function Library({
     clearSeek();
     setStarting({ id: stream.id, name: stream.title ?? stream.name });
     setLaunchStage("resolving");
-    say(`Connection lost · reconnecting ${attempt} of 3…`);
-    remember(`live reconnect ${attempt}/3: ${reason.replace(/https?:\/\/\S+/gi, "[source]").slice(0, 100)}`);
+    say(`Connection lost · reconnecting ${attempt} of ${maxAttempts}…`);
+    remember(`connection reconnect ${attempt}/${maxAttempts}: ${reason.replace(/https?:\/\/\S+/gi, "[source]").slice(0, 100)}`);
     void (async () => {
       await stopNative(session);
       const delay = [1000, 2000, 4000][attempt - 1] ?? 4000;
@@ -460,7 +466,7 @@ export function Library({
   function failPlayback(message: string) {
     remember("failure: " + message.replace(/https?:\/\/\S+/gi, "[source]").slice(0, 160));
     const currentHwdec = hwdecOverride.current ?? settings.hwdec ?? "auto-safe";
-    const sourceFailure = /source|connect|timed out|not found|format is unsupported|unavailable or|network|resolve|http|stream ended/i.test(message);
+    const sourceFailure = /source|connect|timed out|not found|format is unsupported|unavailable or|network|resolve|http|stream ended|p2p|torrent|peer|metadata/i.test(message);
     if (
       !fallbackAttempt.current &&
       nativeStarted.current &&
@@ -553,6 +559,7 @@ export function Library({
     appliedSeq.current = seq;
     const previous = stateRef.current;
     stateRef.current = next;
+    lastNativeSnapshot.current = next;
     set(next);
     hadState.current = true;
     if (!previous || previous.state !== next.state) {
@@ -608,7 +615,7 @@ export function Library({
     setStarting({ id: streamValue.id, name: streamValue.title ?? streamValue.name });
     setLaunchStage("resolving");
     say(local ? "Opening local media…" : p2pHash ? "Resolving torrent metadata…" : "Resolving source…");
-    launchDeadline.current = Date.now() + (p2pHash ? 45000 : 25000);
+    launchDeadline.current = Date.now() + (p2pHash ? 125000 : 25000);
     const startAt = fallbackStart.current !== undefined ? Math.max(0, Math.floor(fallbackStart.current)) : streamValue.start ?? 0;
     const hwdec = hwdecOverride.current ?? settings.hwdec ?? "auto-safe";
     nativeStarted.current = false;
@@ -620,7 +627,7 @@ export function Library({
       void invoke("playback", { action: "stop" }).catch(() => undefined);
       void invoke("p2p_stop_all").catch(() => undefined);
       failPlayback(streamValue.p2p ? "Torrent metadata did not become available in time. Check the peer source or retry." : "The source did not start in time. Check the source or retry.");
-    }, p2pHash ? 45000 : 25000);
+    }, p2pHash ? 125000 : 25000);
     try {
       let session = 0;
       if (local) {
@@ -692,13 +699,20 @@ export function Library({
     } catch (error) {
       window.clearTimeout(watchdog);
       if (cancelled()) return;
-      const storage = parseStorageFailure(error);
-      if (storage) {
+      const rawError = errorText(error, "");
+      if (rawError.includes("P2P playback has not been enabled")) {
+        setStorageFailure(null);
+        failPlayback("P2P playback has not been enabled on this device. Enable it from Watch Now or Settings > Streaming.");
+      } else if (rawError.startsWith("P2P_CONSENT|")) {
+        setStorageFailure(null);
+        failPlayback("P2P playback has not been enabled on this device. Enable it from Watch Now or Settings > Streaming.");
+      } else if (parseStorageFailure(error)) {
+        const storage = parseStorageFailure(error)!;
         setStorageFailure(storage);
         failPlayback(storageFailureMessage(storage));
       } else {
         setStorageFailure(null);
-        failPlayback(errorText(error, "Playback could not start. Retry or choose another source."));
+        failPlayback(rawError || "Playback could not start. Retry or choose another source.");
       }
     }
   }
@@ -915,7 +929,7 @@ export function Library({
     if (progress.completed) void refresh();
   }
   function requestSeek(target: number) {
-    const sample = stateRef.current;
+    const sample = stateRef.current ?? lastNativeSnapshot.current;
     if (!sample) return;
     if (sample.seekable === false || sample.duration === null || sample.duration <= 0) {
       say("This source does not support seeking.");
@@ -1556,7 +1570,12 @@ export function Library({
   const p2pDetail = p2pStatus
     ? [
         Math.round(p2pStatus.progress * 100) + "%",
-        p2pStatus.peers + " peer" + (p2pStatus.peers === 1 ? "" : "s"),
+        (p2pStatus.peersConnected ?? p2pStatus.peers) + " connected",
+        (p2pStatus.peersConnecting ?? 0) + " connecting",
+        (p2pStatus.peersDiscovered ?? p2pStatus.peers) + " discovered",
+        (p2pStatus.peersTransferring ?? 0) + " transferring",
+        p2pStatus.timeConnectingMs ? Math.round(p2pStatus.timeConnectingMs / 1000) + "s connecting" : "",
+        p2pStatus.cacheUsageBytes ? (p2pStatus.cacheUsageBytes / (1 << 20)).toFixed(1) + " MiB cache" : "",
         p2pStatus.downloadSpeed >= 0.005 ? p2pStatus.downloadSpeed.toFixed(2) + " MiB/s" : "",
         p2pStatus.state === "failed" && p2pStatus.error ? p2pStatus.error : "",
       ].filter(Boolean).join(" · ")
@@ -1621,7 +1640,7 @@ export function Library({
       cacheSpeed: sample?.cache_speed ?? null,
       error: errorRef.current || sample?.error || null,
       storageFailure,
-      p2p: p2pStatus ? { state: p2pStatus.state, peers: p2pStatus.peers, speed: p2pStatus.downloadSpeed, error: p2pStatus.error } : null,
+      p2p: p2pStatus ? { state: p2pStatus.state, peers: p2pStatus.peers, peersDiscovered: p2pStatus.peersDiscovered, peersConnecting: p2pStatus.peersConnecting, peersConnected: p2pStatus.peersConnected, peersTransferring: p2pStatus.peersTransferring, timeConnectingMs: p2pStatus.timeConnectingMs, cacheUsageBytes: p2pStatus.cacheUsageBytes, speed: p2pStatus.downloadSpeed, uploadedBytes: p2pStatus.uploadedBytes, downloadedBytes: p2pStatus.downloadedBytes, fileSize: p2pStatus.fileSize, error: p2pStatus.error } : null,
       nativeDiagnostics: sample?.diagnostics ?? [],
       frontendDiagnostics: diagnosticsLog.current.slice(-40),
     };

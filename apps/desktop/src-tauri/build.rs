@@ -66,6 +66,7 @@ fn main() {
             "p2p_storage_get",
             "p2p_storage_set",
             "p2p_storage_clear",
+            "p2p_streaming_set",
         ]));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

@@ -73,7 +73,7 @@ export function PlaybackLoading({
 }) {
   const failed = phase === "failed";
   const status = labels[phase];
-  const nonRetryable = Boolean(storageFailure) || Boolean(detail && /empty|does not exist|not a supported media|unsafe|safety limit|invalid magnet|invalid bittorrent|exceeds the safe maximum/i.test(detail));
+  const nonRetryable = Boolean(storageFailure) || Boolean(detail && /empty|does not exist|not a supported media|unsafe|safety limit|invalid magnet|invalid bittorrent|exceeds the safe maximum|p2p playback has not been enabled|p2p_consent/i.test(detail));
   return (
     <section
       className={"playback-loading" + (failed ? " is-error" : "")}

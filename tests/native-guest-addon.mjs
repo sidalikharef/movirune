@@ -77,6 +77,8 @@ const initScript = ({ manifestUrl, manifest, catalog, meta, emptyMeta, initialGu
       if (command === "addon_secret_delete") { const current = secrets(); delete current[args.scope + "|" + args.key]; saveSecrets(current); return null; }
       if (command === "addon_config_get") { const all = JSON.parse(localStorage.getItem("__native_test_addon_config") || "{}"); return JSON.stringify(all[args.account + "|" + args.origin] || {}); }
       if (command === "addon_config_set") { const all = JSON.parse(localStorage.getItem("__native_test_addon_config") || "{}"); all[args.account + "|" + args.origin] = args.values; localStorage.setItem("__native_test_addon_config", JSON.stringify(all)); return null; }
+      if (command === "p2p_storage_get") return JSON.parse(localStorage.getItem("__native_test_p2p") || '{"consentGranted":false,"p2pEnabled":false}');
+      if (command === "p2p_streaming_set") { const next = { consentGranted: Boolean(args.consentGranted), p2pEnabled: Boolean(args.p2pEnabled) }; localStorage.setItem("__native_test_p2p", JSON.stringify(next)); return next; }
       if (command === "play_stream") { saveCommand(command, args); return true; }
       if (command === "playback") return null;
       if (command === "local_media_list") return [];
@@ -174,13 +176,14 @@ try {
   await watch.getByText("HLS adaptive · playable").waitFor();
   const gatedP2p = watch.locator(".mv-watch-source.is-unsupported");
   await gatedP2p.waitFor();
-  assert.match(await gatedP2p.innerText(), /Enable P2P opt-in/);
+  assert.match(await gatedP2p.innerText(), /Enable P2P/);
   assert.match(await gatedP2p.innerText(), /BitTorrent P2P · opt-in/);
-  const p2pOptIn = watch.locator(".mv-watch-p2p input[type=checkbox]");
-  assert.equal(await p2pOptIn.isChecked(), false);
-  await p2pOptIn.check();
+  assert.equal(await watch.locator(".mv-watch-p2p input[type=checkbox]").count(), 0, "no repetitive per-session P2P checkbox");
+  await gatedP2p.click();
+  await watch.getByRole("dialog", { name: /Enable permanent P2P playback/i }).waitFor();
+  await watch.getByRole("button", { name: "Accept and enable P2P", exact: true }).click();
   await watch.locator("button.mv-watch-source").filter({ hasText: "P2P sample" }).waitFor();
-  assert.equal(await watch.locator(".mv-watch-source.is-unsupported").count(), 0, "P2P becomes playable after opt-in");
+  assert.equal(await watch.locator(".mv-watch-source.is-unsupported").count(), 0, "P2P becomes playable after consent");
   assert.equal((await watch.locator(".mv-watch-source-title b").first().innerText()).toLowerCase(), "reference provider", "sources grouped under provider");
   assert.match(await watch.innerText(), /1080p.*HEVC.*5\.1/s, "provider-reported technical metadata is shown");
   assert.match(await watch.innerText(), /Audio:.*English.*Subtitles:.*English/is, "audio and subtitle languages are separated");

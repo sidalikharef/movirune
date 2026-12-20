@@ -61,6 +61,8 @@ struct P2pSession {
     local_url: String,
     cancel: CancellationToken,
     directory: PathBuf,
+    created_at: std::time::Instant,
+    first_data_at: Mutex<Option<std::time::Instant>>,
 }
 #[derive(Clone, Debug, Default)]
 pub struct StartOptions {
@@ -97,6 +99,12 @@ pub struct P2pStatus {
     pub download_speed: f64,
     pub upload_speed: f64,
     pub peers: u32,
+    pub peers_discovered: u32,
+    pub peers_connecting: u32,
+    pub peers_connected: u32,
+    pub peers_transferring: u32,
+    pub time_connecting_ms: u64,
+    pub cache_usage_bytes: u64,
     pub file_name: String,
     pub file_size: u64,
     pub error: Option<String>,
@@ -275,12 +283,22 @@ fn storage_disk_error(selected: u64, required: u64, budget: u64, available: u64)
 struct StorageConfig {
     budget_bytes: u64,
     auto_cleanup: bool,
+    consent_granted: bool,
+    p2p_enabled: bool,
+    recovery_enabled: bool,
+    fallback_enabled: bool,
+    bandwidth_limit_kbps: u64,
 }
 impl Default for StorageConfig {
     fn default() -> Self {
         Self {
             budget_bytes: DEFAULT_MAX_BYTES,
             auto_cleanup: true,
+            consent_granted: false,
+            p2p_enabled: false,
+            recovery_enabled: true,
+            fallback_enabled: false,
+            bandwidth_limit_kbps: 0,
         }
     }
 }
@@ -300,6 +318,11 @@ pub struct P2pStorageInfo {
     auto_cleanup: bool,
     active_sessions: u64,
     cache_entries: u64,
+    consent_granted: bool,
+    p2p_enabled: bool,
+    recovery_enabled: bool,
+    fallback_enabled: bool,
+    bandwidth_limit_kbps: u64,
 }
 fn storage_config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     use tauri::Manager as _;
@@ -441,6 +464,11 @@ fn storage_info(
         auto_cleanup: config.auto_cleanup,
         active_sessions: active.len() as u64,
         cache_entries: entries,
+        consent_granted: config.consent_granted,
+        p2p_enabled: config.p2p_enabled,
+        recovery_enabled: config.recovery_enabled,
+        fallback_enabled: config.fallback_enabled,
+        bandwidth_limit_kbps: config.bandwidth_limit_kbps,
     })
 }
 fn cache_base(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -713,6 +741,8 @@ impl P2pManager {
             local_url,
             cancel,
             directory,
+            created_at: std::time::Instant::now(),
+            first_data_at: Mutex::new(None),
         });
         self.sessions
             .lock()
@@ -750,16 +780,46 @@ impl P2pSession {
         } else {
             0.0
         };
-        let (download_speed, upload_speed, peers) = stats
-            .live
-            .map(|live| {
-                (
-                    live.download_speed.mbps,
-                    live.upload_speed.mbps,
-                    live.snapshot.peer_stats.live + live.snapshot.peer_stats.connecting,
-                )
-            })
-            .unwrap_or((0.0, 0.0, 0));
+        let (download_speed, upload_speed, peers_discovered, peers_connecting, peers_connected) =
+            stats
+                .live
+                .as_ref()
+                .map(|live| {
+                    let peer_stats = &live.snapshot.peer_stats;
+                    (
+                        live.download_speed.mbps,
+                        live.upload_speed.mbps,
+                        peer_stats.seen.max(
+                            peer_stats.queued
+                                + peer_stats.connecting
+                                + peer_stats.live
+                                + peer_stats.dead,
+                        ),
+                        peer_stats.queued + peer_stats.connecting,
+                        peer_stats.live,
+                    )
+                })
+                .unwrap_or((0.0, 0.0, 0, 0, 0));
+        let peers_transferring = if download_speed > 0.001 {
+            peers_connected
+        } else {
+            0
+        };
+        if stats.progress_bytes > 0
+            && let Ok(mut slot) = self.first_data_at.lock()
+            && slot.is_none()
+        {
+            *slot = Some(std::time::Instant::now());
+        }
+        let time_connecting_ms = self
+            .first_data_at
+            .lock()
+            .ok()
+            .and_then(|slot| *slot)
+            .unwrap_or_else(std::time::Instant::now)
+            .duration_since(self.created_at)
+            .as_millis()
+            .min(u64::MAX as u128) as u64;
         P2pStatus {
             session_id: self.id.clone(),
             state: state.to_string(),
@@ -769,7 +829,13 @@ impl P2pSession {
             total_bytes: stats.total_bytes,
             download_speed,
             upload_speed,
-            peers,
+            peers: peers_connecting + peers_connected,
+            peers_discovered,
+            peers_connecting,
+            peers_connected,
+            peers_transferring,
+            time_connecting_ms,
+            cache_usage_bytes: directory_size(&self.directory, 0),
             file_name: self.file_name.clone(),
             file_size: self.file_len,
             error: stats.error,
@@ -933,6 +999,9 @@ pub async fn p2p_play(
     }
     let base = cache_base(&app)?;
     let config = load_storage_config(&app);
+    if !config.consent_granted || !config.p2p_enabled {
+        return Err("P2P_CONSENT|P2P playback has not been enabled on this device. Review the P2P disclosure in Settings or Watch Now to enable it.".to_string());
+    }
     if config.auto_cleanup {
         let active = active_directories(&manager);
         let _ = cleanup_cache(&base, &active, Some(AUTO_CLEANUP_AGE));
@@ -1015,6 +1084,51 @@ pub async fn p2p_stop(
 pub async fn p2p_stop_all(manager: tauri::State<'_, P2pManager>) -> Result<(), String> {
     manager.stop_all().await;
     Ok(())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn p2p_streaming_set(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, P2pManager>,
+    consent_granted: Option<bool>,
+    p2p_enabled: Option<bool>,
+    recovery_enabled: Option<bool>,
+    fallback_enabled: Option<bool>,
+    bandwidth_limit_kbps: Option<u64>,
+) -> Result<P2pStorageInfo, String> {
+    let mut config = load_storage_config(&app);
+    if let Some(value) = consent_granted {
+        config.consent_granted = value;
+        if !value {
+            config.p2p_enabled = false;
+        }
+    }
+    if let Some(value) = p2p_enabled {
+        if value && !config.consent_granted {
+            return Err(
+                "P2P usage requires accepting the peer-to-peer disclosure first.".to_string(),
+            );
+        }
+        config.p2p_enabled = value;
+    }
+    if let Some(value) = recovery_enabled {
+        config.recovery_enabled = value;
+    }
+    if let Some(value) = fallback_enabled {
+        config.fallback_enabled = value;
+    }
+    if let Some(value) = bandwidth_limit_kbps {
+        if value > 10_000_000 {
+            return Err(
+                "Bandwidth limit must be between 0 (unlimited) and 10,000,000 KiB/s.".to_string(),
+            );
+        }
+        config.bandwidth_limit_kbps = value;
+    }
+    save_storage_config(&app, &config)?;
+    let base = cache_base(&app)?;
+    storage_info(&app, &manager, &base, &config)
 }
 
 #[tauri::command]
