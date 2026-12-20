@@ -127,6 +127,50 @@ fn bounded_text(value: Option<String>, max: usize) -> String {
         .take(max)
         .collect()
 }
+fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let Ok(value) = u8::from_str_radix(&raw[index + 1..index + 3], 16)
+        {
+            output.push(value);
+            index += 3;
+            continue;
+        }
+        output.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&output).into_owned()
+}
+fn magnet_trackers(magnet: &str) -> Vec<String> {
+    let Some(query) = magnet.split_once('?').map(|(_, query)| query) else {
+        return Vec::new();
+    };
+    let mut trackers = Vec::new();
+    for pair in query.split('&') {
+        let Some(value) = pair.strip_prefix("tr=") else {
+            continue;
+        };
+        let tracker = percent_decode(value);
+        if tracker.len() <= 512
+            && (tracker.starts_with("http://")
+                || tracker.starts_with("https://")
+                || tracker.starts_with("udp://"))
+            && !tracker.chars().any(char::is_control)
+            && !trackers.contains(&tracker)
+        {
+            trackers.push(tracker);
+        }
+        if trackers.len() >= 16 {
+            break;
+        }
+    }
+    trackers
+}
+
 fn validate_magnet(options: &StartOptions) -> Result<String, String> {
     if options.disable_trackers && options.initial_peers.is_empty() && options.disable_dht {
         return Err("No peer discovery method is available for this torrent.".to_string());
@@ -608,18 +652,30 @@ impl P2pManager {
             .map_err(|_| "Torrent session could not start.".to_string())?;
         let peers = (!options.initial_peers.is_empty()).then(|| options.initial_peers.clone());
         let peer_opts = PeerConnectionOptions {
-            connect_timeout: Some(Duration::from_secs(8)),
-            read_write_timeout: Some(Duration::from_secs(20)),
-            keep_alive_interval: Some(Duration::from_secs(20)),
-            max_request_window: Some(64),
+            connect_timeout: Some(Duration::from_secs(12)),
+            read_write_timeout: Some(Duration::from_secs(35)),
+            keep_alive_interval: Some(Duration::from_secs(30)),
+            max_request_window: Some(128),
         };
-        let trackers: Vec<String> = options
-            .trackers
-            .iter()
-            .filter(|value| value.len() <= 512 && !value.chars().any(char::is_control))
-            .take(16)
-            .cloned()
-            .collect();
+        let mut tracker_candidates = options.trackers.clone();
+        if let Some(magnet_value) = &options.magnet {
+            tracker_candidates.extend(magnet_trackers(magnet_value));
+        }
+        let mut trackers: Vec<String> = Vec::new();
+        for value in tracker_candidates {
+            if value.len() <= 512
+                && (value.starts_with("http://")
+                    || value.starts_with("https://")
+                    || value.starts_with("udp://"))
+                && !value.chars().any(char::is_control)
+                && !trackers.contains(&value)
+            {
+                trackers.push(value);
+                if trackers.len() >= 16 {
+                    break;
+                }
+            }
+        }
         let list_options = AddTorrentOptions {
             list_only: true,
             paused: false,
@@ -659,7 +715,7 @@ impl P2pManager {
             .checked_add(STORAGE_OVERHEAD_BYTES)
             .ok_or_else(|| "Selected media storage calculation overflowed.".to_string())?;
         let (available_disk, _) = disk_space(base_dir)?;
-        if required > max_bytes {
+        if file_len > max_bytes {
             return Err(storage_budget_error_with_available(
                 file_len,
                 max_bytes,
@@ -708,6 +764,75 @@ impl P2pManager {
         let handle = response
             .into_handle()
             .ok_or_else(|| "Torrent media session was not created.".to_string())?;
+        // Establish the streaming file reader and verify that the torrent can actually
+        // deliver initial playable bytes before telling the UI the torrent is ready or
+        // launching libmpv against the loopback endpoint.
+        let prefetch_target = file_len.min(256 * 1024) as usize;
+        let mut probe = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                let _ = session.delete(handle.info_hash().into(), false).await;
+                return Err("Torrent session was cancelled.".to_string());
+            }
+            result = tokio::time::timeout(Duration::from_secs(30), handle.clone().stream(file_id)) => {
+                match result {
+                    Ok(Ok(stream)) => stream,
+                    _ => {
+                        let _ = session.delete(handle.info_hash().into(), false).await;
+                        return Err("Torrent media stream could not be initialized.".to_string());
+                    }
+                }
+            }
+        };
+        let mut received = 0usize;
+        let mut probe_buffer = vec![0u8; READ_CHUNK];
+        let started = std::time::Instant::now();
+        const PROBE_STARTUP: Duration = Duration::from_secs(120);
+        const PROBE_NO_PROGRESS: Duration = Duration::from_secs(45);
+        while received < prefetch_target {
+            if started.elapsed() > PROBE_STARTUP {
+                let _ = session.delete(handle.info_hash().into(), false).await;
+                return Err("Torrent peers did not deliver playable media within the startup allowance. Choose another source.".to_string());
+            }
+            let want = (prefetch_target - received).min(probe_buffer.len());
+            let read = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    let _ = session.delete(handle.info_hash().into(), false).await;
+                    return Err("Torrent session was cancelled.".to_string());
+                }
+                result = tokio::time::timeout(PROBE_NO_PROGRESS, probe.read(&mut probe_buffer[..want])) => {
+                    match result {
+                        Ok(Ok(0)) => break,
+                        Ok(Ok(count)) => count,
+                        Ok(Err(_)) => {
+                            let _ = session.delete(handle.info_hash().into(), false).await;
+                            return Err("The torrent relay could not read media data from storage.".to_string());
+                        }
+                        Err(_) => {
+                            let (connecting, live) = handle.stats().live.as_ref().map(|value| {
+                                (value.snapshot.peer_stats.connecting + value.snapshot.peer_stats.queued, value.snapshot.peer_stats.live)
+                            }).unwrap_or((0, 0));
+                            let _ = session.delete(handle.info_hash().into(), false).await;
+                            return Err(format!(
+                                "Peers are not supplying the requested media pieces yet ({connecting} connecting, {live} connected, {received} bytes received). Check peer availability or choose another source."
+                            ));
+                        }
+                    }
+                }
+            };
+            received = received.saturating_add(read);
+            if received > prefetch_target {
+                break;
+            }
+        }
+        drop(probe);
+        if received == 0 {
+            let _ = session.delete(handle.info_hash().into(), false).await;
+            return Err(
+                "The torrent contains no readable media data for the selected file.".to_string(),
+            );
+        }
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .map_err(|_| "Local media capability server could not start.".to_string())?;
