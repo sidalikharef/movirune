@@ -4,7 +4,12 @@
 //! controls are shown above the GLArea. This avoids relying on transparent
 //! WebKit surfaces over OpenGL, which retain stale pixels on NVIDIA systems.
 use glib::ControlFlow;
-use gtk::{GLArea, Overlay, glib, prelude::*};
+use gtk::{
+    GLArea, Overlay,
+    gdk::{self, EventMask, keys::constants as keys},
+    glib,
+    prelude::*,
+};
 use libmpv_sys as ffi;
 use std::{
     cell::RefCell,
@@ -46,6 +51,8 @@ struct Host {
     gl_version: String,
     environment_reported: bool,
     terminal_reported: bool,
+    uosc_active: bool,
+    legacy_chrome: bool,
     last_progress_emit: Instant,
 }
 
@@ -240,6 +247,96 @@ fn draw(area: &GLArea) -> bool {
     }
     true
 }
+fn forwarding_enabled() -> bool {
+    HOST.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|host| host.session != 0 && host.uosc_active)
+    })
+}
+fn physical_position(area: &GLArea, x: f64, y: f64) -> (f64, f64) {
+    let scale = f64::from(area.scale_factor().max(1));
+    (x * scale, y * scale)
+}
+fn mpv_key_name(keyval: gdk::keys::Key) -> Option<String> {
+    let named = match keyval {
+        keys::Left => Some("LEFT"),
+        keys::Right => Some("RIGHT"),
+        keys::Up => Some("UP"),
+        keys::Down => Some("DOWN"),
+        keys::Return => Some("ENTER"),
+        keys::KP_Enter => Some("KP_ENTER"),
+        keys::Escape => Some("ESC"),
+        keys::Tab => Some("TAB"),
+        keys::ISO_Left_Tab => Some("TAB"),
+        keys::BackSpace => Some("BS"),
+        keys::Page_Up => Some("PGUP"),
+        keys::Page_Down => Some("PGDWN"),
+        keys::Home => Some("HOME"),
+        keys::End => Some("END"),
+        keys::Insert => Some("INS"),
+        keys::Delete => Some("DEL"),
+        keys::F1 => Some("F1"),
+        keys::F2 => Some("F2"),
+        keys::F3 => Some("F3"),
+        keys::F4 => Some("F4"),
+        keys::F5 => Some("F5"),
+        keys::F6 => Some("F6"),
+        keys::F7 => Some("F7"),
+        keys::F8 => Some("F8"),
+        keys::F9 => Some("F9"),
+        keys::F10 => Some("F10"),
+        keys::F11 => Some("F11"),
+        keys::F12 => Some("F12"),
+        _ => None,
+    };
+    if let Some(name) = named {
+        return Some(name.to_string());
+    }
+    let character = keyval.to_unicode()?;
+    if character == ' ' {
+        return Some("SPACE".to_string());
+    }
+    if character.is_ascii_graphic() {
+        return Some(character.to_ascii_lowercase().to_string());
+    }
+    match character {
+        '\r' | '\n' => Some("ENTER".to_string()),
+        '\t' => Some("TAB".to_string()),
+        '\u{8}' | '\u{7f}' => Some("BS".to_string()),
+        '\u{1b}' => Some("ESC".to_string()),
+        _ => None,
+    }
+}
+fn forward_key(area: &GLArea, event: &gdk::EventKey, pressed: bool) -> bool {
+    if !forwarding_enabled() {
+        return false;
+    }
+    let Some(base) = mpv_key_name(event.keyval()) else {
+        return false;
+    };
+    if matches!(base.as_str(), "ENTER" | "TAB" | "ESC" | "BS") && area.has_focus() {
+        // Special keys still go to mpv/uosc; text input is handled by menu widgets.
+    }
+    let state = event.state();
+    let mut modifiers = Vec::new();
+    if state.contains(gdk::ModifierType::CONTROL_MASK) {
+        modifiers.push("ctrl");
+    }
+    if state.contains(gdk::ModifierType::MOD1_MASK) {
+        modifiers.push("alt");
+    }
+    if state.contains(gdk::ModifierType::SHIFT_MASK) {
+        modifiers.push("shift");
+    }
+    let name = if modifiers.is_empty() {
+        base
+    } else {
+        format!("{}+{}", modifiers.join("+"), base)
+    };
+    crate::player::input_key(&name, pressed)
+}
+
 fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
     if HOST.with(|cell| cell.borrow().is_some()) {
         return Ok(());
@@ -284,6 +381,99 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
                 glib::Propagation::Proceed
             }
         });
+        area.add_events(
+            EventMask::POINTER_MOTION_MASK
+                | EventMask::BUTTON_PRESS_MASK
+                | EventMask::BUTTON_RELEASE_MASK
+                | EventMask::SCROLL_MASK
+                | EventMask::SMOOTH_SCROLL_MASK
+                | EventMask::KEY_PRESS_MASK
+                | EventMask::KEY_RELEASE_MASK
+                | EventMask::FOCUS_CHANGE_MASK
+                | EventMask::ENTER_NOTIFY_MASK
+                | EventMask::LEAVE_NOTIFY_MASK,
+        );
+        area.set_can_focus(true);
+        area.connect_motion_notify_event(|area, event| {
+            if forwarding_enabled() {
+                let (x, y) = event.position();
+                let (x, y) = physical_position(area, x, y);
+                crate::player::input_mouse(x, y);
+            }
+            glib::Propagation::Proceed
+        });
+        area.connect_enter_notify_event(|area, event| {
+            if forwarding_enabled() {
+                let (x, y) = event.position();
+                let (x, y) = physical_position(area, x, y);
+                crate::player::input_mouse(x, y);
+            }
+            glib::Propagation::Proceed
+        });
+        area.connect_button_press_event(|area, event| {
+            if forwarding_enabled() {
+                area.grab_focus();
+                let (x, y) = event.position();
+                let (x, y) = physical_position(area, x, y);
+                crate::player::input_mouse(x, y);
+                crate::player::input_button(event.button(), true);
+            }
+            glib::Propagation::Proceed
+        });
+        area.connect_button_release_event(|area, event| {
+            if forwarding_enabled() {
+                let (x, y) = event.position();
+                let (x, y) = physical_position(area, x, y);
+                crate::player::input_mouse(x, y);
+                crate::player::input_button(event.button(), false);
+            }
+            glib::Propagation::Proceed
+        });
+        area.connect_scroll_event(|_area, event| {
+            if forwarding_enabled() {
+                let steps = {
+                    let (_, dy) = event.delta();
+                    if dy.abs() >= 1.0 {
+                        dy.abs().round().clamp(1.0, 8.0) as u32
+                    } else {
+                        1
+                    }
+                };
+                let direction = match event.direction() {
+                    gdk::ScrollDirection::Up => Some(true),
+                    gdk::ScrollDirection::Down => Some(false),
+                    gdk::ScrollDirection::Smooth => {
+                        let (_, dy) = event.delta();
+                        if dy < 0.0 {
+                            Some(true)
+                        } else if dy > 0.0 {
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(up) = direction {
+                    crate::player::input_scroll(up, steps);
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        area.connect_key_press_event(|area, event| {
+            if forward_key(area, event, true) {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        area.connect_key_release_event(|area, event| {
+            if forward_key(area, event, false) {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
         area.connect_map(|area| {
             area.queue_render();
         });
@@ -311,6 +501,8 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
                 gl_version: String::new(),
                 environment_reported: false,
                 terminal_reported: false,
+                uosc_active: false,
+                legacy_chrome: std::env::var("MOVIRUNE_LEGACY_CHROME").ok().as_deref() == Some("1"),
                 last_progress_emit: Instant::now(),
             });
         });
@@ -333,6 +525,7 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
         host.pending_update.store(false, Ordering::Release);
         host.environment_reported = false;
         host.terminal_reported = false;
+        host.uosc_active = false;
         host.last_progress_emit = Instant::now();
         host.chrome.set_session(session);
         host.chrome.deactivate();
@@ -444,27 +637,62 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
                         host.gl_version.clone(),
                     );
                 }
+                if let Some(action) = crate::player::take_uosc_action(timer_session) {
+                    if action == "copyDiagnostics" {
+                        let report = crate::player::chrome_diagnostics(timer_session);
+                        host.area
+                            .clipboard(&gdk::SELECTION_CLIPBOARD)
+                            .set_text(&report);
+                    } else if action != "diagnostics" {
+                        let command = if action == "back" { "close".to_string() } else { action };
+                        let _ = timer_window.emit("movirune-player-command", command);
+                    }
+                }
                 if !host.chrome.is_active() {
                     if let Some(crate::player::UiStatus::State(snapshot)) =
                         crate::player::ui_status(timer_session)
                         && snapshot.first_frame
                     {
                         host.webview.set_visible(false);
-                        host.chrome.activate();
-                        host.chrome.sync(&snapshot);
-                        if let Some(position) = snapshot.position
-                            && let Some(duration) = snapshot.duration
-                            && duration > 0.0
-                        {
-                            let _ = timer_window.emit(
-                                "movirune-player-progress",
-                                serde_json::json!({
-                                    "position": position,
-                                    "duration": duration,
-                                    "paused": snapshot.paused,
-                                    "completed": position >= duration - duration.min(2.0).max(duration * 0.02),
-                                }),
-                            );
+                        if host.legacy_chrome {
+                            host.chrome.activate();
+                            host.chrome.sync(&snapshot);
+                        } else if !host.uosc_active {
+                            host.uosc_active = true;
+                            host.area.grab_focus();
+                        }
+                        if host.legacy_chrome {
+                            if let Some(position) = snapshot.position
+                                && let Some(duration) = snapshot.duration
+                                && duration > 0.0
+                            {
+                                let _ = timer_window.emit(
+                                    "movirune-player-progress",
+                                    serde_json::json!({
+                                        "position": position,
+                                        "duration": duration,
+                                        "paused": snapshot.paused,
+                                        "completed": position >= duration - duration.min(2.0).max(duration * 0.02),
+                                    }),
+                                );
+                                host.last_progress_emit = Instant::now();
+                            }
+                        } else if host.last_progress_emit.elapsed() >= Duration::from_secs(1) {
+                            crate::player::refresh_uosc_diagnostics(timer_session);
+                            if let Some(position) = snapshot.position
+                                && let Some(duration) = snapshot.duration
+                                && duration > 0.0
+                            {
+                                let _ = timer_window.emit(
+                                    "movirune-player-progress",
+                                    serde_json::json!({
+                                        "position": position,
+                                        "duration": duration,
+                                        "paused": snapshot.paused,
+                                        "completed": position >= duration - duration.min(2.0).max(duration * 0.02),
+                                    }),
+                                );
+                            }
                             host.last_progress_emit = Instant::now();
                         }
                     }
@@ -525,6 +753,7 @@ fn release_inner() {
             }
             host.chrome.deactivate();
             free_render_context(host);
+            host.uosc_active = false;
             host.session = 0;
             host.pending_update.store(false, Ordering::Release);
             host.area.hide();

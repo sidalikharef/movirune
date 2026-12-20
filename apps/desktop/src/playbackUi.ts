@@ -30,8 +30,9 @@ export function loadingPhase(input: {
   nativeState?: string;
   hasSnapshot: boolean;
   launchStage: LoadingStage;
-}): "failed" | "resolving" | "connecting" | "initializing" | "buffering" {
+}): "failed" | "resolving" | "connecting" | "initializing" | "buffering" | "reconnecting" {
   if (input.failed) return "failed";
+  if (input.nativeState === "reconnecting") return "reconnecting";
   if (!input.hasSnapshot) return input.launchStage === "resolving" ? "resolving" : "connecting";
   if (input.nativeState === "connecting") return "connecting";
   if (input.nativeState === "buffering" || input.nativeState === "stalled") return "buffering";

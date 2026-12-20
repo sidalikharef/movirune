@@ -1,0 +1,208 @@
+//! Bundled, pinned uosc assets and explicit libmpv configuration.
+//!
+//! The assets are embedded in the binary and materialized into a per-user
+//! temporary directory. Only the reviewed entry script and input bindings are
+//! loaded; mpv's automatic script loading and user configuration stay disabled.
+use std::{
+    fs, io,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
+
+const ASSETS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/uosc_assets.rs"));
+const TREE: &str = "uosc-d124c2c930d69446448022851373e00ae592390d";
+
+#[derive(Clone, Debug)]
+pub struct Runtime {
+    root: PathBuf,
+}
+
+impl Runtime {
+    fn entry(&self) -> PathBuf {
+        self.root.join("scripts/uosc/movirune-entry.lua")
+    }
+    fn input_conf(&self) -> PathBuf {
+        self.root.join("runtime/input.conf")
+    }
+    fn fonts_dir(&self) -> PathBuf {
+        self.root.join("fonts")
+    }
+}
+
+fn verify(root: &Path, relative: &str, expected: &[u8]) -> bool {
+    let path = root.join(relative);
+    let Ok(meta) = fs::symlink_metadata(&path) else {
+        return false;
+    };
+    if !meta.file_type().is_file() || meta.len() != expected.len() as u64 {
+        return false;
+    }
+    fs::read(path).is_ok_and(|bytes| bytes == expected)
+}
+
+fn write_asset(root: &Path, relative: &str, bytes: &[u8]) -> io::Result<()> {
+    let target = root.join(relative);
+    if verify(root, relative, bytes) {
+        return Ok(());
+    }
+    let parent = target
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid uosc asset path"))?;
+    fs::create_dir_all(parent)?;
+    if fs::symlink_metadata(parent).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "uosc runtime directory is a symbolic link",
+        ));
+    }
+    let temporary = parent.join(format!(
+        ".{}.{}.tmp",
+        target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("asset"),
+        std::process::id()
+    ));
+    match fs::remove_file(&temporary) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)
+        .and_then(|mut file| io::Write::write_all(&mut file, bytes))?;
+    fs::rename(temporary, target)
+}
+
+fn materialize() -> io::Result<Runtime> {
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("XDG_CACHE_HOME").map(|value| PathBuf::from(value).join("movirune"))
+        })
+        .or_else(|| {
+            std::env::var_os("HOME").map(|value| PathBuf::from(value).join(".cache/movirune"))
+        })
+        .unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("movirune-{}", unsafe { libc::getuid() }))
+        });
+    let root = base.join(TREE);
+    if fs::symlink_metadata(&root).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "uosc runtime directory is a symbolic link",
+        ));
+    }
+    fs::create_dir_all(&root)?;
+    let _ = fs::set_permissions(&root, fs::Permissions::from_mode(0o700));
+    for (relative, bytes) in ASSETS {
+        write_asset(&root, relative, bytes)?;
+    }
+    let runtime = Runtime { root };
+    for path in [runtime.entry(), runtime.input_conf(), runtime.fonts_dir()] {
+        if !path.exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "bundled uosc runtime is incomplete",
+            ));
+        }
+    }
+    Ok(runtime)
+}
+
+pub fn runtime() -> io::Result<Runtime> {
+    static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| materialize().map_err(|error| error.to_string()))
+        .clone()
+        .map_err(|message| io::Error::other(format!("bundled uosc unavailable: {message}")))
+}
+
+/// Explicitly configure libmpv to load only the bundled uosc release and
+/// bundled Movirune input bindings. Automatic script loading stays disabled.
+pub fn apply(options: &mut Vec<(String, String)>) -> io::Result<()> {
+    let runtime = runtime()?;
+    let mut set = |key: &str, value: String| {
+        if let Some(item) = options.iter_mut().find(|(name, _)| name == key) {
+            item.1 = value;
+        } else {
+            options.push((key.to_string(), value));
+        }
+    };
+    set("config", "no".to_string());
+    set("load-scripts", "no".to_string());
+    set("script", runtime.entry().to_string_lossy().to_string());
+    set(
+        "input-conf",
+        runtime.input_conf().to_string_lossy().to_string(),
+    );
+    set("input-default-bindings", "no".to_string());
+    set("input-vo-keyboard", "no".to_string());
+    set("input-media-keys", "no".to_string());
+    set("osc", "no".to_string());
+    set("osd-level", "1".to_string());
+    set("osd-bar", "no".to_string());
+    set("osd-on-seek", "no".to_string());
+    set(
+        "osd-fonts-dir",
+        runtime.fonts_dir().to_string_lossy().to_string(),
+    );
+    let controls = concat!(
+        "command:arrow_back:script-binding movirune/back?Back to title,",
+        "command:skip_previous:script-binding movirune/previous-episode?Previous episode,",
+        "command:skip_next:script-binding movirune/next-episode?Next episode,",
+        "gap,<video,audio>subtitles,<has_many_audio>audio,",
+        "command:swap_horiz:script-binding movirune/change-source?Change source,",
+        "command:list:script-binding movirune/episodes?Episodes,",
+        "command:live_tv:script-binding movirune/live-channels?Live TV,",
+        "space,command:more_vert:script-binding movirune/menu?More,fullscreen"
+    );
+    let colors = "foreground=c4b5fd,foreground_text=0b0a14,background=0b0a14,background_text=f5f2ff,curtain=0b0a14,window_border=0b0a14,match=7c5cff,success=a78bfa,error=ff6b7a";
+    let opacity = "controls=0.55,timeline=0.75,position=1,chapters=0.8,slider=0.9,slider_gauge=1,menu=1,submenu=0.4,border=1,title=1,tooltip=1,curtain=0.8";
+    let script_opts = format!(
+        concat!(
+            "uosc-color=\"{}\",uosc-opacity=\"{}\",uosc-controls=\"{}\",",
+            "uosc-timeline_heatmap=no,uosc-timeline_cache=yes,uosc-autohide=yes,",
+            "uosc-progress=windowed,uosc-top_bar=no-border,uosc-top_bar_controls=no,",
+            "uosc-disable_elements=\"window_border,idle_indicator,audio_indicator\",",
+            "uosc-menu_type_to_search=yes,uosc-pause_indicator=flash,",
+            "uosc-animation_duration=100,uosc-refine=text_width"
+        ),
+        colors, opacity, controls
+    );
+    set("script-opts", script_opts);
+    Ok(())
+}
+
+pub fn license_notice() -> &'static str {
+    "uosc 5.13.0 (d124c2c930d69446448022851373e00ae592390d), LGPL-2.1; Material Icons Round (Apache-2.0); ziggy helper binaries excluded"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_uosc_materializes_without_auto_scripts() {
+        let mut options = Vec::new();
+        apply(&mut options).expect("bundled uosc should materialize");
+        let get = |key: &str| {
+            options
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(get("load-scripts"), Some("no"));
+        assert_eq!(get("osc"), Some("no"));
+        assert_eq!(get("input-default-bindings"), Some("no"));
+        let script = get("script").expect("explicit bundle script");
+        assert!(script.ends_with("scripts/uosc/movirune-entry.lua"));
+        assert!(Path::new(script).is_file());
+        assert!(get("script-opts").unwrap().contains("uosc-color="));
+        assert!(Path::new(get("input-conf").unwrap()).is_file());
+    }
+}

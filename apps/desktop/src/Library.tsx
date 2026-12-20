@@ -156,8 +156,10 @@ export type PlayerStream = {
     programNext?: string;
     channelIndex?: number;
     channelCount?: number;
+    channels?: Array<{ name: string; current?: boolean }>;
     onChannelUp?: () => void;
     onChannelDown?: () => void;
+    onSelectChannel?: (index: number) => void;
     onOpenSource?: () => void;
   };
 };
@@ -1093,10 +1095,12 @@ export function Library({
       programNext: stream?.live?.programNext ?? "",
       channelIndex: stream?.live?.channelIndex ?? 0,
       channelCount: stream?.live?.channelCount ?? 0,
+      liveChannels: (stream?.live?.channels ?? []).map((channel, index) => ({ index, name: channel.name, current: Boolean(channel.current) })),
+      remoteSubtitles: (stream?.subtitles ?? (stream?.subtitle ? [stream.subtitle] : [])).map((subtitle) => ({ label: subtitle.label })),
       liveStatus: "",
     };
     void invoke("player_ui_info", { info }).catch(() => undefined);
-  }, [stream?.id, stream?.title, stream?.episode, stream?.episodes, stream?.live?.channelName, stream?.live?.programNow, stream?.live?.programNext, current, items]);
+  }, [stream?.id, stream?.title, stream?.episode, stream?.episodes, stream?.subtitles, stream?.subtitle, stream?.live?.channelName, stream?.live?.programNow, stream?.live?.programNext, stream?.live?.channels, current, items]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -1123,6 +1127,22 @@ export function Library({
         stream?.live?.onChannelDown?.();
       } else if (commandName === "loadSubtitle") {
         void command("loadSubtitle");
+      } else if (commandName === "syncProgress") {
+        const sample = lastNativeSnapshot.current ?? stateRef.current;
+        if (sample) saveProgress({ ...sample, position: lastKnownPosition.current ?? sample.position }, current, true);
+        say("Progress synchronized.");
+      } else if (commandName.startsWith("channel:")) {
+        const index = Number(commandName.slice("channel:".length));
+        if (Number.isInteger(index)) stream?.live?.onSelectChannel?.(index);
+      } else if (commandName.startsWith("remoteSubtitle:")) {
+        const index = Number(commandName.slice("remoteSubtitle:".length));
+        const subtitles = stream?.subtitles ?? (stream?.subtitle ? [stream.subtitle] : []);
+        const chosen = Number.isInteger(index) ? subtitles[index] : undefined;
+        if (chosen) {
+          void invoke<Playback | null>("load_subtitle_url", { url: chosen.url })
+            .then(() => subtitleMessage((chosen.label || "Remote subtitle") + " loaded."))
+            .catch(() => subtitleMessage("The remote subtitle could not be loaded. Check the source or choose another subtitle file."));
+        }
       } else if (commandName.startsWith("picture:")) {
         const mode = Number(commandName.slice("picture:".length));
         if ([0, 1, 2].includes(mode)) {
@@ -1619,6 +1639,12 @@ export function Library({
       ? Math.max(0, Math.min(100, (Math.max(displayPosition, buffered) / duration) * 100))
       : progressPercent;
   const nativeStateLabel = labelNativeState(state);
+  const loadingProgress =
+    duration && duration > 0 && buffered !== null && buffered >= 0
+      ? Math.max(0, Math.min(1, buffered / duration))
+      : p2pStatus && Number.isFinite(p2pStatus.progress) && p2pStatus.progress > 0 && p2pStatus.progress <= 1
+        ? p2pStatus.progress
+        : undefined;
   const showBufferingChip = bufferingIndicatorVisible(state);
   const showSeekingChip = seekIndicatorVisible(state, seeking !== undefined);
   function diagnosticsReport() {
@@ -1657,11 +1683,9 @@ export function Library({
           logo={logo}
           overview={overview}
           phase={loadingPhase}
-          detail={
-            playingError
-              ? errorMessage || status
-              : status || (stream?.p2p && p2pDetail ? p2pDetail : undefined)
-          }
+          detail={playingError ? errorMessage || "Playback failed." : undefined}
+          progress={playingError ? undefined : loadingProgress}
+          diagnostics={JSON.stringify(diagnosticsReport(), null, 2)}
           onCancel={() => {
             fail(false);
             setErrorMessage("");
