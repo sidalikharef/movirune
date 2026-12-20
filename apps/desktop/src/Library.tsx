@@ -277,6 +277,8 @@ export function Library({
   const seekPending = useRef<{ target: number; acknowledged: boolean }>();
   const seekTimer = useRef<number>();
   const seekTarget = useRef<number>();
+  const seekInFlight = useRef(false);
+  const queuedSeek = useRef<number>();
   const diagnosticsLog = useRef<string[]>([]);
   const lastActivity = useRef(0);
   const playerActiveRef = useRef(onPlayerActive);
@@ -336,6 +338,9 @@ export function Library({
       window.clearTimeout(seekTimer.current);
       seekTimer.current = undefined;
     }
+    seekRequestSeq.current += 1;
+    seekInFlight.current = false;
+    queuedSeek.current = undefined;
     seekTarget.current = undefined;
     seekPending.current = undefined;
     seek(undefined);
@@ -755,37 +760,51 @@ export function Library({
     const clamped = Math.max(0, Math.min(duration, target));
     seek(clamped);
     seekTarget.current = clamped;
-    if (seekTimer.current !== undefined) window.clearTimeout(seekTimer.current);
-    seekTimer.current = window.setTimeout(() => {
-      seekTimer.current = undefined;
-      const value = seekTarget.current;
-      if (value === undefined) return;
-      const session = expectedSession.current;
-      const token = ++seekRequestSeq.current;
-      seekPending.current = { target: value, acknowledged: false };
-      remember("seek request target=" + value.toFixed(2));
-      const seq = ++requestSeq.current;
-      void invoke<Playback | null>("playback", {
-        action: { seek: Math.floor(value) },
-        session,
+    if (seekInFlight.current) {
+      queuedSeek.current = clamped;
+      return;
+    }
+    sendSeek(clamped);
+  }
+  function sendSeek(value: number) {
+    const session = expectedSession.current;
+    const token = ++seekRequestSeq.current;
+    seekInFlight.current = true;
+    seekPending.current = { target: value, acknowledged: false };
+    remember("seek request target=" + value.toFixed(2));
+    const seq = ++requestSeq.current;
+    void invoke<Playback | null>("playback", {
+      action: { seek: Math.floor(value) },
+      session,
+    })
+      .then((next) => {
+        if (token !== seekRequestSeq.current) return;
+        if (queuedSeek.current !== undefined) return;
+        if (!next) return;
+        const fastCompleted = next.state !== "seeking";
+        if (fastCompleted) {
+          seekPending.current = undefined;
+          seekTarget.current = undefined;
+          seek(undefined);
+          remember("seek confirmed target=" + value.toFixed(2));
+        }
+        applySnapshot(next, seq, true);
       })
-        .then((next) => {
-          if (token !== seekRequestSeq.current || !next) return;
-          const fastCompleted = next.state !== "seeking";
-          if (fastCompleted) {
-            seekPending.current = undefined;
-            seekTarget.current = undefined;
-            seek(undefined);
-            remember("seek confirmed target=" + value.toFixed(2));
-          }
-          applySnapshot(next, seq, true);
-        })
-        .catch((error) => {
-          if (token !== seekRequestSeq.current) return;
-          clearSeek();
-          failPlayback(errorText(error, "Seeking failed. Retry the source."));
-        });
-    }, 70);
+      .catch((error) => {
+        if (token !== seekRequestSeq.current) return;
+        queuedSeek.current = undefined;
+        clearSeek();
+        failPlayback(errorText(error, "Seeking failed. Retry the source."));
+      })
+      .finally(() => {
+        if (token !== seekRequestSeq.current) return;
+        seekInFlight.current = false;
+        const queued = queuedSeek.current;
+        queuedSeek.current = undefined;
+        if (queued !== undefined && !failedRef.current) {
+          sendSeek(queued);
+        }
+      });
   }
   async function command(action: Control, media = current) {
     if (action === "stop") {
