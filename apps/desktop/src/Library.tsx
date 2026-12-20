@@ -4,6 +4,17 @@ import { Details } from "@movirune/ui";
 import { formatClock } from "./cinematic";
 import { PlaybackLoading } from "./PlaybackLoading";
 import {
+  bufferingIndicatorVisible,
+  canSeek,
+  derivedVisibilityPhase,
+  loadingOverlayVisible,
+  loadingPhase as uiLoadingPhase,
+  nativeStateLabel as labelNativeState,
+  seekIndicatorVisible,
+  snapshotBelongsToSession,
+  videoReady as isVideoReady,
+} from "./playbackUi";
+import {
   inactivityDelay,
   initialVisibility,
   reduceVisibility,
@@ -58,10 +69,15 @@ type Playback = {
   height: number | null;
   fps: number | null;
   dropped: number | null;
-  seekable?: boolean;
   bitrate?: number | null;
   audio_codec?: string | null;
   audio_device?: string | null;
+  first_frame?: boolean;
+  video_configured?: boolean;
+  seekable?: boolean | null;
+  cache_speed?: number | null;
+  error?: string | null;
+  diagnostics?: string[];
 };
 type Control =
   | { audioTrack: number }
@@ -106,7 +122,7 @@ type ScanState = {
   message: string;
 };
 type P2pStream = { infoHash: string; fileHint?: string; fileIdx?: number; trackers?: string[]; optIn: boolean };
-type P2pPlayResponse = { sessionId: string; fileName: string; fileSize: number; mediaExt: string };
+type P2pPlayResponse = { sessionId: string; playerSession?: number; fileName: string; fileSize: number; mediaExt: string };
 type P2pStatus = { sessionId: string; state: string; progress: number; downloadedBytes: number; uploadedBytes: number; totalBytes: number; downloadSpeed: number; uploadSpeed: number; peers: number; fileName: string; fileSize: number; error: string | null };
 export type PlayerStream = {
   id: string;
@@ -224,8 +240,9 @@ export function Library({
   });
   const [checking, check] = useState(false);
   const [failed, fail] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
   const [retryNonce, setRetryNonce] = useState(0);
-  const launchStartedAt = useRef(0);
+  const [launchStage, setLaunchStage] = useState<"resolving" | "connecting">("resolving");
   const [starting, setStarting] = useState<{ id: string; name: string }>();
   const [fullscreen, setFullscreen] = useState(false);
   const [visibility, dispatch] = useReducer(reduceVisibility, initialVisibility);
@@ -246,23 +263,34 @@ export function Library({
   const rootRef = useRef<HTMLElement>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   const hadState = useRef(false);
-  const pollMisses = useRef(0);
+  const failedRef = useRef(false);
+  const errorRef = useRef("");
+  const launchTokenRef = useRef(0);
+  const launchTaskRef = useRef<Promise<void>>(Promise.resolve());
+  const launchKeyRef = useRef<string>();
+  const activeNativeSession = useRef<number>();
+  const expectedSession = useRef<number>();
+  const launchDeadline = useRef(0);
+  const requestSeq = useRef(0);
+  const appliedSeq = useRef(0);
+  const seekRequestSeq = useRef(0);
+  const seekPending = useRef<{ target: number; acknowledged: boolean }>();
+  const seekTimer = useRef<number>();
+  const seekTarget = useRef<number>();
+  const diagnosticsLog = useRef<string[]>([]);
   const lastActivity = useRef(0);
   const playerActiveRef = useRef(onPlayerActive);
   playerActiveRef.current = onPlayerActive;
   stateRef.current = state;
   visibilityRef.current = visibility;
+  const videoReady = isVideoReady(state);
   const phase: PlaybackPhase = failed
     ? "error"
-    : state
-      ? state.buffering
+    : !state || !videoReady
+      ? starting || stream || current
         ? "loading"
-        : state.paused
-          ? "paused"
-          : "playing"
-      : starting || stream
-        ? "loading"
-        : "idle";
+        : "idle"
+      : derivedVisibilityPhase(state);
 
   useEffect(() => {
     if (isTauri())
@@ -275,72 +303,245 @@ export function Library({
     if (stream?.id) setCurrent(stream.id);
   }, [stream?.id]);
 
-  const streamLaunched = useRef<string>();
   const p2pSession = useRef<string>();
+  failedRef.current = failed;
+  errorRef.current = errorMessage;
+  stateRef.current = state;
+
+  function remember(label: string) {
+    const stamp = new Date().toISOString().slice(11, 23);
+    diagnosticsLog.current.push(stamp + " " + label);
+    if (diagnosticsLog.current.length > 80) diagnosticsLog.current = diagnosticsLog.current.slice(-80);
+  }
+  function errorText(error: unknown, fallback: string): string {
+    const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+    return (raw || fallback).replace(/https?:\/\/\S+/gi, "[source]").replace(/\/\/[^/@\s]+@/g, "//").slice(0, 240);
+  }
   function stopPeerSession() {
     const id = p2pSession.current;
     p2pSession.current = undefined;
     if (id) void invoke("p2p_stop", { sessionId: id }).catch(() => {});
     else void invoke("p2p_stop_all").catch(() => {});
   }
-  useEffect(() => {
-    const p2pHash = stream?.p2p?.infoHash;
-    const local = stream?.local;
-    if (!stream?.source && !p2pHash && !local) { streamLaunched.current = undefined; return; }
-    if (!isTauri()) return;
-    const launchKey = stream.id + ":" + retryNonce + ":" + (stream.source ?? (local ? "local:" + local.id + ":" + (local.external ? "external" : "embedded") : "p2p:" + p2pHash + ":" + (stream.p2p?.fileIdx ?? "") + ":" + (stream.p2p?.fileHint ?? "")));
-    launchStartedAt.current = Date.now();
-    if (streamLaunched.current === launchKey) return;
-    streamLaunched.current = launchKey;
-    fail(false);
-    setCurrent(stream.id);
+  async function stopNative(session = activeNativeSession.current) {
+    stopPeerSession();
+    if (session === undefined) return;
+    try {
+      await invoke("playback", { action: "stop", session });
+    } catch { /* already released */ }
+    if (activeNativeSession.current === session) activeNativeSession.current = undefined;
+  }
+  function clearSeek(clearTimer = true) {
+    if (clearTimer && seekTimer.current !== undefined) {
+      window.clearTimeout(seekTimer.current);
+      seekTimer.current = undefined;
+    }
+    seekTarget.current = undefined;
+    seekPending.current = undefined;
+    seek(undefined);
+  }
+  function failPlayback(message: string) {
+    remember("failure: " + message.replace(/https?:\/\/\S+/gi, "[source]").slice(0, 160));
+    const session = expectedSession.current;
+    expectedSession.current = undefined;
+    activeNativeSession.current = undefined;
+    if (session !== undefined) {
+      void stopNative(session);
+    } else {
+      stopPeerSession();
+    }
+    fail(true);
+    setErrorMessage(message);
+    say(message);
+    setStarting(undefined);
+    setLaunchStage("resolving");
+    set(null);
+    stateRef.current = null;
+    seek(undefined);
+    seekPending.current = undefined;
+    if (seekTimer.current !== undefined) {
+      window.clearTimeout(seekTimer.current);
+      seekTimer.current = undefined;
+    }
+    seekTarget.current = undefined;
+    setMenu(null);
+    setInfoOpen(false);
+  }
+  function resetPlayback() {
+    clearSeek();
+    hadState.current = false;
+    lastSave.current = undefined;
+    set(null);
+    stateRef.current = null;
+    setStarting(undefined);
+    setFullscreen(false);
+    setLaunchStage("resolving");
+    setCurrent(undefined);
     setP2pStatus(undefined);
-    setStarting({ id: stream.id, name: stream.title ?? stream.name });
-    say(local ? "Opening local media…" : p2pHash ? "Resolving torrent metadata…" : "Initializing native playback…");
-    if (local) {
-      void invoke<boolean>("play_local", {
-        id: local.id,
-        start: local.start ?? 0,
-        external: local.external ?? false,
-      }).catch(() => {
-        fail(true);
-        say("Unable to start this local file.");
-        setStarting(undefined);
-      });
-      return;
+    setMenu(null);
+    setInfoOpen(false);
+  }
+  function applySnapshot(next: Playback, seq: number, fromSeek = false) {
+    if (seq < appliedSeq.current) return false;
+    const expected = expectedSession.current;
+    if (expected === undefined) {
+      remember("ignored snapshot before session was active");
+      return false;
     }
-    if (p2pHash && stream.p2p) {
-      void invoke<P2pPlayResponse>("p2p_play", {
-        request: {
-          info_hash: p2pHash,
-          name: stream.title,
-          file_hint: stream.p2p.fileHint,
-          file_index: stream.p2p.fileIdx,
-          trackers: stream.p2p.trackers ?? [],
-          opt_in: stream.p2p.optIn,
-          start: stream.start ?? 0,
-          external,
-        },
-      }).then((response) => {
-        p2pSession.current = response.sessionId;
-        say("Torrent ready · starting native decoder…");
-        setStarting(undefined);
-      }).catch((error) => {
-        fail(true);
-        say(typeof error === "string" && error ? error.slice(0, 200) : "Unable to start the torrent stream.");
-        setStarting(undefined);
-      });
-      return;
+    const ownership = snapshotBelongsToSession(expected, next);
+    if (ownership === "stale") {
+      remember("ignored stale native snapshot session=" + next.session);
+      return false;
     }
-    void invoke<boolean>("play_stream", {
-      url: stream.source,
-      start: stream.start ?? 0,
-      external,
-    }).catch(() => {
-      fail(true);
-      say("Unable to start the selected stream.");
+    if (expected === undefined && next.session !== undefined && next.session !== 0) {
+      expectedSession.current = next.session;
+      activeNativeSession.current = next.session;
+    }
+    appliedSeq.current = seq;
+    const previous = stateRef.current;
+    stateRef.current = next;
+    set(next);
+    hadState.current = true;
+    if (!previous || previous.state !== next.state) {
+      remember("native state " + (next.state ?? "unknown"));
+    }
+    if (!previous) setStarting(undefined);
+    if (next.first_frame && !previous?.first_frame && typeof next.first_frame === "boolean") {
+      remember("first video frame presented");
       setStarting(undefined);
-    });
+    }
+    if (seekPending.current) {
+      if (next.state === "seeking") {
+        seekPending.current.acknowledged = true;
+      } else if (seekPending.current.acknowledged || fromSeek) {
+        const target = seekPending.current.target;
+        seekPending.current = undefined;
+        seekTarget.current = undefined;
+        seek(undefined);
+        remember("seek confirmed target=" + target.toFixed(2));
+      }
+    }
+    return true;
+  }
+
+  async function startEmbedded(streamValue: NonNullable<typeof stream>): Promise<void> {
+    const token = ++launchTokenRef.current;
+    const previousTask = launchTaskRef.current;
+    await previousTask.catch(() => undefined);
+    if (token !== launchTokenRef.current) return;
+    await stopNative();
+    if (token !== launchTokenRef.current) return;
+    const source = streamValue.source;
+    const p2pHash = streamValue.p2p?.infoHash;
+    const local = streamValue.local;
+    if (!source && !p2pHash && !local) return;
+    const key = streamValue.id + ":" + retryNonce + ":" + (source ?? (local ? "local:" + local.id : "p2p:" + p2pHash));
+    launchKeyRef.current = key;
+    expectedSession.current = undefined;
+    activeNativeSession.current = undefined;
+    appliedSeq.current = 0;
+    requestSeq.current = 0;
+    seekRequestSeq.current += 1;
+    clearSeek();
+    hadState.current = false;
+    lastSave.current = undefined;
+    fail(false);
+    setErrorMessage("");
+    set(null);
+    stateRef.current = null;
+    setCurrent(streamValue.id);
+    setP2pStatus(undefined);
+    setStarting({ id: streamValue.id, name: streamValue.title ?? streamValue.name });
+    setLaunchStage("resolving");
+    say(local ? "Opening local media…" : p2pHash ? "Resolving torrent metadata…" : "Resolving source…");
+    launchDeadline.current = Date.now() + (p2pHash ? 45000 : 25000);
+    remember("launch transport=" + (p2pHash ? "p2p" : local ? "local" : "https") + " resume=" + (streamValue.start ?? 0));
+    const cancelled = () => token !== launchTokenRef.current;
+    const watchdog = window.setTimeout(() => {
+      if (token !== launchTokenRef.current || expectedSession.current !== undefined) return;
+      launchTokenRef.current += 1;
+      void invoke("playback", { action: "stop" }).catch(() => undefined);
+      void invoke("p2p_stop_all").catch(() => undefined);
+      failPlayback(streamValue.p2p ? "Torrent metadata did not become available in time. Check the peer source or retry." : "The source did not start in time. Check the source or retry.");
+    }, p2pHash ? 45000 : 25000);
+    try {
+      let session = 0;
+      if (local) {
+        session = await invoke<number>("play_local", {
+          id: local.id,
+          start: local.start ?? 0,
+          external: local.external ?? false,
+        });
+        if (cancelled()) {
+          if (session) await invoke("playback", { action: "stop", session }).catch(() => undefined);
+          return;
+        }
+        activeNativeSession.current = session;
+        expectedSession.current = session;
+        setLaunchStage("connecting");
+        say("Connecting to local media…");
+      } else if (p2pHash && streamValue.p2p) {
+        const response = await invoke<P2pPlayResponse>("p2p_play", {
+          request: {
+            info_hash: p2pHash,
+            name: streamValue.title,
+            file_hint: streamValue.p2p.fileHint,
+            file_index: streamValue.p2p.fileIdx,
+            trackers: streamValue.p2p.trackers ?? [],
+            opt_in: streamValue.p2p.optIn,
+            start: streamValue.start ?? 0,
+            external,
+          },
+        });
+        if (cancelled()) {
+          stopPeerSession();
+          if (response.playerSession) {
+            await invoke("playback", { action: "stop", session: response.playerSession }).catch(() => undefined);
+          }
+          return;
+        }
+        p2pSession.current = response.sessionId;
+        session = response.playerSession ?? 0;
+        activeNativeSession.current = session;
+        expectedSession.current = session;
+        setLaunchStage("connecting");
+        say("Torrent ready · connecting native decoder…");
+      } else {
+        session = await invoke<number>("play_stream", {
+          url: streamValue.source,
+          start: streamValue.start ?? 0,
+          external,
+        });
+        if (cancelled()) {
+          if (session) await invoke("playback", { action: "stop", session }).catch(() => undefined);
+          return;
+        }
+        activeNativeSession.current = session;
+        expectedSession.current = session;
+        setLaunchStage("connecting");
+        say("Connecting to source…");
+      }
+      window.clearTimeout(watchdog);
+      remember("native session started");
+      if (session === 0) {
+        setStarting(undefined);
+      }
+    } catch (error) {
+      window.clearTimeout(watchdog);
+      if (cancelled()) return;
+      failPlayback(errorText(error, "Playback could not start. Retry or choose another source."));
+    }
+  }
+  // The launch effect is defined below after local helpers; stream changes start one embedded session.
+  useEffect(() => {
+    if (!stream) {
+      launchTokenRef.current += 1;
+      return;
+    }
+    if (!isTauri()) return;
+    expectedSession.current = undefined;
+    const task = startEmbedded(stream);
+    launchTaskRef.current = task.catch(() => undefined);
   }, [stream?.id, stream?.source, stream?.local?.id, stream?.local?.external, stream?.p2p?.infoHash, stream?.p2p?.fileHint, stream?.p2p?.fileIdx, stream?.start, external, retryNonce]);
 
   useEffect(() => {
@@ -428,7 +629,14 @@ export function Library({
   useEffect(
     () => () => {
       clearInactivity();
-      if (hadState.current) void invoke("playback", { action: "stop" }).catch(() => {});
+      launchTokenRef.current += 1;
+      if (seekTimer.current !== undefined) window.clearTimeout(seekTimer.current);
+      const session = activeNativeSession.current ?? expectedSession.current;
+      if (session !== undefined) {
+        void invoke("playback", { action: "stop", session }).catch(() => {});
+      } else {
+        void invoke("playback", { action: "stop" }).catch(() => {});
+      }
       const id = p2pSession.current;
       p2pSession.current = undefined;
       if (id) void invoke("p2p_stop", { sessionId: id }).catch(() => {});
@@ -491,126 +699,234 @@ export function Library({
     return () => clearInterval(t);
   }, [scan?.running, query]);
 
+  function videoReadyOf(sample: Playback | null | undefined): boolean {
+    return isVideoReady(sample);
+  }
+  function saveProgress(sample: Playback, media: string | undefined, force = false) {
+    if (!media || !sample.duration || sample.position === null) return;
+    const progress = {
+      position: Math.min(Math.floor(sample.duration), Math.floor(sample.position)),
+      duration: Math.floor(sample.duration),
+      completed:
+        sample.position >= sample.duration - Math.min(2, sample.duration * 0.02),
+    };
+    const last = lastSave.current;
+    const now = Date.now();
+    if (
+      !force &&
+      last &&
+      last.id === media &&
+      last.paused === sample.paused &&
+      !(progress.completed && !last.completed) &&
+      !(last.position !== progress.position && (now - last.at >= 10000 || progress.completed))
+    ) {
+      return;
+    }
+    lastSave.current = {
+      id: media,
+      position: progress.position,
+      paused: sample.paused,
+      at: now,
+      completed: progress.completed,
+    };
+    if (!stream) {
+      void invoke("local_media_progress", { id: media, ...progress }).catch(() => {
+        lastSave.current = undefined;
+        say("Local progress could not be saved.");
+      });
+    }
+    const name =
+      items.find((item) => item.id === media)?.name ??
+      stream?.title ??
+      stream?.name ??
+      "Local video";
+    onProgress?.(media, { name, ...progress });
+    if (progress.completed) void refresh();
+  }
+  function requestSeek(target: number) {
+    const sample = stateRef.current;
+    if (!sample) return;
+    if (sample.seekable === false || sample.duration === null || sample.duration <= 0) {
+      say("This source does not support seeking.");
+      return;
+    }
+    const duration = sample.duration;
+    if (!Number.isFinite(target) || duration <= 0 || !Number.isFinite(duration)) return;
+    const clamped = Math.max(0, Math.min(duration, target));
+    seek(clamped);
+    seekTarget.current = clamped;
+    if (seekTimer.current !== undefined) window.clearTimeout(seekTimer.current);
+    seekTimer.current = window.setTimeout(() => {
+      seekTimer.current = undefined;
+      const value = seekTarget.current;
+      if (value === undefined) return;
+      const session = expectedSession.current;
+      const token = ++seekRequestSeq.current;
+      seekPending.current = { target: value, acknowledged: false };
+      remember("seek request target=" + value.toFixed(2));
+      const seq = ++requestSeq.current;
+      void invoke<Playback | null>("playback", {
+        action: { seek: Math.floor(value) },
+        session,
+      })
+        .then((next) => {
+          if (token !== seekRequestSeq.current || !next) return;
+          const fastCompleted = next.state !== "seeking";
+          if (fastCompleted) {
+            seekPending.current = undefined;
+            seekTarget.current = undefined;
+            seek(undefined);
+            remember("seek confirmed target=" + value.toFixed(2));
+          }
+          applySnapshot(next, seq, true);
+        })
+        .catch((error) => {
+          if (token !== seekRequestSeq.current) return;
+          clearSeek();
+          failPlayback(errorText(error, "Seeking failed. Retry the source."));
+        });
+    }, 70);
+  }
   async function command(action: Control, media = current) {
+    if (action === "stop") {
+      const previous = stateRef.current;
+      if (previous && current) saveProgress(previous, current, true);
+      launchTokenRef.current += 1;
+      const session = expectedSession.current ?? activeNativeSession.current;
+      expectedSession.current = undefined;
+      activeNativeSession.current = undefined;
+      clearSeek();
+      if (session !== undefined) await stopNative(session);
+      else {
+        stopPeerSession();
+        await invoke("playback", { action: "stop" }).catch(() => undefined);
+      }
+      fail(false);
+      setErrorMessage("");
+      resetPlayback();
+      stream?.close();
+      return;
+    }
+    if (typeof action === "object" && "seek" in action) {
+      requestSeek(action.seek);
+      return;
+    }
+    if (action === "status") {
+      if (!isTauri() || failedRef.current) return;
+      const session = expectedSession.current;
+      if (session === undefined) return;
+      const seq = ++requestSeq.current;
+      try {
+        const next = await invoke<Playback | null>("playback", { action: "status", session });
+        if (next) {
+          if (applySnapshot(next, seq)) saveProgress(next, media);
+        }
+      } catch (error) {
+        failPlayback(errorText(error, "Playback failed. Retry or choose another source."));
+      }
+      return;
+    }
     check(true);
-    if (action === "stop") stopPeerSession();
     try {
-      if (action === "loadSubtitle" || action === "stop") subtitleMessage("");
+      if (action === "loadSubtitle") subtitleMessage("");
       if (typeof action === "object" && "volume" in action) {
         const nextSettings = { ...settings, volume: action.volume };
         setSettings(nextSettings);
         try { localStorage.setItem(settingsKey, JSON.stringify(nextSettings)); } catch { /* storage full */ }
       }
-      const next = await invoke<Playback | null>("playback", { action });
+      const session = expectedSession.current;
+      const seq = ++requestSeq.current;
+      const next = await invoke<Playback | null>("playback", { action, session });
       if (action === "fullscreen" && next) setFullscreen((value) => !value);
-      if (next && !stateRef.current) {
-        requestAnimationFrame(() =>
-          rootRef.current?.focus({ preventScroll: true }),
-        );
-      }
       if (next) {
-        hadState.current = true;
-        pollMisses.current = 0;
-        setStarting(undefined);
-      }
-      set(next);
-      fail(false);
-      const sample = next ?? stateRef.current;
-      if (media && sample?.duration && sample.position !== null) {
-        const progress = {
-          position: Math.min(
-            Math.floor(sample.duration),
-            Math.floor(sample.position),
-          ),
-          duration: Math.floor(sample.duration),
-          completed:
-            sample.position >=
-            sample.duration - Math.min(2, sample.duration * 0.02),
-        };
-        const last = lastSave.current;
-        const now = Date.now();
-        if (
-          !last ||
-          last.id !== media ||
-          !next ||
-          (typeof action === "object" && "seek" in action) ||
-          last.paused !== sample.paused ||
-          (progress.completed && !last.completed) ||
-          (last.position !== progress.position &&
-            (now - last.at >= 10000 || progress.completed))
-        ) {
-          lastSave.current = {
-            id: media,
-            position: progress.position,
-            paused: sample.paused,
-            at: now,
-            completed: progress.completed,
-          };
-          if (!stream)
-            void invoke("local_media_progress", { id: media, ...progress }).catch(() => {
-              lastSave.current = undefined;
-              say("Local progress could not be saved.");
-            });
-          const name =
-            items.find((item) => item.id === media)?.name ??
-            stream?.title ??
-            stream?.name ??
-            "Local video";
-          onProgress?.(media, { name, ...progress });
-          if (progress.completed || action === "stop") void refresh();
-        }
-      }
-      if (!next) {
-        if (action === "stop" || hadState.current || !stream) {
-          if (action === "status" && hadState.current && stream?.nextEpisode && autoplay && !autoAdvanced.current) {
-            autoAdvanced.current = true;
-            const advance = stream.nextEpisode;
-            stream.close();
-            setCurrent(undefined); seek(undefined); setStarting(undefined); setFullscreen(false);
-            hadState.current = false; lastSave.current = undefined;
-            window.setTimeout(() => advance(), 0);
-            return;
+        const applied = applySnapshot(next, seq);
+        if (applied) {
+          if (!hadState.current) {
+            requestAnimationFrame(() => rootRef.current?.focus({ preventScroll: true }));
           }
-          stopPeerSession();
-          stream?.close();
-          setCurrent(undefined);
-          seek(undefined);
-          setStarting(undefined);
-          setFullscreen(false);
-          hadState.current = false;
-          lastSave.current = undefined;
-        } else {
-          pollMisses.current += 1;
-          const timeout = stream?.p2p ? 45000 : 15000;
-          if (Date.now() - launchStartedAt.current > timeout) stopPeerSession();
+          saveProgress(next, media);
         }
       }
-      if (!next && action !== "status") say("Player closed.");
-      else if (!next && stream && Date.now() - launchStartedAt.current > (stream.p2p ? 45000 : 15000)) {
-        fail(true);
-        say(stream.p2p && p2pStatus?.error ? p2pStatus.error : "Playback did not start. Check the source or retry.");
-      } else if (next && !stateRef.current) say("");
-    } catch {
+    } catch (error) {
       if (action === "loadSubtitle") {
-        subtitleMessage(
-          "Choose a plain UTF-8 SRT under 1 MiB. Up to four files per session.",
-        );
+        subtitleMessage("Choose a plain UTF-8 SRT under 1 MiB. Up to four files per session.");
         return;
       }
-      fail(true);
-      say("Player unavailable. Retry or stop the player.");
+      failPlayback(errorText(error, "The player could not complete that action. Retry or stop playback."));
     } finally {
       check(false);
     }
   }
 
   useEffect(() => {
-    if (!linux || busy || checking) return;
-    if (!state && !stream && !current) return;
-    const delay = state ? (state.paused && !state.buffering ? 2500 : 1000) : 300;
-    const timer = setTimeout(() => void command("status"), delay);
-    return () => clearTimeout(timer);
-  }, [linux, busy, checking, state, current, stream]);
+    if (!isTauri() || failed) return;
+    if (!stream && !current) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      if (cancelled) return;
+      const session = expectedSession.current;
+      if (session === undefined) {
+        timer = window.setTimeout(() => void tick(), 250);
+        return;
+      }
+      const seq = ++requestSeq.current;
+      try {
+        const next = await invoke<Playback | null>("playback", { action: "status", session });
+        if (cancelled) return;
+        if (seq >= appliedSeq.current) {
+          if (next) {
+            if (applySnapshot(next, seq)) {
+              setStarting(undefined);
+              fail(false);
+              saveProgress(next, current);
+            }
+          } else if (expectedSession.current !== undefined) {
+            if (!hadState.current) {
+              if (Date.now() > launchDeadline.current) {
+                failPlayback("The source did not start in time. Check the source or retry.");
+                return;
+              }
+            } else {
+              expectedSession.current = undefined;
+              activeNativeSession.current = undefined;
+              stopPeerSession();
+              if (stream?.nextEpisode && autoplay && !autoAdvanced.current) {
+                autoAdvanced.current = true;
+                const advance = stream.nextEpisode;
+                stream.close();
+                resetPlayback();
+                window.setTimeout(() => advance(), 0);
+              } else {
+                resetPlayback();
+                stream?.close();
+                say("Playback ended.");
+              }
+              return;
+            }
+          }
+        }
+      } catch (error) {
+        if (cancelled) return;
+        failPlayback(errorText(error, "Playback failed. Retry or choose another source."));
+        return;
+      }
+      if (!cancelled) {
+        const sample = stateRef.current;
+        const delay = !videoReadyOf(sample)
+          ? 350
+          : sample?.state === "paused" || sample?.paused
+            ? 1800
+            : 800;
+        timer = window.setTimeout(() => void tick(), delay);
+      }
+    };
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [stream?.id, failed, retryNonce, current]);
 
   useEffect(() => {
     if (!state) return;
@@ -703,22 +1019,55 @@ export function Library({
       return;
     }
     playing(true);
-    setStarting({ id: entry.id, name: entry.name });
-    fail(false);
-    say("Resolving local source…");
-    try {
-      const start = entry.completed ? 0 : entry.position;
-      await invoke<boolean>("play_local", { id: entry.id, start, external });
+    const token = ++launchTokenRef.current;
+    expectedSession.current = undefined;
+    const previousTask = launchTaskRef.current;
+    const task = (async () => {
+      await previousTask.catch(() => undefined);
+      if (token !== launchTokenRef.current) return;
+      await stopNative();
+      if (token !== launchTokenRef.current) return;
+      expectedSession.current = undefined;
+      activeNativeSession.current = undefined;
+      appliedSeq.current = 0;
+      requestSeq.current = 0;
+      seekRequestSeq.current += 1;
+      clearSeek();
+      hadState.current = false;
+      lastSave.current = undefined;
+      fail(false);
+      setErrorMessage("");
+      set(null);
+      stateRef.current = null;
       setCurrent(entry.id);
-      say("Initializing decoder…");
-      await command("status", entry.id);
-    } catch {
-      fail(true);
-      say("Unable to play this local file.");
-    } finally {
-      setStarting(undefined);
-      playing(false);
-    }
+      setStarting({ id: entry.id, name: entry.name });
+      setLaunchStage("resolving");
+      say("Resolving local source…");
+      launchDeadline.current = Date.now() + 25000;
+      remember("launch transport=local resume=" + (entry.completed ? 0 : entry.position));
+      try {
+        const start = entry.completed ? 0 : entry.position;
+        const session = await invoke<number>("play_local", { id: entry.id, start, external });
+        if (token !== launchTokenRef.current) {
+          if (session) await invoke("playback", { action: "stop", session }).catch(() => undefined);
+          return;
+        }
+        activeNativeSession.current = session;
+        expectedSession.current = session;
+        setLaunchStage("connecting");
+        say("Connecting to local media…");
+      } catch (error) {
+        if (token !== launchTokenRef.current) return;
+        failPlayback(errorText(error, "Unable to play this local file."));
+      } finally {
+        if (token === launchTokenRef.current) {
+          setStarting(undefined);
+          playing(false);
+        }
+      }
+    })();
+    launchTaskRef.current = task.catch(() => undefined);
+    await task;
   }
 
   const autoResumed = useRef<string>();
@@ -828,14 +1177,15 @@ export function Library({
   const preferencesApplied = useRef(false);
   const autoAdvanced = useRef(false);
   async function retryPlayback() {
-    stopPeerSession();
-    await invoke("playback", { action: "stop" }).catch(() => undefined);
+    clearSeek();
     fail(false);
-    seek(undefined);
-    set(null);
-    setStarting({ id: stream?.id ?? current ?? "retry", name: stream?.title ?? stream?.name ?? "Playback" });
-    setP2pStatus(undefined);
-    setRetryNonce((value) => value + 1);
+    setErrorMessage("");
+    if (stream) {
+      setRetryNonce((value) => value + 1);
+    } else if (current) {
+      const entry = items.find((item) => item.id === current);
+      if (entry) await play(entry);
+    }
   }
   function changeSetting(patch: Partial<typeof settings>, action: Control) {
     const next = { ...settings, ...patch };
@@ -852,18 +1202,16 @@ export function Library({
     if (settings.subBackground !== undefined) actions.push({ subtitleBackground: settings.subBackground });
     if (settings.aspectMode !== undefined) actions.push({ aspectMode: settings.aspectMode });
     if (settings.audioDevice) actions.push({ audioDevice: settings.audioDevice });
-    if (actions.length) void (async () => { for (const action of actions) await invoke("playback", { action }).catch(() => undefined); })();
+    if (actions.length) void (async () => { for (const action of actions) await invoke("playback", { action, session: expectedSession.current }).catch(() => undefined); })();
   }
   useEffect(() => {
-    if (!state || settingsApplied.current) return;
+    if (!state || !videoReady || settingsApplied.current) return;
     settingsApplied.current = true;
     applyAppearance();
     if (settings.volume !== undefined && Math.abs((state.volume ?? 0) - settings.volume) > 1) void command({ volume: settings.volume });
   }, [state]);
   useEffect(() => {
-    if (!state || preferencesApplied.current || !state.tracks?.length) return;
-    const loaded = state.state === "playing" || state.state === "paused" || state.state === "seeking";
-    if (!loaded) return;
+    if (!state || !videoReady || preferencesApplied.current || !state.tracks?.length) return;
     preferencesApplied.current = true;
     const audio = state.tracks.filter((track) => track.kind === "audio");
     if (preferredAudio && !audio.some((track) => track.selected)) {
@@ -904,8 +1252,7 @@ export function Library({
     ? "BitTorrent P2P" + (p2pDetail ? " · " + p2pDetail : "")
     : stream?.local
       ? "Local media"
-      : stream?.source ??
-        stream?.provider ??
+      : stream?.provider ??
         (stream
           ? "HTTPS stream"
           : state?.embedded
@@ -914,22 +1261,59 @@ export function Library({
   const overview = stream?.overview;
   const backdrop = stream?.backdrop;
   const logo = stream?.logo;
-  const playingError = failed && !state;
-  const loadingLocal = !state && !stream && starting;
-  const loadingStream = !state && stream;
+  const playingError = failed;
+  const hasTarget = Boolean(stream || current);
+  const loadingLocal = !hasTarget && Boolean(starting);
+  const loadingStream = hasTarget && !state;
+  const showLoadingOverlay = loadingOverlayVisible(state, hasTarget, Boolean(starting), playingError);
   const duration = state?.duration ?? null;
   const position = state?.position ?? null;
+  const displayPosition = seeking ?? position;
   const buffered = state?.buffered ?? null;
+  const seekable = canSeek(state);
+  const nativePhase = state?.state ?? "";
+  const loadingPhase = uiLoadingPhase({
+    failed: playingError,
+    nativeState: nativePhase,
+    hasSnapshot: Boolean(state),
+    launchStage,
+  });
   const progressPercent =
-    duration && duration > 0 && position !== null
-      ? Math.max(0, Math.min(100, (position / duration) * 100))
+    duration && duration > 0 && displayPosition !== null
+      ? Math.max(0, Math.min(100, (displayPosition / duration) * 100))
       : 0;
   const bufferedPercent =
-    duration && duration > 0 && buffered !== null && position !== null
-      ? Math.max(0, Math.min(100, (Math.max(position, buffered) / duration) * 100))
+    duration && duration > 0 && buffered !== null && displayPosition !== null
+      ? Math.max(0, Math.min(100, (Math.max(displayPosition, buffered) / duration) * 100))
       : progressPercent;
+  const nativeStateLabel = labelNativeState(state);
+  const showBufferingChip = bufferingIndicatorVisible(state);
+  const showSeekingChip = seekIndicatorVisible(state, seeking !== undefined);
+  function diagnosticsReport() {
+    const sample = stateRef.current;
+    return {
+      source: stream?.p2p ? "p2p" : stream?.local ? "local" : stream ? "https" : "local-library",
+      transport: sample?.transport ?? null,
+      session: sample?.session ?? null,
+      expectedSession: expectedSession.current ?? null,
+      nativeState: sample?.state ?? "unavailable",
+      firstFrame: sample?.first_frame ?? null,
+      videoConfigured: sample?.video_configured ?? null,
+      paused: sample?.paused ?? null,
+      buffering: sample?.buffering ?? null,
+      seekable: sample?.seekable ?? null,
+      position: sample?.position ?? null,
+      duration: sample?.duration ?? null,
+      buffered: sample?.buffered ?? null,
+      cacheSpeed: sample?.cache_speed ?? null,
+      error: errorRef.current || sample?.error || null,
+      p2p: p2pStatus ? { state: p2pStatus.state, peers: p2pStatus.peers, speed: p2pStatus.downloadSpeed, error: p2pStatus.error } : null,
+      nativeDiagnostics: sample?.diagnostics ?? [],
+      frontendDiagnostics: diagnosticsLog.current.slice(-40),
+    };
+  }
 
-  if (loadingLocal || loadingStream || (playingError && stream)) {
+  if (showLoadingOverlay || playingError || loadingLocal || loadingStream) {
     return (
       <>
         <PlaybackLoading
@@ -939,24 +1323,26 @@ export function Library({
           backdrop={backdrop}
           logo={logo}
           overview={overview}
-          phase={
+          phase={loadingPhase}
+          detail={
             playingError
-              ? "failed"
-              : starting
-                ? "resolving"
-                : "initializing"
+              ? errorMessage || status
+              : status || (stream?.p2p && p2pDetail ? p2pDetail : undefined)
           }
-          detail={status || (stream?.p2p && p2pDetail ? p2pDetail : undefined)}
           onCancel={() => {
             fail(false);
+            setErrorMessage("");
             setStarting(undefined);
             void command("stop");
           }}
           onRetry={playingError ? () => void retryPlayback() : undefined}
-          onChangeSource={() => void command("stop")}
+          onChangeSource={
+            playingError && stream
+              ? () => leaveTo(stream.changeSource ?? stream.close)
+              : undefined
+          }
           onCopyDiagnostics={() => {
-            const report = { source: stream?.p2p ? "p2p" : stream?.local ? "local" : "https", state: stateRef.current?.state ?? "unavailable", transport: stateRef.current?.transport ?? null, p2p: p2pStatus ? { state: p2pStatus.state, peers: p2pStatus.peers, error: p2pStatus.error } : null, error: status };
-            void navigator.clipboard?.writeText(JSON.stringify(report, null, 2)).catch(() => undefined);
+            void navigator.clipboard?.writeText(JSON.stringify(diagnosticsReport(), null, 2)).catch(() => undefined);
           }}
         />
         <p role="status">{status}</p>
@@ -1114,10 +1500,10 @@ export function Library({
           }}
           onKeyDown={noteActivity}
         >
-          {state.buffering || state.state === "buffering" || state.state === "initializing" || state.state === "seeking" ? (
+          {showBufferingChip || showSeekingChip ? (
             <div className="player-buffer-chip" role="status">
               <span className="mv-spinner" aria-hidden="true" />
-              {state.state === "seeking" ? "Seeking…" : state.state === "initializing" ? "Opening media…" : "Buffering…"}
+              {showSeekingChip && !showBufferingChip ? "Seeking…" : "Buffering…"}
             </div>
           ) : null}
           <div
@@ -1145,8 +1531,7 @@ export function Library({
               </div>
               <div className="player-top-right">
                 <span className="player-state-chip">
-                  {fullscreen ? "Fullscreen" : "Windowed"} ·{" "}
-                  {state.buffering ? "Buffering" : state.paused ? "Paused" : "Playing"}
+                  {fullscreen ? "Fullscreen" : "Windowed"} · {nativeStateLabel}
                 </span>
                 <button
                   type="button"
@@ -1177,20 +1562,20 @@ export function Library({
             >
               <div className="player-timeline-row">
                 <span className="player-time" aria-label="Current position">
-                  {formatClock(seeking ?? position)}
+                  {formatClock(displayPosition)}
                 </span>
                 <div className="timeline">
                   <div className="timeline-track" aria-hidden="true">
                     <span className="timeline-buffered" style={{ width: bufferedPercent + "%" }} />
                     <span className="timeline-played" style={{ width: progressPercent + "%" }} />
                   </div>
-                  {duration !== null && state.seekable !== false ? (
+                  {seekable ? (
                     <input
                       aria-label="Seek in seconds"
                       type="range"
                       min="0"
-                      max={Math.floor(duration)}
-                      value={seeking ?? Math.floor(position ?? 0)}
+                      max={Math.floor(duration ?? 0)}
+                      value={Math.max(0, Math.min(Math.floor(duration ?? 0), Math.floor(displayPosition ?? 0)))}
                       onPointerDown={() => dispatch({ type: "seeking", active: true })}
                       onPointerUp={() => dispatch({ type: "seeking", active: false })}
                       onInput={(event) => {
@@ -1199,35 +1584,28 @@ export function Library({
                       }}
                       onChange={(event) => {
                         const target = +event.currentTarget.value;
-                        seek(undefined);
                         dispatch({ type: "seeking", active: false });
-                        void command({ seek: target });
+                        requestSeek(target);
                       }}
                     />
                   ) : (
-                    <span className="timeline-unknown" role="presentation" />
+                    <span className="timeline-unknown" role="presentation" title={state.seekable === false ? "This source does not support seeking." : "Duration is unavailable for this source."} />
                   )}
                 </div>
                 <span className="player-time right" aria-label="Remaining time">
-                  {duration !== null
-                    ? "-" + formatClock(Math.max(0, duration - (seeking ?? position ?? 0)))
+                  {duration !== null && displayPosition !== null
+                    ? "-" + formatClock(Math.max(0, duration - displayPosition))
                     : "–"}
                 </span>
               </div>
               <div className="player-status-row">
                 <span>
-                  {state.buffering
-                    ? "Buffering"
-                    : state.paused
-                      ? "Paused"
-                      : duration === null
-                        ? "Live or duration unavailable"
-                        : state.seekable === false
-                          ? "Live / non-seekable"
-                          : "Playing"}
+                  {nativeStateLabel}
+                  {!seekable && duration === null ? " · duration unavailable" : ""}
+                  {state.seekable === false ? " · seeking unavailable" : ""}
                 </span>
                 <span>
-                  {formatClock(position)} / {formatClock(duration)}
+                  {formatClock(displayPosition)} / {formatClock(duration)}
                 </span>
               </div>
               <div className="player-control-bar">
@@ -1237,13 +1615,13 @@ export function Library({
                       <Icon path={icons.prev} />
                     </button>
                   ) : null}
-                  <button type="button" className="player-icon" aria-label="Skip back 10 seconds" title="Skip back 10 seconds" onClick={() => void command({ seek: Math.max(0, Math.floor((position ?? 0) - 10)) })}>
+                  <button type="button" className="player-icon" disabled={!seekable} aria-label="Skip back 10 seconds" title={seekable ? "Skip back 10 seconds" : "This source does not support seeking"} onClick={() => requestSeek(Math.max(0, Math.floor((displayPosition ?? 0) - 10)))}>
                     <Icon path={icons.back10} />
                   </button>
                   <button type="button" className="player-icon primary-control" aria-label={state.paused ? "Play" : "Pause"} title={state.paused ? "Play (Space)" : "Pause (Space)"} onClick={() => void command("pause")}>
                     <Icon path={state.paused ? icons.play : icons.pause} />
                   </button>
-                  <button type="button" className="player-icon" aria-label="Skip forward 10 seconds" title="Skip forward 10 seconds" onClick={() => void command({ seek: Math.floor(Math.min((position ?? 0) + 10, duration ?? (position ?? 0) + 10)) })}>
+                  <button type="button" className="player-icon" disabled={!seekable} aria-label="Skip forward 10 seconds" title={seekable ? "Skip forward 10 seconds" : "This source does not support seeking"} onClick={() => requestSeek(Math.min(duration ?? (displayPosition ?? 0) + 10, (displayPosition ?? 0) + 10))}>
                     <Icon path={icons.forward10} />
                   </button>
                   {stream?.nextEpisode ? (
@@ -1380,11 +1758,17 @@ export function Library({
                   Source: sourceLabel,
                   ...(stream?.quality ? { Quality: stream.quality } : {}),
                   ...(state.session ? { Session: String(state.session) } : {}),
-                  State: state.state || "unknown",
+                  State: nativeStateLabel,
+                  "Native state": state.state || "unknown",
+                  "First video frame": typeof state.first_frame === "boolean" ? (state.first_frame ? "Presented" : "Not presented") : "Unknown",
+                  "Video output": state.video_configured ? "Configured" : "Not configured",
+                  Seekable: state.seekable === false ? "No" : state.seekable === true ? "Yes" : "Unknown",
+                  Session: String(state.session ?? "—"),
                   Transport: state.transport || (stream ? "https-loopback" : "local-file"),
                   "Audio output": state.ao || "Unknown",
                   "Audio device": state.audio_device || "Automatic",
-                  Buffered: formatClock(buffered),
+                  Buffered: buffered !== null ? buffered.toFixed(1) + " s" : "Unavailable",
+                  "Cache speed": state.cache_speed ? (state.cache_speed / 1024).toFixed(0) + " KiB/s" : "Unavailable",
                   Video: state.video || "Unknown",
                   "Video codec": state.video_codec || "Unknown",
                   "Pixel format": state.pixel_format || "Unknown",
@@ -1401,7 +1785,11 @@ export function Library({
                   "Frame rate": String(state.fps ?? "Unknown"),
                   "Display FPS": String(state.display_fps ?? "Unknown"),
                   "Dropped frames": String(state.dropped ?? "Unknown"),
+                  "Native events": (state.diagnostics ?? []).slice(-12).reverse().join(" · ") || "No events recorded",
                 }} />
+                <div className="actions">
+                  <button type="button" className="primary" onClick={() => { void navigator.clipboard?.writeText(JSON.stringify(diagnosticsReport(), null, 2)).catch(() => undefined); }}>Copy redacted diagnostics</button>
+                </div>
               </div>
             </aside>
           ) : null}
