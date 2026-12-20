@@ -9,6 +9,13 @@ mod addons;
 mod chrome;
 #[cfg(target_os = "linux")]
 mod p2p;
+#[cfg(not(target_os = "linux"))]
+mod player {
+    #[tauri::command]
+    pub fn player_ui_info(_info: serde_json::Value) -> Result<(), String> {
+        Ok(())
+    }
+}
 #[cfg(target_os = "linux")]
 mod player;
 #[cfg(not(target_os = "linux"))]
