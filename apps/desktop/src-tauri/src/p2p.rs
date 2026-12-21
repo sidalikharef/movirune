@@ -52,6 +52,30 @@ impl Drop for PendingGuard<'_> {
         }
     }
 }
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct P2pStartupTiming {
+    pub metadata_ms: u64,
+    pub peer_discovery_ms: u64,
+    pub first_media_bytes_ms: u64,
+    pub container_probe_ms: u64,
+    pub prefetch_ms: u64,
+    pub relay_start_ms: u64,
+    pub total_startup_ms: u64,
+    pub prefetch_target_bytes: u64,
+    pub prefetched_bytes: u64,
+}
+
+static LAST_STARTUP: Mutex<Option<P2pStartupTiming>> = Mutex::new(None);
+static LAST_STATUS: Mutex<Option<P2pStatus>> = Mutex::new(None);
+
+pub fn last_startup_timing() -> Option<P2pStartupTiming> {
+    LAST_STARTUP.lock().ok().and_then(|v| v.clone())
+}
+pub fn last_status_snapshot() -> Option<P2pStatus> {
+    LAST_STATUS.lock().ok().and_then(|v| v.clone())
+}
+
 struct P2pSession {
     id: String,
     session: Arc<Session>,
@@ -65,6 +89,7 @@ struct P2pSession {
     file_index: usize,
     probe: ContainerProbe,
     prefetch_bytes: u64,
+    startup: P2pStartupTiming,
     cancel: CancellationToken,
     directory: PathBuf,
     created_at: std::time::Instant,
@@ -119,6 +144,7 @@ pub struct P2pStatus {
     pub media_bitrate_bps: Option<f64>,
     pub container_required_bytes: u64,
     pub prefetched_bytes: u64,
+    pub startup: P2pStartupTiming,
     pub error: Option<String>,
 }
 
@@ -894,7 +920,7 @@ fn peer_summary(handle: &ManagedTorrent) -> String {
 }
 fn prefetch_target(
     probe: &ContainerProbe,
-    received: u64,
+    _received: u64,
     throughput_bytes_per_sec: f64,
     file_len: u64,
 ) -> u64 {
@@ -913,15 +939,18 @@ fn prefetch_target(
         };
         required.max(bytes_for_cushion.min(fill_budget))
     } else if throughput_bytes_per_sec > 0.0 {
-        // Without a parsable duration/bitrate, use a transfer-time cushion and a
-        // small fraction of the file, never a fixed multi-megabyte byte target
-        // as the sole readiness signal.
-        let fill_budget = (throughput_bytes_per_sec * 1.0).ceil() as u64;
-        let fraction = (file_len / 128).max(1);
+        // Without a parsable duration/bitrate, start as soon as container
+        // headers are available plus a tiny transfer cushion; libmpv/librqbit
+        // continue buffering in the background. This avoids blocking startup on a
+        // large fixed prefix for big files.
+        let fill_budget = if throughput_bytes_per_sec > 0.0 {
+            (throughput_bytes_per_sec * 0.75).ceil() as u64
+        } else {
+            256 * 1024
+        };
         required
             .max(fill_budget)
-            .max(received.saturating_div(100).min(fraction))
-            .min(required.saturating_add(fraction).max(required))
+            .min(required.saturating_add(2 * 1024 * 1024))
     } else {
         required.max((file_len / 128).max(1))
     };
@@ -960,7 +989,13 @@ impl P2pManager {
         let Ok(map) = self.sessions.lock() else {
             return vec![];
         };
-        map.values().map(|session| session.status()).collect()
+        let statuses: Vec<P2pStatus> = map.values().map(|session| session.status()).collect();
+        if let Some(last) = statuses.first().cloned()
+            && let Ok(mut slot) = LAST_STATUS.lock()
+        {
+            *slot = Some(last);
+        }
+        statuses
     }
     pub async fn stop(&self, id: &str) {
         let session = self.sessions.lock().ok().and_then(|mut map| map.remove(id));
@@ -986,6 +1021,7 @@ impl P2pManager {
         options: StartOptions,
         base_dir: &Path,
     ) -> Result<(String, String, u64, String), String> {
+        let started = std::time::Instant::now();
         if self.has_session() {
             return Err(
                 "Another peer-to-peer playback session is active. Stop it first.".to_string(),
@@ -1049,9 +1085,11 @@ impl P2pManager {
             disable_local_service_discovery: true,
             ..Default::default()
         };
+        let session_create_started = std::time::Instant::now();
         let session = Session::new_with_opts(directory.clone(), session_options)
             .await
             .map_err(|error| with_detail("Torrent session could not start", error))?;
+        let session_create_ms = session_create_started.elapsed().as_millis() as u64;
         let peers = (!options.initial_peers.is_empty()).then(|| options.initial_peers.clone());
         let peer_opts = PeerConnectionOptions {
             connect_timeout: Some(Duration::from_secs(12)),
@@ -1088,6 +1126,7 @@ impl P2pManager {
             peer_limit: Some(MAX_PEERS),
             ..Default::default()
         };
+        let metadata_started = std::time::Instant::now();
         let listed = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err("Torrent session was cancelled.".to_string()),
@@ -1098,6 +1137,7 @@ impl P2pManager {
                 .map_err(|_| "Torrent metadata resolution timed out. queued=0 connecting=0 connected=0 transferring=0".to_string())?
                 .map_err(|error| with_detail("Torrent metadata could not be resolved", error))?,
         };
+        let metadata_ms = metadata_started.elapsed().as_millis() as u64;
         if cancel.is_cancelled() {
             return Err("Torrent session was cancelled.".to_string());
         }
@@ -1155,6 +1195,7 @@ impl P2pManager {
             peer_limit: Some(MAX_PEERS),
             ..Default::default()
         };
+        let add_started = std::time::Instant::now();
         let response = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err("Torrent session was cancelled.".to_string()),
@@ -1163,6 +1204,7 @@ impl P2pManager {
                 Some(add_options),
             ) => result.map_err(|error| with_detail("Torrent media session could not start", error))?,
         };
+        let add_media_ms = add_started.elapsed().as_millis() as u64;
         let handle = response
             .into_handle()
             .ok_or_else(|| "Torrent media session was not created.".to_string())?;
@@ -1171,6 +1213,7 @@ impl P2pManager {
         // duration/bitrate, then prefetch just enough playable cushion for the
         // measured transfer speed. All data remains disk-backed; probe memory is
         // bounded to the head/tail windows above.
+        let stream_open_started = std::time::Instant::now();
         let mut probe = tokio::select! {
             biased;
             _ = cancel.cancelled() => {
@@ -1188,6 +1231,8 @@ impl P2pManager {
                 }
             }
         };
+        let stream_open_ms = stream_open_started.elapsed().as_millis() as u64;
+        let container_probe_started = std::time::Instant::now();
         let probe_info = match probe_container(&mut probe, file_len, &media_ext, &cancel).await {
             Ok(info) => info,
             Err(error) => {
@@ -1195,7 +1240,8 @@ impl P2pManager {
                 return Err(format!("{error} {}", peer_summary(&handle)));
             }
         };
-        let started = std::time::Instant::now();
+        let container_probe_ms = container_probe_started.elapsed().as_millis() as u64;
+        let prefetch_started = std::time::Instant::now();
         let contiguous = probe_info.header_bytes.min(file_len);
         let mut prefetched_contiguous = contiguous;
         if contiguous < file_len
@@ -1209,8 +1255,9 @@ impl P2pManager {
         let mut buffer = vec![0u8; READ_CHUNK];
         let mut target = prefetch_target(&probe_info, contiguous, 0.0, file_len);
         let mut sampled = false;
+        let mut first_media_bytes_ms: u64 = 0;
         while prefetched_contiguous < target && prefetched_contiguous < file_len {
-            if started.elapsed() > PROBE_STARTUP {
+            if prefetch_started.elapsed() > PROBE_STARTUP {
                 let _ = session.delete(handle.info_hash().into(), false).await;
                 return Err(format!(
                     "Torrent peers did not supply enough playable media within the bounded startup allowance ({:.1} MiB buffered, target {:.1} MiB; container={} duration={:?}s). {}",
@@ -1232,8 +1279,11 @@ impl P2pManager {
             if read == 0 {
                 break;
             }
+            if first_media_bytes_ms == 0 {
+                first_media_bytes_ms = prefetch_started.elapsed().as_millis() as u64;
+            }
             prefetched_contiguous = prefetched_contiguous.saturating_add(read as u64);
-            let elapsed = started.elapsed().as_secs_f64().max(0.01);
+            let elapsed = prefetch_started.elapsed().as_secs_f64().max(0.01);
             if elapsed >= 0.20 || prefetched_contiguous >= target {
                 let throughput = prefetched_contiguous.saturating_sub(contiguous) as f64 / elapsed;
                 target = prefetch_target(&probe_info, prefetched_contiguous, throughput, file_len);
@@ -1250,6 +1300,7 @@ impl P2pManager {
                 "The torrent contains no readable media data for the selected file.".to_string(),
             );
         }
+        let relay_started = std::time::Instant::now();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .map_err(|_| "Local media capability server could not start.".to_string())?;
@@ -1274,6 +1325,22 @@ impl P2pManager {
             )
             .await;
         });
+        let relay_start_ms = relay_started.elapsed().as_millis() as u64;
+        let prefetch_ms = prefetch_started.elapsed().as_millis() as u64;
+        let startup = P2pStartupTiming {
+            metadata_ms,
+            peer_discovery_ms: session_create_ms
+                .saturating_add(add_media_ms)
+                .saturating_add(stream_open_ms),
+            first_media_bytes_ms,
+            container_probe_ms,
+            prefetch_ms,
+            relay_start_ms,
+            total_startup_ms: started.elapsed().as_millis() as u64,
+            prefetch_target_bytes: target,
+            prefetched_bytes: prefetched_contiguous,
+        };
+        let startup_for_store = startup.clone();
         let entry = Arc::new(P2pSession {
             id: id.clone(),
             session,
@@ -1287,11 +1354,15 @@ impl P2pManager {
             file_index: file_id,
             probe: probe_info,
             prefetch_bytes: prefetched_contiguous,
+            startup,
             cancel,
             directory,
             created_at: std::time::Instant::now(),
             first_data_at: Mutex::new(None),
         });
+        if let Ok(mut slot) = LAST_STARTUP.lock() {
+            *slot = Some(startup_for_store);
+        }
         self.sessions
             .lock()
             .map_err(|_| "Torrent manager unavailable.".to_string())?
@@ -1399,6 +1470,7 @@ impl P2pSession {
             media_bitrate_bps: self.probe.bitrate_bps,
             container_required_bytes: self.probe.container_required_bytes,
             prefetched_bytes: self.prefetch_bytes,
+            startup: self.startup.clone(),
             error: stats.error,
         }
     }

@@ -271,6 +271,7 @@ struct Shared {
     ended: bool,
     failed: Option<String>,
     first_frame: bool,
+    first_frame_at: Option<Instant>,
     video_configured: bool,
     video_width: u64,
     video_height: u64,
@@ -368,6 +369,8 @@ pub struct Snapshot {
     pub panscan: Option<f64>,
     pub video_zoom: Option<f64>,
     pub cache_speed: Option<f64>,
+    pub startup_ms: Option<u64>,
+    pub first_frame_ms: Option<u64>,
     pub error: Option<String>,
     pub diagnostics: Vec<String>,
 }
@@ -919,7 +922,9 @@ impl Engine {
                 ));
             }
         }
+        let init_started = Instant::now();
         let init_code = unsafe { ffi::mpv_initialize(handle.0) };
+        let decoder_init_ms = init_started.elapsed().as_millis();
         if init_code < 0 {
             unsafe { ffi::mpv_terminate_destroy(handle.0) };
             return Err("Native player could not be initialized.".into());
@@ -939,6 +944,7 @@ impl Engine {
             ended: false,
             failed: None,
             first_frame: false,
+            first_frame_at: None,
             video_configured: false,
             video_width: 0,
             video_height: 0,
@@ -964,7 +970,7 @@ impl Engine {
         log_event(
             &mut shared,
             format!(
-                "engine-created session={session} transport={transport} uosc={}",
+                "engine-created session={session} transport={transport} uosc={} decoder_init_ms={decoder_init_ms}",
                 if movirune_mpv::uosc_disabled() {
                     "disabled"
                 } else {
@@ -1288,6 +1294,10 @@ impl Engine {
         let gl_version = shared.gl_version.clone();
         let observed_width = shared.video_width;
         let observed_height = shared.video_height;
+        let startup_ms = Some(shared.started_at.elapsed().as_millis() as u64);
+        let first_frame_ms = shared
+            .first_frame_at
+            .map(|value| value.duration_since(shared.started_at).as_millis() as u64);
         drop(shared);
         Outcome::State(Box::new(Snapshot {
             embedded: true,
@@ -1342,6 +1352,8 @@ impl Engine {
             panscan: unsafe { get_double(handle, "panscan") },
             video_zoom: unsafe { get_double(handle, "video-zoom") },
             cache_speed: unsafe { get_double(handle, "cache-speed") },
+            startup_ms,
+            first_frame_ms,
             error,
             diagnostics,
         }))
@@ -2014,16 +2026,18 @@ pub fn report_frame_presented(session: u64, width: i32, height: i32) {
         && !state.audio_only
     {
         state.first_frame = true;
+        state.first_frame_at = Some(Instant::now());
         let (video_width, video_height, draws, updates) = (
             state.video_width,
             state.video_height,
             state.surface_draws,
             state.surface_updates,
         );
+        let startup_ms = state.started_at.elapsed().as_millis();
         log_event(
             &mut state,
             format!(
-                "first-video-frame-presented size={width}x{height} width={video_width} height={video_height} draws={draws} updates={updates}"
+                "first-video-frame-presented startup_ms={startup_ms} size={width}x{height} width={video_width} height={video_height} draws={draws} updates={updates}"
             ),
         );
     }
@@ -2232,6 +2246,28 @@ pub fn refresh_uosc_diagnostics(session: u64) {
         .join("\n");
     let _ = unsafe { set_property(handle, "user-data/movirune/diagnostics", &lines) };
 }
+
+pub fn uosc_ready(session: u64) -> bool {
+    let Some(handle) = ACTIVE.lock().ok().and_then(|slot| {
+        slot.as_ref()
+            .filter(|live| live.engine.session == session)
+            .map(|live| live.engine.handle)
+    }) else {
+        return false;
+    };
+    unsafe { get_string(handle, "user-data/movirune/uosc_ready") }.is_some_and(|v| v.trim() == "1")
+}
+
+pub fn uosc_error(session: u64) -> Option<String> {
+    let handle = ACTIVE.lock().ok().and_then(|slot| {
+        slot.as_ref()
+            .filter(|live| live.engine.session == session)
+            .map(|live| live.engine.handle)
+    })?;
+    let value = unsafe { get_string(handle, "user-data/movirune/uosc_error") }?;
+    let value = value.trim().to_string();
+    if value.is_empty() { None } else { Some(value) }
+}
 pub fn take_uosc_action(session: u64) -> Option<String> {
     let handle = ACTIVE.lock().ok().and_then(|slot| {
         slot.as_ref()
@@ -2385,12 +2421,44 @@ pub fn chrome_diagnostics(session: u64) -> String {
         }))
         .unwrap_or_else(|_| "{}".to_string());
     };
+    let p2p = crate::p2p::last_status_snapshot();
+    let p2p_startup = crate::p2p::last_startup_timing();
     let report = serde_json::json!({
         "media": {
             "title": meta.title,
             "episode": meta.subtitle,
             "live": meta.live,
             "transport": snapshot.transport,
+        },
+        "startupMs": {
+            "total": snapshot.startup_ms,
+            "firstFrame": snapshot.first_frame_ms,
+            "p2pMetadata": p2p_startup.as_ref().map(|s| s.metadata_ms),
+            "p2pPeerDiscovery": p2p_startup.as_ref().map(|s| s.peer_discovery_ms),
+            "p2pFirstMediaBytes": p2p_startup.as_ref().map(|s| s.first_media_bytes_ms),
+            "p2pContainerProbe": p2p_startup.as_ref().map(|s| s.container_probe_ms),
+            "p2pPrefetch": p2p_startup.as_ref().map(|s| s.prefetch_ms),
+            "p2pRelayStart": p2p_startup.as_ref().map(|s| s.relay_start_ms),
+            "p2pTotal": p2p_startup.as_ref().map(|s| s.total_startup_ms),
+        },
+        "network": {
+            "downloadSpeedBytesPerSec": p2p.as_ref().map(|s| s.download_speed),
+            "peersConnected": p2p.as_ref().map(|s| s.peers_connected),
+            "peersQueued": p2p.as_ref().map(|s| s.peers_queued),
+            "peersConnecting": p2p.as_ref().map(|s| s.peers_connecting),
+            "prefetchedBytes": p2p.as_ref().map(|s| s.prefetched_bytes),
+            "cacheUsageBytes": p2p.as_ref().map(|s| s.cache_usage_bytes),
+            "bufferedSeconds": snapshot.buffered,
+        },
+        "decoder": {
+            "videoCodec": snapshot.video_codec,
+            "hwdec": snapshot.hw,
+            "pixelFormat": snapshot.pixel_format,
+            "audioCodec": snapshot.audio_codec,
+            "audioOutput": snapshot.ao,
+            "width": snapshot.width,
+            "height": snapshot.height,
+            "fps": snapshot.fps,
         },
         "native": {
             "session": snapshot.session,
@@ -2413,17 +2481,8 @@ pub fn chrome_diagnostics(session: u64) -> String {
             "cacheSpeed": snapshot.cache_speed,
             "speed": snapshot.speed,
             "volume": snapshot.volume,
-            "hardwareDecoding": snapshot.hw,
-            "videoCodec": snapshot.video_codec,
-            "pixelFormat": snapshot.pixel_format,
-            "audioCodec": snapshot.audio_codec,
-            "width": snapshot.width,
-            "height": snapshot.height,
-            "fps": snapshot.fps,
-            "displayFps": snapshot.display_fps,
             "droppedFrames": snapshot.dropped,
             "bitrate": snapshot.bitrate,
-            "audioOutput": snapshot.ao,
             "audioDevice": snapshot.audio_device,
             "error": snapshot.error,
         },

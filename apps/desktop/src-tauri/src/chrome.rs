@@ -1733,12 +1733,22 @@ fn rebuild_settings(
             popover.popup();
         });
     }
+    let quality = button("Quality / source", "mv-native-btn");
+    {
+        let window = window.clone();
+        let settings_popover = settings_popover.clone();
+        quality.connect_clicked(move |_| {
+            settings_popover.popdown();
+            emit(&window, "quality");
+        });
+    }
     let source = button("Change source", "mv-native-btn");
     {
         let window = window.clone();
         source.connect_clicked(move |_| emit(&window, "changeSource"));
     }
     advanced.pack_start(&diagnostics, false, false, 0);
+    advanced.pack_start(&quality, false, false, 0);
     advanced.pack_start(&source, false, false, 0);
     content.pack_start(&advanced, false, false, 0);
     let _ = (session, latest);
@@ -1753,7 +1763,143 @@ fn rebuild_diagnostics(content: &GtkBox, session: &Rc<Cell<u64>>) {
         false,
         0,
     );
-    let report = Rc::new(RefCell::new(player::chrome_diagnostics(session.get())));
+    let raw = player::chrome_diagnostics(session.get());
+    let parsed: serde_json::Value =
+        serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({"raw": raw}));
+    let startup = parsed.get("startupMs").cloned().unwrap_or_default();
+    let network = parsed.get("network").cloned().unwrap_or_default();
+    let decoder = parsed.get("decoder").cloned().unwrap_or_default();
+    let native = parsed.get("native").cloned().unwrap_or_default();
+    let summary = format!(
+        "Startup total: {} ms\nFirst frame: {} ms\nP2P total: {} ms (metadata {} / peer+open {} / first bytes {} / probe {} / prefetch {} / relay {})\n\nDownload: {} B/s\nPeers connected: {} (queued {} connecting {})\nBuffered: {} s\nPrefetched: {} B\n\nDecoder: {}  hwdec={}  {}x{} @ {} fps\nAudio: {} / {}\nState: {}  paused={} buffering={}\n\nRaw diagnostics are included below (Copy copies full redacted report).",
+        startup
+            .get("total")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("firstFrame")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("p2pTotal")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("p2pMetadata")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("p2pPeerDiscovery")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("p2pFirstMediaBytes")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("p2pContainerProbe")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("p2pPrefetch")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("p2pRelayStart")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        network
+            .get("downloadSpeedBytesPerSec")
+            .and_then(|v| v.as_f64())
+            .map(|v| format!("{v:.0}"))
+            .unwrap_or_else(|| "-".into()),
+        network
+            .get("peersConnected")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        network
+            .get("peersQueued")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        network
+            .get("peersConnecting")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        network
+            .get("bufferedSeconds")
+            .and_then(|v| v.as_f64())
+            .map(|v| format!("{v:.2}"))
+            .unwrap_or_else(|| "-".into()),
+        network
+            .get("prefetchedBytes")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        decoder
+            .get("videoCodec")
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("-"),
+        decoder
+            .get("hwdec")
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("-"),
+        decoder
+            .get("width")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        decoder
+            .get("height")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        decoder
+            .get("fps")
+            .and_then(|v| v.as_f64())
+            .map(|v| format!("{v:.2}"))
+            .unwrap_or_else(|| "-".into()),
+        decoder
+            .get("audioCodec")
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("-"),
+        decoder
+            .get("audioOutput")
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("-"),
+        native.get("state").and_then(|v| v.as_str()).unwrap_or("-"),
+        native
+            .get("paused")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        native
+            .get("buffering")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+    );
+    let summary_label = label(&summary, "mv-diagnostic-text");
+    summary_label.set_line_wrap(true);
+    summary_label.set_line_wrap_mode(pango::WrapMode::WordChar);
+    summary_label.set_xalign(0.0);
+    summary_label.set_selectable(true);
+    content.pack_start(&summary_label, false, false, 0);
+
+    let report = Rc::new(RefCell::new(raw));
     let text = label(&report.borrow(), "mv-diagnostic-text");
     text.set_line_wrap(true);
     text.set_line_wrap_mode(pango::WrapMode::WordChar);
@@ -1761,8 +1907,8 @@ fn rebuild_diagnostics(content: &GtkBox, session: &Rc<Cell<u64>>) {
     text.set_selectable(false);
     let scroller = ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
     scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
-    scroller.set_min_content_height(320);
-    scroller.set_min_content_width(380);
+    scroller.set_min_content_height(220);
+    scroller.set_min_content_width(420);
     scroller.add(&text);
     content.pack_start(&scroller, true, true, 0);
     let copy = button("Copy redacted diagnostics", "mv-native-btn");

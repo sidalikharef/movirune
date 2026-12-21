@@ -127,12 +127,22 @@ pub fn runtime() -> io::Result<Runtime> {
 /// Explicitly configure libmpv to load only the bundled uosc release and
 /// bundled Movirune input bindings. Automatic script loading stays disabled.
 pub fn uosc_disabled() -> bool {
-    std::env::var("MOVIRUNE_DISABLE_UOSC")
+    // Default off: uosc script loading is opt-in. Alpha acceptance requires proven
+    // native GTK controls and uosc startup regressions can leave no controls.
+    if let Ok(value) = std::env::var("MOVIRUNE_DISABLE_UOSC")
+        && matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    {
+        return true;
+    }
+    !std::env::var("MOVIRUNE_ENABLE_UOSC")
         .ok()
         .is_some_and(|value| {
             matches!(
                 value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes"
+                "1" | "true" | "yes" | "on"
             )
         })
 }

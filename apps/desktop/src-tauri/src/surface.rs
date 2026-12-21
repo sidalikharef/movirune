@@ -53,6 +53,7 @@ struct Host {
     terminal_reported: bool,
     uosc_active: bool,
     legacy_chrome: bool,
+    first_frame_seen_at: Option<Instant>,
     last_progress_emit: Instant,
 }
 
@@ -531,6 +532,7 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
                 terminal_reported: false,
                 uosc_active: false,
                 legacy_chrome: std::env::var("MOVIRUNE_LEGACY_CHROME").ok().as_deref() == Some("1"),
+                first_frame_seen_at: None,
                 last_progress_emit: Instant::now(),
             });
         });
@@ -554,6 +556,7 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
         host.environment_reported = false;
         host.terminal_reported = false;
         host.uosc_active = false;
+        host.first_frame_seen_at = None;
         host.last_progress_emit = Instant::now();
         host.chrome.set_session(session);
         host.chrome.deactivate();
@@ -685,33 +688,52 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
                 if !host.chrome.is_active() {
                     if let Some(crate::player::UiStatus::State(snapshot)) =
                         crate::player::ui_status(timer_session)
-                        && snapshot.first_frame
                     {
-                        host.webview.set_visible(false);
-                        if host.legacy_chrome {
-                            host.chrome.activate();
-                            host.chrome.sync(&snapshot);
-                        } else if !host.uosc_active {
-                            host.uosc_active = true;
-                            host.area.grab_focus();
+                        if snapshot.first_frame {
+                            host.webview.set_visible(false);
                         }
-                        if host.legacy_chrome {
-                            if let Some(position) = snapshot.position
-                                && let Some(duration) = snapshot.duration
-                                && duration > 0.0
-                            {
-                                let _ = timer_window.emit(
-                                    "movirune-player-progress",
-                                    serde_json::json!({
-                                        "position": position,
-                                        "duration": duration,
-                                        "paused": snapshot.paused,
-                                        "completed": position >= duration - duration.min(2.0).max(duration * 0.02),
-                                    }),
-                                );
-                                host.last_progress_emit = Instant::now();
+                        let uosc_ready = crate::player::uosc_ready(timer_session);
+                        let uosc_error = crate::player::uosc_error(timer_session);
+                        if snapshot.first_frame && host.first_frame_seen_at.is_none() {
+                            host.first_frame_seen_at = Some(Instant::now());
+                        }
+                        let first_frame_seen = snapshot.first_frame;
+                        // Safety-first: never leave video without controls.
+                        // Baseline is native GTK chrome once a frame is visible.
+                        // Promote to uosc only after explicit ready handshake and no error.
+                        // Default to proven native GTK controls. uosc is only promoted when
+                        // explicitly enabled and it reports a readiness handshake with no error.
+                        let allow_uosc = std::env::var("MOVIRUNE_ENABLE_UOSC").ok().as_deref() == Some("1");
+                        let promote_uosc = allow_uosc && !host.legacy_chrome && uosc_ready && uosc_error.is_none();
+                        if promote_uosc && first_frame_seen {
+                            if host.chrome.is_active() {
+                                host.chrome.deactivate();
                             }
-                        } else if host.last_progress_emit.elapsed() >= Duration::from_secs(1) {
+                            if !host.uosc_active {
+                                host.uosc_active = true;
+                                host.area.grab_focus();
+                                crate::player::note_surface(timer_session, "uosc ready; using uosc controls");
+                            }
+                        } else if first_frame_seen {
+                            host.uosc_active = false;
+                            if !host.chrome.is_active() {
+                                host.chrome.activate();
+                                if let Some(reason) = uosc_error.as_ref() {
+                                    crate::player::note_surface(
+                                        timer_session,
+                                        &format!("uosc unavailable; using native controls: {reason}"),
+                                    );
+                                } else {
+                                    crate::player::note_surface(
+                                        timer_session,
+                                        "uosc not ready; using native controls",
+                                    );
+                                }
+                            }
+                            host.chrome.sync(&snapshot);
+                        }
+
+                        if host.last_progress_emit.elapsed() >= Duration::from_secs(1) {
                             crate::player::refresh_uosc_diagnostics(timer_session);
                             if let Some(position) = snapshot.position
                                 && let Some(duration) = snapshot.duration
