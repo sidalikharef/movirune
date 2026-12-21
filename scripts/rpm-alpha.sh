@@ -3,8 +3,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(cargo metadata --locked --no-deps --format-version=1 | python3 -c 'import json,sys;print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="movirune-desktop"))')
+# Alpha RPMs default to the production alpha account service. Runtime
+# MOVIRUNE_ACCOUNT_ORIGIN can still override it explicitly.
+export MOVIRUNE_ALPHA_ACCOUNT_ORIGIN="${MOVIRUNE_ALPHA_ACCOUNT_ORIGIN:-https://movirune-server.sidalikharef.cc}"
 pnpm --filter @movirune/desktop build
 cargo build --locked --release -p movirune-desktop --features custom-protocol
+grep -aq "movirune-server.sidalikharef.cc" target/release/movirune-desktop || {
+  echo "production alpha account endpoint missing from desktop binary" >&2
+  exit 1
+}
 top=$(mktemp -d)
 trap 'rm -rf "$top"' EXIT
 mkdir -p "$top"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}

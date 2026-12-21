@@ -7,15 +7,19 @@ use serde::Serialize;
 use std::{
     collections::VecDeque,
     ffi::{CStr, CString, c_char, c_int, c_void},
-    path::Path,
+    fs::OpenOptions,
+    io::Write as _,
+    os::unix::fs::OpenOptionsExt as _,
+    path::{Path, PathBuf},
     ptr,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use tauri::Manager as _;
 
 static ACTIVE: Mutex<Option<Arc<Live>>> = Mutex::new(None);
 static START: Mutex<()> = Mutex::new(());
@@ -127,6 +131,111 @@ const P2P_NO_PROGRESS_TIMEOUT: Duration = Duration::from_secs(45);
 const SEEK_TIMEOUT: Duration = Duration::from_secs(12);
 const STALL_TIMEOUT: Duration = Duration::from_secs(20);
 const DIAGNOSTIC_LIMIT: usize = 80;
+pub const PLAYBACK_ERROR_PREFIX: &str = "PLAYER_ERROR|";
+static STARTUP_DIAGNOSTICS: Mutex<VecDeque<serde_json::Value>> = Mutex::new(VecDeque::new());
+
+fn diagnostic_timestamp_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
+        .unwrap_or(0)
+}
+fn diagnostic_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager as _;
+    let directory = app.path().app_cache_dir().ok()?.join("diagnostics");
+    let _ = std::fs::create_dir_all(&directory);
+    let path = directory.join("playback.jsonl");
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 512 * 1024) {
+        let _ = std::fs::rename(&path, directory.join("playback.prev.jsonl"));
+    }
+    Some(path)
+}
+/// Build a redacted, structured playback failure and persist it even when no
+/// native session was created. Frontend callers receive the same JSON payload.
+pub fn record_startup_failure(
+    app: &tauri::AppHandle,
+    stage: &str,
+    code: &str,
+    detail: &str,
+    recoverable: bool,
+    transport: Option<&str>,
+    session: Option<u64>,
+) -> String {
+    let message = redacted_log(detail);
+    let payload = serde_json::json!({
+        "stage": stage,
+        "code": code,
+        "message": message,
+        "recoverable": recoverable,
+        "transport": transport,
+        "session": session,
+        "timestampMs": diagnostic_timestamp_ms(),
+    });
+    if let Ok(mut recent) = STARTUP_DIAGNOSTICS.lock() {
+        recent.push_back(payload.clone());
+        while recent.len() > 40 {
+            recent.pop_front();
+        }
+    }
+    if std::env::var_os("MOVIRUNE_PLAYER_LOG").is_some() {
+        eprintln!("MVDIAG startup-failure {payload}");
+    }
+    if let Some(path) = diagnostic_path(app)
+        && let Ok(mut file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(path)
+    {
+        let _ = writeln!(file, "{payload}");
+    }
+    format!("{PLAYBACK_ERROR_PREFIX}{payload}")
+}
+pub fn record_window_failure(
+    window: &tauri::WebviewWindow,
+    stage: &str,
+    code: &str,
+    detail: &str,
+    recoverable: bool,
+    transport: Option<&str>,
+    session: Option<u64>,
+) -> String {
+    record_startup_failure(
+        window.app_handle(),
+        stage,
+        code,
+        detail,
+        recoverable,
+        transport,
+        session,
+    )
+}
+pub fn recent_startup_diagnostics() -> Vec<serde_json::Value> {
+    STARTUP_DIAGNOSTICS
+        .lock()
+        .map(|recent| recent.iter().cloned().collect())
+        .unwrap_or_default()
+}
+pub fn error_detail(raw: &str) -> String {
+    raw.strip_prefix(PLAYBACK_ERROR_PREFIX)
+        .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
+        .and_then(|value| {
+            value
+                .get("message")
+                .and_then(|message| message.as_str())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| raw.to_string())
+}
+pub fn is_structured_error(raw: &str) -> bool {
+    raw.starts_with(PLAYBACK_ERROR_PREFIX)
+}
+pub fn error_recoverable(raw: &str) -> bool {
+    raw.strip_prefix(PLAYBACK_ERROR_PREFIX)
+        .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
+        .and_then(|value| value.get("recoverable").and_then(|value| value.as_bool()))
+        .unwrap_or(false)
+}
 
 #[derive(Clone, Copy)]
 struct Handle(*mut ffi::mpv_handle);
@@ -793,9 +902,15 @@ impl Engine {
                 unsafe { ffi::mpv_terminate_destroy(handle.0) };
                 return Err("Native player option is invalid.".into());
             };
-            if unsafe { ffi::mpv_set_option_string(handle.0, key.as_ptr(), value.as_ptr()) } < 0 {
+            let accepted =
+                unsafe { ffi::mpv_set_option_string(handle.0, key.as_ptr(), value.as_ptr()) };
+            if accepted < 0 {
+                let key_text = key.to_string_lossy();
+                let value_text = redacted_log(value.to_string_lossy().as_ref());
                 unsafe { ffi::mpv_terminate_destroy(handle.0) };
-                return Err("Native player option was rejected.".into());
+                return Err(format!(
+                    "Native player option rejected: key={key_text} value={value_text} code={accepted}"
+                ));
             }
         }
         let init_code = unsafe { ffi::mpv_initialize(handle.0) };
@@ -842,7 +957,14 @@ impl Engine {
         };
         log_event(
             &mut shared,
-            format!("engine-created session={session} transport={transport}"),
+            format!(
+                "engine-created session={session} transport={transport} uosc={}",
+                if movirune_mpv::uosc_disabled() {
+                    "disabled"
+                } else {
+                    "enabled"
+                }
+            ),
         );
         let shared = Arc::new(Mutex::new(shared));
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -862,7 +984,7 @@ impl Engine {
         let event_thread = thread::Builder::new()
             .name("movirune-mpv-events".into())
             .spawn(move || event_loop(handle, thread_shared, thread_shutdown))
-            .map_err(|_| "Native player event loop could not start.".to_string())?;
+            .map_err(|error| format!("Native player event loop could not start: {error}"))?;
         sync_uosc_meta(handle);
         let address = prepared.address.clone();
         Ok(Self {
@@ -890,8 +1012,11 @@ impl Engine {
         if let Ok(mut state) = self.shared.lock() {
             log_event(&mut state, "loadfile-requested");
         }
-        if unsafe { ffi::mpv_command(self.handle.0, pointers.as_mut_ptr()) } < 0 {
-            return Err("Native media could not be opened.".into());
+        let result = unsafe { ffi::mpv_command(self.handle.0, pointers.as_mut_ptr()) };
+        if result < 0 {
+            return Err(format!(
+                "Native loadfile command failed with libmpv code {result}."
+            ));
         }
         Ok(())
     }
@@ -1420,7 +1545,15 @@ fn start_playback_locked(
     hwdec: Option<&str>,
 ) -> Result<u64, String> {
     if active() {
-        return Err("Another playback session is already active.".to_string());
+        return Err(record_window_failure(
+            &window,
+            "session_lock",
+            "session_already_active",
+            "Another playback session is already active.",
+            false,
+            Some(transport),
+            None,
+        ));
     }
     let hwdec_value = sanitize_hwdec(hwdec);
     if let Some(option) = prepared.options.iter_mut().find(|(key, _)| key == "hwdec") {
@@ -1430,51 +1563,161 @@ fn start_playback_locked(
             .options
             .push(("hwdec".to_string(), hwdec_value.to_string()));
     }
-    let engine = Engine::new(prepared, transport.to_string()).map_err(|_| {
-        "Native video renderer could not be initialized. Retry or restart Movirune.".to_string()
-    })?;
+    let engine = match Engine::new(prepared, transport.to_string()) {
+        Ok(engine) => engine,
+        Err(error) => {
+            return Err(record_window_failure(
+                &window,
+                "libmpv_init",
+                "libmpv_init_failed",
+                &error,
+                false,
+                Some(transport),
+                None,
+            ));
+        }
+    };
     let session = engine.session;
     let handle = engine.handle.0 as *mut c_void;
-    if crate::surface::attach_embedded(window.clone(), handle as usize, session).is_err() {
+    if let Err(error) = crate::surface::attach_embedded(window.clone(), handle as usize, session) {
         let _ = crate::surface::release_embedded(&window);
-        return Err(
-            "In-window video rendering is unavailable on this display. Retry or choose another source."
-                .to_string(),
-        );
+        let message = if error.trim().is_empty() {
+            "In-window video rendering is unavailable on this display.".to_string()
+        } else {
+            error
+        };
+        return Err(record_window_failure(
+            &window,
+            "glarea_attach",
+            "glarea_attach_failed",
+            &message,
+            false,
+            Some(transport),
+            Some(session),
+        ));
     }
     let live = Arc::new(Live {
         engine: Arc::new(engine),
     });
     {
-        let mut slot = ACTIVE
-            .lock()
-            .map_err(|_| "Native player state is unavailable.".to_string())?;
+        let mut slot = match ACTIVE.lock() {
+            Ok(slot) => slot,
+            Err(error) => {
+                let _ = crate::surface::release_embedded(&window);
+                return Err(record_window_failure(
+                    &window,
+                    "session_lock",
+                    "session_lock_poisoned",
+                    &format!("Native player session lock is poisoned: {error}"),
+                    false,
+                    Some(transport),
+                    Some(session),
+                ));
+            }
+        };
         if slot.is_some() {
             drop(slot);
             let _ = crate::surface::release_embedded(&window);
-            return Err("Another playback session is already active.".to_string());
+            return Err(record_window_failure(
+                &window,
+                "session_lock",
+                "session_already_active",
+                "Another playback session is already active.",
+                false,
+                Some(transport),
+                Some(session),
+            ));
         }
         *slot = Some(live.clone());
     }
-    if live.engine.start_loading().is_err() {
+    if let Err(error) = live.engine.start_loading() {
         if let Ok(mut slot) = ACTIVE.lock() {
             let _ = slot.take();
         }
         let _ = crate::surface::release_embedded(&window);
-        return Err("Native media could not be opened.".to_string());
+        return Err(record_window_failure(
+            &window,
+            "loadfile",
+            "loadfile_failed",
+            &error,
+            false,
+            Some(transport),
+            Some(session),
+        ));
     }
     Ok(session)
 }
-fn with_start_lock<T>(f: impl FnOnce(u64) -> Result<T, String>) -> Result<T, String> {
-    let _guard = START
-        .try_lock()
-        .map_err(|_| "Another playback session is starting or stopping.".to_string())?;
+fn with_start_lock<T>(
+    window: &tauri::WebviewWindow,
+    transport: &str,
+    f: impl FnOnce(u64) -> Result<T, String>,
+) -> Result<T, String> {
+    let _guard = START.try_lock().map_err(|_| {
+        record_window_failure(
+            window,
+            "session_lock",
+            "start_lock_busy",
+            "Another playback session is starting or stopping.",
+            true,
+            Some(transport),
+            None,
+        )
+    })?;
     let token = START_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     let result = f(token)?;
     if token != START_GENERATION.load(Ordering::Acquire) {
-        return Err("Playback was cancelled before it started.".to_string());
+        return Err(record_window_failure(
+            window,
+            "cancelled",
+            "playback_cancelled_before_start",
+            "Playback was cancelled before it started.",
+            false,
+            Some(transport),
+            None,
+        ));
     }
     Ok(result)
+}
+fn prepare_failure(
+    window: &tauri::WebviewWindow,
+    stage: &str,
+    code: &str,
+    context: &str,
+    error: std::io::Error,
+    transport: &str,
+) -> String {
+    let detail = error.to_string();
+    let (stage, code, recoverable) = if detail.starts_with("UOSC_INIT|") {
+        ("uosc_init", "uosc_init_failed", false)
+    } else {
+        match error.kind() {
+            std::io::ErrorKind::InvalidInput | std::io::ErrorKind::InvalidData => {
+                (stage, code, false)
+            }
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => {
+                (stage, "prepare_timeout", true)
+            }
+            _ => (stage, code, true),
+        }
+    };
+    let message = if let Some(uosc) = detail.strip_prefix("UOSC_INIT|") {
+        uosc.to_string()
+    } else {
+        format!(
+            "{}: {}",
+            safe_open_error(context, std::io::Error::other(detail.clone())),
+            detail
+        )
+    };
+    record_window_failure(
+        window,
+        stage,
+        code,
+        &message,
+        recoverable,
+        Some(transport),
+        None,
+    )
 }
 pub fn play_on(
     window: tauri::WebviewWindow,
@@ -1482,13 +1725,30 @@ pub fn play_on(
     start: u32,
     hwdec: Option<&str>,
 ) -> Result<u64, String> {
-    with_start_lock(|token| {
-        let prepared = movirune_mpv::prepare_local(path, start)
-            .map_err(|error| safe_open_error("Unable to open local media", error))?;
+    let transport = "local-file";
+    with_start_lock(&window, transport, |token| {
+        let prepared = movirune_mpv::prepare_local(path, start).map_err(|error| {
+            prepare_failure(
+                &window,
+                "loopback_prepare",
+                "local_prepare_failed",
+                "Unable to open local media",
+                error,
+                transport,
+            )
+        })?;
         if token != START_GENERATION.load(Ordering::Acquire) {
-            return Err("Playback was cancelled before it started.".to_string());
+            return Err(record_window_failure(
+                &window,
+                "cancelled",
+                "playback_cancelled_before_start",
+                "Playback was cancelled before it started.",
+                false,
+                Some(transport),
+                None,
+            ));
         }
-        start_playback_locked(window, prepared, "local-file", hwdec)
+        start_playback_locked(window.clone(), prepared, transport, hwdec)
     })
 }
 pub fn play_url(
@@ -1497,31 +1757,47 @@ pub fn play_url(
     start: u32,
     hwdec: Option<&str>,
 ) -> Result<u64, String> {
-    with_start_lock(|token| {
-        let prepared = movirune_mpv::prepare_url(url, start)
-            .map_err(|error| safe_open_error("Unable to open stream", error))?;
+    let lower_path = url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(url)
+        .to_ascii_lowercase();
+    let transport = if lower_path.ends_with(".m3u8")
+        || lower_path.ends_with(".m3u")
+        || lower_path.ends_with(".mpd")
+    {
+        "adaptive"
+    } else if lower_path.ends_with(".ts")
+        || lower_path.ends_with(".mpegts")
+        || lower_path.ends_with(".m2ts")
+    {
+        "live-ts"
+    } else {
+        "https-loopback"
+    };
+    with_start_lock(&window, transport, |token| {
+        let prepared = movirune_mpv::prepare_url(url, start).map_err(|error| {
+            prepare_failure(
+                &window,
+                "stream_prepare",
+                "stream_prepare_failed",
+                "Unable to open stream",
+                error,
+                transport,
+            )
+        })?;
         if token != START_GENERATION.load(Ordering::Acquire) {
-            return Err("Playback was cancelled before it started.".to_string());
+            return Err(record_window_failure(
+                &window,
+                "cancelled",
+                "playback_cancelled_before_start",
+                "Playback was cancelled before it started.",
+                false,
+                Some(transport),
+                None,
+            ));
         }
-        let lower_path = url
-            .split(['?', '#'])
-            .next()
-            .unwrap_or(url)
-            .to_ascii_lowercase();
-        let transport = if lower_path.ends_with(".m3u8")
-            || lower_path.ends_with(".m3u")
-            || lower_path.ends_with(".mpd")
-        {
-            "adaptive"
-        } else if lower_path.ends_with(".ts")
-            || lower_path.ends_with(".mpegts")
-            || lower_path.ends_with(".m2ts")
-        {
-            "live-ts"
-        } else {
-            "https-loopback"
-        };
-        start_playback_locked(window, prepared, transport, hwdec)
+        start_playback_locked(window.clone(), prepared, transport, hwdec)
     })
 }
 pub fn play_local_url(
@@ -1531,13 +1807,30 @@ pub fn play_local_url(
     start: u32,
     hwdec: Option<&str>,
 ) -> Result<u64, String> {
-    with_start_lock(|token| {
-        let prepared = movirune_mpv::prepare_local_url(url, ext, start)
-            .map_err(|error| safe_open_error("Unable to open torrent stream", error))?;
+    let transport = "p2p-loopback";
+    with_start_lock(&window, transport, |token| {
+        let prepared = movirune_mpv::prepare_local_url(url, ext, start).map_err(|error| {
+            prepare_failure(
+                &window,
+                "loopback_prepare",
+                "loopback_prepare_failed",
+                "Unable to open torrent stream",
+                error,
+                transport,
+            )
+        })?;
         if token != START_GENERATION.load(Ordering::Acquire) {
-            return Err("Playback was cancelled before it started.".to_string());
+            return Err(record_window_failure(
+                &window,
+                "cancelled",
+                "playback_cancelled_before_start",
+                "Playback was cancelled before it started.",
+                false,
+                Some(transport),
+                None,
+            ));
         }
-        start_playback_locked(window, prepared, "p2p-loopback", hwdec)
+        start_playback_locked(window.clone(), prepared, transport, hwdec)
     })
 }
 pub fn session_video_ready(session: u64) -> bool {
@@ -1980,7 +2273,12 @@ pub fn input_mouse(x: f64, y: f64) -> bool {
     if !x.is_finite() || !y.is_finite() || x < 0.0 || y < 0.0 || x > 32768.0 || y > 32768.0 {
         return false;
     }
-    input_command(&["mouse".to_string(), format!("{x:.2}"), format!("{y:.2}")])
+    // mpv's `mouse` command expects integer render-surface coordinates.
+    input_command(&[
+        "mouse".to_string(),
+        format!("{}", x.round() as i64),
+        format!("{}", y.round() as i64),
+    ])
 }
 /// Forward a mouse button transition (0 left, 1 middle, 2 right) to uosc.
 pub fn input_button(button: u32, pressed: bool) -> bool {
@@ -2148,6 +2446,20 @@ mod tests {
             derive_state(true, false, false, false, false, false),
             Playing
         );
+    }
+
+    #[test]
+    fn structured_error_preserves_redacted_stage_detail() {
+        let payload = serde_json::json!({
+            "stage": "uosc_init",
+            "code": "uosc_init_failed",
+            "message": "bundled uosc unavailable: https://example.invalid/private/token",
+            "recoverable": false
+        });
+        let raw = format!("{PLAYBACK_ERROR_PREFIX}{payload}");
+        assert!(is_structured_error(&raw));
+        assert!(!error_recoverable(&raw));
+        assert!(error_detail(&raw).contains("bundled uosc unavailable"));
     }
 
     #[test]

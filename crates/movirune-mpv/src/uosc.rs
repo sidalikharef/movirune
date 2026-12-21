@@ -124,8 +124,21 @@ pub fn runtime() -> io::Result<Runtime> {
 
 /// Explicitly configure libmpv to load only the bundled uosc release and
 /// bundled Movirune input bindings. Automatic script loading stays disabled.
+pub fn uosc_disabled() -> bool {
+    std::env::var("MOVIRUNE_DISABLE_UOSC")
+        .ok()
+        .is_some_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            )
+        })
+}
 pub fn apply(options: &mut Vec<(String, String)>) -> io::Result<()> {
-    let runtime = runtime()?;
+    apply_with(options, !uosc_disabled())
+}
+fn apply_with(options: &mut Vec<(String, String)>, enabled: bool) -> io::Result<()> {
+    let runtime = if enabled { Some(runtime()?) } else { None };
     let mut set = |key: &str, value: String| {
         if let Some(item) = options.iter_mut().find(|(name, _)| name == key) {
             item.1 = value;
@@ -135,7 +148,24 @@ pub fn apply(options: &mut Vec<(String, String)>) -> io::Result<()> {
     };
     set("config", "no".to_string());
     set("load-scripts", "no".to_string());
-    set("script", runtime.entry().to_string_lossy().to_string());
+    set("input-default-bindings", "no".to_string());
+    set("input-vo-keyboard", "no".to_string());
+    set("input-media-keys", "no".to_string());
+    set("osc", "no".to_string());
+    if let Some(runtime) = runtime {
+        apply_enabled(&mut set, runtime);
+    } else {
+        set("osd-level", "0".to_string());
+        set("osd-bar", "no".to_string());
+        set("osd-on-seek", "no".to_string());
+    }
+    Ok(())
+}
+fn apply_enabled(set: &mut impl FnMut(&str, String), runtime: Runtime) {
+    // `--script` is a CLI-only alias. libmpv exposes the actual option as
+    // `scripts`; using the alias here makes option initialization fail with
+    // MPV_ERROR_OPTION_NOT_FOUND before playback starts.
+    set("scripts", runtime.entry().to_string_lossy().to_string());
     set(
         "input-conf",
         runtime.input_conf().to_string_lossy().to_string(),
@@ -175,7 +205,6 @@ pub fn apply(options: &mut Vec<(String, String)>) -> io::Result<()> {
         colors, opacity, controls
     );
     set("script-opts", script_opts);
-    Ok(())
 }
 
 pub fn license_notice() -> &'static str {
@@ -189,7 +218,7 @@ mod tests {
     #[test]
     fn bundled_uosc_materializes_without_auto_scripts() {
         let mut options = Vec::new();
-        apply(&mut options).expect("bundled uosc should materialize");
+        apply_with(&mut options, true).expect("bundled uosc should materialize");
         let get = |key: &str| {
             options
                 .iter()
@@ -199,10 +228,36 @@ mod tests {
         assert_eq!(get("load-scripts"), Some("no"));
         assert_eq!(get("osc"), Some("no"));
         assert_eq!(get("input-default-bindings"), Some("no"));
-        let script = get("script").expect("explicit bundle script");
+        let script = get("scripts").expect("explicit bundle script option");
+        assert!(options.iter().all(|(name, _)| name != "script"));
         assert!(script.ends_with("scripts/uosc/movirune-entry.lua"));
         assert!(Path::new(script).is_file());
         assert!(get("script-opts").unwrap().contains("uosc-color="));
         assert!(Path::new(get("input-conf").unwrap()).is_file());
+        let mut disabled = Vec::new();
+        apply_with(&mut disabled, false).expect("uosc-disabled options should apply");
+        assert_eq!(
+            disabled
+                .iter()
+                .find(|(name, _)| name == "load-scripts")
+                .map(|(_, v)| v.as_str()),
+            Some("no")
+        );
+        assert!(disabled.iter().all(|(name, _)| name != "scripts"));
+        assert!(disabled.iter().all(|(name, _)| name != "script-opts"));
+        assert_eq!(
+            disabled
+                .iter()
+                .find(|(name, _)| name == "osd-level")
+                .map(|(_, v)| v.as_str()),
+            Some("0")
+        );
+        assert_eq!(
+            disabled
+                .iter()
+                .find(|(name, _)| name == "osc")
+                .map(|(_, v)| v.as_str()),
+            Some("no")
+        );
     }
 }
