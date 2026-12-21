@@ -132,6 +132,8 @@ pub fn init(app: &mut App) -> Result<DesktopConfig, Box<dyn std::error::Error>> 
                     // Native fallback: stop playback even if the webview cannot react.
                     #[cfg(target_os = "linux")]
                     crate::player::shutdown(&window);
+                    #[cfg(not(target_os = "linux"))]
+                    let _ = window;
                 }
                 app.exit(0);
             }
@@ -144,6 +146,7 @@ pub fn init(app: &mut App) -> Result<DesktopConfig, Box<dyn std::error::Error>> 
 
 pub fn install_close_handler(window: &tauri::WebviewWindow) {
     let app = window.app_handle().clone();
+    #[cfg(target_os = "linux")]
     let target = window.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {

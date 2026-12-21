@@ -15,6 +15,10 @@ mod player {
     pub fn player_ui_info(_info: serde_json::Value) -> Result<(), String> {
         Ok(())
     }
+
+    pub fn recent_startup_diagnostics() -> Vec<serde_json::Value> {
+        Vec::new()
+    }
 }
 #[cfg(target_os = "linux")]
 mod player;
