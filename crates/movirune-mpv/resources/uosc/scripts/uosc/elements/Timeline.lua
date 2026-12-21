@@ -278,7 +278,13 @@ function Timeline:render()
 
 	-- Progress
 	local function draw_progress()
-		ass:rect(fax, fay, fbx, fby, {opacity = config.opacity.position})
+		local radius = math.min((fby - fay) / 2, 3 * state.scale)
+		ass:round_rect_cw(fax, fay, fbx, fby, radius, {opacity = config.opacity.position, color = fg})
+		-- small seek handle
+		local handle_r = math.max(3, math.floor((fby - fay) * (self:get_is_hovered() and 1.15 or 0.75)))
+		local hx = fbx
+		local hy = fay + ((fby - fay) / 2)
+		ass:circle(hx, hy, handle_r, {color = fg, opacity = config.opacity.position})
 	end
 
 	-- Youtube heatmap
@@ -304,20 +310,12 @@ function Timeline:render()
 		draw_heatmap()
 	end
 
-	-- Uncached ranges
-	if state.uncached_ranges then
-		local opts = {size = 80, anchor_y = fby}
-		local texture_char = visibility > 0 and 'b' or 'a'
-		local offset = opts.size / (visibility > 0 and 24 or 28)
+	-- Uncached ranges (subtle solid segments, no striped texture)
+	if state.uncached_ranges and options.timeline_cache then
 		for _, range in ipairs(state.uncached_ranges) do
-			if options.timeline_cache then
-				local ax = range[1] < 0.5 and bax or math.floor(t2x(range[1]))
-				local bx = range[2] > state.duration - 0.5 and bbx or math.ceil(t2x(range[2]))
-				opts.color, opts.opacity, opts.anchor_x = 'ffffff', 0.4 - (0.2 * visibility), bax
-				ass:texture(ax, fay, bx, fby, texture_char, opts)
-				opts.color, opts.opacity, opts.anchor_x = '000000', 0.6 - (0.2 * visibility), bax + offset
-				ass:texture(ax, fay, bx, fby, texture_char, opts)
-			end
+			local ax = range[1] < 0.5 and bax or math.floor(t2x(range[1]))
+			local bx = range[2] > state.duration - 0.5 and bbx or math.ceil(t2x(range[2]))
+			ass:rect(ax, fay, bx, fby, {color = fg, opacity = 0.12})
 		end
 	end
 

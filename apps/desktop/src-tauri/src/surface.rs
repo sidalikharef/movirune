@@ -461,31 +461,37 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
             glib::Propagation::Proceed
         });
         area.connect_key_press_event(|area, event| {
+            // Native Escape fallback is handled regardless of uosc state so the user
+            // can never be trapped if Lua scripts fail to consume the key.
+            if event.keyval() == gdk::keys::constants::Escape && forwarding_enabled() {
+                let (session, uosc_active, fullscreen) = HOST.with(|cell| {
+                    let borrow = cell.borrow();
+                    let Some(host) = borrow.as_ref() else {
+                        return (0u64, false, false);
+                    };
+                    (
+                        host.session,
+                        host.uosc_active || host.legacy_chrome,
+                        crate::player::is_fullscreen(host.session),
+                    )
+                });
+                if session != 0 {
+                    // Let uosc handle menu-close first when active; it emits back/exit.
+                    if uosc_active {
+                        let _ = forward_key(area, event, true);
+                        return glib::Propagation::Stop;
+                    }
+                    if fullscreen {
+                        crate::player::set_fullscreen(session, false);
+                    } else {
+                        crate::player::push_uosc_action(session, "back");
+                    }
+                    return glib::Propagation::Stop;
+                }
+            }
             if forward_key(area, event, true) {
                 glib::Propagation::Stop
             } else {
-                // Native fallback when uosc/legacy chrome is unavailable: Escape exits
-                // fullscreen first, then leaves playback instead of trapping the user.
-                if event.keyval() == gdk::keys::constants::Escape && forwarding_enabled() {
-                    let (session, leave) = HOST.with(|cell| {
-                        let borrow = cell.borrow();
-                        let Some(host) = borrow.as_ref() else {
-                            return (0u64, false);
-                        };
-                        if host.uosc_active || host.legacy_chrome {
-                            return (0u64, false);
-                        }
-                        (host.session, !crate::player::is_fullscreen(host.session))
-                    });
-                    if session != 0 {
-                        if leave {
-                            crate::player::push_uosc_action(session, "back");
-                        } else {
-                            crate::player::set_fullscreen(session, false);
-                        }
-                        return glib::Propagation::Stop;
-                    }
-                }
                 glib::Propagation::Proceed
             }
         });

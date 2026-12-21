@@ -1101,12 +1101,28 @@ export function Library({
   useEffect(() => {
     if (!isTauri()) return;
     let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void listen("movirune-hidden", () => {
-      if (disposed) return;
-      void command("stop");
-    }).then((dispose) => { if (disposed) dispose(); else unlisten = dispose; }).catch(() => undefined);
-    return () => { disposed = true; unlisten?.(); };
+    const unlisten: Array<() => void> = [];
+    const stop = () => {
+      void (async () => {
+        const previous = stateRef.current;
+        if (previous && current) {
+          saveProgress({ ...previous, position: lastKnownPosition.current ?? previous.position }, current, true);
+        }
+        launchTokenRef.current += 1;
+        const session = expectedSession.current ?? activeNativeSession.current;
+        expectedSession.current = undefined;
+        activeNativeSession.current = undefined;
+        clearSeek();
+        await stopNative(session);
+        fail(false);
+        setErrorMessage("");
+        resetPlayback();
+        stream?.close();
+      })();
+    };
+    void listen("movirune-hidden", () => { if (!disposed) stop(); }).then((d) => { if (disposed) d(); else unlisten.push(d); }).catch(() => undefined);
+    void listen("movirune-quit-requested", () => { if (!disposed) stop(); }).then((d) => { if (disposed) d(); else unlisten.push(d); }).catch(() => undefined);
+    return () => { disposed = true; for (const d of unlisten) d(); };
   }, [current]);
 
   useEffect(() => {

@@ -25,30 +25,18 @@ local function open_menu(kind, title, items, opts)
     local payload = '{"type":' .. json(kind) .. ',"title":' .. json(title) ..
         (opts and opts.footnote and ',"footnote":' .. json(opts.footnote) or '') ..
         ',"items":[' .. table.concat(parts, ',') .. '],"search_style":"on_demand","search_submenus":true}'
-    local parsed = utils and utils.parse_json and utils.parse_json(payload) or nil
-    if parsed and open_command_menu then
-        open_command_menu(parsed, {})
-    else
-        mp.commandv('script-message-to', 'uosc', 'open-menu', payload)
-    end
+    mp.commandv('script-message-to', 'uosc', 'open-menu', payload)
 end
 
 local function menu_is_open()
-    local menu = Elements and Elements.menu
-    return menu and menu:is_alive() or false
+    local t = mp.get_property_native('user-data/uosc/menu/type')
+    return t ~= nil and t ~= ''
 end
 
 local function close_menu()
-    if menu_is_open() then
-        mp.commandv('script-message-to', 'uosc', 'close-menu', 'movirune-main')
-        mp.commandv('script-message-to', 'uosc', 'close-menu', 'movirune-episodes')
-        mp.commandv('script-message-to', 'uosc', 'close-menu', 'movirune-channels')
-        mp.commandv('script-message-to', 'uosc', 'close-menu', 'movirune-diagnostics')
-        mp.commandv('script-message-to', 'uosc', 'close-menu', 'movirune-remote-subtitles')
-        mp.commandv('script-message-to', 'uosc', 'close-menu', 'movirune-quality')
-        return true
-    end
-    return false
+    if not menu_is_open() then return false end
+    mp.commandv('script-binding', 'uosc/close-menu')
+    return true
 end
 
 local function lines(property)
@@ -175,7 +163,11 @@ end
 mp.add_key_binding(nil, 'menu', main_menu)
 mp.add_key_binding(nil, 'back', function() emit('back') end)
 mp.add_key_binding(nil, 'escape', function()
-    if close_menu() then return end
+    local menu_type = mp.get_property_native('user-data/uosc/menu/type')
+    if menu_type and menu_type ~= '' then
+        mp.commandv('script-message-to', 'uosc', 'close-menu', tostring(menu_type))
+        return
+    end
     if mp.get_property_bool('fullscreen', false) then
         mp.set_property_bool('fullscreen', false)
         return

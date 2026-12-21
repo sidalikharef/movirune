@@ -20,7 +20,9 @@ pub struct Runtime {
 
 impl Runtime {
     fn entry(&self) -> PathBuf {
-        self.root.join("scripts/uosc/movirune-entry.lua")
+        // Loaded as `uosc.lua` so mpv registers bindings under the `uosc/*`
+        // namespace expected by bundled menus while the bridge keeps `movirune/*`.
+        self.root.join("scripts/uosc.lua")
     }
     fn input_conf(&self) -> PathBuf {
         self.root.join("runtime/input.conf")
@@ -185,12 +187,13 @@ fn apply_enabled(set: &mut impl FnMut(&str, String), runtime: Runtime) {
         "command:arrow_back:script-binding movirune/back?Back,",
         "command:skip_previous:script-binding movirune/previous-episode?Previous episode,",
         "command:replay_10:seek -10?Rewind 10s,",
-        "play_pause,",
+        "play-pause,",
         "command:forward_10:seek 10?Forward 10s,",
         "command:skip_next:script-binding movirune/next-episode?Next episode,",
         "gap,",
         "space,",
-        "subtitles,<has_many_audio>audio,",
+        "command:subtitles:script-binding uosc/subtitles?Subtitles,",
+        "command:graphic_eq:script-binding uosc/audio?Audio,",
         "command:high_quality:script-binding movirune/quality?Quality,",
         "command:list:script-binding movirune/episodes?Episodes,",
         "command:swap_horiz:script-binding movirune/change-source?Change source,",
@@ -198,14 +201,16 @@ fn apply_enabled(set: &mut impl FnMut(&str, String), runtime: Runtime) {
         "command:settings:script-binding movirune/menu?Settings,",
         "fullscreen"
     );
-    let colors = "foreground=f5f2ff,foreground_text=0b0a14,background=120b24,background_text=f5f2ff,curtain=0b0a14,success=a78bfa,error=ff6b7a";
-    let opacity = "timeline=0.9,position=1,chapters=0.85,slider=0.9,slider_gauge=1,controls=0.2,speed=0.6,menu=1,submenu=0.55,top_bar=0.16,top_bar_title=0,top_bar_alt_title=0,border=1,title=1,tooltip=1,thumbnail=1,curtain=0.72,idle_indicator=0,audio_indicator=0,buffering_indicator=0.9,playlist_position=0.8";
+    let colors = "foreground=f5f2ff,foreground_text=0b0a14,background=120b24,background_text=f5f2ff,curtain=0b0a14,success=a78bfa,error=ff6b7a,heatmap=6d5a96";
+    let opacity = "timeline=0.18,position=1,chapters=0.45,slider=0.9,slider_gauge=1,controls=0.28,speed=0.6,menu=1,submenu=0.55,top_bar=0.18,top_bar_title=0.3,top_bar_alt_title=0.2,border=0.35,title=1,tooltip=1,thumbnail=1,curtain=0.72,idle_indicator=0,audio_indicator=0,buffering_indicator=0.9,playlist_position=0.8,heatmap=0";
     let script_opts = format!(
         concat!(
             "uosc-color=\"{}\",uosc-opacity=\"{}\",uosc-controls=\"{}\",",
-            "uosc-timeline_size_min=4,uosc-timeline_size_max=44,uosc-timeline_size_min_fullscreen=6,uosc-timeline_size_max_fullscreen=72,",
+            "uosc-timeline_style=line,uosc-timeline_line_width=3,uosc-timeline_line_width_fullscreen=4,uosc-timeline_line_width_minimized_scale=8,",
+            "uosc-timeline_size_min=3,uosc-timeline_size_max=42,uosc-timeline_size_min_fullscreen=4,uosc-timeline_size_max_fullscreen=64,",
             "uosc-timeline_persistency=paused,audio,fullscreen,",
-            "uosc-timeline_chapters=dots,uosc-timeline_heatmap=no,uosc-timeline_cached=yes,",
+            "uosc-timeline_heatmap=no,uosc-timeline_cache=yes,",
+            "uosc-timeline_border=0,uosc-timeline_step=5,",
             "uosc-progress=windowed,uosc-progress_size=3,uosc-progress_line_width=28,",
             "uosc-controls_size=42,uosc-controls_margin=10,uosc-controls_spacing=4,uosc-controls_persistency=paused,audio,fullscreen,",
             "uosc-top_bar=always,uosc-top_bar_size=56,uosc-top_bar_size_fullscreen=72,uosc-top_bar_controls=no,uosc-top_bar_alt_title_place=below,",
@@ -243,7 +248,7 @@ mod tests {
         assert_eq!(get("input-default-bindings"), Some("no"));
         let script = get("scripts").expect("explicit bundle script option");
         assert!(options.iter().all(|(name, _)| name != "script"));
-        assert!(script.ends_with("scripts/uosc/movirune-entry.lua"));
+        assert!(script.ends_with("scripts/uosc.lua"));
         assert!(Path::new(script).is_file());
         assert!(get("script-opts").unwrap().contains("uosc-color="));
         assert!(Path::new(get("input-conf").unwrap()).is_file());
