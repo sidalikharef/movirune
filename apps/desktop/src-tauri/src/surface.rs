@@ -464,6 +464,28 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
             if forward_key(area, event, true) {
                 glib::Propagation::Stop
             } else {
+                // Native fallback when uosc/legacy chrome is unavailable: Escape exits
+                // fullscreen first, then leaves playback instead of trapping the user.
+                if event.keyval() == gdk::keys::constants::Escape && forwarding_enabled() {
+                    let (session, leave) = HOST.with(|cell| {
+                        let borrow = cell.borrow();
+                        let Some(host) = borrow.as_ref() else {
+                            return (0u64, false);
+                        };
+                        if host.uosc_active || host.legacy_chrome {
+                            return (0u64, false);
+                        }
+                        (host.session, !crate::player::is_fullscreen(host.session))
+                    });
+                    if session != 0 {
+                        if leave {
+                            crate::player::push_uosc_action(session, "back");
+                        } else {
+                            crate::player::set_fullscreen(session, false);
+                        }
+                        return glib::Propagation::Stop;
+                    }
+                }
                 glib::Propagation::Proceed
             }
         });
@@ -643,8 +665,14 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
                         host.area
                             .clipboard(&gdk::SELECTION_CLIPBOARD)
                             .set_text(&report);
-                    } else if action != "diagnostics" {
-                        let command = if action == "back" { "close".to_string() } else { action };
+                    } else if action == "diagnostics" {
+                        // uosc opens the diagnostics menu itself; report remains available via copy.
+                    } else {
+                        let command = match action.as_str() {
+                            "back" => "close".to_string(),
+                            "quality" => "quality".to_string(),
+                            _ => action,
+                        };
                         let _ = timer_window.emit("movirune-player-command", command);
                     }
                 }

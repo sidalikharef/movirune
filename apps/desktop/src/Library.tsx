@@ -1154,6 +1154,9 @@ export function Library({
         failPlayback(commandName.slice("failed:".length) || "Playback failed. Retry or choose another source.");
       } else if (commandName === "changeSource") {
         leaveTo(stream?.live ? stream.close : stream?.changeSource ?? stream?.close);
+      } else if (commandName === "quality") {
+        say("Quality shows the actual decoded resolution. Use Change source to switch to another source for this title.");
+        leaveTo(stream?.live ? stream.close : stream?.changeSource ?? stream?.close);
       } else if (commandName === "prevEpisode") {
         leaveTo(stream?.previousEpisode);
       } else if (commandName === "nextEpisode") {

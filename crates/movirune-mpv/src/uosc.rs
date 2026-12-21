@@ -182,25 +182,38 @@ fn apply_enabled(set: &mut impl FnMut(&str, String), runtime: Runtime) {
         runtime.fonts_dir().to_string_lossy().to_string(),
     );
     let controls = concat!(
-        "command:arrow_back:script-binding movirune/back?Back to title,",
+        "command:arrow_back:script-binding movirune/back?Back,",
         "command:skip_previous:script-binding movirune/previous-episode?Previous episode,",
+        "command:replay_10:seek -10?Rewind 10s,",
+        "play_pause,",
+        "command:forward_10:seek 10?Forward 10s,",
         "command:skip_next:script-binding movirune/next-episode?Next episode,",
-        "gap,<video,audio>subtitles,<has_many_audio>audio,",
-        "command:swap_horiz:script-binding movirune/change-source?Change source,",
+        "gap,",
+        "space,",
+        "subtitles,<has_many_audio>audio,",
+        "command:high_quality:script-binding movirune/quality?Quality,",
         "command:list:script-binding movirune/episodes?Episodes,",
+        "command:swap_horiz:script-binding movirune/change-source?Change source,",
         "command:live_tv:script-binding movirune/live-channels?Live TV,",
-        "space,command:more_vert:script-binding movirune/menu?More,fullscreen"
+        "command:settings:script-binding movirune/menu?Settings,",
+        "fullscreen"
     );
-    let colors = "foreground=c4b5fd,foreground_text=0b0a14,background=0b0a14,background_text=f5f2ff,curtain=0b0a14,window_border=0b0a14,match=7c5cff,success=a78bfa,error=ff6b7a";
-    let opacity = "controls=0.55,timeline=0.75,position=1,chapters=0.8,slider=0.9,slider_gauge=1,menu=1,submenu=0.4,border=1,title=1,tooltip=1,curtain=0.8";
+    let colors = "foreground=f5f2ff,foreground_text=0b0a14,background=120b24,background_text=f5f2ff,curtain=0b0a14,success=a78bfa,error=ff6b7a";
+    let opacity = "timeline=0.9,position=1,chapters=0.85,slider=0.9,slider_gauge=1,controls=0.2,speed=0.6,menu=1,submenu=0.55,top_bar=0.16,top_bar_title=0,top_bar_alt_title=0,border=1,title=1,tooltip=1,thumbnail=1,curtain=0.72,idle_indicator=0,audio_indicator=0,buffering_indicator=0.9,playlist_position=0.8";
     let script_opts = format!(
         concat!(
             "uosc-color=\"{}\",uosc-opacity=\"{}\",uosc-controls=\"{}\",",
-            "uosc-timeline_heatmap=no,uosc-timeline_cache=yes,uosc-autohide=yes,",
-            "uosc-progress=windowed,uosc-top_bar=no-border,uosc-top_bar_controls=no,",
-            "uosc-disable_elements=\"window_border,idle_indicator,audio_indicator\",",
+            "uosc-timeline_size_min=4,uosc-timeline_size_max=44,uosc-timeline_size_min_fullscreen=6,uosc-timeline_size_max_fullscreen=72,",
+            "uosc-timeline_persistency=paused,audio,fullscreen,",
+            "uosc-timeline_chapters=dots,uosc-timeline_heatmap=no,uosc-timeline_cached=yes,",
+            "uosc-progress=windowed,uosc-progress_size=3,uosc-progress_line_width=28,",
+            "uosc-controls_size=42,uosc-controls_margin=10,uosc-controls_spacing=4,uosc-controls_persistency=paused,audio,fullscreen,",
+            "uosc-top_bar=always,uosc-top_bar_size=56,uosc-top_bar_size_fullscreen=72,uosc-top_bar_controls=no,uosc-top_bar_alt_title_place=below,",
+            "uosc-top_bar_persistency=paused,audio,fullscreen,uosc-top_bar_flash_on=video,",
+            "uosc-volume=right,uosc-volume_size=46,uosc-volume_size_fullscreen=66,uosc-volume_persistency=paused,audio,fullscreen,",
+            "uosc-click_threshold=120,uosc-click_command=cycle pause; script-binding uosc/flash-pause-indicator,",
             "uosc-menu_type_to_search=yes,uosc-pause_indicator=flash,",
-            "uosc-animation_duration=100,uosc-refine=text_width"
+            "uosc-animation_duration=120,uosc-refine=text_width,uosc-flash_duration=1200,uosc-proximity_in=72,uosc-proximity_out=160"
         ),
         colors, opacity, controls
     );

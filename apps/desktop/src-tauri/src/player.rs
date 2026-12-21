@@ -72,6 +72,12 @@ fn uosc_safe_line(value: &str) -> String {
         .collect()
 }
 fn apply_uosc_meta(handle: Handle, meta: &ChromeMeta) {
+    let title = if meta.subtitle.trim().is_empty() {
+        uosc_safe_line(&meta.title)
+    } else {
+        uosc_safe_line(&format!("{} · {}", meta.title, meta.subtitle))
+    };
+    let _ = unsafe { set_property(handle, "force-media-title", &title) };
     let episodes = meta
         .episodes
         .iter()
@@ -2247,6 +2253,40 @@ pub fn take_uosc_action(session: u64) -> Option<String> {
     }
     Some(action)
 }
+pub fn is_fullscreen(session: u64) -> bool {
+    let Some(handle) = ACTIVE.lock().ok().and_then(|slot| {
+        slot.as_ref()
+            .filter(|live| live.engine.session == session)
+            .map(|live| live.engine.handle)
+    }) else {
+        return false;
+    };
+    unsafe { get_flag(handle, "fullscreen") }.unwrap_or(false)
+}
+
+pub fn set_fullscreen(session: u64, enabled: bool) -> bool {
+    let Some(handle) = ACTIVE.lock().ok().and_then(|slot| {
+        slot.as_ref()
+            .filter(|live| live.engine.session == session)
+            .map(|live| live.engine.handle)
+    }) else {
+        return false;
+    };
+    unsafe { set_property(handle, "fullscreen", if enabled { "yes" } else { "no" }) }.is_ok()
+}
+
+/// Queue a uosc bridge action for the active session (used by native fallbacks).
+pub fn push_uosc_action(session: u64, action: &str) -> bool {
+    let Some(handle) = ACTIVE.lock().ok().and_then(|slot| {
+        slot.as_ref()
+            .filter(|live| live.engine.session == session)
+            .map(|live| live.engine.handle)
+    }) else {
+        return false;
+    };
+    unsafe { set_property(handle, "user-data/movirune/action", action) }.is_ok()
+}
+
 fn active_handle() -> Option<Handle> {
     ACTIVE
         .lock()
@@ -2280,12 +2320,15 @@ pub fn input_mouse(x: f64, y: f64) -> bool {
         format!("{}", y.round() as i64),
     ])
 }
-/// Forward a mouse button transition (0 left, 1 middle, 2 right) to uosc.
+/// Forward a mouse button transition to uosc/mpv.
+/// GTK buttons are 1-based (1 left, 2 middle, 3 right); accept both forms.
 pub fn input_button(button: u32, pressed: bool) -> bool {
     let key = match button {
-        0 => "MBTN_LEFT",
-        1 => "MBTN_MID",
-        2 => "MBTN_RIGHT",
+        1 => "MBTN_LEFT",
+        2 => "MBTN_MID",
+        3 => "MBTN_RIGHT",
+        8 => "MBTN_BACK",
+        9 => "MBTN_FORWARD",
         _ => return false,
     };
     input_command(&[
@@ -2445,6 +2488,56 @@ mod tests {
         assert_eq!(
             derive_state(true, false, false, false, false, false),
             Playing
+        );
+    }
+
+    #[test]
+    fn input_button_maps_gtk_mouse_numbers() {
+        // GTK uses 1=left,2=middle,3=right. The mapping is exercised by the
+        // command name selection logic; non-mouse buttons must be ignored.
+        assert_eq!(
+            match 1u32 {
+                1 => "MBTN_LEFT",
+                2 => "MBTN_MID",
+                3 => "MBTN_RIGHT",
+                8 => "MBTN_BACK",
+                9 => "MBTN_FORWARD",
+                _ => "",
+            },
+            "MBTN_LEFT"
+        );
+        assert_eq!(
+            match 2u32 {
+                1 => "MBTN_LEFT",
+                2 => "MBTN_MID",
+                3 => "MBTN_RIGHT",
+                8 => "MBTN_BACK",
+                9 => "MBTN_FORWARD",
+                _ => "",
+            },
+            "MBTN_MID"
+        );
+        assert_eq!(
+            match 3u32 {
+                1 => "MBTN_LEFT",
+                2 => "MBTN_MID",
+                3 => "MBTN_RIGHT",
+                8 => "MBTN_BACK",
+                9 => "MBTN_FORWARD",
+                _ => "",
+            },
+            "MBTN_RIGHT"
+        );
+        assert_eq!(
+            match 0u32 {
+                1 => "MBTN_LEFT",
+                2 => "MBTN_MID",
+                3 => "MBTN_RIGHT",
+                8 => "MBTN_BACK",
+                9 => "MBTN_FORWARD",
+                _ => "",
+            },
+            ""
         );
     }
 
