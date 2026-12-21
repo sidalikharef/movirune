@@ -3070,6 +3070,7 @@ dependencies = [
  "flate2",
  "gdkx11",
  "gtk",
+ "javascriptcore-rs",
  "libc",
  "libmpv-sys",
  "librqbit",

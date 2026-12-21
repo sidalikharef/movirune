@@ -20,6 +20,7 @@ cp assets/branding/icon-256.png LICENSE "$top/SOURCES/"
 cp crates/movirune-mpv/resources/uosc/LICENSE.LGPL "$top/SOURCES/LICENSE.uosc.LGPL"
 cp crates/movirune-mpv/resources/uosc/LICENSE-MaterialIcons.txt "$top/SOURCES/LICENSE.MaterialIcons.txt"
 cp crates/movirune-mpv/resources/uosc/NOTICE.md "$top/SOURCES/NOTICE.uosc.md"
+cp apps/desktop/src-tauri/player-ui/NOTICE.md "$top/SOURCES/NOTICE.nuvio-player-ui.md"
 cat > "$top/SOURCES/org.movirune.desktop.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
@@ -50,6 +51,7 @@ install -Dm644 %{_sourcedir}/LICENSE %{buildroot}%{_licensedir}/movirune/LICENSE
 install -Dm644 %{_sourcedir}/LICENSE.uosc.LGPL %{buildroot}%{_licensedir}/movirune/uosc/LICENSE.LGPL
 install -Dm644 %{_sourcedir}/LICENSE.MaterialIcons.txt %{buildroot}%{_licensedir}/movirune/uosc/LICENSE-MaterialIcons.txt
 install -Dm644 %{_sourcedir}/NOTICE.uosc.md %{buildroot}%{_licensedir}/movirune/uosc/NOTICE.md
+install -Dm644 %{_sourcedir}/NOTICE.nuvio-player-ui.md %{buildroot}%{_licensedir}/movirune/player-ui/NOTICE.md
 %files
 %{_bindir}/movirune-desktop
 %{_datadir}/applications/org.movirune.desktop.desktop
@@ -58,8 +60,12 @@ install -Dm644 %{_sourcedir}/NOTICE.uosc.md %{buildroot}%{_licensedir}/movirune/
 %license %{_licensedir}/movirune/uosc/LICENSE.LGPL
 %license %{_licensedir}/movirune/uosc/LICENSE-MaterialIcons.txt
 %license %{_licensedir}/movirune/uosc/NOTICE.md
+%license %{_licensedir}/movirune/player-ui/NOTICE.md
 SPEC
-rpmbuild -bb --define "_topdir $top" --define "app_version $version" --define "revision $(git rev-list --count HEAD).$(git rev-parse --short HEAD)" "$top/SPECS/movirune.spec"
+revision_count=$(git rev-list --count HEAD)
+revision_short=$(git rev-parse --short=12 HEAD)
+revision="${revision_count}.${revision_short}"
+rpmbuild -bb --define "_topdir $top" --define "app_version $version" --define "revision ${revision}" "$top/SPECS/movirune.spec"
 mkdir -p target/alpha
 shopt -s nullglob
 rpms=("$top"/RPMS/*/*.rpm)

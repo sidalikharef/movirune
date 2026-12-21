@@ -41,6 +41,8 @@ const MEDIA_EXTENSIONS: &[&str] = &[
 pub struct P2pManager {
     sessions: Mutex<HashMap<String, Arc<P2pSession>>>,
     pending: Mutex<Option<CancellationToken>>,
+    engine: Mutex<Option<Arc<Session>>>,
+    engine_dir: Mutex<Option<PathBuf>>,
 }
 struct PendingGuard<'a> {
     manager: &'a P2pManager,
@@ -1075,20 +1077,53 @@ impl P2pManager {
             *pending = Some(cancel.clone());
         }
         let _pending_guard = PendingGuard { manager: self };
-        let session_options = SessionOptions {
-            dht: (!options.disable_dht).then(Default::default),
-            disable_trackers: options.disable_trackers,
-            fastresume: false,
-            persistence: None,
-            peer_limit: Some(MAX_PEERS),
-            cancellation_token: Some(cancel.clone()),
-            disable_local_service_discovery: true,
-            ..Default::default()
-        };
         let session_create_started = std::time::Instant::now();
-        let session = Session::new_with_opts(directory.clone(), session_options)
-            .await
-            .map_err(|error| with_detail("Torrent session could not start", error))?;
+        let engine_root = base_dir.join("engine");
+        std::fs::create_dir_all(&engine_root)
+            .map_err(|_| "Torrent cache directory could not be created.".to_string())?;
+        let existing_engine = {
+            let engine_slot = self
+                .engine
+                .lock()
+                .map_err(|_| "Torrent manager unavailable.".to_string())?;
+            let engine_dir_slot = self
+                .engine_dir
+                .lock()
+                .map_err(|_| "Torrent manager unavailable.".to_string())?;
+            if engine_dir_slot.as_ref().is_some_and(|p| p == &engine_root) {
+                engine_slot.clone()
+            } else {
+                None
+            }
+        };
+        let session = if let Some(existing) = existing_engine {
+            existing
+        } else {
+            let session_options = SessionOptions {
+                dht: (!options.disable_dht).then(Default::default),
+                disable_trackers: options.disable_trackers,
+                fastresume: false,
+                persistence: None,
+                peer_limit: Some(MAX_PEERS),
+                cancellation_token: None,
+                disable_local_service_discovery: true,
+                ..Default::default()
+            };
+            let created = Session::new_with_opts(engine_root.clone(), session_options)
+                .await
+                .map_err(|error| with_detail("Torrent session could not start", error))?;
+            let mut engine_slot = self
+                .engine
+                .lock()
+                .map_err(|_| "Torrent manager unavailable.".to_string())?;
+            let mut engine_dir_slot = self
+                .engine_dir
+                .lock()
+                .map_err(|_| "Torrent manager unavailable.".to_string())?;
+            *engine_slot = Some(created.clone());
+            *engine_dir_slot = Some(engine_root.clone());
+            created
+        };
         let session_create_ms = session_create_started.elapsed().as_millis() as u64;
         let peers = (!options.initial_peers.is_empty()).then(|| options.initial_peers.clone());
         let peer_opts = PeerConnectionOptions {
@@ -1501,7 +1536,7 @@ impl P2pSession {
             .session
             .delete(self.handle.info_hash().into(), false)
             .await;
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        // Keep engine alive for warm startup; only remove per-session media dir.
         let directory = self.directory.clone();
         let _ = tokio::task::spawn_blocking(move || {
             let _ = std::fs::remove_dir_all(directory);

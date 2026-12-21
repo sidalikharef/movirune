@@ -22,6 +22,7 @@ mod player {
 }
 #[cfg(target_os = "linux")]
 mod player;
+mod player_ui;
 mod tray;
 #[cfg(not(target_os = "linux"))]
 mod p2p {

@@ -2163,17 +2163,19 @@ pub fn shutdown(window: &tauri::WebviewWindow) {
     drop(live);
 }
 
-pub fn ui_snapshot(session: u64) -> Option<Box<Snapshot>> {
+pub fn ui_snapshot(session: Option<u64>) -> Option<Snapshot> {
     let live = {
         let slot = ACTIVE.lock().ok()?;
         let live = slot.as_ref()?.clone();
-        if live.engine.session != session {
+        if let Some(requested) = session
+            && live.engine.session != requested
+        {
             return None;
         }
         live
     };
     match live.engine.snapshot() {
-        Outcome::State(snapshot) => Some(snapshot),
+        Outcome::State(snapshot) => Some(*snapshot),
         _ => None,
     }
 }
@@ -2397,6 +2399,131 @@ pub fn input_key(name: &str, pressed: bool) -> bool {
     ])
 }
 
+fn with_live<R>(
+    session: Option<u64>,
+    f: impl FnOnce(&Live) -> Result<R, String>,
+) -> Result<R, String> {
+    let live = {
+        let slot = ACTIVE
+            .lock()
+            .map_err(|_| "Native player state lock poisoned.".to_string())?;
+        let live = slot
+            .as_ref()
+            .ok_or_else(|| "No active embedded playback session.".to_string())?
+            .clone();
+        if let Some(requested) = session
+            && live.engine.session != requested
+        {
+            return Err("Playback session changed.".to_string());
+        }
+        live
+    };
+    f(&live)
+}
+
+pub fn pause(session: Option<u64>, paused: bool) -> Result<(), String> {
+    with_live(session, |live| {
+        let v = if paused { "yes" } else { "no" };
+        unsafe {
+            set_property(live.engine.handle, "pause", v)
+                .map_err(|_| "Failed to set pause".to_string())
+        }
+    })
+}
+
+pub fn seek(session: Option<u64>, seconds: f64) -> Result<(), String> {
+    with_live(session, |live| {
+        let value = format!("{seconds:.3}");
+        let mut args = [cstring("seek"), cstring(&value), cstring("absolute"), None];
+        let mut pointers: Vec<*const c_char> = args
+            .iter_mut()
+            .map(|item| item.as_ref().map_or(ptr::null(), |value| value.as_ptr()))
+            .collect();
+        pointers.push(ptr::null());
+        let result = unsafe { ffi::mpv_command(live.engine.handle.0, pointers.as_mut_ptr()) };
+        if result < 0 {
+            Err(format!("seek failed ({result})"))
+        } else {
+            Ok(())
+        }
+    })
+}
+
+pub fn set_volume(session: Option<u64>, percent: f64) -> Result<(), String> {
+    with_live(session, |live| {
+        let value = format!("{:.1}", percent.clamp(0.0, 150.0));
+        unsafe {
+            set_property(live.engine.handle, "volume", &value)
+                .map_err(|_| "Failed to set volume".to_string())
+        }
+    })
+}
+
+pub fn set_muted(session: Option<u64>, muted: bool) -> Result<(), String> {
+    with_live(session, |live| unsafe {
+        set_property(live.engine.handle, "mute", if muted { "yes" } else { "no" })
+            .map_err(|_| "Failed to set mute".to_string())
+    })
+}
+
+pub fn property_f64(session: Option<u64>, name: &str) -> Option<f64> {
+    with_live(session, |live| {
+        Ok(unsafe { get_double(live.engine.handle, name) })
+    })
+    .ok()
+    .flatten()
+}
+
+pub fn property_bool(session: Option<u64>, name: &str) -> Option<bool> {
+    with_live(session, |live| {
+        Ok(unsafe { get_flag(live.engine.handle, name) })
+    })
+    .ok()
+    .flatten()
+}
+
+pub fn set_property_f64(session: Option<u64>, name: &str, value: f64) -> Result<(), String> {
+    with_live(session, |live| unsafe {
+        set_property(live.engine.handle, name, &format!("{value:.3}"))
+            .map_err(|_| "Failed to set property".to_string())
+    })
+}
+
+pub fn set_property_bool(session: Option<u64>, name: &str, value: bool) -> Result<(), String> {
+    with_live(session, |live| unsafe {
+        set_property(live.engine.handle, name, if value { "yes" } else { "no" })
+            .map_err(|_| "Failed to set property".to_string())
+    })
+}
+
+pub fn set_property_string(session: Option<u64>, name: &str, value: &str) -> Result<(), String> {
+    with_live(session, |live| unsafe {
+        set_property(live.engine.handle, name, value)
+            .map_err(|_| "Failed to set property".to_string())
+    })
+}
+
+pub fn mpv_command(session: Option<u64>, args: Vec<String>) -> Result<(), String> {
+    with_live(session, |live| {
+        let cargs: Vec<CString> = args.iter().filter_map(|v| cstring(v)).collect();
+        if cargs.len() != args.len() {
+            return Err("Invalid mpv command argument".to_string());
+        }
+        let mut pointers: Vec<*const c_char> = cargs.iter().map(|v| v.as_ptr()).collect();
+        pointers.push(ptr::null());
+        let result = unsafe { ffi::mpv_command(live.engine.handle.0, pointers.as_mut_ptr()) };
+        if result < 0 {
+            Err(format!("mpv command failed ({result})"))
+        } else {
+            Ok(())
+        }
+    })
+}
+
+pub fn overlay_remove(session: Option<u64>, id: i64) -> Result<(), String> {
+    mpv_command(session, vec!["overlay-remove".to_owned(), id.to_string()])
+}
+
 pub fn chrome_meta() -> ChromeMeta {
     CHROME_META
         .lock()
@@ -2413,7 +2540,7 @@ pub fn set_chrome_meta(meta: Option<ChromeMeta>) {
 
 pub fn chrome_diagnostics(session: u64) -> String {
     let meta = chrome_meta();
-    let Some(snapshot) = ui_snapshot(session) else {
+    let Some(snapshot) = ui_snapshot(Some(session)) else {
         return serde_json::to_string_pretty(&serde_json::json!({
             "session": session,
             "state": "unavailable",

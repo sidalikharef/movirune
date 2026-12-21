@@ -22,6 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::Emitter;
+use tauri::Manager;
 use webkit2gtk::WebViewExt;
 
 fn cancel_source(id: glib::SourceId) {
@@ -462,28 +463,29 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
             glib::Propagation::Proceed
         });
         area.connect_key_press_event(|area, event| {
-            // Native Escape fallback is handled regardless of uosc state so the user
-            // can never be trapped if Lua scripts fail to consume the key.
+            // Native Escape fallback is handled regardless of overlay/uosc state.
             if event.keyval() == gdk::keys::constants::Escape && forwarding_enabled() {
-                let (session, uosc_active, fullscreen) = HOST.with(|cell| {
+                let (session, html_ui, uosc_active, fullscreen) = HOST.with(|cell| {
                     let borrow = cell.borrow();
                     let Some(host) = borrow.as_ref() else {
-                        return (0u64, false, false);
+                        return (0u64, false, false, false);
                     };
                     (
                         host.session,
+                        crate::player_ui::is_active(),
                         host.uosc_active || host.legacy_chrome,
                         crate::player::is_fullscreen(host.session),
                     )
                 });
                 if session != 0 {
-                    // Let uosc handle menu-close first when active; it emits back/exit.
                     if uosc_active {
                         let _ = forward_key(area, event, true);
                         return glib::Propagation::Stop;
                     }
                     if fullscreen {
                         crate::player::set_fullscreen(session, false);
+                    } else if html_ui {
+                        crate::player_ui::emit_close_command();
                     } else {
                         crate::player::push_uosc_action(session, "back");
                     }
@@ -567,6 +569,29 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
         host.overlay.show();
         host.area.realize();
         host.area.make_current();
+        // Experimental Nuvio HTML player UI (X11/XWayland only). Falls back to GTK chrome.
+        // X11/XWayland only for the Nuvio snapshot-overlay bridge.
+        // Attempt when DISPLAY exists; attach() will fail safely when window IDs are not X11
+        // (native Wayland backend) and we fall back to GTK chrome.
+        let html_ui = if std::env::var_os("DISPLAY").is_some()
+            && !std::env::var("MOVIRUNE_DISABLE_HTML_PLAYER_UI")
+                .ok()
+                .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+                .unwrap_or(false)
+        {
+            match window.gtk_window() {
+                Ok(gtk_window) => match crate::player_ui::attach(window.app_handle(), &gtk_window, session) {
+                    Ok(()) => { eprintln!("[MOVIRUNE_SURFACE] html player ui attached for session {session}"); true }
+                    Err(err) => { eprintln!("[MOVIRUNE_SURFACE] html player ui unavailable, using native chrome: {err}"); false }
+                },
+                Err(_) => false,
+            }
+        } else {
+            false
+        };
+        if html_ui {
+            host.chrome.deactivate();
+        }
         crate::player::note_surface(
             session,
             &format!(
@@ -685,7 +710,24 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
                         let _ = timer_window.emit("movirune-player-command", command);
                     }
                 }
-                if !host.chrome.is_active() {
+                if crate::player_ui::is_active() {
+                    if let Some(crate::player::UiStatus::State(snapshot)) = crate::player::ui_status(timer_session) {
+                        if snapshot.first_frame {
+                            host.webview.set_visible(false);
+                            if host.first_frame_seen_at.is_none() { host.first_frame_seen_at = Some(Instant::now()); }
+                        }
+                        if host.last_progress_emit.elapsed() >= Duration::from_secs(1) {
+                            crate::player::refresh_uosc_diagnostics(timer_session);
+                            if let Some(position) = snapshot.position && let Some(duration) = snapshot.duration && duration > 0.0 {
+                                let _ = timer_window.emit("movirune-playback-progress", serde_json::json!({"position": position, "duration": duration, "ratio": (position / duration).clamp(0.0, 1.0)}));
+                            }
+                            host.last_progress_emit = Instant::now();
+                        }
+                    }
+                    if let Ok(gtk_window) = timer_window.gtk_window() {
+                        crate::player_ui::handle_host_resize(&gtk_window);
+                    }
+                } else if !host.chrome.is_active() {
                     if let Some(crate::player::UiStatus::State(snapshot)) =
                         crate::player::ui_status(timer_session)
                     {
@@ -799,6 +841,7 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
 }
 
 fn release_inner() {
+    crate::player_ui::detach();
     HOST.with(|cell| {
         if let Some(host) = cell.borrow_mut().as_mut() {
             if host.session != 0 {
