@@ -21,10 +21,7 @@ button {
     color var(--motion) ease,
     transform var(--motion) ease;
 }
-button:not(.poster):hover:not(:disabled) {
-  background: var(--surface-soft);
-  border-color: var(--line-strong);
-}
+button:not(.poster):hover:not(:disabled) { }
 button:disabled {
   opacity: 0.45;
   cursor: default;
@@ -99,11 +96,7 @@ aside button {
   justify-content: flex-start;
   gap: 14px;
 }
-aside button:hover:not(:disabled) {
-  background: #ffffff0e;
-  border-color: transparent;
-  color: var(--ink);
-}
+aside button:hover:not(:disabled) { }
 aside button[aria-current] {
   background: linear-gradient(90deg, #8b5cf62b, #8b5cf60a);
   color: #f0ebff;
@@ -273,10 +266,7 @@ h1:focus {
   font-size: 0.85rem;
   font-weight: 650;
 }
-.text-button:hover:not(:disabled) {
-  background: transparent;
-  color: #fff;
-}
+.text-button:hover:not(:disabled) { }
 .actions,
 .dots,
 header,
@@ -306,17 +296,12 @@ button.primary {
   padding: 0.72em 1.35em;
 }
 .actions .primary:hover:not(:disabled),
-button.primary:hover:not(:disabled) {
-  background: #ffffff;
-  color: #120e24;
-}
+button.primary:hover:not(:disabled) { }
 .actions .secondary {
   background: #101018a8;
   border-color: var(--line-strong);
 }
-.actions .secondary:hover:not(:disabled) {
-  background: #202130d9;
-}
+.actions .secondary:hover:not(:disabled) { }
 .hero-actions {
   margin-top: 14px;
 }
@@ -408,18 +393,7 @@ header button {
 }
 button.poster,
 button.poster:hover,
-button.poster:focus {
-  display: block;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  text-align: left;
-  scroll-snap-align: start;
-  min-width: 0;
-  min-height: 0;
-  touch-action: manipulation;
-  border-radius: 0;
-}
+button.poster:focus { }
 .poster img {
   display: block;
   width: 100%;
@@ -439,15 +413,8 @@ button.poster:focus {
   outline-offset: 4px;
   box-shadow: 0 0 0 6px #8b5cf626;
 }
-@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .poster:hover img {
-    transform: scale(1.03);
-  }
-}
 @media (pointer: coarse) {
-  .poster:active img {
-    transform: scale(0.99);
-  }
+  .poster:active img { transform: none; }
 }
 .poster b,
 .poster span {
@@ -495,10 +462,7 @@ button.poster:focus {
   width: 100%;
 }
 .continue-main:hover,
-.continue-main:focus {
-  background: transparent;
-  border-color: transparent;
-}
+.continue-main:focus { }
 .continue-art {
   position: relative;
   overflow: hidden;

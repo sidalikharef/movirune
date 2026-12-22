@@ -1935,7 +1935,13 @@ export function Library({
           tabIndex={-1}
           style={{ cursor: visibility.cursor ? undefined : "none" }}
           onPointerMove={noteActivity}
-          onPointerDown={noteActivity}
+          onPointerDown={(event) => {
+            noteActivity();
+            const target = event.target instanceof Element ? event.target : null;
+            if (menu && target && !target.closest(".player-popover") && !target.closest("[aria-haspopup='dialog']")) {
+              setMenu(null);
+            }
+          }}
           onDoubleClick={(event) => {
             if (event.target instanceof Element && event.target.closest("button,input,select,label,a,[role=dialog],.player-popover")) return;
             toggleFullscreen();

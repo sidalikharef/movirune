@@ -157,10 +157,7 @@
   scroll-snap-align: start;
 }
 .trailer:hover,
-.trailer:focus {
-  background: transparent;
-  border-color: transparent;
-}
+.trailer:focus { }
 .trailer img {
   width: 100%;
   aspect-ratio: 16/9;
@@ -171,9 +168,7 @@
   background: var(--surface);
   transition: transform var(--motion) ease-out;
 }
-.trailer:hover img {
-  transform: scale(1.02);
-}
+.trailer:hover img { }
 .trailer b {
   font-size: 0.92rem;
   font-weight: 650;

@@ -595,7 +595,6 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
         host.uosc_active = false;
         host.first_frame_seen_at = None;
         host.last_progress_emit = Instant::now();
-        crate::player::set_chrome_meta(None);
         host.chrome.set_session(session);
         host.chrome.deactivate();
         host.webview.set_visible(true);

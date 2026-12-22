@@ -15,12 +15,12 @@ serde.workspace = true
 serde_json.workspace = true
 flate2 = "1"
 rusqlite = {version="0.41",features= ["bundled"] }
-javascriptcore-rs = "2"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+javascriptcore-rs = "2"
 movirune-mpv = { path = "../../../crates/movirune-mpv" }
 gtk = "0.19"
 gdkx11 = "0.19"

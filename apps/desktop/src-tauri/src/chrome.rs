@@ -366,11 +366,23 @@ impl Chrome {
         bottom.style_context().add_class("mv-native-bottom");
         let spacer = GtkBox::new(Orientation::Vertical, 0);
         spacer.set_vexpand(true);
-        column.pack_start(&top, false, false, 0);
+        spacer.set_can_focus(false);
+        // Top/bottom bars own GDK windows so visible controls receive clicks.
+        // Spacer has no window and passes events through to GLArea for mouse-move reveal.
+        let top_shell = EventBox::new();
+        top_shell.set_visible_window(true);
+        top_shell.set_above_child(false);
+        top_shell.set_hexpand(true);
+        top_shell.add(&top);
+        let bottom_shell = EventBox::new();
+        bottom_shell.set_visible_window(true);
+        bottom_shell.set_above_child(false);
+        bottom_shell.set_hexpand(true);
+        bottom_shell.add(&bottom);
+        column.pack_start(&top_shell, false, false, 0);
         column.pack_start(&spacer, true, true, 0);
-        column.pack_start(&bottom, false, false, 0);
+        column.pack_start(&bottom_shell, false, false, 0);
         let shell = EventBox::new();
-        // Layout container only: must not claim a GDK window or it will steal GLArea clicks.
         shell.set_visible_window(false);
         shell.set_above_child(false);
         shell.set_hexpand(true);
@@ -379,6 +391,76 @@ impl Chrome {
         shell.set_valign(Align::Fill);
         shell.set_no_show_all(true);
         shell.add(&root);
+        for bar in [&top_shell, &bottom_shell] {
+            bar.add_events(
+                gtk::gdk::EventMask::POINTER_MOTION_MASK
+                    | gtk::gdk::EventMask::ENTER_NOTIFY_MASK
+                    | gtk::gdk::EventMask::BUTTON_PRESS_MASK,
+            );
+        }
+        let shell_motion = shell.clone();
+        for bar in [top_shell.clone(), bottom_shell.clone()] {
+            let top_a = top.clone();
+            let bottom_a = bottom.clone();
+            let last_activity_a = last_activity.clone();
+            let idle_a = idle.clone();
+            let active_a = active.clone();
+            let shell_a = shell_motion.clone();
+            bar.connect_motion_notify_event(move |_, _| {
+                if !active_a.get() {
+                    return Propagation::Proceed;
+                }
+                last_activity_a.set(Instant::now());
+                if idle_a.replace(false) {
+                    remove_class(&top_a, "mv-idle");
+                    remove_class(&bottom_a, "mv-idle");
+                }
+                top_a.set_visible(true);
+                bottom_a.set_visible(true);
+                shell_a.show();
+                Propagation::Proceed
+            });
+            let top_b = top.clone();
+            let bottom_b = bottom.clone();
+            let last_activity_b = last_activity.clone();
+            let idle_b = idle.clone();
+            let active_b = active.clone();
+            let shell_b = shell_motion.clone();
+            bar.connect_enter_notify_event(move |_, _| {
+                if !active_b.get() {
+                    return Propagation::Proceed;
+                }
+                last_activity_b.set(Instant::now());
+                if idle_b.replace(false) {
+                    remove_class(&top_b, "mv-idle");
+                    remove_class(&bottom_b, "mv-idle");
+                }
+                top_b.set_visible(true);
+                bottom_b.set_visible(true);
+                shell_b.show();
+                Propagation::Proceed
+            });
+            let top_c = top.clone();
+            let bottom_c = bottom.clone();
+            let last_activity_c = last_activity.clone();
+            let idle_c = idle.clone();
+            let active_c = active.clone();
+            let shell_c = shell_motion.clone();
+            bar.connect_button_press_event(move |_, _| {
+                if !active_c.get() {
+                    return Propagation::Proceed;
+                }
+                last_activity_c.set(Instant::now());
+                if idle_c.replace(false) {
+                    remove_class(&top_c, "mv-idle");
+                    remove_class(&bottom_c, "mv-idle");
+                }
+                top_c.set_visible(true);
+                bottom_c.set_visible(true);
+                shell_c.show();
+                Propagation::Proceed
+            });
+        }
 
         let back = icon_button("go-previous-symbolic", "Back", "mv-native-btn mv-icon");
         {
@@ -1035,9 +1117,10 @@ impl Chrome {
         if self.idle.replace(false) {
             remove_class(&self.top, "mv-idle");
             remove_class(&self.bottom, "mv-idle");
-            self.top.set_visible(true);
-            self.bottom.set_visible(true);
         }
+        self.top.set_visible(true);
+        self.bottom.set_visible(true);
+        self.shell.show();
     }
 
     pub fn menu_open(&self) -> bool {
@@ -1084,14 +1167,12 @@ impl Chrome {
         self.buffer_chip.set_text("Buffering…");
         self.live_badge.set_visible(false);
         self.state_chip.set_visible(false);
-        self.title.set_text("Playing");
-        self.subtitle.set_text("");
+        // Preserve title/meta across source switches/fullscreen transitions; next session overwrites.
         self.status_left.set_text("");
         self.status_right.set_text("");
         self.status_row.set_visible(false);
         self.timeline_row.set_visible(true);
         *self.latest.borrow_mut() = None;
-        *self.meta.borrow_mut() = ChromeMeta::default();
         self.shell.hide();
         self.shell.set_visible(false);
         if let Some(id) = self.seek_timer.borrow_mut().take() {
@@ -1329,14 +1410,16 @@ impl Chrome {
         if should_idle {
             add_class(&self.top, "mv-idle");
             add_class(&self.bottom, "mv-idle");
-            self.top.set_visible(false);
-            self.bottom.set_visible(false);
+            // Hide whole chrome overlay so GLArea receives pointer motion/clicks everywhere.
+            // GLArea motion handlers call note_activity() to reveal controls.
+            self.shell.hide();
             self.idle.set(true);
         } else {
             remove_class(&self.top, "mv-idle");
             remove_class(&self.bottom, "mv-idle");
             self.top.set_visible(true);
             self.bottom.set_visible(true);
+            self.shell.show();
             self.idle.set(false);
         }
         self.updating.set(false);

@@ -22,7 +22,54 @@ mod player {
 }
 #[cfg(target_os = "linux")]
 mod player;
+#[cfg(target_os = "linux")]
 mod player_ui;
+#[cfg(not(target_os = "linux"))]
+mod player_ui {
+    #[allow(dead_code)]
+    pub fn is_active() -> bool {
+        false
+    }
+    #[allow(dead_code)]
+    pub fn is_attached() -> bool {
+        false
+    }
+    #[allow(dead_code)]
+    pub fn is_startup_ready() -> bool {
+        false
+    }
+    #[allow(dead_code)]
+    pub fn controls_visible() -> bool {
+        false
+    }
+    #[allow(dead_code)]
+    pub fn show_sources(_show: bool) {}
+    #[allow(dead_code)]
+    pub fn show_episodes(_show: bool) {}
+    #[allow(dead_code)]
+    pub fn hide() {}
+    #[allow(dead_code)]
+    pub fn detach() {}
+    #[allow(dead_code)]
+    pub fn push_now() {}
+    #[allow(dead_code)]
+    pub fn request_close() {}
+    #[allow(dead_code)]
+    pub fn request_close_modals() {}
+    #[allow(dead_code)]
+    pub fn snapshot_state() -> serde_json::Value {
+        serde_json::json!({"active":false,"attached":false})
+    }
+    #[allow(dead_code)]
+    pub fn attach(
+        _window: tauri::WebviewWindow,
+        _session: u64,
+        _width: u32,
+        _height: u32,
+    ) -> Result<(), String> {
+        Err("Nuvio player UI is currently available in the Linux desktop build.".into())
+    }
+}
 mod tray;
 mod window_state;
 #[cfg(not(target_os = "linux"))]
