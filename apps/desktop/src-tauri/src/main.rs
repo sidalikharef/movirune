@@ -24,6 +24,7 @@ mod player {
 mod player;
 mod player_ui;
 mod tray;
+mod window_state;
 #[cfg(not(target_os = "linux"))]
 mod p2p {
     #[derive(Default)]
@@ -266,6 +267,15 @@ struct PlaybackCapabilities {
     wayland_embedded: bool,
 }
 
+#[cfg(target_os = "linux")]
+#[tauri::command]
+fn player_prepare_transition() {
+    player::prepare_transition();
+}
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn player_prepare_transition() {}
+
 #[tauri::command]
 fn playback_capabilities() -> PlaybackCapabilities {
     #[cfg(target_os = "linux")]
@@ -434,13 +444,7 @@ async fn playback(
             value.get("embedded").and_then(serde_json::Value::as_bool) == Some(true)
         })
     {
-        window
-            .set_fullscreen(
-                !window
-                    .is_fullscreen()
-                    .map_err(|_| "Fullscreen state is unavailable.".to_string())?,
-            )
-            .map_err(|_| "Fullscreen could not be toggled.".to_string())?;
+        window_state::toggle_player_fullscreen(&window)?;
     }
     Ok(state)
 }
@@ -756,6 +760,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             diagnostics,
+            player_prepare_transition,
             playback_capabilities,
             account::account_origin,
             account::account_environment_command,

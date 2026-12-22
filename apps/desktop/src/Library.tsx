@@ -133,7 +133,7 @@ export type PlayerStream = {
   subtitle?: { url: string; label: string };
   subtitles?: Array<{ url: string; label: string }>;
   originalLanguage?: string;
-  episodes?: Array<{ season: number; number: number; title: string; current?: boolean }>;
+  episodes?: Array<{ season: number; number: number; title: string; current?: boolean; still?: string; runtime?: number; date?: string; completed?: boolean; progress?: number }>;
   onSelectEpisode?: (season: number, number: number) => void;
   start?: number;
   name: string;
@@ -275,6 +275,8 @@ export function Library({
   const [subtitleError, subtitleMessage] = useState("");
   const [p2pStatus, setP2pStatus] = useState<P2pStatus>();
   const [menu, setMenu] = useState<"audio" | "subtitles" | "settings" | "episodes" | null>(null);
+  const [episodeSeason, setEpisodeSeason] = useState<number | undefined>(undefined);
+  const [nextUpDismissed, setNextUpDismissed] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const settingsKey = "movirune:player:" + (profile || "guest");
   const [settings, setSettings] = useState<{
@@ -1128,12 +1130,31 @@ export function Library({
   useEffect(() => {
     if (!isTauri()) return;
     const episode = stream?.episode;
-    const episodes = (stream?.episodes ?? []).map((item) => ({
-      season: item.season,
-      number: item.number,
-      title: item.title,
-      current: Boolean(item.current),
-    }));
+    const now = Date.now();
+    const allEpisodes = (stream?.episodes ?? []).map((item) => {
+      const date = item.date || "";
+      const released = !date || !Number.isFinite(Date.parse(date)) || Date.parse(date) <= now;
+      const upcoming = Boolean(date) && Number.isFinite(Date.parse(date)) && Date.parse(date) > now;
+      return {
+        season: item.season,
+        number: item.number,
+        title: item.title,
+        current: Boolean(item.current),
+        thumbnail: item.still || "",
+        runtime: item.runtime || 0,
+        date,
+        released,
+        upcoming,
+        watched: Boolean(item.completed),
+        progress: typeof item.progress === "number" ? item.progress : 0,
+        sourceState: "unknown" as "unknown" | "available" | "unavailable",
+      };
+    });
+    const episodes = allEpisodes.filter((item, _index, list) => {
+      if (item.released || item.current) return true;
+      const upcoming = list.filter((candidate) => candidate.upcoming && !candidate.current);
+      return upcoming[0] === item;
+    });
     const info = {
       title: stream?.live ? stream.live.channelName : stream?.title ?? stream?.name ?? (current ? items.find((item) => item.id === current)?.name : undefined) ?? "Playing",
       subtitle: stream?.live
@@ -1169,14 +1190,14 @@ export function Library({
       } else if (commandName.startsWith("failed:")) {
         failPlayback(commandName.slice("failed:".length) || "Playback failed. Retry or choose another source.");
       } else if (commandName === "changeSource") {
-        leaveTo(stream?.live ? stream.close : stream?.changeSource ?? stream?.close);
+        leaveTo(stream?.live ? stream.close : stream?.changeSource ?? stream?.close, !stream?.live);
       } else if (commandName === "quality") {
         say("Quality shows the actual decoded resolution. Use Change source to switch to another source for this title.");
-        leaveTo(stream?.live ? stream.close : stream?.changeSource ?? stream?.close);
+        leaveTo(stream?.live ? stream.close : stream?.changeSource ?? stream?.close, !stream?.live);
       } else if (commandName === "prevEpisode") {
-        leaveTo(stream?.previousEpisode);
+        leaveTo(stream?.previousEpisode, true);
       } else if (commandName === "nextEpisode") {
-        leaveTo(stream?.nextEpisode);
+        leaveTo(stream?.nextEpisode, true);
       } else if (commandName === "prevChannel") {
         stream?.live?.onChannelUp?.();
       } else if (commandName === "nextChannel") {
@@ -1229,7 +1250,7 @@ export function Library({
       } else if (commandName.startsWith("episode:")) {
         const index = Number(commandName.slice("episode:".length));
         const selected = stream?.episodes?.[index];
-        if (selected) leaveTo(() => stream?.onSelectEpisode?.(selected.season, selected.number));
+        if (selected) leaveTo(() => stream?.onSelectEpisode?.(selected.season, selected.number), true);
       }
     }).then((dispose) => { if (disposed) dispose(); else unlisten = dispose; }).catch(() => undefined);
     return () => { disposed = true; unlisten?.(); };
@@ -1567,6 +1588,7 @@ export function Library({
   useEffect(() => {
     setMenu(null);
     setInfoOpen(false);
+    setEpisodeSeason(undefined);
     settingsApplied.current = false;
     preferencesApplied.current = false;
     autoAdvanced.current = false;
@@ -1632,8 +1654,12 @@ export function Library({
       }
     }
   }, [state]);
-  function leaveTo(callback?: () => void) {
-    void command("stop").finally(() => callback?.());
+  function leaveTo(callback?: () => void, keepFullscreen = false) {
+    const stop = () => {
+      if (keepFullscreen) { void invoke("player_prepare_transition").catch(() => undefined); }
+      void command("stop").finally(() => callback?.());
+    };
+    stop();
   }
   function toggleFullscreen() { void command("fullscreen"); }
 
@@ -2027,7 +2053,7 @@ export function Library({
               <div className="player-control-bar">
                 <div className="player-controls left" role="group" aria-label="Transport controls">
                   {stream?.previousEpisode ? (
-                    <button type="button" className="player-icon" aria-label="Previous episode" title="Previous episode" onClick={() => leaveTo(stream.previousEpisode)}>
+                    <button type="button" className="player-icon" aria-label="Previous episode" title="Previous episode" onClick={() => leaveTo(stream.previousEpisode, true)}>
                       <Icon path={icons.prev} />
                     </button>
                   ) : null}
@@ -2041,7 +2067,7 @@ export function Library({
                     <Icon path={icons.forward10} />
                   </button>
                   {stream?.nextEpisode ? (
-                    <button type="button" className="player-icon" aria-label="Next episode" title="Next episode" onClick={() => leaveTo(stream.nextEpisode)}>
+                    <button type="button" className="player-icon" aria-label="Next episode" title="Next episode" onClick={() => leaveTo(stream.nextEpisode, true)}>
                       <Icon path={icons.next} />
                     </button>
                   ) : null}
@@ -2065,7 +2091,7 @@ export function Library({
                       <Icon path={icons.next} />
                     </button>
                   ) : null}
-                  <button type="button" className="player-icon" aria-label="Change source" title="Change source" onClick={() => leaveTo(stream?.changeSource)}>
+                  <button type="button" className="player-icon" aria-label="Change source" title="Change source" onClick={() => leaveTo(stream?.changeSource, false)}>
                     <Icon path={icons.source} />
                   </button>
                   <button type="button" className={"player-icon" + (menu === "settings" ? " active" : "")} aria-label="Playback settings" aria-haspopup="dialog" aria-expanded={menu === "settings"} title="Playback settings" onClick={() => setMenu(menu === "settings" ? null : "settings")}>
@@ -2076,6 +2102,27 @@ export function Library({
               {subtitleError ? <p className="player-error" role="alert">{subtitleError}</p> : null}
             </div>
           </div>
+          {(() => {
+            if (!stream?.nextEpisode || nextUpDismissed || menu || infoOpen) return null;
+            const remaining = typeof state.duration === "number" && typeof displayPosition === "number" ? state.duration - displayPosition : null;
+            if (remaining === null || !Number.isFinite(remaining) || remaining > 45 || remaining < 1) return null;
+            const ep = (stream.episodes ?? []).find((item) => !item.current && (!item.date || !Number.isFinite(Date.parse(item.date)) || Date.parse(item.date) <= Date.now()));
+            if (!ep) return null;
+            return (
+              <aside className="player-nextup" aria-label="Next episode">
+                <div className="player-nextup-thumb">{ep.still ? <img src={ep.still} alt="" loading="lazy" /> : <span className="player-episode-thumb-fallback">S{ep.season} E{ep.number}</span>}</div>
+                <div className="player-nextup-copy">
+                  <span>Next episode</span>
+                  <b>S{ep.season} E{ep.number} · {ep.title || "Episode " + ep.number}</b>
+                  <small>{autoplay ? "Autoplay is on" : "Autoplay is off"}</small>
+                  <div className="player-nextup-actions">
+                    <button type="button" className="mv-btn primary compact" onClick={() => leaveTo(stream.nextEpisode, true)}>Watch next</button>
+                    <button type="button" className="mv-btn compact" onClick={() => setNextUpDismissed(true)}>Dismiss</button>
+                  </div>
+                </div>
+              </aside>
+            );
+          })()}
           {menu === "audio" ? (
             <div className="player-popover" role="dialog" aria-label="Audio tracks" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setMenu(null); } }}>
               <div className="player-popover-head"><strong>Audio</strong><button type="button" className="player-popover-close" aria-label="Close audio panel" onClick={() => setMenu(null)}><Icon path={icons.stop}/></button></div>
@@ -2139,7 +2186,7 @@ export function Library({
             </div>
           ) : null}
           {menu === "settings" ? (
-            <div className="player-popover settings" role="dialog" aria-label="Playback settings">
+            <div className="player-popover settings" role="dialog" aria-label="Playback settings" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setMenu(null); } }}>
               <div className="player-popover-head"><strong>Playback settings</strong><button type="button" className="player-popover-close" aria-label="Close playback settings" onClick={() => setMenu(null)}><Icon path={icons.stop}/></button></div>
               <div className="player-popover-scroll">
                 <div className="player-setting-block"><span>Playback speed · {state.speed ?? 1}×</span><div className="player-chip-row">{[0.5, 0.75, 1, 1.25, 1.5, 2].map((speed) => <button type="button" key={speed} className={"player-chip" + ((state.speed ?? 1) === speed ? " selected" : "")} onClick={() => void command({ speed })}>{speed}×</button>)}</div></div>
@@ -2147,20 +2194,50 @@ export function Library({
                 <div className="player-setting-block"><span>Video fit</span><div className="player-chip-row">{[["Fit", 0], ["Fill", 1], ["Original size", 2]].map(([label, index]) => <button type="button" key={String(label)} className={"player-chip" + ((settings.aspectMode ?? 0) === Number(index) ? " selected" : "")} onClick={() => changeSetting({ aspectMode: Number(index) }, { aspectMode: Number(index) })}>{String(label)}</button>)}</div></div>
                 <div className="player-setting-block"><span>Hardware decoding · {state.hw || "Unknown"}</span><div className="player-chip-row"><button type="button" className={"player-chip" + ((settings.hwdec ?? "auto-safe") === "auto-safe" ? " selected" : "")} onClick={() => changeSetting({ hwdec: "auto-safe" }, { hwdec: 0 })}>Auto-safe</button><button type="button" className={"player-chip" + ((settings.hwdec ?? "auto-safe") === "nvdec-copy" ? " selected" : "")} onClick={() => changeSetting({ hwdec: "nvdec-copy" }, { hwdec: 2 })}>NVIDIA NVDEC</button><button type="button" className={"player-chip" + ((settings.hwdec ?? "auto-safe") === "no" ? " selected" : "")} onClick={() => changeSetting({ hwdec: "no" }, { hwdec: 1 })}>Software</button></div></div>
                 <div className="player-setting-block"><span>Audio / subtitle sync</span><div className="player-chip-row"><button type="button" className="player-chip" onClick={() => void command({ audioDelay: Math.max(-10000, Math.round(1000 * (state.audio_delay ?? 0)) - 100) })}>Audio −100 ms</button><button type="button" className="player-chip" onClick={() => void command({ audioDelay: Math.min(10000, Math.round(1000 * (state.audio_delay ?? 0)) + 100) })}>Audio +100 ms</button><button type="button" className="player-chip" onClick={() => void command({ subtitleDelay: Math.max(-60000, Math.round(1000 * (state.subtitle_delay ?? 0)) - 100) })}>Subtitle −100 ms</button><button type="button" className="player-chip" onClick={() => void command({ subtitleDelay: Math.min(60000, Math.round(1000 * (state.subtitle_delay ?? 0)) + 100) })}>Subtitle +100 ms</button></div></div>
-                <div className="player-setting-block"><span>Advanced</span><div className="player-chip-row"><button type="button" className={"player-chip" + (infoOpen ? " selected" : "")} onClick={() => setInfoOpen((value) => !value)}>Playback diagnostics</button><button type="button" className="player-chip" onClick={() => leaveTo(stream?.changeSource)}>Change source</button></div></div>
+                <div className="player-setting-block"><span>Advanced</span><div className="player-chip-row"><button type="button" className={"player-chip" + (infoOpen ? " selected" : "")} onClick={() => setInfoOpen((value) => !value)}>Playback diagnostics</button><button type="button" className="player-chip" onClick={() => leaveTo(stream?.changeSource, false)}>Change source</button></div></div>
               </div>
             </div>
           ) : null}
           {menu === "episodes" && stream?.episodes?.length ? (
-            <div className="player-popover" role="dialog" aria-label="Episodes">
+            <div className="player-popover episodes" role="dialog" aria-label="Episodes" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setMenu(null); } }}>
               <div className="player-popover-head"><strong>Episodes</strong><button type="button" className="player-popover-close" aria-label="Close episodes panel" onClick={() => setMenu(null)}><Icon path={icons.stop}/></button></div>
               <div className="player-popover-scroll">
-                {stream.episodes.map((item) => (
-                  <button type="button" key={item.season + ":" + item.number} className={"player-option" + (item.current ? " selected" : "")} onClick={() => leaveTo(() => stream.onSelectEpisode?.(item.season, item.number))}>
-                    <span className="player-option-copy"><b>S{item.season} E{item.number} · {item.title}</b><small>{item.current ? "Now playing" : "Play episode"}</small></span>
-                    {item.current ? <span className="player-option-check">✓</span> : null}
-                  </button>
-                ))}
+                {(() => {
+                  const now = Date.now();
+                  const items = (stream.episodes ?? []).filter((item, _index, list) => {
+                    const released = !item.date || !Number.isFinite(Date.parse(item.date)) || Date.parse(item.date as string) <= now;
+                    if (released || item.current) return true;
+                    const upcoming = list.filter((c) => c.date && Number.isFinite(Date.parse(c.date as string)) && Date.parse(c.date as string) > now && !c.current);
+                    return upcoming[0] === item;
+                  });
+                  const seasons = Array.from(new Set(items.map((i) => i.season)));
+                  const currentSeason = items.find((i) => i.current)?.season ?? seasons[seasons.length - 1] ?? items[0]?.season;
+                  const selectedSeason = episodeSeason ?? currentSeason;
+                  const seasonItems = items.filter((i) => i.season === selectedSeason);
+                  return (<>
+                    {seasons.length > 1 ? <div className="player-season-row">{seasons.map((s) => <button type="button" key={s} className={"player-chip" + (s===selectedSeason?" selected":"")} onClick={() => setEpisodeSeason(s)}>Season {s}</button>)}</div> : null}
+                    {seasonItems.map((item) => {
+                      const released = !item.date || !Number.isFinite(Date.parse(item.date)) || Date.parse(item.date) <= now;
+                      const upcoming = !released;
+                      const disabled = upcoming && !item.current;
+                      return (
+                        <button type="button" key={item.season + ":" + item.number} className={"player-episode-card" + (item.current ? " selected" : "") + (upcoming ? " upcoming" : "")} disabled={disabled} data-current={item.current ? "true" : undefined} ref={(node) => { if (item.current && node && menu === "episodes") node.scrollIntoView({ block: "nearest" }); }} onClick={() => { if (disabled) return; leaveTo(() => stream.onSelectEpisode?.(item.season, item.number), true); }}>
+                          <span className="player-episode-thumb">
+                            {item.still ? <img src={item.still} alt="" loading="lazy" /> : <span className="player-episode-thumb-fallback">S{item.season} E{item.number}</span>}
+                            {upcoming ? <span className="player-episode-badge upcoming">Upcoming</span> : null}
+                            {item.current ? <span className="player-episode-badge">Now playing</span> : null}
+                            {typeof item.progress === "number" && item.progress > 0 && item.progress < 0.98 ? <span className="player-episode-progress"><span style={{width: Math.round(item.progress*100)+"%"}} /></span> : null}
+                          </span>
+                          <span className="player-episode-meta">
+                            <small>S{item.season} E{item.number}{item.runtime ? " · " + item.runtime + " min" : ""}{upcoming && item.date ? " · " + item.date : ""}</small>
+                            <b>{item.title || "Episode " + item.number}</b>
+                            <small>{upcoming ? ("Available " + (item.date || "soon")) : item.current ? "Now playing" : item.completed ? "Watched" : "Released · source not checked"}</small>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </>);
+                })()}
               </div>
             </div>
           ) : null}

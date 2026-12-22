@@ -462,6 +462,7 @@ html.native-video-active .mv-main > .playback-loading { visibility: visible !imp
   box-shadow: 0 24px 64px #000000a6;
 }
 .player-popover.settings { width: min(430px, calc(100vw - 32px)); }
+.player-popover.episodes { width: min(560px, calc(100vw - 32px)); max-height: min(62vh, 560px); }
 .player-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 14px 11px 16px; border-bottom: 1px solid #ffffff12; }
 .player-popover-head strong { font-size: .88rem; font-weight: 700; letter-spacing: -.01em; }
 .player-popover-close { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; border: 0; background: #ffffff0d; color: #e4dff5; padding: 0; }
@@ -472,6 +473,31 @@ html.native-video-active .mv-main > .playback-loading { visibility: visible !imp
   padding: 9px 10px; border-radius: 10px; border: 1px solid transparent; background: transparent;
   color: inherit; text-align: left; transition: background .14s ease, border-color .14s ease;
 }
+.player-episode-card { display:grid; grid-template-columns: 112px minmax(0,1fr); gap:10px; align-items:stretch; width:100%; padding:6px; border-radius:14px; border:1px solid transparent; background:transparent; color:inherit; text-align:left; }
+.player-episode-card:hover { background:#ffffff0e; }
+.player-episode-card.selected { background:#6d4bd835; border-color:#a78bfa66; }
+.player-episode-card.upcoming { opacity:.72; }
+.player-episode-thumb { position:relative; aspect-ratio:16/9; border-radius:10px; overflow:hidden; background:linear-gradient(180deg,#2a2440,#141221); border:1px solid #ffffff12; }
+.player-episode-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+.player-episode-thumb-fallback { width:100%; height:100%; display:grid; place-items:center; color:#cfc7ea; font-size:.78rem; font-weight:700; }
+.player-episode-badge { position:absolute; left:6px; top:6px; padding:3px 7px; border-radius:999px; background:#120f1fd9; border:1px solid #ffffff20; color:#efeaff; font-size:.58rem; font-weight:800; letter-spacing:.04em; text-transform:uppercase; }
+.player-episode-badge.upcoming { background:#3a2a1abf; border-color:#f3c98a55; color:#ffdca8; }
+.player-episode-progress { position:absolute; left:0; right:0; bottom:0; height:3px; background:#ffffff22; }
+.player-episode-progress > span { display:block; height:100%; background:#c4b5fd; }
+.player-episode-meta { min-width:0; display:flex; flex-direction:column; gap:4px; justify-content:center; padding:2px 4px 2px 0; }
+.player-episode-meta b { font-size:.84rem; font-weight:700; line-height:1.25; overflow-wrap:anywhere; }
+.player-episode-meta small { color:#a7a3bb; font-size:.71rem; line-height:1.35; overflow-wrap:anywhere; }
+.player-episode-state { color:#c8b8ff; font-size:.68rem; font-weight:700; }
+.player-season-row { display:flex; flex-wrap:wrap; gap:6px; padding:4px 2px 8px; position:sticky; top:0; background:#0b0b15f2; z-index:1; }
+.player-nextup { position:absolute; right:20px; bottom:132px; z-index:7; width:min(420px, calc(100vw - 32px)); display:grid; grid-template-columns:112px minmax(0,1fr); gap:12px; padding:10px; border-radius:18px; border:1px solid #ffffff1d; background:#0d0b16f2; color:#f3efff; box-shadow:0 24px 64px #000000a6; }
+.player-nextup-thumb { aspect-ratio:16/9; border-radius:10px; overflow:hidden; background:linear-gradient(180deg,#2a2440,#141221); border:1px solid #ffffff12; }
+.player-nextup-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+.player-nextup-copy { min-width:0; display:flex; flex-direction:column; gap:6px; justify-content:center; }
+.player-nextup-copy span { color:#c8b8ff; font-size:.66rem; font-weight:800; letter-spacing:.08em; text-transform:uppercase; }
+.player-nextup-copy b { font-size:.9rem; line-height:1.25; }
+.player-nextup-copy small { color:#b6b1ca; font-size:.72rem; line-height:1.35; }
+.player-nextup-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:2px; }
+@media (max-width: 760px) { .player-nextup { left:10px; right:10px; width:auto; bottom:112px; grid-template-columns:96px minmax(0,1fr); } }
 .player-option:hover { background: #ffffff0e; }
 .player-option.selected { background: #6d4bd835; border-color: #a78bfa66; }
 .player-option-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

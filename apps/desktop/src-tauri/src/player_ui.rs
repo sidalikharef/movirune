@@ -638,8 +638,7 @@ fn handle_bridge_message(overlay: &Rc<Overlay>, msg: &str, num: f64, text: &str)
         }
         "toggleFullscreen" => {
             if let Some(window) = overlay.app.get_webview_window("main") {
-                let next = !window.is_fullscreen().unwrap_or(false);
-                let _ = window.set_fullscreen(next);
+                let next = crate::window_state::toggle_player_fullscreen(&window).unwrap_or(false);
                 let _ = window.eval(format!("window.__MOVIRUNE_DESKTOP_FULLSCREEN__={next};"));
             }
         }

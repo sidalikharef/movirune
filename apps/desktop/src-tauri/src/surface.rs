@@ -462,42 +462,46 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
             }
             glib::Propagation::Proceed
         });
-        area.connect_key_press_event(|area, event| {
-            // Native Escape fallback is handled regardless of overlay/uosc state.
-            if event.keyval() == gdk::keys::constants::Escape && forwarding_enabled() {
-                let (session, html_ui, uosc_active, fullscreen) = HOST.with(|cell| {
-                    let borrow = cell.borrow();
-                    let Some(host) = borrow.as_ref() else {
-                        return (0u64, false, false, false);
-                    };
-                    (
-                        host.session,
-                        crate::player_ui::is_active(),
-                        host.uosc_active || host.legacy_chrome,
-                        crate::player::is_fullscreen(host.session),
-                    )
-                });
-                if session != 0 {
-                    if uosc_active {
-                        let _ = forward_key(area, event, true);
+        {
+            let window = window.clone();
+            area.connect_key_press_event(move |area, event| {
+                // Native Escape fallback is handled regardless of overlay/uosc state.
+                if event.keyval() == gdk::keys::constants::Escape && forwarding_enabled() {
+                    let (session, html_ui, uosc_active, fullscreen) = HOST.with(|cell| {
+                        let borrow = cell.borrow();
+                        let Some(host) = borrow.as_ref() else {
+                            return (0u64, false, false, false);
+                        };
+                        (
+                            host.session,
+                            crate::player_ui::is_active(),
+                            host.uosc_active || host.legacy_chrome,
+                            crate::player::is_fullscreen(host.session),
+                        )
+                    });
+                    if session != 0 {
+                        if uosc_active {
+                            let _ = forward_key(area, event, true);
+                            return glib::Propagation::Stop;
+                        }
+                        if fullscreen {
+                            let _ = crate::window_state::exit_player_fullscreen(&window);
+                            crate::player::set_fullscreen(session, false);
+                        } else if html_ui {
+                            crate::player_ui::emit_close_command();
+                        } else {
+                            crate::player::push_uosc_action(session, "back");
+                        }
                         return glib::Propagation::Stop;
                     }
-                    if fullscreen {
-                        crate::player::set_fullscreen(session, false);
-                    } else if html_ui {
-                        crate::player_ui::emit_close_command();
-                    } else {
-                        crate::player::push_uosc_action(session, "back");
-                    }
-                    return glib::Propagation::Stop;
                 }
-            }
-            if forward_key(area, event, true) {
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
+                if forward_key(area, event, true) {
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+        }
         area.connect_key_release_event(|area, event| {
             if forward_key(area, event, false) {
                 glib::Propagation::Stop

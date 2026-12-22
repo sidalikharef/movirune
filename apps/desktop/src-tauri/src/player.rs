@@ -31,6 +31,14 @@ pub struct ChromeEpisode {
     pub number: u32,
     pub title: String,
     pub current: bool,
+    pub thumbnail: String,
+    pub runtime: u32,
+    pub date: String,
+    pub released: bool,
+    pub upcoming: bool,
+    pub watched: bool,
+    pub progress: f64,
+    pub source_state: String,
 }
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -2143,6 +2151,7 @@ pub fn control(
             let _ = slot.take();
             drop(slot);
             let _ = crate::surface::release_embedded(window);
+            crate::window_state::restore_for_exit(window);
             drop(live);
             Ok(None)
         }
@@ -2150,6 +2159,7 @@ pub fn control(
             let live = slot.take();
             drop(slot);
             let _ = crate::surface::release_embedded(window);
+            crate::window_state::restore_for_exit(window);
             drop(live);
             Err(message)
         }
@@ -2160,7 +2170,12 @@ pub fn control(
 pub fn shutdown(window: &tauri::WebviewWindow) {
     let live = ACTIVE.lock().ok().and_then(|mut slot| slot.take());
     let _ = crate::surface::release_embedded(window);
+    crate::window_state::restore_for_exit(window);
     drop(live);
+}
+
+pub fn prepare_transition() {
+    crate::window_state::mark_playback_transition(true);
 }
 
 pub fn ui_snapshot(session: Option<u64>) -> Option<Snapshot> {

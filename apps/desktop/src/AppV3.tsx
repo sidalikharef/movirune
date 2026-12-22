@@ -3035,7 +3035,12 @@ export default function AppV3() {
   const episodeIndex = watchTarget?.episodes && watchTarget.episode
     ? watchTarget.episodes.findIndex((item) => item.season === watchTarget.episode?.season && item.number === watchTarget.episode?.number)
     : -1;
-  const hasNextEpisode = episodeIndex >= 0 && Boolean(watchTarget?.episodes?.length) && episodeIndex + 1 < (watchTarget?.episodes?.length ?? 0);
+  const nextEpisodeCandidate = episodeIndex >= 0 ? (watchTarget?.episodes ?? []).slice(episodeIndex + 1).find((item) => {
+    if (!item.date) return true;
+    const ts = Date.parse(item.date);
+    return !Number.isFinite(ts) || ts <= Date.now();
+  }) : undefined;
+  const hasNextEpisode = Boolean(nextEpisodeCandidate);
   const hasPreviousEpisode = episodeIndex > 0;
   function targetForEpisode(seasonNumber: number, number: number): WatchTarget | undefined {
     const target = watchTarget;
@@ -3071,8 +3076,17 @@ export default function AppV3() {
   }
   function moveEpisode(delta: number) {
     const target = watchTarget;
+    if (!target) return;
+    if (delta > 0) {
+      if (!nextEpisodeCandidate) return;
+      const next = targetForEpisode(nextEpisodeCandidate.season, nextEpisodeCandidate.number);
+      if (!next) return;
+      setWatchTarget(next);
+      setPlaying(undefined);
+      return;
+    }
     const episode = target?.episodes?.[episodeIndex + delta];
-    if (!target || !episode) return;
+    if (!episode) return;
     const next = targetForEpisode(episode.season, episode.number);
     if (!next) return;
     setWatchTarget(next);
@@ -3276,6 +3290,9 @@ export default function AppV3() {
             episodes: watchTarget?.episodes?.map((item) => ({
               season: item.season, number: item.number, title: item.title,
               current: item.season === watchTarget.episode?.season && item.number === watchTarget.episode?.number,
+              still: item.still, runtime: item.runtime, date: item.date,
+              progress: (() => { const key = watchTarget.key.startsWith("addon:") ? undefined : (watchTarget.mediaId + ":s" + item.season + ":e" + item.number); const p = key ? store?.view.history.get(key) : undefined; return p?.completed ? 1 : (p && p.duration > 0 ? p.position / p.duration : 0); })(),
+              completed: (() => { const key = watchTarget.key.startsWith("addon:") ? undefined : (watchTarget.mediaId + ":s" + item.season + ":e" + item.number); return Boolean(key && store?.view.history.get(key)?.completed); })(),
             })),
             nextEpisode: hasNextEpisode ? () => moveEpisode(1) : undefined,
             previousEpisode: hasPreviousEpisode ? () => moveEpisode(-1) : undefined,
