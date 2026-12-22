@@ -6,8 +6,8 @@ use crate::player::{self, ChromeMeta, Snapshot, Track};
 use glib::{ControlFlow, Propagation};
 use gtk::gdk::keys::constants as keys;
 use gtk::{
-    Align, Box as GtkBox, Button, ComboBoxText, EventBox, Label, Orientation, Overlay, Popover,
-    Scale, ScrolledWindow, glib, pango, prelude::*,
+    Align, Box as GtkBox, Button, EventBox, Label, Orientation, Overlay, Popover, Scale,
+    ScrolledWindow, glib, pango, prelude::*,
 };
 use movirune_mpv::Action;
 use std::{
@@ -162,10 +162,12 @@ fn section(container: &GtkBox, text: &str) {
 fn popover(button: &Button) -> (Popover, GtkBox) {
     let popover = Popover::new(Some(button));
     popover.set_position(gtk::PositionType::Top);
+    // Modal popovers + nested popup widgets (ComboBoxText) can deadlock input grabs on GTK3.
+    popover.set_modal(false);
     popover.style_context().add_class("mv-popover");
-    let content = GtkBox::new(Orientation::Vertical, 5);
+    let content = GtkBox::new(Orientation::Vertical, 6);
     content.style_context().add_class("mv-popover-box");
-    content.set_spacing(5);
+    popover.set_border_width(0);
     popover.add(&content);
     popover.connect_show(|popover| popover.set_position(gtk::PositionType::Top));
     (popover, content)
@@ -209,7 +211,14 @@ fn latest_snapshot(latest: &Rc<RefCell<Option<Box<Snapshot>>>>) -> Option<Box<Sn
     latest.borrow().clone()
 }
 fn control(session: Rc<Cell<u64>>, action: Action) {
-    let _ = player::chrome_control(session.get(), &action);
+    let id = session.get();
+    if id == 0 {
+        return;
+    }
+    // Never block GTK main loop on mpv commands; a stuck command freezes all controls.
+    std::thread::spawn(move || {
+        let _ = player::chrome_control(id, &action);
+    });
 }
 fn add_action_button(
     container: &GtkBox,
@@ -320,6 +329,7 @@ impl Chrome {
         shell.set_vexpand(true);
         shell.set_halign(Align::Fill);
         shell.set_valign(Align::Fill);
+        shell.set_no_show_all(true);
         shell.add(&root);
 
         let back = icon_button("go-previous-symbolic", "Back", "mv-native-btn mv-icon");
@@ -641,6 +651,8 @@ impl Chrome {
         let buffer_chip = label("Buffering…", "mv-native-buffer");
         buffer_chip.set_halign(Align::Center);
         buffer_chip.set_valign(Align::Center);
+        buffer_chip.set_visible(false);
+        buffer_chip.set_no_show_all(true);
         root.add_overlay(&buffer_chip);
         root.set_overlay_pass_through(&buffer_chip, true);
 
@@ -651,6 +663,7 @@ impl Chrome {
         let (diagnostics_popover, diagnostics_content) = popover(&settings_button);
         let more_popover = Popover::new(Some(&more_button));
         more_popover.set_position(gtk::PositionType::Top);
+        more_popover.set_modal(false);
         more_popover.style_context().add_class("mv-popover");
         let more_content = GtkBox::new(Orientation::Vertical, 5);
         more_content.style_context().add_class("mv-popover-box");
@@ -945,27 +958,47 @@ impl Chrome {
     }
 
     pub fn deactivate(&self) {
-        if !self.active.get() {
-            return;
-        }
+        // Idempotent: always tear down visible/popover state even if active flag drifted.
         self.active.set(false);
+        self.updating.set(false);
+        self.idle.set(false);
+        self.last_activity.set(Instant::now());
         self.audio_popover.popdown();
         self.subtitles_popover.popdown();
         self.episodes_popover.popdown();
         self.settings_popover.popdown();
         self.diagnostics_popover.popdown();
         self.more_popover.popdown();
+        remove_class(&self.top, "mv-idle");
+        remove_class(&self.bottom, "mv-idle");
+        self.top.set_visible(true);
+        self.bottom.set_visible(true);
+        self.buffer_chip.set_visible(false);
+        self.buffer_chip.set_text("Buffering…");
+        self.live_badge.set_visible(false);
+        self.state_chip.set_visible(false);
+        self.title.set_text("Playing");
+        self.subtitle.set_text("");
+        self.status_left.set_text("");
+        self.status_right.set_text("");
+        self.status_row.set_visible(false);
+        self.timeline_row.set_visible(true);
+        *self.latest.borrow_mut() = None;
+        *self.meta.borrow_mut() = ChromeMeta::default();
         self.shell.hide();
+        self.shell.set_visible(false);
         if let Some(id) = self.seek_timer.borrow_mut().take() {
             cancel_source(id);
         }
         if let Some(id) = self.volume_timer.borrow_mut().take() {
             cancel_source(id);
         }
-        let _ = self.window.set_fullscreen(false);
     }
 
     pub fn sync(&mut self, snapshot: &Snapshot) {
+        if !self.active.get() {
+            return;
+        }
         *self.latest.borrow_mut() = Some(Box::new(snapshot.clone()));
         let meta = player::chrome_meta();
         *self.meta.borrow_mut() = meta.clone();
@@ -1277,40 +1310,37 @@ fn rebuild_audio(
         );
     }
     section(content, "AUDIO OUTPUT");
-    let devices = ComboBoxText::new();
-    devices.style_context().add_class("mv-popover-combo");
-    let mut selected_index = 0u32;
-    for (index, device) in snapshot.audio_devices.iter().enumerate() {
+    let mut has_devices = false;
+    for device in &snapshot.audio_devices {
+        has_devices = true;
         let label_text = if device.description.is_empty() {
             device.name.clone()
         } else {
             device.description.clone()
         };
-        devices.append(Some(&device.name), &label_text);
-        if device.name == snapshot.audio_device {
-            selected_index = index as u32;
-        }
-    }
-    if snapshot.audio_devices.is_empty() {
-        devices.append(Some("auto"), "Automatic");
-    } else if !snapshot
-        .audio_devices
-        .iter()
-        .any(|device| device.name == snapshot.audio_device)
-    {
-        devices.append(Some("auto"), "Automatic");
-        selected_index = (snapshot.audio_devices.len()) as u32;
-    }
-    devices.set_active(Some(selected_index));
-    {
+        let selected = device.name == snapshot.audio_device;
+        let widget = button(
+            &label_text,
+            if selected {
+                "mv-native-btn mv-option mv-selected"
+            } else {
+                "mv-native-btn mv-option"
+            },
+        );
         let session = session.clone();
-        devices.connect_changed(move |combo| {
-            if let Some(name) = combo.active_id() {
-                control(session.clone(), Action::AudioDevice(name.to_string()));
-            }
-        });
+        let name = device.name.clone();
+        widget
+            .connect_clicked(move |_| control(session.clone(), Action::AudioDevice(name.clone())));
+        content.pack_start(&widget, false, false, 0);
     }
-    content.pack_start(&devices, false, false, 0);
+    if !has_devices {
+        content.pack_start(
+            &label("Automatic (system default)", "mv-popover-note"),
+            false,
+            false,
+            0,
+        );
+    }
     section(
         content,
         &format!(

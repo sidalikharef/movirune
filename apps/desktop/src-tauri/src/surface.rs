@@ -560,6 +560,7 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
         host.uosc_active = false;
         host.first_frame_seen_at = None;
         host.last_progress_emit = Instant::now();
+        crate::player::set_chrome_meta(None);
         host.chrome.set_session(session);
         host.chrome.deactivate();
         host.webview.set_visible(true);
@@ -570,27 +571,43 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
         host.area.realize();
         host.area.make_current();
         // Experimental Nuvio HTML player UI (X11/XWayland only). Falls back to GTK chrome.
-        // X11/XWayland only for the Nuvio snapshot-overlay bridge.
-        // Attempt when DISPLAY exists; attach() will fail safely when window IDs are not X11
-        // (native Wayland backend) and we fall back to GTK chrome.
-        let html_ui = if std::env::var_os("DISPLAY").is_some()
-            && !std::env::var("MOVIRUNE_DISABLE_HTML_PLAYER_UI")
-                .ok()
-                .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
-                .unwrap_or(false)
-        {
+        let disable_html = std::env::var("MOVIRUNE_DISABLE_HTML_PLAYER_UI")
+            .ok()
+            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+            .unwrap_or(false);
+        let display_present = std::env::var_os("DISPLAY").is_some();
+        let wayland_backend = std::env::var("GDK_BACKEND")
+            .ok()
+            .map(|v| v.eq_ignore_ascii_case("wayland"))
+            .unwrap_or_else(|| std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("DISPLAY").is_none());
+        let html_ui = if disable_html {
+            eprintln!("[MOVIRUNE_SURFACE] html player ui disabled by MOVIRUNE_DISABLE_HTML_PLAYER_UI");
+            false
+        } else if !display_present {
+            eprintln!("[MOVIRUNE_SURFACE] html player ui unavailable: DISPLAY missing; using native chrome");
+            false
+        } else {
             match window.gtk_window() {
                 Ok(gtk_window) => match crate::player_ui::attach(window.app_handle(), &gtk_window, session) {
-                    Ok(()) => { eprintln!("[MOVIRUNE_SURFACE] html player ui attached for session {session}"); true }
-                    Err(err) => { eprintln!("[MOVIRUNE_SURFACE] html player ui unavailable, using native chrome: {err}"); false }
+                    Ok(()) => {
+                        eprintln!("[MOVIRUNE_SURFACE] active player ui=html-overlay session={session} display_present={display_present} wayland_backend={wayland_backend}");
+                        true
+                    }
+                    Err(err) => {
+                        eprintln!("[MOVIRUNE_SURFACE] html player ui unavailable, using native chrome: {err} (display_present={display_present} wayland_backend={wayland_backend})");
+                        false
+                    }
                 },
-                Err(_) => false,
+                Err(err) => {
+                    eprintln!("[MOVIRUNE_SURFACE] gtk window unavailable for html player ui: {err}; using native chrome");
+                    false
+                }
             }
-        } else {
-            false
         };
         if html_ui {
             host.chrome.deactivate();
+        } else {
+            eprintln!("[MOVIRUNE_SURFACE] active player ui=gtk-chrome session={session} display_present={display_present} wayland_backend={wayland_backend}");
         }
         crate::player::note_surface(
             session,
@@ -711,18 +728,44 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
                     }
                 }
                 if crate::player_ui::is_active() {
-                    if let Some(crate::player::UiStatus::State(snapshot)) = crate::player::ui_status(timer_session) {
-                        if snapshot.first_frame {
-                            host.webview.set_visible(false);
-                            if host.first_frame_seen_at.is_none() { host.first_frame_seen_at = Some(Instant::now()); }
-                        }
-                        if host.last_progress_emit.elapsed() >= Duration::from_secs(1) {
-                            crate::player::refresh_uosc_diagnostics(timer_session);
-                            if let Some(position) = snapshot.position && let Some(duration) = snapshot.duration && duration > 0.0 {
-                                let _ = timer_window.emit("movirune-playback-progress", serde_json::json!({"position": position, "duration": duration, "ratio": (position / duration).clamp(0.0, 1.0)}));
+                    if host.chrome.is_active() || host.uosc_active {
+                        host.chrome.deactivate();
+                        host.uosc_active = false;
+                    }
+                    match crate::player::ui_status(timer_session) {
+                        Some(crate::player::UiStatus::State(snapshot)) => {
+                            if snapshot.first_frame {
+                                host.webview.set_visible(false);
+                                if host.first_frame_seen_at.is_none() {
+                                    host.first_frame_seen_at = Some(Instant::now());
+                                }
                             }
-                            host.last_progress_emit = Instant::now();
+                            if host.last_progress_emit.elapsed() >= Duration::from_secs(1) {
+                                crate::player::refresh_uosc_diagnostics(timer_session);
+                                if let Some(position) = snapshot.position
+                                    && let Some(duration) = snapshot.duration
+                                    && duration > 0.0
+                                {
+                                    let _ = timer_window.emit(
+                                        "movirune-playback-progress",
+                                        serde_json::json!({"position": position, "duration": duration, "ratio": (position / duration).clamp(0.0, 1.0)}),
+                                    );
+                                }
+                                host.last_progress_emit = Instant::now();
+                            }
                         }
+                        Some(crate::player::UiStatus::Ended) => {
+                            host.terminal_reported = true;
+                            let _ = timer_window.emit("movirune-player-command", "ended".to_string());
+                        }
+                        Some(crate::player::UiStatus::Failed(message)) => {
+                            host.terminal_reported = true;
+                            let _ = timer_window.emit(
+                                "movirune-player-command",
+                                format!("failed:{message}"),
+                            );
+                        }
+                        None => {}
                     }
                     if let Ok(gtk_window) = timer_window.gtk_window() {
                         crate::player_ui::handle_host_resize(&gtk_window);
@@ -842,6 +885,7 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
 
 fn release_inner() {
     crate::player_ui::detach();
+    crate::player::set_chrome_meta(None);
     HOST.with(|cell| {
         if let Some(host) = cell.borrow_mut().as_mut() {
             if host.session != 0 {
@@ -854,12 +898,16 @@ fn release_inner() {
             free_render_context(host);
             host.uosc_active = false;
             host.session = 0;
+            host.environment_reported = false;
+            host.terminal_reported = false;
+            host.first_frame_seen_at = None;
             host.pending_update.store(false, Ordering::Release);
             host.area.hide();
             host.webview.set_visible(true);
             host.webview
                 .set_background_color(&gtk::gdk::RGBA::new(0.027, 0.027, 0.047, 1.0));
             host.webview.queue_draw();
+            host.overlay.queue_draw();
             host.webview.grab_focus();
         }
     });
@@ -869,6 +917,9 @@ fn on_main<T: Send + 'static>(
     window: &tauri::WebviewWindow,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, String> {
+    if glib::MainContext::default().is_owner() {
+        return Ok(f());
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     window
         .run_on_main_thread(move || {
