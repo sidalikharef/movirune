@@ -23,6 +23,41 @@ fn cancel_source(id: glib::SourceId) {
     }
 }
 
+fn load_thumbnail_async(image: &gtk::Image, url: String, width: i32, height: i32) {
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let image = image.clone();
+    glib::timeout_add_local(Duration::from_millis(50), move || match rx.try_recv() {
+        Ok(bytes) => {
+            let loader = gtk::gdk_pixbuf::PixbufLoader::new();
+            if loader.write(&bytes).is_ok()
+                && loader.close().is_ok()
+                && let Some(pixbuf) = loader.pixbuf()
+            {
+                let scaled = pixbuf
+                    .scale_simple(width, height, gtk::gdk_pixbuf::InterpType::Bilinear)
+                    .unwrap_or(pixbuf);
+                image.set_from_pixbuf(Some(&scaled));
+            }
+            glib::ControlFlow::Break
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+    });
+    std::thread::spawn(move || {
+        let bytes = (|| -> Option<Vec<u8>> {
+            let response = reqwest::blocking::get(&url).ok()?;
+            if !response.status().is_success() {
+                return None;
+            }
+            let bytes = response.bytes().ok()?;
+            Some(bytes.to_vec())
+        })();
+        if let Some(bytes) = bytes {
+            let _ = tx.send(bytes);
+        }
+    });
+}
+
 const CSS: &str = r#"
 .mv-native-top { padding: 10px 20px 12px; background-color: #090912; border-bottom: 1px solid #211f31; }
 .mv-native-bottom { padding: 12px 20px 14px; background-color: #090912; border-top: 1px solid #211f31; }
@@ -335,7 +370,9 @@ impl Chrome {
         column.pack_start(&spacer, true, true, 0);
         column.pack_start(&bottom, false, false, 0);
         let shell = EventBox::new();
+        // Layout container only: must not claim a GDK window or it will steal GLArea clicks.
         shell.set_visible_window(false);
+        shell.set_above_child(false);
         shell.set_hexpand(true);
         shell.set_vexpand(true);
         shell.set_halign(Align::Fill);
@@ -876,27 +913,12 @@ impl Chrome {
                 }
             });
         }
-        let root_for_motion = shell.clone();
+        // Shell stays visible (transparent layout container). Motion over video is handled
+        // by surface.rs GLArea hooks; motion over controls is handled by widget enter/motion.
+        // Do NOT make shell a visible window: it would capture clicks away from GLArea.
         shell.add_events(
-            gtk::gdk::EventMask::POINTER_MOTION_MASK | gtk::gdk::EventMask::BUTTON_PRESS_MASK,
+            gtk::gdk::EventMask::POINTER_MOTION_MASK | gtk::gdk::EventMask::ENTER_NOTIFY_MASK,
         );
-        {
-            let top = top.clone();
-            let bottom = bottom.clone();
-            let last_activity = last_activity.clone();
-            let idle = idle.clone();
-            shell.connect_motion_notify_event(move |_, _| {
-                last_activity.set(Instant::now());
-                if idle.replace(false) {
-                    remove_class(&top, "mv-idle");
-                    remove_class(&bottom, "mv-idle");
-                    top.set_visible(true);
-                    bottom.set_visible(true);
-                }
-                let _ = &root_for_motion;
-                Propagation::Proceed
-            });
-        }
         {
             let top = top.clone();
             let bottom = bottom.clone();
@@ -929,6 +951,14 @@ impl Chrome {
             top.clone(),
             bottom.clone(),
             idle.clone(),
+            vec![
+                audio_popover.clone(),
+                subtitles_popover.clone(),
+                episodes_popover.clone(),
+                settings_popover.clone(),
+                diagnostics_popover.clone(),
+                more_popover.clone(),
+            ],
         );
         Chrome {
             shell,
@@ -995,6 +1025,28 @@ impl Chrome {
 
     pub fn is_active(&self) -> bool {
         self.active.get()
+    }
+
+    pub fn note_activity(&self) {
+        if !self.active.get() {
+            return;
+        }
+        self.last_activity.set(Instant::now());
+        if self.idle.replace(false) {
+            remove_class(&self.top, "mv-idle");
+            remove_class(&self.bottom, "mv-idle");
+            self.top.set_visible(true);
+            self.bottom.set_visible(true);
+        }
+    }
+
+    pub fn menu_open(&self) -> bool {
+        self.audio_popover.is_visible()
+            || self.subtitles_popover.is_visible()
+            || self.episodes_popover.is_visible()
+            || self.settings_popover.is_visible()
+            || self.diagnostics_popover.is_visible()
+            || self.more_popover.is_visible()
     }
 
     pub fn activate(&self) {
@@ -1265,12 +1317,7 @@ impl Chrome {
         } else {
             self.buffer_chip.set_visible(false);
         }
-        let menu_open = self.audio_popover.is_visible()
-            || self.subtitles_popover.is_visible()
-            || self.episodes_popover.is_visible()
-            || self.settings_popover.is_visible()
-            || self.diagnostics_popover.is_visible()
-            || self.more_popover.is_visible();
+        let menu_open = self.menu_open();
         if menu_open {
             self.last_activity.set(Instant::now());
         }
@@ -1279,19 +1326,18 @@ impl Chrome {
             && !buffering
             && !menu_open;
         let should_idle = playing && self.last_activity.get().elapsed() > Duration::from_secs(3);
-        if should_idle != self.idle.get() {
-            self.idle.set(should_idle);
-            if should_idle {
-                add_class(&self.top, "mv-idle");
-                add_class(&self.bottom, "mv-idle");
-                self.top.set_visible(false);
-                self.bottom.set_visible(false);
-            } else {
-                remove_class(&self.top, "mv-idle");
-                remove_class(&self.bottom, "mv-idle");
-                self.top.set_visible(true);
-                self.bottom.set_visible(true);
-            }
+        if should_idle {
+            add_class(&self.top, "mv-idle");
+            add_class(&self.bottom, "mv-idle");
+            self.top.set_visible(false);
+            self.bottom.set_visible(false);
+            self.idle.set(true);
+        } else {
+            remove_class(&self.top, "mv-idle");
+            remove_class(&self.bottom, "mv-idle");
+            self.top.set_visible(true);
+            self.bottom.set_visible(true);
+            self.idle.set(false);
         }
         self.updating.set(false);
     }
@@ -1680,7 +1726,6 @@ fn rebuild_episodes(
         content.show_all();
         return;
     }
-    let now = std::time::SystemTime::now();
     let mut seasons: Vec<u32> = meta.episodes.iter().map(|e| e.season).collect();
     seasons.sort();
     seasons.dedup();
@@ -1691,25 +1736,70 @@ fn rebuild_episodes(
         .map(|e| e.season)
         .or_else(|| seasons.last().copied())
         .unwrap_or(0);
+    let selected_season = Rc::new(Cell::new(current_season));
+    let body = GtkBox::new(Orientation::Vertical, 6);
     if seasons.len() > 1 {
         let row = GtkBox::new(Orientation::Horizontal, 6);
         row.style_context().add_class("mv-chip-row");
         for season in &seasons {
-            let chip = label(
+            let season_value = *season;
+            let chip = button(
                 &format!("Season {season}"),
-                if *season == current_season {
-                    "mv-native-chip mv-active"
+                if season_value == current_season {
+                    "mv-native-btn mv-active"
                 } else {
-                    "mv-native-chip"
+                    "mv-native-btn"
                 },
             );
+            {
+                let body = body.clone();
+                let meta = meta.clone();
+                let window = window.clone();
+                let session = session.clone();
+                let selected_season = selected_season.clone();
+                let row = row.clone();
+                chip.connect_clicked(move |_| {
+                    selected_season.set(season_value);
+                    for child in row.children() {
+                        if let Ok(btn) = child.downcast::<Button>() {
+                            let is_active = btn
+                                .label()
+                                .map(|l| l == format!("Season {season_value}"))
+                                .unwrap_or(false);
+                            let ctx = btn.style_context();
+                            if is_active {
+                                ctx.add_class("mv-active");
+                            } else {
+                                ctx.remove_class("mv-active");
+                            }
+                        }
+                    }
+                    rebuild_episode_cards(&body, &meta, &window, &session, season_value);
+                });
+            }
             row.pack_start(&chip, false, false, 0);
         }
         content.pack_start(&row, false, false, 0);
     }
+    content.pack_start(&body, false, false, 0);
+    rebuild_episode_cards(&body, &meta, window, session, current_season);
+    content.show_all();
+}
+
+fn rebuild_episode_cards(
+    content: &GtkBox,
+    meta: &ChromeMeta,
+    window: &tauri::WebviewWindow,
+    session: &Rc<Cell<u64>>,
+    selected_season: u32,
+) {
+    clear(content);
+    let mut seasons: Vec<u32> = meta.episodes.iter().map(|e| e.season).collect();
+    seasons.sort();
+    seasons.dedup();
     let mut upcoming_kept = false;
     for (index, episode) in meta.episodes.iter().enumerate() {
-        if seasons.len() > 1 && episode.season != current_season && !episode.current {
+        if seasons.len() > 1 && episode.season != selected_season && !episode.current {
             continue;
         }
         let released = episode.released || !episode.upcoming;
@@ -1727,6 +1817,14 @@ fn rebuild_episodes(
         let thumb = GtkBox::new(Orientation::Vertical, 0);
         thumb.set_size_request(120, 68);
         thumb.style_context().add_class("mv-episode-thumb");
+        if !episode.thumbnail.trim().is_empty() {
+            let image = gtk::Image::new();
+            image.set_size_request(120, 68);
+            image.set_halign(Align::Fill);
+            image.set_valign(Align::Fill);
+            thumb.pack_start(&image, true, true, 0);
+            load_thumbnail_async(&image, episode.thumbnail.clone(), 120, 68);
+        }
         let badge_text = if episode.current {
             "Now playing"
         } else if episode.upcoming {
@@ -1794,6 +1892,13 @@ fn rebuild_episodes(
         meta_col.pack_start(&top, false, false, 0);
         meta_col.pack_start(&title, false, false, 0);
         meta_col.pack_start(&status_lbl, false, false, 0);
+        if episode.progress > 0.0 && !episode.current && !episode.watched {
+            let progress = gtk::ProgressBar::new();
+            progress.set_fraction(episode.progress.clamp(0.0, 1.0));
+            progress.style_context().add_class("mv-buffer-bar");
+            progress.set_hexpand(true);
+            meta_col.pack_start(&progress, false, false, 0);
+        }
         row.pack_start(&thumb, false, false, 0);
         row.pack_start(&meta_col, true, true, 0);
         let clickable = !episode.upcoming || episode.current;
@@ -1814,7 +1919,6 @@ fn rebuild_episodes(
             content.pack_start(&row, false, false, 0);
         }
     }
-    let _ = now;
     content.show_all();
 }
 
@@ -2182,10 +2286,32 @@ fn chrome_key_handler(
     top: GtkBox,
     bottom: GtkBox,
     idle: Rc<Cell<bool>>,
+    popovers: Vec<Popover>,
 ) {
     let Some(gtk_window) = window.gtk_window().ok() else {
         return;
     };
+    {
+        let active = active.clone();
+        let last_activity = last_activity.clone();
+        let idle = idle.clone();
+        let top = top.clone();
+        let bottom = bottom.clone();
+        gtk_window.add_events(gtk::gdk::EventMask::POINTER_MOTION_MASK);
+        gtk_window.connect_motion_notify_event(move |_, _| {
+            if !active.get() {
+                return Propagation::Proceed;
+            }
+            last_activity.set(Instant::now());
+            if idle.replace(false) {
+                remove_class(&top, "mv-idle");
+                remove_class(&bottom, "mv-idle");
+                top.set_visible(true);
+                bottom.set_visible(true);
+            }
+            Propagation::Proceed
+        });
+    }
     gtk_window.connect_key_press_event(move |_, event| {
         if !active.get() {
             return Propagation::Proceed;
@@ -2202,9 +2328,16 @@ fn chrome_key_handler(
             .to_unicode()
             .map(|character| character.to_ascii_lowercase());
         if key == keys::Escape {
-            // Close any open menu first; only exit fullscreen / close player when no menu is open.
-            // Popovers are modal but this handler is a defensive fallback.
-            // Note: we cannot inspect popover visibility here without references; popdown is handled by GTK modal.
+            let mut closed_menu = false;
+            for pop in &popovers {
+                if pop.is_visible() {
+                    pop.popdown();
+                    closed_menu = true;
+                }
+            }
+            if closed_menu {
+                return Propagation::Stop;
+            }
             if window.is_fullscreen().unwrap_or(false) {
                 let _ = crate::window_state::exit_player_fullscreen(&window);
             } else {

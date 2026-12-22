@@ -401,6 +401,16 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
                 let (x, y) = event.position();
                 let (x, y) = physical_position(area, x, y);
                 crate::player::input_mouse(x, y);
+            } else {
+                HOST.with(|cell| {
+                    if let Some(host) = cell.borrow().as_ref()
+                        && host.session != 0
+                        && !crate::player_ui::is_active()
+                        && host.chrome.is_active()
+                    {
+                        host.chrome.note_activity();
+                    }
+                });
             }
             glib::Propagation::Proceed
         });
@@ -409,6 +419,16 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
                 let (x, y) = event.position();
                 let (x, y) = physical_position(area, x, y);
                 crate::player::input_mouse(x, y);
+            } else {
+                HOST.with(|cell| {
+                    if let Some(host) = cell.borrow().as_ref()
+                        && host.session != 0
+                        && !crate::player_ui::is_active()
+                        && host.chrome.is_active()
+                    {
+                        host.chrome.note_activity();
+                    }
+                });
             }
             glib::Propagation::Proceed
         });
@@ -419,6 +439,17 @@ fn ensure_host(window: &tauri::WebviewWindow) -> Result<(), String> {
                 let (x, y) = physical_position(area, x, y);
                 crate::player::input_mouse(x, y);
                 crate::player::input_button(event.button(), true);
+            } else {
+                HOST.with(|cell| {
+                    if let Some(host) = cell.borrow().as_ref()
+                        && host.session != 0
+                        && !crate::player_ui::is_active()
+                        && host.chrome.is_active()
+                    {
+                        host.chrome.note_activity();
+                        host.area.grab_focus();
+                    }
+                });
             }
             glib::Propagation::Proceed
         });
