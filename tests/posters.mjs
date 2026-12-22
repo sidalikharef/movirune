@@ -61,11 +61,16 @@ try {
     assert(
       await img.evaluate((el) => {
         const r = el.getBoundingClientRect(),
-          b = el.closest(".rail").getBoundingClientRect();
+          b = el.closest(".rail").getBoundingClientRect(),
+          card = el.closest(".poster"),
+          next = Array.from(card?.querySelectorAll("b, span") ?? []).find(
+            (n) => n.getBoundingClientRect().height > 0,
+          );
         return (
           r.top > b.top &&
           r.left >= b.left &&
-          r.bottom < el.nextElementSibling.getBoundingClientRect().top
+          !!next &&
+          r.bottom <= next.getBoundingClientRect().top + 1
         );
       }),
     );

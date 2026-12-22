@@ -393,7 +393,18 @@ header button {
 }
 button.poster,
 button.poster:hover,
-button.poster:focus { }
+button.poster:focus {
+  display: block;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  scroll-snap-align: start;
+  min-width: 0;
+  min-height: 0;
+  touch-action: manipulation;
+  border-radius: 0;
+}
 .poster img {
   display: block;
   width: 100%;

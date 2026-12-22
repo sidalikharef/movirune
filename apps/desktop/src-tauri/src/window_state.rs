@@ -126,18 +126,23 @@ mod imp {
 pub use imp::*;
 
 #[cfg(not(target_os = "linux"))]
+#[allow(dead_code)]
 pub fn mark_playback_transition(_keep: bool) {}
 #[cfg(not(target_os = "linux"))]
+#[allow(dead_code)]
 pub fn enter_player_fullscreen(_window: &tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 #[cfg(not(target_os = "linux"))]
+#[allow(dead_code)]
 pub fn exit_player_fullscreen(_window: &tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 #[cfg(not(target_os = "linux"))]
+#[allow(dead_code)]
 pub fn restore_for_exit(_window: &tauri::WebviewWindow) {}
 #[cfg(not(target_os = "linux"))]
+#[allow(dead_code)]
 pub fn toggle_player_fullscreen(_window: &tauri::WebviewWindow) -> Result<bool, String> {
     Ok(false)
 }
