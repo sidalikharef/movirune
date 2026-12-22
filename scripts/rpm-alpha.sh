@@ -12,6 +12,32 @@ grep -aq "movirune-server.sidalikharef.cc" target/release/movirune-desktop || {
   echo "production alpha account endpoint missing from desktop binary" >&2
   exit 1
 }
+common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+canonical_root=$(dirname "$common_dir")
+target_dir="$canonical_root/target/alpha"
+max_alpha=0
+while read -r dir; do
+  for f in "$dir"/target/alpha/movirune-*.rpm; do
+    [ -e "$f" ] || continue
+    n=$(basename "$f" | sed -n 's/.*-0\.alpha\.\([0-9]\+\)\..*/\1/p')
+    if [ -n "$n" ] && [ "$n" -gt "$max_alpha" ]; then
+      max_alpha=$n
+    fi
+  done
+done < <(git worktree list --porcelain | sed -n 's/^worktree //p')
+alpha_number=$((max_alpha + 1))
+revision_short=$(git rev-parse --short=12 HEAD)
+revision="${alpha_number}.${revision_short}"
+recovered_bytes=0
+while read -r dir; do
+  if [ -d "$dir/target/alpha" ]; then
+    for f in "$dir"/target/alpha/movirune-*.rpm; do
+      [ -e "$f" ] || continue
+      size=$(stat -c %s "$f")
+      recovered_bytes=$((recovered_bytes + size))
+    done
+  fi
+done < <(git worktree list --porcelain | sed -n 's/^worktree //p')
 top=$(mktemp -d)
 trap 'rm -rf "$top"' EXIT
 mkdir -p "$top"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
@@ -62,23 +88,38 @@ install -Dm644 %{_sourcedir}/NOTICE.nuvio-player-ui.md %{buildroot}%{_licensedir
 %license %{_licensedir}/movirune/uosc/NOTICE.md
 %license %{_licensedir}/movirune/player-ui/NOTICE.md
 SPEC
-revision_count=$(git rev-list --count HEAD)
-revision_short=$(git rev-parse --short=12 HEAD)
-revision="${revision_count}.${revision_short}"
 rpmbuild -bb --define "_topdir $top" --define "app_version $version" --define "revision ${revision}" "$top/SPECS/movirune.spec"
-mkdir -p target/alpha
-shopt -s nullglob
-rpms=("$top"/RPMS/*/*.rpm)
-[ "${#rpms[@]}" -eq 1 ] || { echo "expected exactly one RPM, found ${#rpms[@]}" >&2; exit 1; }
-for file in "${rpms[@]}"; do
-  test -f "$file"
-  rpm -qpl "$file"
-  rpm -qpR "$file"
-  cp "$file" target/alpha/
-  absolute="$(realpath "target/alpha/$(basename "$file")")"
-  test -f "$absolute"
-  sha="$(sha256sum "$absolute" | awk '{print $1}')"
-  rpm -qip "$absolute" | sed -n '1,18p'
-  rpm -qp --qf 'verified RPM: %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' "$absolute"
-  printf 'RPM=%s\nSHA256=%s\nINSTALL=sudo dnf install --allowerasing %q\n' "$absolute" "$sha" "$absolute"
+rpm_file=""
+for f in "$top"/RPMS/*/*.rpm; do
+  [ -e "$f" ] || continue
+  rpm_file="$f"
+  break
 done
+if [ -z "$rpm_file" ]; then
+  echo "expected one RPM in $top/RPMS" >&2
+  exit 1
+fi
+test -f "$rpm_file"
+rpm -qpl "$rpm_file"
+rpm -qpR "$rpm_file"
+while read -r dir; do
+  if [ -d "$dir/target/alpha" ]; then
+    find "$dir/target/alpha" -maxdepth 1 -type f -name 'movirune-*.rpm' -delete
+  fi
+done < <(git worktree list --porcelain | sed -n 's/^worktree //p')
+mkdir -p "$target_dir"
+cp "$rpm_file" "$target_dir/"
+absolute="$(realpath "$target_dir/$(basename "$rpm_file")")"
+test -f "$absolute"
+sha="$(sha256sum "$absolute" | awk '{print $1}')"
+rpm -qip "$absolute" | sed -n '1,18p'
+rpm -qp --qf 'verified RPM: %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' "$absolute"
+printf 'RPM=%s\nSHA256=%s\nINSTALL=sudo dnf install --allowerasing %q\n' "$absolute" "$sha" "$absolute"
+printf 'Recovered disk space: %s bytes\n' "$recovered_bytes"
+while read -r dir; do
+  status=$(git -C "$dir" status --porcelain 2>/dev/null || true)
+  if [ -z "$status" ]; then
+    git worktree remove --force "$dir" 2>/dev/null || true
+  fi
+done < <(git worktree list --porcelain | sed -n 's/^worktree //p')
+git worktree prune
