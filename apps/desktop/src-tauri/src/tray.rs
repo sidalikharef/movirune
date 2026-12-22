@@ -126,7 +126,17 @@ pub fn init(app: &mut App) -> Result<DesktopConfig, Box<dyn std::error::Error>> 
                 show_main(app);
                 let _ = app.emit("movirune-tray-settings", ());
             }
-            "quit" => app.exit(0),
+            "quit" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = app.emit("movirune-quit-requested", ());
+                    // Native fallback: stop playback even if the webview cannot react.
+                    #[cfg(target_os = "linux")]
+                    crate::player::shutdown(&window);
+                    #[cfg(not(target_os = "linux"))]
+                    let _ = window;
+                }
+                app.exit(0);
+            }
             _ => {}
         })
         .build(app)?;
@@ -136,6 +146,8 @@ pub fn init(app: &mut App) -> Result<DesktopConfig, Box<dyn std::error::Error>> 
 
 pub fn install_close_handler(window: &tauri::WebviewWindow) {
     let app = window.app_handle().clone();
+    #[cfg(target_os = "linux")]
+    let target = window.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {
             let state = app.state::<DesktopState>();
@@ -146,11 +158,18 @@ pub fn install_close_handler(window: &tauri::WebviewWindow) {
                 .unwrap_or_default();
             api.prevent_close();
             if config.tray_enabled && config.hide_on_close {
+                // Ask the frontend to save progress and stop playback before native cleanup.
+                let _ = app.emit("movirune-hidden", ());
+                // Native fallback: release player/GL/WebView even if JS is paused/stale.
+                #[cfg(target_os = "linux")]
+                crate::player::shutdown(&target);
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.hide();
                 }
-                let _ = app.emit("movirune-hidden", ());
             } else {
+                let _ = app.emit("movirune-quit-requested", ());
+                #[cfg(target_os = "linux")]
+                crate::player::shutdown(&target);
                 app.exit(0);
             }
         }

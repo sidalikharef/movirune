@@ -15,10 +15,63 @@ mod player {
     pub fn player_ui_info(_info: serde_json::Value) -> Result<(), String> {
         Ok(())
     }
+
+    pub fn recent_startup_diagnostics() -> Vec<serde_json::Value> {
+        Vec::new()
+    }
 }
 #[cfg(target_os = "linux")]
 mod player;
+#[cfg(target_os = "linux")]
+mod player_ui;
+#[cfg(not(target_os = "linux"))]
+mod player_ui {
+    #[allow(dead_code)]
+    pub fn is_active() -> bool {
+        false
+    }
+    #[allow(dead_code)]
+    pub fn is_attached() -> bool {
+        false
+    }
+    #[allow(dead_code)]
+    pub fn is_startup_ready() -> bool {
+        false
+    }
+    #[allow(dead_code)]
+    pub fn controls_visible() -> bool {
+        false
+    }
+    #[allow(dead_code)]
+    pub fn show_sources(_show: bool) {}
+    #[allow(dead_code)]
+    pub fn show_episodes(_show: bool) {}
+    #[allow(dead_code)]
+    pub fn hide() {}
+    #[allow(dead_code)]
+    pub fn detach() {}
+    #[allow(dead_code)]
+    pub fn push_now() {}
+    #[allow(dead_code)]
+    pub fn request_close() {}
+    #[allow(dead_code)]
+    pub fn request_close_modals() {}
+    #[allow(dead_code)]
+    pub fn snapshot_state() -> serde_json::Value {
+        serde_json::json!({"active":false,"attached":false})
+    }
+    #[allow(dead_code)]
+    pub fn attach(
+        _window: tauri::WebviewWindow,
+        _session: u64,
+        _width: u32,
+        _height: u32,
+    ) -> Result<(), String> {
+        Err("Nuvio player UI is currently available in the Linux desktop build.".into())
+    }
+}
 mod tray;
+mod window_state;
 #[cfg(not(target_os = "linux"))]
 mod p2p {
     #[derive(Default)]
@@ -213,6 +266,7 @@ struct Diagnostics {
     session: &'static str,
     renderer: &'static str,
     graphics_compat: &'static str,
+    playback_diagnostics: Vec<serde_json::Value>,
 }
 
 #[tauri::command]
@@ -235,6 +289,7 @@ fn diagnostics(window: tauri::WebviewWindow) -> Diagnostics {
         session,
         renderer,
         graphics_compat: graphics_compat_mode(),
+        playback_diagnostics: player::recent_startup_diagnostics(),
     }
 }
 
@@ -258,6 +313,15 @@ struct PlaybackCapabilities {
     hdr_metadata: bool,
     wayland_embedded: bool,
 }
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+fn player_prepare_transition() {
+    player::prepare_transition();
+}
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn player_prepare_transition() {}
 
 #[tauri::command]
 fn playback_capabilities() -> PlaybackCapabilities {
@@ -427,13 +491,7 @@ async fn playback(
             value.get("embedded").and_then(serde_json::Value::as_bool) == Some(true)
         })
     {
-        window
-            .set_fullscreen(
-                !window
-                    .is_fullscreen()
-                    .map_err(|_| "Fullscreen state is unavailable.".to_string())?,
-            )
-            .map_err(|_| "Fullscreen could not be toggled.".to_string())?;
+        window_state::toggle_player_fullscreen(&window)?;
     }
     Ok(state)
 }
@@ -555,6 +613,103 @@ fn allow_window_commands(
     capability
 }
 
+#[cfg(target_os = "linux")]
+fn playback_probe(window: tauri::WebviewWindow) {
+    use std::time::{Duration, Instant};
+    std::thread::sleep(Duration::from_millis(350));
+    let hwdec = std::env::var("MOVIRUNE_TEST_HWDEC").ok();
+    let started = Instant::now();
+    let result = if let Ok(path) = std::env::var("MOVIRUNE_TEST_PLAYBACK_FILE") {
+        eprintln!("MVPROBE stage=start transport=local-file");
+        player::play_on(
+            window.clone(),
+            std::path::Path::new(&path),
+            0,
+            hwdec.as_deref(),
+        )
+    } else if let Ok(url) = std::env::var("MOVIRUNE_TEST_PLAYBACK_URL") {
+        eprintln!("MVPROBE stage=start transport=url");
+        player::play_url(window.clone(), &url, 0, hwdec.as_deref())
+    } else {
+        Err("missing probe media".to_string())
+    };
+    let session = match result {
+        Ok(session) => {
+            eprintln!("MVPROBE stage=session_started session={session}");
+            session
+        }
+        Err(error) => {
+            eprintln!("MVPROBE stage=failed error={error}");
+            window.app_handle().exit(1);
+            return;
+        }
+    };
+    let limit = std::env::var("MOVIRUNE_TEST_PLAYBACK_SECS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(12)
+        .clamp(3, 700);
+    let mut first_frame_logged = false;
+    let mut last_position = -1.0;
+    let mut exit_code = 1;
+    while started.elapsed() < Duration::from_secs(limit) {
+        std::thread::sleep(Duration::from_millis(120));
+        match player::ui_status(session) {
+            Some(player::UiStatus::State(snapshot)) => {
+                if snapshot.first_frame && !first_frame_logged {
+                    first_frame_logged = true;
+                    eprintln!(
+                        "MVPROBE stage=first_frame elapsed_ms={} transport={} codec={} hw={} width={:?} height={:?} uosc={}",
+                        started.elapsed().as_millis(),
+                        snapshot.transport,
+                        snapshot.video_codec,
+                        snapshot.hw,
+                        snapshot.width,
+                        snapshot.height,
+                        if movirune_mpv::uosc_disabled() {
+                            "disabled"
+                        } else {
+                            "enabled"
+                        },
+                    );
+                    exit_code = 0;
+                }
+                if let Some(position) = snapshot.position
+                    && (position - last_position).abs() >= 1.0
+                {
+                    last_position = position;
+                    eprintln!(
+                        "MVPROBE stage=playing elapsed_ms={} position={:.2} duration={:?} buffering={}",
+                        started.elapsed().as_millis(),
+                        position,
+                        snapshot.duration,
+                        snapshot.buffering,
+                    );
+                }
+            }
+            Some(player::UiStatus::Ended) => {
+                eprintln!(
+                    "MVPROBE stage=ended elapsed_ms={}",
+                    started.elapsed().as_millis()
+                );
+                exit_code = 0;
+                break;
+            }
+            Some(player::UiStatus::Failed(message)) => {
+                eprintln!(
+                    "MVPROBE stage=failed elapsed_ms={} error={message}",
+                    started.elapsed().as_millis()
+                );
+                break;
+            }
+            None => {}
+        }
+    }
+    player::shutdown(&window);
+    eprintln!("MVPROBE stage=done exit={exit_code}");
+    window.app_handle().exit(exit_code);
+}
+
 fn main() {
     #[cfg(target_os = "linux")]
     unsafe {
@@ -637,12 +792,22 @@ fn main() {
             if !keep_hidden {
                 window.show()?;
             }
+            #[cfg(target_os = "linux")]
+            {
+                let probe_window = window.clone();
+                if std::env::var_os("MOVIRUNE_TEST_PLAYBACK_FILE").is_some()
+                    || std::env::var_os("MOVIRUNE_TEST_PLAYBACK_URL").is_some()
+                {
+                    std::thread::spawn(move || playback_probe(probe_window));
+                }
+            }
             #[cfg(not(target_os = "linux"))]
             let _ = window;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             diagnostics,
+            player_prepare_transition,
             playback_capabilities,
             account::account_origin,
             account::account_environment_command,

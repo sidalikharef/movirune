@@ -1,5 +1,47 @@
+#[cfg(target_os = "linux")]
+fn pkg_config_probe(name: &str) -> Option<()> {
+    let output = std::process::Command::new("pkg-config")
+        .args(["--libs", name])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let libs = String::from_utf8(output.stdout).ok()?;
+    for token in libs.split_whitespace() {
+        if let Some(path) = token.strip_prefix("-L") {
+            println!("cargo:rustc-link-search=native={path}");
+        } else if let Some(lib) = token.strip_prefix("-l") {
+            println!("cargo:rustc-link-lib={lib}");
+        }
+    }
+    if std::process::Command::new("pkg-config")
+        .args(["--cflags", name])
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        // include paths are consumed by manual FFI only when needed.
+    }
+    Some(())
+}
 fn main() {
     println!("cargo:rerun-if-env-changed=MOVIRUNE_ALPHA_ACCOUNT_ORIGIN");
+    #[cfg(target_os = "linux")]
+    {
+        // Nuvio-derived HTML player overlay uses X11/XComposite from Rust.
+        // Use pkg-config for include/lib discovery; fall back to plain -l.
+        for lib in ["x11", "xcomposite", "xext"] {
+            if pkg_config_probe(lib).is_none() {
+                let name = match lib {
+                    "x11" => "X11",
+                    "xcomposite" => "Xcomposite",
+                    "xext" => "Xext",
+                    _ => lib,
+                };
+                println!("cargo:rustc-link-lib={name}");
+            }
+        }
+    }
     println!("cargo:rerun-if-env-changed=MOVIRUNE_BUILD_REVISION");
     let revision = std::env::var("MOVIRUNE_BUILD_REVISION")
         .ok()

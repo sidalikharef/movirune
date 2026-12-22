@@ -125,7 +125,7 @@ type ScanState = {
 };
 type P2pStream = { infoHash: string; fileHint?: string; fileIdx?: number; trackers?: string[]; optIn: boolean };
 type P2pPlayResponse = { sessionId: string; playerSession?: number; fileName: string; fileSize: number; mediaExt: string };
-type P2pStatus = { sessionId: string; state: string; progress: number; downloadedBytes: number; uploadedBytes: number; totalBytes: number; downloadSpeed: number; uploadSpeed: number; peers: number; peersDiscovered?: number; peersConnecting?: number; peersConnected?: number; peersTransferring?: number; timeConnectingMs?: number; cacheUsageBytes?: number; fileName: string; fileSize: number; error: string | null };
+type P2pStatus = { sessionId: string; state: string; progress: number; downloadedBytes: number; uploadedBytes: number; totalBytes: number; downloadSpeed: number; uploadSpeed: number; peers: number; peersDiscovered?: number; peersQueued?: number; peersConnecting?: number; peersConnected?: number; peersTransferring?: number; timeConnectingMs?: number; cacheUsageBytes?: number; fileName: string; fileSize: number; mediaFormat?: string; mediaDurationSecs?: number | null; mediaBitrateBps?: number | null; containerRequiredBytes?: number; prefetchedBytes?: number; error: string | null };
 export type PlayerStream = {
   id: string;
   local?: { id: string; start?: number; external?: boolean };
@@ -133,7 +133,7 @@ export type PlayerStream = {
   subtitle?: { url: string; label: string };
   subtitles?: Array<{ url: string; label: string }>;
   originalLanguage?: string;
-  episodes?: Array<{ season: number; number: number; title: string; current?: boolean }>;
+  episodes?: Array<{ season: number; number: number; title: string; current?: boolean; still?: string; runtime?: number; date?: string; completed?: boolean; progress?: number }>;
   onSelectEpisode?: (season: number, number: number) => void;
   start?: number;
   name: string;
@@ -275,6 +275,8 @@ export function Library({
   const [subtitleError, subtitleMessage] = useState("");
   const [p2pStatus, setP2pStatus] = useState<P2pStatus>();
   const [menu, setMenu] = useState<"audio" | "subtitles" | "settings" | "episodes" | null>(null);
+  const [episodeSeason, setEpisodeSeason] = useState<number | undefined>(undefined);
+  const [nextUpDismissed, setNextUpDismissed] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const settingsKey = "movirune:player:" + (profile || "guest");
   const [settings, setSettings] = useState<{
@@ -375,6 +377,7 @@ export function Library({
   }, [stream?.id]);
 
   const p2pSession = useRef<string>();
+  const keepPeersOnNextStart = useRef(false);
   failedRef.current = failed;
   errorRef.current = errorMessage;
   stateRef.current = state;
@@ -384,9 +387,30 @@ export function Library({
     diagnosticsLog.current.push(stamp + " " + label);
     if (diagnosticsLog.current.length > 80) diagnosticsLog.current = diagnosticsLog.current.slice(-80);
   }
-  function errorText(error: unknown, fallback: string): string {
+  type PlaybackFailure = { message: string; stage?: string; code?: string; recoverable?: boolean };
+  function parsePlaybackFailure(error: unknown, fallback: string): PlaybackFailure {
     const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-    return (raw || fallback).replace(/https?:\/\/\S+/gi, "[source]").replace(/\/\/[^/@\s]+@/g, "//").slice(0, 240);
+    const marker = raw.indexOf("PLAYER_ERROR|");
+    if (marker >= 0) {
+      try {
+        const payload = JSON.parse(raw.slice(marker + "PLAYER_ERROR|".length)) as Record<string, unknown>;
+        const message = typeof payload.message === "string" && payload.message.trim()
+          ? payload.message
+          : (fallback || "Playback could not start.");
+        return {
+          message: message.slice(0, 480),
+          stage: typeof payload.stage === "string" ? payload.stage : undefined,
+          code: typeof payload.code === "string" ? payload.code : undefined,
+          recoverable: typeof payload.recoverable === "boolean" ? payload.recoverable : undefined,
+        };
+      } catch { /* fall through to plain error */ }
+    }
+    return {
+      message: (raw || fallback).replace(/https?:\/\/\S+/gi, "[source]").replace(/\/\/[^/@\s]+@/g, "//").slice(0, 480),
+    };
+  }
+  function errorText(error: unknown, fallback: string): string {
+    return parsePlaybackFailure(error, fallback).message;
   }
   function stopPeerSession() {
     const id = p2pSession.current;
@@ -394,8 +418,8 @@ export function Library({
     if (id) void invoke("p2p_stop", { sessionId: id }).catch(() => {});
     else void invoke("p2p_stop_all").catch(() => {});
   }
-  async function stopNative(session = activeNativeSession.current) {
-    stopPeerSession();
+  async function stopNative(session = activeNativeSession.current, keepPeers = false) {
+    if (!keepPeers) stopPeerSession();
     if (session === undefined) return;
     try {
       await invoke("playback", { action: "stop", session });
@@ -437,8 +461,9 @@ export function Library({
     setLaunchStage("resolving");
     say(`Connection lost · reconnecting ${attempt} of ${maxAttempts}…`);
     remember(`connection reconnect ${attempt}/${maxAttempts}: ${reason.replace(/https?:\/\/\S+/gi, "[source]").slice(0, 100)}`);
+    if (streamValue.p2p) keepPeersOnNextStart.current = true;
     void (async () => {
-      await stopNative(session);
+      await stopNative(session, Boolean(streamValue.p2p));
       const delay = [1000, 2000, 4000][attempt - 1] ?? 4000;
       liveReconnectTimer.current = window.setTimeout(() => {
         liveReconnectTimer.current = undefined;
@@ -465,11 +490,13 @@ export function Library({
       say("Playback ended.");
     }
   }
-  function failPlayback(message: string) {
+  function failPlayback(message: string, failure?: PlaybackFailure) {
     remember("failure: " + message.replace(/https?:\/\/\S+/gi, "[source]").slice(0, 160));
+    const nonRecoverable = failure?.recoverable === false || Boolean(failure?.code && /uosc_init|libmpv_init|glarea_attach|loopback_prepare|loadfile_failed|invalid_source|storage|consent/i.test(failure.code));
     const currentHwdec = hwdecOverride.current ?? settings.hwdec ?? "auto-safe";
     const sourceFailure = /source|connect|timed out|not found|format is unsupported|unavailable or|network|resolve|http|stream ended|p2p|torrent|peer|metadata/i.test(message);
     if (
+      !nonRecoverable &&
       !fallbackAttempt.current &&
       nativeStarted.current &&
       currentHwdec !== "no" &&
@@ -496,19 +523,22 @@ export function Library({
       setStarting({ id: stream?.id ?? current ?? "retry", name: stream?.title ?? stream?.name ?? "Playback" });
       setLaunchStage("resolving");
       say("Hardware acceleration failed · retrying with software decoding…");
+      if (stream?.p2p) keepPeersOnNextStart.current = true;
       void (async () => {
-        await stopNative(session);
+        await stopNative(session, Boolean(stream?.p2p));
         if (stream) setRetryNonce((value) => value + 1);
       })();
       return;
     }
-    if (reconnectLive(message)) return;
+    if (!nonRecoverable && reconnectLive(message)) return;
+    const retainPeers = Boolean(stream?.p2p && !nonRecoverable && failure?.recoverable !== false);
+    if (retainPeers) keepPeersOnNextStart.current = true;
     const session = expectedSession.current;
     expectedSession.current = undefined;
     activeNativeSession.current = undefined;
     if (session !== undefined) {
-      void stopNative(session);
-    } else {
+      void stopNative(session, retainPeers);
+    } else if (!retainPeers) {
       stopPeerSession();
     }
     fail(true);
@@ -591,11 +621,13 @@ export function Library({
     const previousTask = launchTaskRef.current;
     await previousTask.catch(() => undefined);
     if (token !== launchTokenRef.current) return;
-    await stopNative();
-    if (token !== launchTokenRef.current) return;
     const source = streamValue.source;
     const p2pHash = streamValue.p2p?.infoHash;
     const local = streamValue.local;
+    const keepPeers = Boolean(p2pHash && keepPeersOnNextStart.current);
+    keepPeersOnNextStart.current = false;
+    await stopNative(undefined, keepPeers);
+    if (token !== launchTokenRef.current) return;
     if (!source && !p2pHash && !local) return;
     const key = streamValue.id + ":" + retryNonce + ":" + (source ?? (local ? "local:" + local.id : "p2p:" + p2pHash));
     launchKeyRef.current = key;
@@ -701,20 +733,27 @@ export function Library({
     } catch (error) {
       window.clearTimeout(watchdog);
       if (cancelled()) return;
-      const rawError = errorText(error, "");
+      const failure = parsePlaybackFailure(error, "");
+      const rawError = failure.message;
+      if (p2pHash && failure.recoverable === false) {
+        keepPeersOnNextStart.current = false;
+        stopPeerSession();
+      } else if (p2pHash) {
+        keepPeersOnNextStart.current = true;
+      }
       if (rawError.includes("P2P playback has not been enabled")) {
         setStorageFailure(null);
-        failPlayback("P2P playback has not been enabled on this device. Enable it from Watch Now or Settings > Streaming.");
+        failPlayback("P2P playback has not been enabled on this device. Enable it from Watch Now or Settings > Streaming.", { ...failure, recoverable: false });
       } else if (rawError.startsWith("P2P_CONSENT|")) {
         setStorageFailure(null);
-        failPlayback("P2P playback has not been enabled on this device. Enable it from Watch Now or Settings > Streaming.");
+        failPlayback("P2P playback has not been enabled on this device. Enable it from Watch Now or Settings > Streaming.", { ...failure, recoverable: false });
       } else if (parseStorageFailure(error)) {
         const storage = parseStorageFailure(error)!;
         setStorageFailure(storage);
-        failPlayback(storageFailureMessage(storage));
+        failPlayback(storageFailureMessage(storage), { ...failure, recoverable: false });
       } else {
         setStorageFailure(null);
-        failPlayback(rawError || "Playback could not start. Retry or choose another source.");
+        failPlayback(rawError || "Playback could not start. Retry or choose another source.", failure);
       }
     }
   }
@@ -1064,23 +1103,58 @@ export function Library({
   useEffect(() => {
     if (!isTauri()) return;
     let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void listen("movirune-hidden", () => {
-      if (disposed) return;
-      void command("stop");
-    }).then((dispose) => { if (disposed) dispose(); else unlisten = dispose; }).catch(() => undefined);
-    return () => { disposed = true; unlisten?.(); };
+    const unlisten: Array<() => void> = [];
+    const stop = () => {
+      void (async () => {
+        const previous = stateRef.current;
+        if (previous && current) {
+          saveProgress({ ...previous, position: lastKnownPosition.current ?? previous.position }, current, true);
+        }
+        launchTokenRef.current += 1;
+        const session = expectedSession.current ?? activeNativeSession.current;
+        expectedSession.current = undefined;
+        activeNativeSession.current = undefined;
+        clearSeek();
+        await stopNative(session);
+        fail(false);
+        setErrorMessage("");
+        resetPlayback();
+        stream?.close();
+      })();
+    };
+    void listen("movirune-hidden", () => { if (!disposed) stop(); }).then((d) => { if (disposed) d(); else unlisten.push(d); }).catch(() => undefined);
+    void listen("movirune-quit-requested", () => { if (!disposed) stop(); }).then((d) => { if (disposed) d(); else unlisten.push(d); }).catch(() => undefined);
+    return () => { disposed = true; for (const d of unlisten) d(); };
   }, [current]);
 
   useEffect(() => {
     if (!isTauri()) return;
     const episode = stream?.episode;
-    const episodes = (stream?.episodes ?? []).map((item) => ({
-      season: item.season,
-      number: item.number,
-      title: item.title,
-      current: Boolean(item.current),
-    }));
+    const now = Date.now();
+    const allEpisodes = (stream?.episodes ?? []).map((item) => {
+      const date = item.date || "";
+      const released = !date || !Number.isFinite(Date.parse(date)) || Date.parse(date) <= now;
+      const upcoming = Boolean(date) && Number.isFinite(Date.parse(date)) && Date.parse(date) > now;
+      return {
+        season: item.season,
+        number: item.number,
+        title: item.title,
+        current: Boolean(item.current),
+        thumbnail: item.still || "",
+        runtime: item.runtime || 0,
+        date,
+        released,
+        upcoming,
+        watched: Boolean(item.completed),
+        progress: typeof item.progress === "number" ? item.progress : 0,
+        sourceState: "unknown" as "unknown" | "available" | "unavailable",
+      };
+    });
+    const episodes = allEpisodes.filter((item, _index, list) => {
+      if (item.released || item.current) return true;
+      const upcoming = list.filter((candidate) => candidate.upcoming && !candidate.current);
+      return upcoming[0] === item;
+    });
     const info = {
       title: stream?.live ? stream.live.channelName : stream?.title ?? stream?.name ?? (current ? items.find((item) => item.id === current)?.name : undefined) ?? "Playing",
       subtitle: stream?.live
@@ -1116,11 +1190,14 @@ export function Library({
       } else if (commandName.startsWith("failed:")) {
         failPlayback(commandName.slice("failed:".length) || "Playback failed. Retry or choose another source.");
       } else if (commandName === "changeSource") {
-        leaveTo(stream?.live ? stream.close : stream?.changeSource ?? stream?.close);
+        leaveTo(stream?.live ? stream.close : stream?.changeSource ?? stream?.close, !stream?.live);
+      } else if (commandName === "quality") {
+        say("Quality shows the actual decoded resolution. Use Change source to switch to another source for this title.");
+        leaveTo(stream?.live ? stream.close : stream?.changeSource ?? stream?.close, !stream?.live);
       } else if (commandName === "prevEpisode") {
-        leaveTo(stream?.previousEpisode);
+        leaveTo(stream?.previousEpisode, true);
       } else if (commandName === "nextEpisode") {
-        leaveTo(stream?.nextEpisode);
+        leaveTo(stream?.nextEpisode, true);
       } else if (commandName === "prevChannel") {
         stream?.live?.onChannelUp?.();
       } else if (commandName === "nextChannel") {
@@ -1173,7 +1250,7 @@ export function Library({
       } else if (commandName.startsWith("episode:")) {
         const index = Number(commandName.slice("episode:".length));
         const selected = stream?.episodes?.[index];
-        if (selected) leaveTo(() => stream?.onSelectEpisode?.(selected.season, selected.number));
+        if (selected) leaveTo(() => stream?.onSelectEpisode?.(selected.season, selected.number), true);
       }
     }).then((dispose) => { if (disposed) dispose(); else unlisten = dispose; }).catch(() => undefined);
     return () => { disposed = true; unlisten?.(); };
@@ -1511,6 +1588,7 @@ export function Library({
   useEffect(() => {
     setMenu(null);
     setInfoOpen(false);
+    setEpisodeSeason(undefined);
     settingsApplied.current = false;
     preferencesApplied.current = false;
     autoAdvanced.current = false;
@@ -1576,8 +1654,12 @@ export function Library({
       }
     }
   }, [state]);
-  function leaveTo(callback?: () => void) {
-    void command("stop").finally(() => callback?.());
+  function leaveTo(callback?: () => void, keepFullscreen = false) {
+    const stop = () => {
+      if (keepFullscreen) { void invoke("player_prepare_transition").catch(() => undefined); }
+      void command("stop").finally(() => callback?.());
+    };
+    stop();
   }
   function toggleFullscreen() { void command("fullscreen"); }
 
@@ -1591,6 +1673,7 @@ export function Library({
     ? [
         Math.round(p2pStatus.progress * 100) + "%",
         (p2pStatus.peersConnected ?? p2pStatus.peers) + " connected",
+        (p2pStatus.peersQueued ?? 0) + " queued",
         (p2pStatus.peersConnecting ?? 0) + " connecting",
         (p2pStatus.peersDiscovered ?? p2pStatus.peers) + " discovered",
         (p2pStatus.peersTransferring ?? 0) + " transferring",
@@ -1666,7 +1749,7 @@ export function Library({
       cacheSpeed: sample?.cache_speed ?? null,
       error: errorRef.current || sample?.error || null,
       storageFailure,
-      p2p: p2pStatus ? { state: p2pStatus.state, peers: p2pStatus.peers, peersDiscovered: p2pStatus.peersDiscovered, peersConnecting: p2pStatus.peersConnecting, peersConnected: p2pStatus.peersConnected, peersTransferring: p2pStatus.peersTransferring, timeConnectingMs: p2pStatus.timeConnectingMs, cacheUsageBytes: p2pStatus.cacheUsageBytes, speed: p2pStatus.downloadSpeed, uploadedBytes: p2pStatus.uploadedBytes, downloadedBytes: p2pStatus.downloadedBytes, fileSize: p2pStatus.fileSize, error: p2pStatus.error } : null,
+      p2p: p2pStatus ? { state: p2pStatus.state, peers: p2pStatus.peers, peersDiscovered: p2pStatus.peersDiscovered, peersQueued: p2pStatus.peersQueued, peersConnecting: p2pStatus.peersConnecting, peersConnected: p2pStatus.peersConnected, peersTransferring: p2pStatus.peersTransferring, timeConnectingMs: p2pStatus.timeConnectingMs, cacheUsageBytes: p2pStatus.cacheUsageBytes, speed: p2pStatus.downloadSpeed, uploadedBytes: p2pStatus.uploadedBytes, downloadedBytes: p2pStatus.downloadedBytes, fileSize: p2pStatus.fileSize, mediaFormat: p2pStatus.mediaFormat, mediaDurationSecs: p2pStatus.mediaDurationSecs, mediaBitrateBps: p2pStatus.mediaBitrateBps, containerRequiredBytes: p2pStatus.containerRequiredBytes, prefetchedBytes: p2pStatus.prefetchedBytes, error: p2pStatus.error } : null,
       nativeDiagnostics: sample?.diagnostics ?? [],
       frontendDiagnostics: diagnosticsLog.current.slice(-40),
     };
@@ -1852,7 +1935,13 @@ export function Library({
           tabIndex={-1}
           style={{ cursor: visibility.cursor ? undefined : "none" }}
           onPointerMove={noteActivity}
-          onPointerDown={noteActivity}
+          onPointerDown={(event) => {
+            noteActivity();
+            const target = event.target instanceof Element ? event.target : null;
+            if (menu && target && !target.closest(".player-popover") && !target.closest("[aria-haspopup='dialog']")) {
+              setMenu(null);
+            }
+          }}
           onDoubleClick={(event) => {
             if (event.target instanceof Element && event.target.closest("button,input,select,label,a,[role=dialog],.player-popover")) return;
             toggleFullscreen();
@@ -1970,7 +2059,7 @@ export function Library({
               <div className="player-control-bar">
                 <div className="player-controls left" role="group" aria-label="Transport controls">
                   {stream?.previousEpisode ? (
-                    <button type="button" className="player-icon" aria-label="Previous episode" title="Previous episode" onClick={() => leaveTo(stream.previousEpisode)}>
+                    <button type="button" className="player-icon" aria-label="Previous episode" title="Previous episode" onClick={() => leaveTo(stream.previousEpisode, true)}>
                       <Icon path={icons.prev} />
                     </button>
                   ) : null}
@@ -1984,7 +2073,7 @@ export function Library({
                     <Icon path={icons.forward10} />
                   </button>
                   {stream?.nextEpisode ? (
-                    <button type="button" className="player-icon" aria-label="Next episode" title="Next episode" onClick={() => leaveTo(stream.nextEpisode)}>
+                    <button type="button" className="player-icon" aria-label="Next episode" title="Next episode" onClick={() => leaveTo(stream.nextEpisode, true)}>
                       <Icon path={icons.next} />
                     </button>
                   ) : null}
@@ -2008,7 +2097,7 @@ export function Library({
                       <Icon path={icons.next} />
                     </button>
                   ) : null}
-                  <button type="button" className="player-icon" aria-label="Change source" title="Change source" onClick={() => leaveTo(stream?.changeSource)}>
+                  <button type="button" className="player-icon" aria-label="Change source" title="Change source" onClick={() => leaveTo(stream?.changeSource, false)}>
                     <Icon path={icons.source} />
                   </button>
                   <button type="button" className={"player-icon" + (menu === "settings" ? " active" : "")} aria-label="Playback settings" aria-haspopup="dialog" aria-expanded={menu === "settings"} title="Playback settings" onClick={() => setMenu(menu === "settings" ? null : "settings")}>
@@ -2019,6 +2108,27 @@ export function Library({
               {subtitleError ? <p className="player-error" role="alert">{subtitleError}</p> : null}
             </div>
           </div>
+          {(() => {
+            if (!stream?.nextEpisode || nextUpDismissed || menu || infoOpen) return null;
+            const remaining = typeof state.duration === "number" && typeof displayPosition === "number" ? state.duration - displayPosition : null;
+            if (remaining === null || !Number.isFinite(remaining) || remaining > 45 || remaining < 1) return null;
+            const ep = (stream.episodes ?? []).find((item) => !item.current && (!item.date || !Number.isFinite(Date.parse(item.date)) || Date.parse(item.date) <= Date.now()));
+            if (!ep) return null;
+            return (
+              <aside className="player-nextup" aria-label="Next episode">
+                <div className="player-nextup-thumb">{ep.still ? <img src={ep.still} alt="" loading="lazy" /> : <span className="player-episode-thumb-fallback">S{ep.season} E{ep.number}</span>}</div>
+                <div className="player-nextup-copy">
+                  <span>Next episode</span>
+                  <b>S{ep.season} E{ep.number} · {ep.title || "Episode " + ep.number}</b>
+                  <small>{autoplay ? "Autoplay is on" : "Autoplay is off"}</small>
+                  <div className="player-nextup-actions">
+                    <button type="button" className="mv-btn primary compact" onClick={() => leaveTo(stream.nextEpisode, true)}>Watch next</button>
+                    <button type="button" className="mv-btn compact" onClick={() => setNextUpDismissed(true)}>Dismiss</button>
+                  </div>
+                </div>
+              </aside>
+            );
+          })()}
           {menu === "audio" ? (
             <div className="player-popover" role="dialog" aria-label="Audio tracks" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setMenu(null); } }}>
               <div className="player-popover-head"><strong>Audio</strong><button type="button" className="player-popover-close" aria-label="Close audio panel" onClick={() => setMenu(null)}><Icon path={icons.stop}/></button></div>
@@ -2082,7 +2192,7 @@ export function Library({
             </div>
           ) : null}
           {menu === "settings" ? (
-            <div className="player-popover settings" role="dialog" aria-label="Playback settings">
+            <div className="player-popover settings" role="dialog" aria-label="Playback settings" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setMenu(null); } }}>
               <div className="player-popover-head"><strong>Playback settings</strong><button type="button" className="player-popover-close" aria-label="Close playback settings" onClick={() => setMenu(null)}><Icon path={icons.stop}/></button></div>
               <div className="player-popover-scroll">
                 <div className="player-setting-block"><span>Playback speed · {state.speed ?? 1}×</span><div className="player-chip-row">{[0.5, 0.75, 1, 1.25, 1.5, 2].map((speed) => <button type="button" key={speed} className={"player-chip" + ((state.speed ?? 1) === speed ? " selected" : "")} onClick={() => void command({ speed })}>{speed}×</button>)}</div></div>
@@ -2090,20 +2200,50 @@ export function Library({
                 <div className="player-setting-block"><span>Video fit</span><div className="player-chip-row">{[["Fit", 0], ["Fill", 1], ["Original size", 2]].map(([label, index]) => <button type="button" key={String(label)} className={"player-chip" + ((settings.aspectMode ?? 0) === Number(index) ? " selected" : "")} onClick={() => changeSetting({ aspectMode: Number(index) }, { aspectMode: Number(index) })}>{String(label)}</button>)}</div></div>
                 <div className="player-setting-block"><span>Hardware decoding · {state.hw || "Unknown"}</span><div className="player-chip-row"><button type="button" className={"player-chip" + ((settings.hwdec ?? "auto-safe") === "auto-safe" ? " selected" : "")} onClick={() => changeSetting({ hwdec: "auto-safe" }, { hwdec: 0 })}>Auto-safe</button><button type="button" className={"player-chip" + ((settings.hwdec ?? "auto-safe") === "nvdec-copy" ? " selected" : "")} onClick={() => changeSetting({ hwdec: "nvdec-copy" }, { hwdec: 2 })}>NVIDIA NVDEC</button><button type="button" className={"player-chip" + ((settings.hwdec ?? "auto-safe") === "no" ? " selected" : "")} onClick={() => changeSetting({ hwdec: "no" }, { hwdec: 1 })}>Software</button></div></div>
                 <div className="player-setting-block"><span>Audio / subtitle sync</span><div className="player-chip-row"><button type="button" className="player-chip" onClick={() => void command({ audioDelay: Math.max(-10000, Math.round(1000 * (state.audio_delay ?? 0)) - 100) })}>Audio −100 ms</button><button type="button" className="player-chip" onClick={() => void command({ audioDelay: Math.min(10000, Math.round(1000 * (state.audio_delay ?? 0)) + 100) })}>Audio +100 ms</button><button type="button" className="player-chip" onClick={() => void command({ subtitleDelay: Math.max(-60000, Math.round(1000 * (state.subtitle_delay ?? 0)) - 100) })}>Subtitle −100 ms</button><button type="button" className="player-chip" onClick={() => void command({ subtitleDelay: Math.min(60000, Math.round(1000 * (state.subtitle_delay ?? 0)) + 100) })}>Subtitle +100 ms</button></div></div>
-                <div className="player-setting-block"><span>Advanced</span><div className="player-chip-row"><button type="button" className={"player-chip" + (infoOpen ? " selected" : "")} onClick={() => setInfoOpen((value) => !value)}>Playback diagnostics</button><button type="button" className="player-chip" onClick={() => leaveTo(stream?.changeSource)}>Change source</button></div></div>
+                <div className="player-setting-block"><span>Advanced</span><div className="player-chip-row"><button type="button" className={"player-chip" + (infoOpen ? " selected" : "")} onClick={() => setInfoOpen((value) => !value)}>Playback diagnostics</button><button type="button" className="player-chip" onClick={() => leaveTo(stream?.changeSource, false)}>Change source</button></div></div>
               </div>
             </div>
           ) : null}
           {menu === "episodes" && stream?.episodes?.length ? (
-            <div className="player-popover" role="dialog" aria-label="Episodes">
+            <div className="player-popover episodes" role="dialog" aria-label="Episodes" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setMenu(null); } }}>
               <div className="player-popover-head"><strong>Episodes</strong><button type="button" className="player-popover-close" aria-label="Close episodes panel" onClick={() => setMenu(null)}><Icon path={icons.stop}/></button></div>
               <div className="player-popover-scroll">
-                {stream.episodes.map((item) => (
-                  <button type="button" key={item.season + ":" + item.number} className={"player-option" + (item.current ? " selected" : "")} onClick={() => leaveTo(() => stream.onSelectEpisode?.(item.season, item.number))}>
-                    <span className="player-option-copy"><b>S{item.season} E{item.number} · {item.title}</b><small>{item.current ? "Now playing" : "Play episode"}</small></span>
-                    {item.current ? <span className="player-option-check">✓</span> : null}
-                  </button>
-                ))}
+                {(() => {
+                  const now = Date.now();
+                  const items = (stream.episodes ?? []).filter((item, _index, list) => {
+                    const released = !item.date || !Number.isFinite(Date.parse(item.date)) || Date.parse(item.date as string) <= now;
+                    if (released || item.current) return true;
+                    const upcoming = list.filter((c) => c.date && Number.isFinite(Date.parse(c.date as string)) && Date.parse(c.date as string) > now && !c.current);
+                    return upcoming[0] === item;
+                  });
+                  const seasons = Array.from(new Set(items.map((i) => i.season)));
+                  const currentSeason = items.find((i) => i.current)?.season ?? seasons[seasons.length - 1] ?? items[0]?.season;
+                  const selectedSeason = episodeSeason ?? currentSeason;
+                  const seasonItems = items.filter((i) => i.season === selectedSeason);
+                  return (<>
+                    {seasons.length > 1 ? <div className="player-season-row">{seasons.map((s) => <button type="button" key={s} className={"player-chip" + (s===selectedSeason?" selected":"")} onClick={() => setEpisodeSeason(s)}>Season {s}</button>)}</div> : null}
+                    {seasonItems.map((item) => {
+                      const released = !item.date || !Number.isFinite(Date.parse(item.date)) || Date.parse(item.date) <= now;
+                      const upcoming = !released;
+                      const disabled = upcoming && !item.current;
+                      return (
+                        <button type="button" key={item.season + ":" + item.number} className={"player-episode-card" + (item.current ? " selected" : "") + (upcoming ? " upcoming" : "")} disabled={disabled} data-current={item.current ? "true" : undefined} ref={(node) => { if (item.current && node && menu === "episodes") node.scrollIntoView({ block: "nearest" }); }} onClick={() => { if (disabled) return; leaveTo(() => stream.onSelectEpisode?.(item.season, item.number), true); }}>
+                          <span className="player-episode-thumb">
+                            {item.still ? <img src={item.still} alt="" loading="lazy" /> : <span className="player-episode-thumb-fallback">S{item.season} E{item.number}</span>}
+                            {upcoming ? <span className="player-episode-badge upcoming">Upcoming</span> : null}
+                            {item.current ? <span className="player-episode-badge">Now playing</span> : null}
+                            {typeof item.progress === "number" && item.progress > 0 && item.progress < 0.98 ? <span className="player-episode-progress"><span style={{width: Math.round(item.progress*100)+"%"}} /></span> : null}
+                          </span>
+                          <span className="player-episode-meta">
+                            <small>S{item.season} E{item.number}{item.runtime ? " · " + item.runtime + " min" : ""}{upcoming && item.date ? " · " + item.date : ""}</small>
+                            <b>{item.title || "Episode " + item.number}</b>
+                            <small>{upcoming ? ("Available " + (item.date || "soon")) : item.current ? "Now playing" : item.completed ? "Watched" : "Released · source not checked"}</small>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </>);
+                })()}
               </div>
             </div>
           ) : null}

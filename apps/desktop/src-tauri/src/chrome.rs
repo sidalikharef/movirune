@@ -6,8 +6,8 @@ use crate::player::{self, ChromeMeta, Snapshot, Track};
 use glib::{ControlFlow, Propagation};
 use gtk::gdk::keys::constants as keys;
 use gtk::{
-    Align, Box as GtkBox, Button, ComboBoxText, EventBox, Label, Orientation, Overlay, Popover,
-    Scale, ScrolledWindow, glib, pango, prelude::*,
+    Align, Box as GtkBox, Button, EventBox, Label, Orientation, Overlay, Popover, Scale,
+    ScrolledWindow, glib, pango, prelude::*,
 };
 use movirune_mpv::Action;
 use std::{
@@ -21,6 +21,41 @@ fn cancel_source(id: glib::SourceId) {
     unsafe {
         let _ = glib::ffi::g_source_remove(id.as_raw());
     }
+}
+
+fn load_thumbnail_async(image: &gtk::Image, url: String, width: i32, height: i32) {
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let image = image.clone();
+    glib::timeout_add_local(Duration::from_millis(50), move || match rx.try_recv() {
+        Ok(bytes) => {
+            let loader = gtk::gdk_pixbuf::PixbufLoader::new();
+            if loader.write(&bytes).is_ok()
+                && loader.close().is_ok()
+                && let Some(pixbuf) = loader.pixbuf()
+            {
+                let scaled = pixbuf
+                    .scale_simple(width, height, gtk::gdk_pixbuf::InterpType::Bilinear)
+                    .unwrap_or(pixbuf);
+                image.set_from_pixbuf(Some(&scaled));
+            }
+            glib::ControlFlow::Break
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+    });
+    std::thread::spawn(move || {
+        let bytes = (|| -> Option<Vec<u8>> {
+            let response = reqwest::blocking::get(&url).ok()?;
+            if !response.status().is_success() {
+                return None;
+            }
+            let bytes = response.bytes().ok()?;
+            Some(bytes.to_vec())
+        })();
+        if let Some(bytes) = bytes {
+            let _ = tx.send(bytes);
+        }
+    });
 }
 
 const CSS: &str = r#"
@@ -60,6 +95,13 @@ popover.mv-popover.background { background-color: rgba(12,11,23,0.96); border: 1
 .mv-popover-note { color: #a7a3bb; font-size: 11px; }
 .mv-diagnostic-text { font-family: monospace; font-size: 10px; color: #e9e5f8; }
 .mv-popover-combo { min-height: 30px; border-radius: 8px; background-color: #151424; color: #f2effc; }
+.mv-chip-row { padding: 2px 0 6px 0; }
+.mv-episode-card-btn { padding: 0; border: none; background: transparent; }
+.mv-episode-row { padding: 6px; border-radius: 12px; background-color: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); }
+.mv-episode-row.mv-selected { background-color: rgba(109,75,216,0.28); border-color: rgba(183,164,255,0.45); }
+.mv-episode-thumb { background-color: #1a1728; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08); min-width: 120px; min-height: 68px; }
+.mv-episode-badge { color: #efeaff; background-color: rgba(12,10,20,0.82); border: 1px solid rgba(255,255,255,0.14); border-radius: 999px; padding: 2px 7px; font-size: 9px; font-weight: 700; margin: 4px; }
+.mv-episode-badge.mv-upcoming { color: #ffdca8; background-color: rgba(58,42,26,0.75); border-color: rgba(243,201,138,0.35); }
 
 /* Alpha 76 premium native player chrome */
 .mv-native-top { padding: 12px 20px 46px; background-color: transparent; background-image: linear-gradient(to bottom, rgba(3,3,8,0.86), rgba(3,3,8,0.32) 55%, rgba(3,3,8,0)); border-bottom: none; }
@@ -162,11 +204,18 @@ fn section(container: &GtkBox, text: &str) {
 fn popover(button: &Button) -> (Popover, GtkBox) {
     let popover = Popover::new(Some(button));
     popover.set_position(gtk::PositionType::Top);
+    popover.set_modal(true);
+    popover.set_constrain_to(gtk::PopoverConstraint::Window);
     popover.style_context().add_class("mv-popover");
-    let content = GtkBox::new(Orientation::Vertical, 5);
+    let scroller = ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroller.set_max_content_height(420);
+    scroller.set_propagate_natural_height(true);
+    scroller.set_propagate_natural_width(true);
+    let content = GtkBox::new(Orientation::Vertical, 6);
     content.style_context().add_class("mv-popover-box");
-    content.set_spacing(5);
-    popover.add(&content);
+    scroller.add(&content);
+    popover.add(&scroller);
     popover.connect_show(|popover| popover.set_position(gtk::PositionType::Top));
     (popover, content)
 }
@@ -174,8 +223,7 @@ fn emit(window: &tauri::WebviewWindow, command: &str) {
     let _ = window.emit("movirune-player-command", command.to_string());
 }
 fn toggle_fullscreen(window: &tauri::WebviewWindow) {
-    let current = window.is_fullscreen().unwrap_or(false);
-    let _ = window.set_fullscreen(!current);
+    let _ = crate::window_state::toggle_player_fullscreen(window);
 }
 fn label_hms(seconds: Option<f64>) -> String {
     let Some(seconds) = seconds.filter(|value| value.is_finite() && *value >= 0.0) else {
@@ -209,7 +257,14 @@ fn latest_snapshot(latest: &Rc<RefCell<Option<Box<Snapshot>>>>) -> Option<Box<Sn
     latest.borrow().clone()
 }
 fn control(session: Rc<Cell<u64>>, action: Action) {
-    let _ = player::chrome_control(session.get(), &action);
+    let id = session.get();
+    if id == 0 {
+        return;
+    }
+    // Never block GTK main loop on mpv commands; a stuck command freezes all controls.
+    std::thread::spawn(move || {
+        let _ = player::chrome_control(id, &action);
+    });
 }
 fn add_action_button(
     container: &GtkBox,
@@ -311,16 +366,101 @@ impl Chrome {
         bottom.style_context().add_class("mv-native-bottom");
         let spacer = GtkBox::new(Orientation::Vertical, 0);
         spacer.set_vexpand(true);
-        column.pack_start(&top, false, false, 0);
+        spacer.set_can_focus(false);
+        // Top/bottom bars own GDK windows so visible controls receive clicks.
+        // Spacer has no window and passes events through to GLArea for mouse-move reveal.
+        let top_shell = EventBox::new();
+        top_shell.set_visible_window(true);
+        top_shell.set_above_child(false);
+        top_shell.set_hexpand(true);
+        top_shell.add(&top);
+        let bottom_shell = EventBox::new();
+        bottom_shell.set_visible_window(true);
+        bottom_shell.set_above_child(false);
+        bottom_shell.set_hexpand(true);
+        bottom_shell.add(&bottom);
+        column.pack_start(&top_shell, false, false, 0);
         column.pack_start(&spacer, true, true, 0);
-        column.pack_start(&bottom, false, false, 0);
+        column.pack_start(&bottom_shell, false, false, 0);
         let shell = EventBox::new();
         shell.set_visible_window(false);
+        shell.set_above_child(false);
         shell.set_hexpand(true);
         shell.set_vexpand(true);
         shell.set_halign(Align::Fill);
         shell.set_valign(Align::Fill);
+        shell.set_no_show_all(true);
         shell.add(&root);
+        for bar in [&top_shell, &bottom_shell] {
+            bar.add_events(
+                gtk::gdk::EventMask::POINTER_MOTION_MASK
+                    | gtk::gdk::EventMask::ENTER_NOTIFY_MASK
+                    | gtk::gdk::EventMask::BUTTON_PRESS_MASK,
+            );
+        }
+        let shell_motion = shell.clone();
+        for bar in [top_shell.clone(), bottom_shell.clone()] {
+            let top_a = top.clone();
+            let bottom_a = bottom.clone();
+            let last_activity_a = last_activity.clone();
+            let idle_a = idle.clone();
+            let active_a = active.clone();
+            let shell_a = shell_motion.clone();
+            bar.connect_motion_notify_event(move |_, _| {
+                if !active_a.get() {
+                    return Propagation::Proceed;
+                }
+                last_activity_a.set(Instant::now());
+                if idle_a.replace(false) {
+                    remove_class(&top_a, "mv-idle");
+                    remove_class(&bottom_a, "mv-idle");
+                }
+                top_a.set_visible(true);
+                bottom_a.set_visible(true);
+                shell_a.show();
+                Propagation::Proceed
+            });
+            let top_b = top.clone();
+            let bottom_b = bottom.clone();
+            let last_activity_b = last_activity.clone();
+            let idle_b = idle.clone();
+            let active_b = active.clone();
+            let shell_b = shell_motion.clone();
+            bar.connect_enter_notify_event(move |_, _| {
+                if !active_b.get() {
+                    return Propagation::Proceed;
+                }
+                last_activity_b.set(Instant::now());
+                if idle_b.replace(false) {
+                    remove_class(&top_b, "mv-idle");
+                    remove_class(&bottom_b, "mv-idle");
+                }
+                top_b.set_visible(true);
+                bottom_b.set_visible(true);
+                shell_b.show();
+                Propagation::Proceed
+            });
+            let top_c = top.clone();
+            let bottom_c = bottom.clone();
+            let last_activity_c = last_activity.clone();
+            let idle_c = idle.clone();
+            let active_c = active.clone();
+            let shell_c = shell_motion.clone();
+            bar.connect_button_press_event(move |_, _| {
+                if !active_c.get() {
+                    return Propagation::Proceed;
+                }
+                last_activity_c.set(Instant::now());
+                if idle_c.replace(false) {
+                    remove_class(&top_c, "mv-idle");
+                    remove_class(&bottom_c, "mv-idle");
+                }
+                top_c.set_visible(true);
+                bottom_c.set_visible(true);
+                shell_c.show();
+                Propagation::Proceed
+            });
+        }
 
         let back = icon_button("go-previous-symbolic", "Back", "mv-native-btn mv-icon");
         {
@@ -641,6 +781,8 @@ impl Chrome {
         let buffer_chip = label("Buffering…", "mv-native-buffer");
         buffer_chip.set_halign(Align::Center);
         buffer_chip.set_valign(Align::Center);
+        buffer_chip.set_visible(false);
+        buffer_chip.set_no_show_all(true);
         root.add_overlay(&buffer_chip);
         root.set_overlay_pass_through(&buffer_chip, true);
 
@@ -651,10 +793,18 @@ impl Chrome {
         let (diagnostics_popover, diagnostics_content) = popover(&settings_button);
         let more_popover = Popover::new(Some(&more_button));
         more_popover.set_position(gtk::PositionType::Top);
+        more_popover.set_modal(true);
+        more_popover.set_constrain_to(gtk::PopoverConstraint::Window);
         more_popover.style_context().add_class("mv-popover");
+        let more_scroller = ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+        more_scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        more_scroller.set_max_content_height(420);
+        more_scroller.set_propagate_natural_height(true);
+        more_scroller.set_propagate_natural_width(true);
         let more_content = GtkBox::new(Orientation::Vertical, 5);
         more_content.style_context().add_class("mv-popover-box");
-        more_popover.add(&more_content);
+        more_scroller.add(&more_content);
+        more_popover.add(&more_scroller);
         {
             let more_for_items = more_button.clone();
             let more_popover_for_items = more_popover.clone();
@@ -683,14 +833,28 @@ impl Chrome {
             });
             more_content.pack_start(&source_item, false, false, 0);
         }
+        let all_popovers = vec![
+            audio_popover.clone(),
+            subtitles_popover.clone(),
+            episodes_popover.clone(),
+            settings_popover.clone(),
+            diagnostics_popover.clone(),
+            more_popover.clone(),
+        ];
         {
             let target = audio_popover.clone();
             let relative = audio_button.clone();
+            let others = all_popovers.clone();
             audio_button.connect_clicked(move |_| {
                 target.set_relative_to(Some(&relative));
                 if target.is_visible() {
                     target.popdown();
                 } else {
+                    for p in &others {
+                        if p != &target && p.is_visible() {
+                            p.popdown();
+                        }
+                    }
                     target.popup();
                 }
             });
@@ -698,11 +862,17 @@ impl Chrome {
         {
             let target = subtitles_popover.clone();
             let relative = subtitles_button.clone();
+            let others = all_popovers.clone();
             subtitles_button.connect_clicked(move |_| {
                 target.set_relative_to(Some(&relative));
                 if target.is_visible() {
                     target.popdown();
                 } else {
+                    for p in &others {
+                        if p != &target && p.is_visible() {
+                            p.popdown();
+                        }
+                    }
                     target.popup();
                 }
             });
@@ -710,11 +880,17 @@ impl Chrome {
         {
             let target = episodes_popover.clone();
             let relative = episodes_button.clone();
+            let others = all_popovers.clone();
             episodes_button.connect_clicked(move |_| {
                 target.set_relative_to(Some(&relative));
                 if target.is_visible() {
                     target.popdown();
                 } else {
+                    for p in &others {
+                        if p != &target && p.is_visible() {
+                            p.popdown();
+                        }
+                    }
                     target.popup();
                 }
             });
@@ -722,24 +898,35 @@ impl Chrome {
         {
             let target = settings_popover.clone();
             let relative = settings_button.clone();
+            let others = all_popovers.clone();
             settings_button.connect_clicked(move |_| {
                 target.set_relative_to(Some(&relative));
                 if target.is_visible() {
                     target.popdown();
                 } else {
+                    for p in &others {
+                        if p != &target && p.is_visible() {
+                            p.popdown();
+                        }
+                    }
                     target.popup();
                 }
             });
         }
         {
-            let more = more_button.clone();
             let relative = more_button.clone();
             let popup = more_popover.clone();
-            more.connect_clicked(move |_| {
+            let others = all_popovers.clone();
+            more_button.connect_clicked(move |_| {
                 popup.set_relative_to(Some(&relative));
                 if popup.is_visible() {
                     popup.popdown();
                 } else {
+                    for p in &others {
+                        if p != &popup && p.is_visible() {
+                            p.popdown();
+                        }
+                    }
                     popup.popup();
                 }
             });
@@ -808,27 +995,12 @@ impl Chrome {
                 }
             });
         }
-        let root_for_motion = shell.clone();
+        // Shell stays visible (transparent layout container). Motion over video is handled
+        // by surface.rs GLArea hooks; motion over controls is handled by widget enter/motion.
+        // Do NOT make shell a visible window: it would capture clicks away from GLArea.
         shell.add_events(
-            gtk::gdk::EventMask::POINTER_MOTION_MASK | gtk::gdk::EventMask::BUTTON_PRESS_MASK,
+            gtk::gdk::EventMask::POINTER_MOTION_MASK | gtk::gdk::EventMask::ENTER_NOTIFY_MASK,
         );
-        {
-            let top = top.clone();
-            let bottom = bottom.clone();
-            let last_activity = last_activity.clone();
-            let idle = idle.clone();
-            shell.connect_motion_notify_event(move |_, _| {
-                last_activity.set(Instant::now());
-                if idle.replace(false) {
-                    remove_class(&top, "mv-idle");
-                    remove_class(&bottom, "mv-idle");
-                    top.set_visible(true);
-                    bottom.set_visible(true);
-                }
-                let _ = &root_for_motion;
-                Propagation::Proceed
-            });
-        }
         {
             let top = top.clone();
             let bottom = bottom.clone();
@@ -861,6 +1033,14 @@ impl Chrome {
             top.clone(),
             bottom.clone(),
             idle.clone(),
+            vec![
+                audio_popover.clone(),
+                subtitles_popover.clone(),
+                episodes_popover.clone(),
+                settings_popover.clone(),
+                diagnostics_popover.clone(),
+                more_popover.clone(),
+            ],
         );
         Chrome {
             shell,
@@ -929,6 +1109,29 @@ impl Chrome {
         self.active.get()
     }
 
+    pub fn note_activity(&self) {
+        if !self.active.get() {
+            return;
+        }
+        self.last_activity.set(Instant::now());
+        if self.idle.replace(false) {
+            remove_class(&self.top, "mv-idle");
+            remove_class(&self.bottom, "mv-idle");
+        }
+        self.top.set_visible(true);
+        self.bottom.set_visible(true);
+        self.shell.show();
+    }
+
+    pub fn menu_open(&self) -> bool {
+        self.audio_popover.is_visible()
+            || self.subtitles_popover.is_visible()
+            || self.episodes_popover.is_visible()
+            || self.settings_popover.is_visible()
+            || self.diagnostics_popover.is_visible()
+            || self.more_popover.is_visible()
+    }
+
     pub fn activate(&self) {
         if self.active.get() {
             return;
@@ -945,27 +1148,45 @@ impl Chrome {
     }
 
     pub fn deactivate(&self) {
-        if !self.active.get() {
-            return;
-        }
+        // Idempotent: always tear down visible/popover state even if active flag drifted.
         self.active.set(false);
+        self.updating.set(false);
+        self.idle.set(false);
+        self.last_activity.set(Instant::now());
         self.audio_popover.popdown();
         self.subtitles_popover.popdown();
         self.episodes_popover.popdown();
         self.settings_popover.popdown();
         self.diagnostics_popover.popdown();
         self.more_popover.popdown();
+        remove_class(&self.top, "mv-idle");
+        remove_class(&self.bottom, "mv-idle");
+        self.top.set_visible(true);
+        self.bottom.set_visible(true);
+        self.buffer_chip.set_visible(false);
+        self.buffer_chip.set_text("Buffering…");
+        self.live_badge.set_visible(false);
+        self.state_chip.set_visible(false);
+        // Preserve title/meta across source switches/fullscreen transitions; next session overwrites.
+        self.status_left.set_text("");
+        self.status_right.set_text("");
+        self.status_row.set_visible(false);
+        self.timeline_row.set_visible(true);
+        *self.latest.borrow_mut() = None;
         self.shell.hide();
+        self.shell.set_visible(false);
         if let Some(id) = self.seek_timer.borrow_mut().take() {
             cancel_source(id);
         }
         if let Some(id) = self.volume_timer.borrow_mut().take() {
             cancel_source(id);
         }
-        let _ = self.window.set_fullscreen(false);
     }
 
     pub fn sync(&mut self, snapshot: &Snapshot) {
+        if !self.active.get() {
+            return;
+        }
         *self.latest.borrow_mut() = Some(Box::new(snapshot.clone()));
         let meta = player::chrome_meta();
         *self.meta.borrow_mut() = meta.clone();
@@ -1177,12 +1398,7 @@ impl Chrome {
         } else {
             self.buffer_chip.set_visible(false);
         }
-        let menu_open = self.audio_popover.is_visible()
-            || self.subtitles_popover.is_visible()
-            || self.episodes_popover.is_visible()
-            || self.settings_popover.is_visible()
-            || self.diagnostics_popover.is_visible()
-            || self.more_popover.is_visible();
+        let menu_open = self.menu_open();
         if menu_open {
             self.last_activity.set(Instant::now());
         }
@@ -1191,19 +1407,20 @@ impl Chrome {
             && !buffering
             && !menu_open;
         let should_idle = playing && self.last_activity.get().elapsed() > Duration::from_secs(3);
-        if should_idle != self.idle.get() {
-            self.idle.set(should_idle);
-            if should_idle {
-                add_class(&self.top, "mv-idle");
-                add_class(&self.bottom, "mv-idle");
-                self.top.set_visible(false);
-                self.bottom.set_visible(false);
-            } else {
-                remove_class(&self.top, "mv-idle");
-                remove_class(&self.bottom, "mv-idle");
-                self.top.set_visible(true);
-                self.bottom.set_visible(true);
-            }
+        if should_idle {
+            add_class(&self.top, "mv-idle");
+            add_class(&self.bottom, "mv-idle");
+            // Hide whole chrome overlay so GLArea receives pointer motion/clicks everywhere.
+            // GLArea motion handlers call note_activity() to reveal controls.
+            self.shell.hide();
+            self.idle.set(true);
+        } else {
+            remove_class(&self.top, "mv-idle");
+            remove_class(&self.bottom, "mv-idle");
+            self.top.set_visible(true);
+            self.bottom.set_visible(true);
+            self.shell.show();
+            self.idle.set(false);
         }
         self.updating.set(false);
     }
@@ -1277,40 +1494,84 @@ fn rebuild_audio(
         );
     }
     section(content, "AUDIO OUTPUT");
-    let devices = ComboBoxText::new();
-    devices.style_context().add_class("mv-popover-combo");
-    let mut selected_index = 0u32;
-    for (index, device) in snapshot.audio_devices.iter().enumerate() {
+    let current_name = if snapshot.audio_device.is_empty() {
+        "auto".to_string()
+    } else {
+        snapshot.audio_device.clone()
+    };
+    let current_label = snapshot
+        .audio_devices
+        .iter()
+        .find(|d| d.name == current_name)
+        .map(|d| {
+            if d.description.is_empty() {
+                d.name.clone()
+            } else {
+                d.description.clone()
+            }
+        })
+        .unwrap_or_else(|| {
+            if current_name == "auto" {
+                "Automatic (system default)".to_string()
+            } else {
+                current_name.clone()
+            }
+        });
+    content.pack_start(
+        &label(&format!("Current: {current_label}"), "mv-popover-note"),
+        false,
+        false,
+        0,
+    );
+    let show_devices = gtk::ToggleButton::with_label("Show output devices");
+    add_classes(&show_devices, "mv-native-btn mv-option");
+    let devices_box = GtkBox::new(Orientation::Vertical, 4);
+    devices_box.set_visible(false);
+    {
+        let devices_box = devices_box.clone();
+        show_devices.connect_toggled(move |btn| {
+            devices_box.set_visible(btn.is_active());
+            btn.set_label(if btn.is_active() {
+                "Hide output devices"
+            } else {
+                "Show output devices"
+            });
+        });
+    }
+    content.pack_start(&show_devices, false, false, 0);
+    let mut has_devices = false;
+    for device in &snapshot.audio_devices {
+        has_devices = true;
         let label_text = if device.description.is_empty() {
             device.name.clone()
         } else {
             device.description.clone()
         };
-        devices.append(Some(&device.name), &label_text);
-        if device.name == snapshot.audio_device {
-            selected_index = index as u32;
-        }
-    }
-    if snapshot.audio_devices.is_empty() {
-        devices.append(Some("auto"), "Automatic");
-    } else if !snapshot
-        .audio_devices
-        .iter()
-        .any(|device| device.name == snapshot.audio_device)
-    {
-        devices.append(Some("auto"), "Automatic");
-        selected_index = (snapshot.audio_devices.len()) as u32;
-    }
-    devices.set_active(Some(selected_index));
-    {
+        let selected = device.name == snapshot.audio_device
+            || (snapshot.audio_device.is_empty() && device.name == "auto");
+        let widget = button(
+            &label_text,
+            if selected {
+                "mv-native-btn mv-option mv-selected"
+            } else {
+                "mv-native-btn mv-option"
+            },
+        );
         let session = session.clone();
-        devices.connect_changed(move |combo| {
-            if let Some(name) = combo.active_id() {
-                control(session.clone(), Action::AudioDevice(name.to_string()));
-            }
-        });
+        let name = device.name.clone();
+        widget
+            .connect_clicked(move |_| control(session.clone(), Action::AudioDevice(name.clone())));
+        devices_box.pack_start(&widget, false, false, 0);
     }
-    content.pack_start(&devices, false, false, 0);
+    if !has_devices {
+        devices_box.pack_start(
+            &label("Automatic (system default)", "mv-popover-note"),
+            false,
+            false,
+            0,
+        );
+    }
+    content.pack_start(&devices_box, false, false, 0);
     section(
         content,
         &format!(
@@ -1545,27 +1806,201 @@ fn rebuild_episodes(
             false,
             0,
         );
+        content.show_all();
+        return;
     }
+    let mut seasons: Vec<u32> = meta.episodes.iter().map(|e| e.season).collect();
+    seasons.sort();
+    seasons.dedup();
+    let current_season = meta
+        .episodes
+        .iter()
+        .find(|e| e.current)
+        .map(|e| e.season)
+        .or_else(|| seasons.last().copied())
+        .unwrap_or(0);
+    let selected_season = Rc::new(Cell::new(current_season));
+    let body = GtkBox::new(Orientation::Vertical, 6);
+    if seasons.len() > 1 {
+        let row = GtkBox::new(Orientation::Horizontal, 6);
+        row.style_context().add_class("mv-chip-row");
+        for season in &seasons {
+            let season_value = *season;
+            let chip = button(
+                &format!("Season {season}"),
+                if season_value == current_season {
+                    "mv-native-btn mv-active"
+                } else {
+                    "mv-native-btn"
+                },
+            );
+            {
+                let body = body.clone();
+                let meta = meta.clone();
+                let window = window.clone();
+                let session = session.clone();
+                let selected_season = selected_season.clone();
+                let row = row.clone();
+                chip.connect_clicked(move |_| {
+                    selected_season.set(season_value);
+                    for child in row.children() {
+                        if let Ok(btn) = child.downcast::<Button>() {
+                            let is_active = btn
+                                .label()
+                                .map(|l| l == format!("Season {season_value}"))
+                                .unwrap_or(false);
+                            let ctx = btn.style_context();
+                            if is_active {
+                                ctx.add_class("mv-active");
+                            } else {
+                                ctx.remove_class("mv-active");
+                            }
+                        }
+                    }
+                    rebuild_episode_cards(&body, &meta, &window, &session, season_value);
+                });
+            }
+            row.pack_start(&chip, false, false, 0);
+        }
+        content.pack_start(&row, false, false, 0);
+    }
+    content.pack_start(&body, false, false, 0);
+    rebuild_episode_cards(&body, &meta, window, session, current_season);
+    content.show_all();
+}
+
+fn rebuild_episode_cards(
+    content: &GtkBox,
+    meta: &ChromeMeta,
+    window: &tauri::WebviewWindow,
+    session: &Rc<Cell<u64>>,
+    selected_season: u32,
+) {
+    clear(content);
+    let mut seasons: Vec<u32> = meta.episodes.iter().map(|e| e.season).collect();
+    seasons.sort();
+    seasons.dedup();
+    let mut upcoming_kept = false;
     for (index, episode) in meta.episodes.iter().enumerate() {
-        let caption = format!(
-            "S{} E{} · {}",
-            episode.season, episode.number, episode.title
+        if seasons.len() > 1 && episode.season != selected_season && !episode.current {
+            continue;
+        }
+        let released = episode.released || !episode.upcoming;
+        if !released && !episode.current {
+            if upcoming_kept {
+                continue;
+            }
+            upcoming_kept = true;
+        }
+        let row = GtkBox::new(Orientation::Horizontal, 10);
+        row.style_context().add_class("mv-episode-row");
+        if episode.current {
+            row.style_context().add_class("mv-selected");
+        }
+        let thumb = GtkBox::new(Orientation::Vertical, 0);
+        thumb.set_size_request(120, 68);
+        thumb.style_context().add_class("mv-episode-thumb");
+        if !episode.thumbnail.trim().is_empty() {
+            let image = gtk::Image::new();
+            image.set_size_request(120, 68);
+            image.set_halign(Align::Fill);
+            image.set_valign(Align::Fill);
+            thumb.pack_start(&image, true, true, 0);
+            load_thumbnail_async(&image, episode.thumbnail.clone(), 120, 68);
+        }
+        let badge_text = if episode.current {
+            "Now playing"
+        } else if episode.upcoming {
+            "Upcoming"
+        } else {
+            ""
+        };
+        if !badge_text.is_empty() {
+            let badge = label(
+                badge_text,
+                if episode.upcoming {
+                    "mv-episode-badge mv-upcoming"
+                } else {
+                    "mv-episode-badge"
+                },
+            );
+            badge.set_halign(Align::Start);
+            badge.set_valign(Align::Start);
+            thumb.pack_start(&badge, false, false, 0);
+        }
+        let meta_col = GtkBox::new(Orientation::Vertical, 3);
+        meta_col.set_hexpand(true);
+        let top = label(
+            &format!(
+                "S{} E{}{}",
+                episode.season,
+                episode.number,
+                if episode.runtime > 0 {
+                    format!(" · {} min", episode.runtime)
+                } else {
+                    String::new()
+                }
+            ),
+            "mv-native-sub",
         );
-        let widget = button(
-            &caption,
-            if episode.current {
-                "mv-native-btn mv-option mv-selected"
+        top.set_halign(Align::Start);
+        let title_text = if episode.title.is_empty() {
+            format!("Episode {}", episode.number)
+        } else {
+            episode.title.clone()
+        };
+        let title = label(&title_text, "mv-native-title");
+        title.set_halign(Align::Start);
+        title.set_line_wrap(true);
+        title.set_xalign(0.0);
+        let status = if episode.upcoming {
+            if episode.date.is_empty() {
+                "Available soon".to_string()
             } else {
-                "mv-native-btn mv-option"
-            },
-        );
-        let window = window.clone();
-        let session = session.clone();
-        widget.connect_clicked(move |_| {
-            let _ = session.get();
-            emit(&window, &format!("episode:{index}"));
-        });
-        content.pack_start(&widget, false, false, 0);
+                format!("Available {}", episode.date)
+            }
+        } else if episode.current {
+            "Now playing".to_string()
+        } else if episode.watched {
+            "Watched".to_string()
+        } else {
+            match episode.source_state.as_str() {
+                "available" => "Released · source available".to_string(),
+                "unavailable" => "Released · source unavailable".to_string(),
+                _ => "Released · source not checked".to_string(),
+            }
+        };
+        let status_lbl = label(&status, "mv-native-sub");
+        status_lbl.set_halign(Align::Start);
+        meta_col.pack_start(&top, false, false, 0);
+        meta_col.pack_start(&title, false, false, 0);
+        meta_col.pack_start(&status_lbl, false, false, 0);
+        if episode.progress > 0.0 && !episode.current && !episode.watched {
+            let progress = gtk::ProgressBar::new();
+            progress.set_fraction(episode.progress.clamp(0.0, 1.0));
+            progress.style_context().add_class("mv-buffer-bar");
+            progress.set_hexpand(true);
+            meta_col.pack_start(&progress, false, false, 0);
+        }
+        row.pack_start(&thumb, false, false, 0);
+        row.pack_start(&meta_col, true, true, 0);
+        let clickable = !episode.upcoming || episode.current;
+        if clickable {
+            let btn = gtk::Button::new();
+            btn.set_relief(gtk::ReliefStyle::None);
+            btn.add(&row);
+            btn.style_context().add_class("mv-episode-card-btn");
+            let window = window.clone();
+            let session = session.clone();
+            btn.connect_clicked(move |_| {
+                let _ = session.get();
+                emit(&window, &format!("episode:{index}"));
+            });
+            content.pack_start(&btn, false, false, 0);
+        } else {
+            row.set_sensitive(false);
+            content.pack_start(&row, false, false, 0);
+        }
     }
     content.show_all();
 }
@@ -1733,12 +2168,22 @@ fn rebuild_settings(
             popover.popup();
         });
     }
+    let quality = button("Quality / source", "mv-native-btn");
+    {
+        let window = window.clone();
+        let settings_popover = settings_popover.clone();
+        quality.connect_clicked(move |_| {
+            settings_popover.popdown();
+            emit(&window, "quality");
+        });
+    }
     let source = button("Change source", "mv-native-btn");
     {
         let window = window.clone();
         source.connect_clicked(move |_| emit(&window, "changeSource"));
     }
     advanced.pack_start(&diagnostics, false, false, 0);
+    advanced.pack_start(&quality, false, false, 0);
     advanced.pack_start(&source, false, false, 0);
     content.pack_start(&advanced, false, false, 0);
     let _ = (session, latest);
@@ -1753,7 +2198,143 @@ fn rebuild_diagnostics(content: &GtkBox, session: &Rc<Cell<u64>>) {
         false,
         0,
     );
-    let report = Rc::new(RefCell::new(player::chrome_diagnostics(session.get())));
+    let raw = player::chrome_diagnostics(session.get());
+    let parsed: serde_json::Value =
+        serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({"raw": raw}));
+    let startup = parsed.get("startupMs").cloned().unwrap_or_default();
+    let network = parsed.get("network").cloned().unwrap_or_default();
+    let decoder = parsed.get("decoder").cloned().unwrap_or_default();
+    let native = parsed.get("native").cloned().unwrap_or_default();
+    let summary = format!(
+        "Startup total: {} ms\nFirst frame: {} ms\nP2P total: {} ms (metadata {} / peer+open {} / first bytes {} / probe {} / prefetch {} / relay {})\n\nDownload: {} B/s\nPeers connected: {} (queued {} connecting {})\nBuffered: {} s\nPrefetched: {} B\n\nDecoder: {}  hwdec={}  {}x{} @ {} fps\nAudio: {} / {}\nState: {}  paused={} buffering={}\n\nRaw diagnostics are included below (Copy copies full redacted report).",
+        startup
+            .get("total")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("firstFrame")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("p2pTotal")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("p2pMetadata")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("p2pPeerDiscovery")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("p2pFirstMediaBytes")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("p2pContainerProbe")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("p2pPrefetch")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        startup
+            .get("p2pRelayStart")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        network
+            .get("downloadSpeedBytesPerSec")
+            .and_then(|v| v.as_f64())
+            .map(|v| format!("{v:.0}"))
+            .unwrap_or_else(|| "-".into()),
+        network
+            .get("peersConnected")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        network
+            .get("peersQueued")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        network
+            .get("peersConnecting")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        network
+            .get("bufferedSeconds")
+            .and_then(|v| v.as_f64())
+            .map(|v| format!("{v:.2}"))
+            .unwrap_or_else(|| "-".into()),
+        network
+            .get("prefetchedBytes")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        decoder
+            .get("videoCodec")
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("-"),
+        decoder
+            .get("hwdec")
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("-"),
+        decoder
+            .get("width")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        decoder
+            .get("height")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        decoder
+            .get("fps")
+            .and_then(|v| v.as_f64())
+            .map(|v| format!("{v:.2}"))
+            .unwrap_or_else(|| "-".into()),
+        decoder
+            .get("audioCodec")
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("-"),
+        decoder
+            .get("audioOutput")
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("-"),
+        native.get("state").and_then(|v| v.as_str()).unwrap_or("-"),
+        native
+            .get("paused")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        native
+            .get("buffering")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+    );
+    let summary_label = label(&summary, "mv-diagnostic-text");
+    summary_label.set_line_wrap(true);
+    summary_label.set_line_wrap_mode(pango::WrapMode::WordChar);
+    summary_label.set_xalign(0.0);
+    summary_label.set_selectable(true);
+    content.pack_start(&summary_label, false, false, 0);
+
+    let report = Rc::new(RefCell::new(raw));
     let text = label(&report.borrow(), "mv-diagnostic-text");
     text.set_line_wrap(true);
     text.set_line_wrap_mode(pango::WrapMode::WordChar);
@@ -1761,8 +2342,8 @@ fn rebuild_diagnostics(content: &GtkBox, session: &Rc<Cell<u64>>) {
     text.set_selectable(false);
     let scroller = ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
     scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
-    scroller.set_min_content_height(320);
-    scroller.set_min_content_width(380);
+    scroller.set_min_content_height(220);
+    scroller.set_min_content_width(420);
     scroller.add(&text);
     content.pack_start(&scroller, true, true, 0);
     let copy = button("Copy redacted diagnostics", "mv-native-btn");
@@ -1788,10 +2369,32 @@ fn chrome_key_handler(
     top: GtkBox,
     bottom: GtkBox,
     idle: Rc<Cell<bool>>,
+    popovers: Vec<Popover>,
 ) {
     let Some(gtk_window) = window.gtk_window().ok() else {
         return;
     };
+    {
+        let active = active.clone();
+        let last_activity = last_activity.clone();
+        let idle = idle.clone();
+        let top = top.clone();
+        let bottom = bottom.clone();
+        gtk_window.add_events(gtk::gdk::EventMask::POINTER_MOTION_MASK);
+        gtk_window.connect_motion_notify_event(move |_, _| {
+            if !active.get() {
+                return Propagation::Proceed;
+            }
+            last_activity.set(Instant::now());
+            if idle.replace(false) {
+                remove_class(&top, "mv-idle");
+                remove_class(&bottom, "mv-idle");
+                top.set_visible(true);
+                bottom.set_visible(true);
+            }
+            Propagation::Proceed
+        });
+    }
     gtk_window.connect_key_press_event(move |_, event| {
         if !active.get() {
             return Propagation::Proceed;
@@ -1808,8 +2411,18 @@ fn chrome_key_handler(
             .to_unicode()
             .map(|character| character.to_ascii_lowercase());
         if key == keys::Escape {
+            let mut closed_menu = false;
+            for pop in &popovers {
+                if pop.is_visible() {
+                    pop.popdown();
+                    closed_menu = true;
+                }
+            }
+            if closed_menu {
+                return Propagation::Stop;
+            }
             if window.is_fullscreen().unwrap_or(false) {
-                let _ = window.set_fullscreen(false);
+                let _ = crate::window_state::exit_player_fullscreen(&window);
             } else {
                 emit(&window, "close");
             }
