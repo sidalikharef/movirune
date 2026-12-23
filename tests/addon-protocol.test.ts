@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addonPlaybackSummary, addonSourceId, addonStreamRequestId, addonSupports, canonicalLanguage, languageDisplayName, languageFlag, parseAddonSourceId, parseTorrentSource, sourceMetadata, sourceTransport, validPublicManifestUrl, validateManifest } from "../apps/desktop/src/addonTransport.ts";
+import { addonPlaybackSummary, addonSourceId, addonStreamRequestId, addonSupports, canonicalLanguage, languageDisplayName, languageFlag, normalizeManifestInput, parseAddonSourceId, parseTorrentSource, sourceMetadata, sourceTransport, validPublicManifestUrl, validateManifest } from "../apps/desktop/src/addonTransport.ts";
 
 test("Stremio manifest compatibility, unknown optional resources and config mapping", () => {
   const manifest = validateManifest({
@@ -33,6 +33,15 @@ test("Stremio manifest compatibility, unknown optional resources and config mapp
   assert.equal(validPublicManifestUrl("http://catalog.example/manifest.json"), false);
   const id = addonSourceId("org.example:stremio", "series", "tt123:1:2");
   assert.deepEqual(parseAddonSourceId(id), { manifestId: "org.example:stremio", type: "series", originalId: "tt123:1:2" });
+});
+
+test("manifest URL normalization accepts stremio scheme and rejects unsafe forms", () => {
+  assert.equal(normalizeManifestInput(" stremio://catalog.example/manifest.json "), "https://catalog.example/manifest.json");
+  assert.equal(normalizeManifestInput("stremio://https://catalog.example/manifest.json"), "https://catalog.example/manifest.json");
+  assert.equal(normalizeManifestInput("https://catalog.example/manifest.json"), "https://catalog.example/manifest.json");
+  assert.equal(validPublicManifestUrl(normalizeManifestInput("stremio://catalog.example/manifest.json")), true);
+  assert.equal(validPublicManifestUrl(normalizeManifestInput("stremio://127.0.0.1/manifest.json")), false);
+  assert.equal(validPublicManifestUrl(normalizeManifestInput("stremio://catalog.example/manifest.json?bad=1")), false);
 });
 
 test("manifest review sanitizes remote URLs and distinguishes playback compatibility", () => {

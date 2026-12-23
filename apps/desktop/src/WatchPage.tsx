@@ -141,7 +141,7 @@ function languageSummary(label: string, values: string[] | undefined) {
   return <span><b>{label}:</b> {parts.join(", ")}</span>;
 }
 
-export function WatchPage({ target, progress, account, profile, api, guestAddons, preferredAudio, preferredSubtitles, hidden, onPlay, onClose, onManageAddons }: {
+export function WatchPage({ target, progress, account, profile, api, guestAddons, preferredAudio, preferredSubtitles, hidden, onPlay, onClose, onManageAddons, onSelectEpisode }: {
   target: WatchTarget;
   progress?: WatchProgress;
   account?: string;
@@ -154,6 +154,7 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
   onPlay: (source: ResolvedSource, start: number, subtitle?: { url: string; label: string }, subtitles?: Array<{ url: string; label: string }>) => void;
   onClose: () => void;
   onManageAddons: () => void;
+  onSelectEpisode?: (season: number, number: number) => void;
 }) {
   const [providers, setProviders] = useState<ProviderItem[]>([]);
   const [sources, setSources] = useState<WatchSource[]>([]);
@@ -392,6 +393,17 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
             <div><span className="mv-eyebrow">Watch now</span><h2>Choose a source</h2></div>
             <button type="button" className="mv-btn mv-watch-refresh" onClick={() => setRefresh((value) => value + 1)} disabled={loading || activeLoading && sources.length === 0}><Icon name="Refresh" size={16} /> Refresh</button>
           </div>
+          {isSeries && (target.episodes?.length ?? 0) > 1 && target.episode && onSelectEpisode && (
+            <div className="mv-watch-episode-picker">
+              <label className="mv-watch-filter mv-watch-episode-select"><span>Episode</span><select aria-label="Episode" value={target.episode.season + ":" + target.episode.number} onChange={(event) => { const [season, number] = event.currentTarget.value.split(":").map((value) => Number(value)); if (Number.isFinite(season) && Number.isFinite(number)) onSelectEpisode(season, number); }}>{(target.episodes ?? []).map((item) => <option key={item.season + ":" + item.number} value={item.season + ":" + item.number}>S{item.season} E{item.number} · {item.title}</option>)}</select></label>
+              <div className="mv-watch-episode-strip" aria-label="Episodes">
+                {(target.episodes ?? []).map((item) => {
+                  const active = item.season === target.episode?.season && item.number === target.episode?.number;
+                  return <button type="button" key={item.season + ":" + item.number} className={"mv-watch-episode-chip" + (active ? " active" : "")} aria-pressed={active} onClick={() => onSelectEpisode(item.season, item.number)}><span className="mv-watch-episode-thumb">{item.still ? <img src={item.still} alt="" loading="lazy" decoding="async" /> : <span className="mv-art-fallback">S{item.season} E{item.number}</span>}</span><span className="mv-watch-episode-copy"><b>S{item.season} E{item.number}</b><small>{item.title}</small></span></button>;
+                })}
+              </div>
+            </div>
+          )}
           <div className="mv-watch-summary"><span>{filtered.length === sources.length ? sources.length + " source" + (sources.length === 1 ? "" : "s") : filtered.length + " of " + sources.length + " sources"}</span>{activeLoading && <span className="mv-watch-loading-label" role="status"><span className="mv-spinner" aria-hidden="true" />Checking providers…</span>}</div>
           {resumeAvailable && <div className="mv-watch-resume"><span>Resume from <b>{formatClock(progress!.position)}</b></span><label><input type="checkbox" checked={fromBeginning} onChange={(event) => setFromBeginning(event.currentTarget.checked)} /> Start from beginning</label></div>}
           <div className="mv-watch-filters">

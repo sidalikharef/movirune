@@ -22,7 +22,7 @@ const allowedPermissions = new Set(["metadata.read", "catalog.read", "stream.rea
 const allowedPlatforms = new Set(["linux", "windows", "macos", "android", "ios", "androidtv", "googletv", "vidaa", "webos", "web", "tvos"]);
 const allowedConfigTypes = new Set(["text", "url", "number", "boolean", "select", "multiselect", "secret"]);
 const supportedResources = new Set(["catalog", "meta", "stream", "subtitles", "addon_catalog"]);
-const supportedTypes = new Set(["movie", "series"]);
+const supportedTypes = new Set(["movie", "series", "anime"]);
 
 function authorityHasCredentials(url: URL): boolean {
   return url.href.split(/[/?#]/, 3)[2]?.includes("@") === true;
@@ -39,6 +39,18 @@ function safeHomepage(value: string): string | undefined {
     return value;
   } catch { return undefined; }
 }
+export function normalizeManifestInput(raw: string): string {
+  const value = raw.trim();
+  if (!value) return value;
+  if (value.toLowerCase().startsWith("stremio://")) {
+    const rest = value.slice("stremio://".length).replace(/^\/+/, "");
+    // Accept both stremio://host/manifest.json and stremio://https://host/manifest.json forms.
+    if (/^https?:\/\//i.test(rest)) return "https://" + rest.replace(/^https?:\/\//i, "");
+    return "https://" + rest;
+  }
+  return value;
+}
+
 export function validPublicManifestUrl(raw: string): boolean {
   if (!raw || raw.length > 600 || /[?#\\\s]/.test(raw)) return false;
   try {
@@ -74,7 +86,7 @@ export function validateManifest(value: unknown): ManifestInfo {
   if (![0, 1, 2].includes(rawVersion)) throw Error("Only manifest versions 1 and 2 are supported.");
   const types = arr("types").map((item) => typeof item === "string" ? item : "");
   if (!types.length || types.length > 16 || types.some((item) => !safeName.test(item))) throw Error("Manifest types are invalid.");
-  if (!types.some((item) => supportedTypes.has(item))) throw Error("Provider incompatible with Movirune: manifest declares no movie or series type.");
+  if (!types.some((item) => supportedTypes.has(item) || item === "anime")) throw Error("Provider incompatible with Movirune: manifest declares no movie, series, or anime type.");
   const rawResources = arr("resources");
   if (!rawResources.length || rawResources.length > 32) throw Error("Manifest must declare 1–32 resources.");
   const resources: string[] = [];
@@ -206,7 +218,8 @@ async function fetchJsonNative(url: string): Promise<unknown> {
 }
 
 export async function fetchManifestNative(url: string): Promise<ManifestInfo> {
-  if (!validPublicManifestUrl(url)) throw Error("Enter a direct HTTPS manifest URL ending in /manifest.json.");
+  const normalized = normalizeManifestInput(url);
+  if (!validPublicManifestUrl(normalized)) throw Error("Enter a direct HTTPS manifest URL ending in /manifest.json.");
   if (!isTauri()) throw Error("Installing add-ons requires the Movirune desktop application.");
   let body: string;
   try { body = await invoke<string>("addon_fetch", { url }); }
@@ -306,9 +319,10 @@ export function parseAddonSourceId(id: string): { manifestId: string; type: "mov
 export function addonSupports(manifest: ManifestInfo, resource: string, type?: string, id?: string): boolean {
   if (!manifest.resources.includes(resource)) return false;
   const specs = (manifest.resourceSpecs ?? []).filter((spec) => spec.name === resource);
-  if (!specs.length) return !type || supportedTypes.has(type);
+  const typeMatches = (allowed?: string[]) => !type || !allowed?.length || allowed.includes(type) || (type === "series" && allowed.includes("anime"));
+  if (!specs.length) return !type || supportedTypes.has(type) || (type === "series" && manifest.types.includes("anime"));
   return specs.some((spec) => {
-    if (type && spec.types?.length && !spec.types.includes(type)) return false;
+    if (!typeMatches(spec.types)) return false;
     if (id && spec.idPrefixes?.length && !spec.idPrefixes.some((prefix) => id.startsWith(prefix))) return false;
     return true;
   });
@@ -325,7 +339,7 @@ async function resourceUrl(addon: LocalAddon, path: string, account?: string) {
 function normalizeMeta(raw: Record<string, unknown>, addon: LocalAddon, fallbackType: "movie" | "series"): AddonMeta {
   const originalId = typeof raw.id === "string" ? raw.id.slice(0, 200) : "";
   if (!originalId || typeof raw.name !== "string" || !raw.name.trim()) throw Error("Provider returned metadata without an id or name.");
-  const type = raw.type === "series" ? "series" : raw.type === "movie" ? "movie" : fallbackType;
+  const type = raw.type === "series" || raw.type === "anime" ? "series" : raw.type === "movie" ? "movie" : fallbackType;
   const year = typeof raw.year === "string" || typeof raw.year === "number" ? String(raw.year) : typeof raw.releaseInfo === "string" ? raw.releaseInfo.split("-")[0] : typeof raw.releaseInfo === "string" ? raw.releaseInfo : "";
   const ratingValue = typeof raw.imdbRating === "string" || typeof raw.imdbRating === "number" ? Number(raw.imdbRating) : typeof raw.rating === "number" ? raw.rating : null;
   const videos = (Array.isArray(raw.videos) ? raw.videos as Array<Record<string, unknown>> : []).slice(0, 500).map((video) => ({
