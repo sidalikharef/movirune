@@ -67,6 +67,13 @@ Real Movirune desktop alpha captures from the Fedora GNOME application, supplied
 
 [Capture notes and full-size gallery files](docs/screenshots/current/README.md). Earlier [prototype captures](docs/screenshots) are retained as development history. Integrated player and Live TV documentation captures will be added only after the remaining physical acceptance checks; external provider content is not published in documentation.
 
+## Release integrity
+
+- Alpha/development artifacts may be unsigned validation builds.
+- Stable Windows signing is planned through SignPath Foundation; Linux checksum manifests are planned to be GPG-signed.
+- Release candidates should include SHA-256 checksums, SBOM/provenance metadata, and explicit signing status.
+- See [privacy policy](PRIVACY.md), [code signing policy](docs/release/code-signing-policy.md), [SignPath preparation](docs/release/signpath-foundation.md), and [checksums/SBOM](docs/release/checksums-and-sbom.md).
+
 ## Playback and privacy
 
 | Transport / capability | Desktop alpha status |
