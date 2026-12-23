@@ -2089,6 +2089,7 @@ fn rebuild_settings(
         "Actual decoded quality unavailable until playback reports video state. Use Change source to select an available source.".to_string()
     };
     content.pack_start(&label(&quality_note, "mv-popover-note"), false, false, 0);
+    content.pack_start(&label("Picture modes (aspect/zoom) only scale display; they do not increase source resolution.", "mv-popover-note"), false, false, 0);
     section(
         content,
         &format!(
