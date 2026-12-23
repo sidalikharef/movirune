@@ -32,6 +32,7 @@ import { LiveTvPage } from "./LiveTvPage";
 import { matchEpgChannel, nowNext, type EpgData, type LiveChannel } from "./liveTv";
 import { FloatingTrailer } from "./Trailer";
 import { formatClock, remainingLabel, type TrailerRecord } from "./cinematic";
+import { clearRecommendationCache, defaultControls, getRecommendations, historySignature, loadControls, saveControls, type RecommendationControls, type RecommendationShelves } from "./recommendations";
 import "./discovery.css";
 import "./v3.css";
 
@@ -329,8 +330,8 @@ function Modal({ title, children, footer, onClose, size = "standard", wide = fal
   );
 }
 
-const Poster = React.memo(function Poster({ media, onOpen, progress, saved = false, onToggleSaved, favorite = false, onToggleFavorite, onPlay }: {
-  media: MediaRecord; onOpen: (m: MediaRecord) => void; progress?: number; saved?: boolean; onToggleSaved?: (id: string, media?: MediaRecord) => void; favorite?: boolean; onToggleFavorite?: (id: string, media?: MediaRecord) => void; onPlay?: (m: MediaRecord) => void;
+const Poster = React.memo(function Poster({ media, onOpen, progress, saved = false, onToggleSaved, favorite = false, onToggleFavorite, onPlay, reason, onNotInterested }: {
+  media: MediaRecord; onOpen: (m: MediaRecord) => void; progress?: number; saved?: boolean; onToggleSaved?: (id: string, media?: MediaRecord) => void; favorite?: boolean; onToggleFavorite?: (id: string, media?: MediaRecord) => void; onPlay?: (m: MediaRecord) => void; reason?: string; onNotInterested?: (id: string) => void;
 }) {
   const src = artwork(media.Poster);
   return (
@@ -342,12 +343,14 @@ const Poster = React.memo(function Poster({ media, onOpen, progress, saved = fal
         <div className="mv-poster-quick">
           {onPlay && <IconButton label={"Watch now " + media.Name} title="Watch now" className="mv-poster-quick-btn primary" onClick={() => onPlay(media)}><Icon name="Play" size={18} /></IconButton>}
           {onToggleSaved ? <IconButton label={(saved ? "Remove " : "Add ") + media.Name + (saved ? " from watchlist" : " to watchlist")} title={saved ? "Remove from watchlist" : "Add to watchlist"} className="mv-poster-quick-btn" onClick={() => onToggleSaved(media.id, media)}><Icon name={saved ? "Check" : "Plus"} size={18} /></IconButton> : onToggleFavorite ? <IconButton label={(favorite ? "Remove " : "Add ") + media.Name + (favorite ? " from favorites" : " to favorites")} title={favorite ? "Remove from favorites" : "Add to favorites"} className={"mv-poster-quick-btn" + (favorite ? " favorite" : "")} onClick={() => onToggleFavorite(media.id, media)}><Icon name="Heart" size={18} /></IconButton> : null}
+          {onNotInterested && <IconButton label={"Not interested in " + media.Name} title="Not interested" className="mv-poster-quick-btn" onClick={() => onNotInterested(media.id)}><Icon name="Close" size={18} /></IconButton>}
         </div>
         {progress !== undefined && progress > 0 ? <span className="mv-progress"><span style={{ width: Math.min(100, progress) + "%" }} /></span> : null}
       </div>
       <button type="button" className="mv-poster-copy" onClick={() => onOpen(media)}>
         <b>{media.Name}</b>
         <small>{[media.Date?.slice(0, 4), media.Rating != null ? "★ " + media.Rating.toFixed(1) : media.Language].filter(Boolean).join(" · ") || "Details"}</small>
+        {reason && <small className="mv-poster-reason">{reason}</small>}
       </button>
     </article>
   );
@@ -428,7 +431,7 @@ function useDiscovery(api: Accounts | undefined, profile: string | undefined, qu
         if (control.signal.aborted) return;
         if (!cache) { cache = new Map(); discoveryCache.set(api, cache); }
         if (cache.size >= 64) cache.clear();
-        cache.set(key, { expires: Date.now() + 60_000, data });
+        cache.set(key, { expires: Date.now() + 10 * 60_000, data });
         set({ key, loading: false, error: "", data });
       },
       (error) => { if (!control.signal.aborted) set({ key, loading: false, error: errorMessage(error) }); },
@@ -457,24 +460,26 @@ function AuthRequired({ title, description, onSignIn, local }: { title: string; 
   );
 }
 
-function MediaRow({ title, query, api, profile, onOpen, onViewAll, saved = [], onToggleSaved }: {
-  title: string; query: Browse; api: Accounts; profile?: string; onOpen: (m: MediaRecord) => void; onViewAll?: (title: string, query: Browse) => void; saved?: string[]; onToggleSaved?: (id: string, media?: MediaRecord) => void;
+function MediaRow({ title, query, api, profile, onOpen, onViewAll, saved = [], onToggleSaved, items: fixedItems, reason, onNotInterested }: {
+  title: string; query?: Browse; api?: Accounts; profile?: string; onOpen: (m: MediaRecord) => void; onViewAll?: (title: string, query: Browse) => void; saved?: string[]; onToggleSaved?: (id: string, media?: MediaRecord) => void; items?: MediaRecord[]; reason?: string; onNotInterested?: (id: string) => void;
 }) {
   const row = useRef<HTMLElement>(null);
-  const [near, setNear] = useState(false);
+  const [near, setNear] = useState(Boolean(fixedItems));
   useEffect(() => {
+    if (fixedItems) { setNear(true); return; }
     if (typeof IntersectionObserver !== "function") { setNear(true); return; }
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) { setNear(true); observer.disconnect(); }
     }, { root: document.getElementById("movirune-main"), rootMargin: "480px 0px" });
     if (row.current) observer.observe(row.current);
     return () => observer.disconnect();
-  }, []);
-  const { data, loading, error } = useDiscovery(api, profile, near ? query : undefined);
+  }, [Boolean(fixedItems)]);
+  const { data, loading, error } = useDiscovery(api, profile, !fixedItems && near ? query : undefined);
+  const items = fixedItems ?? data?.Items ?? [];
   return (
     <section ref={row} className="mv-row">
-      {!near || loading ? <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><SkeletonCards count={6} /></> : error ? <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><div className="mv-inline-error">{error}</div></> : data?.Items.length ? (
-        <ContentShelf label={title} header={<div className="mv-shelf-title"><h2>{title}</h2>{onViewAll && <button type="button" className="mv-view-all" onClick={() => onViewAll(title, query)}>View all</button>}</div>}>{data.Items.map((m) => <Poster key={m.id} media={m} onOpen={onOpen} saved={saved.includes(m.id)} onToggleSaved={onToggleSaved} />)}</ContentShelf>
+      {!near || (loading && !fixedItems) ? <><div className="mv-shelf-head standalone"><h2>{title}</h2>{reason && <p className="mv-muted mv-shelf-reason">{reason}</p>}</div><SkeletonCards count={6} /></> : error && !fixedItems ? <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><div className="mv-inline-error">{error}</div></> : items.length ? (
+        <ContentShelf label={title} header={<div className="mv-shelf-title"><h2>{title}</h2>{reason && <p className="mv-muted mv-shelf-reason">{reason}</p>}{onViewAll && query && <button type="button" className="mv-view-all" onClick={() => onViewAll(title, query)}>View all</button>}</div>}>{items.map((m) => <Poster key={m.id} media={m} onOpen={onOpen} saved={saved.includes(m.id)} onToggleSaved={onToggleSaved} reason={(m as MediaRecord & { _reason?: string })._reason} onNotInterested={onNotInterested} />)}</ContentShelf>
       ) : <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><p className="mv-empty">No titles available right now.</p></>}
     </section>
   );
@@ -1005,9 +1010,9 @@ function CatalogueView({ api, profile, title, query, saved, onOpen, onToggleSave
   );
 }
 
-function DiscoverView({ api, profile, saved, onOpen, onToggleSaved, onViewAll, language, addonShelves }: {
+function DiscoverView({ api, profile, saved, onOpen, onToggleSaved, onViewAll, language, addonShelves, recommended, onNotInterested }: {
   api: Accounts; profile?: string; saved: string[];
-  onOpen: (media: MediaRecord) => void; onToggleSaved?: (id: string, media?: MediaRecord) => void; onViewAll: (title: string, query: Browse) => void; language: string; addonShelves?: React.ReactNode;
+  onOpen: (media: MediaRecord) => void; onToggleSaved?: (id: string, media?: MediaRecord) => void; onViewAll: (title: string, query: Browse) => void; language: string; addonShelves?: React.ReactNode; recommended?: RecommendationShelves; onNotInterested?: (id: string) => void;
 }) {
   const [tab, setTab] = useState<"for-you" | "movies" | "series" | "anime" | "upcoming">("for-you");
   const [genre, setGenre] = useState(0);
@@ -1023,7 +1028,8 @@ function DiscoverView({ api, profile, saved, onOpen, onToggleSaved, onViewAll, l
     <div className="mv-page mv-discover-page">
       <div className="mv-page-head"><div><h1>Discover</h1><p>Explore new releases, trends, upcoming titles and genres from live metadata.</p></div></div>
       <div className="mv-tabs mv-discover-tabs">{(["for-you", "movies", "series", "anime", "upcoming"] as const).map((item) => <button type="button" key={item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item === "for-you" ? "For you" : item === "movies" ? "Movies" : item === "series" ? "Series" : item === "anime" ? "Anime" : "Upcoming"}</button>)}</div>
-      {tab === "for-you" && <><Hero media={featured.data?.Items[0]} saved={featured.data?.Items[0] ? saved.includes(featured.data.Items[0].id) : false} onDetails={() => featured.data?.Items[0] && onOpen(featured.data.Items[0])} onPlay={() => featured.data?.Items[0] && onOpen(featured.data.Items[0])} onWatchlist={() => featured.data?.Items[0] && onToggleSaved?.(featured.data.Items[0].id, featured.data.Items[0])} />
+      {tab === "for-you" && <>{(() => { const hero = recommended?.hero ?? featured.data?.Items[0]; return <Hero media={hero} saved={hero ? saved.includes(hero.id) : false} onDetails={() => hero && onOpen(hero)} onPlay={() => hero && onOpen(hero)} onWatchlist={() => hero && onToggleSaved?.(hero.id, hero)} />; })()}
+        {recommended?.shelves?.length ? recommended.shelves.slice(0, 4).map((shelf) => <MediaRow key={shelf.key} title={shelf.title} items={shelf.items} reason={shelf.reason} onOpen={onOpen} saved={saved} onToggleSaved={onToggleSaved} onNotInterested={onNotInterested} />) : null}
         {row("What's new", { kind: "movie", feed: "recent", page: 1 })}
         {row("Trending today", { kind: "movie", feed: "trending_day", page: 1 })}
         {row("Trending this week", { kind: "movie", feed: "trending", page: 1 })}
@@ -1953,12 +1959,13 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
   );
 }
 
-function SettingsView({ api, session, profile, store, environment, endpoint, onProfileSwitch, onSignOut, onGuest, onToast, updatePrefs, interfaceLanguage, onLanguageChange, onPasswordChanged, initialSection }: {
+function SettingsView({ api, session, profile, store, environment, endpoint, onProfileSwitch, onSignOut, onGuest, onToast, updatePrefs, interfaceLanguage, onLanguageChange, onPasswordChanged, initialSection, recControls, onToggleRecommendations, onResetRecommendations }: {
   api?: Accounts; session?: SessionState; profile?: Profile; store: ProfileStore | null; environment: string; endpoint: string;
   onProfileSwitch: () => void; onSignOut: () => void; onGuest: () => void;
   onToast: (m: string) => void; updatePrefs: (next: Partial<typeof defaults>) => Promise<void> | void;
   interfaceLanguage: string; onLanguageChange: (language: string) => void; onPasswordChanged: () => void;
   initialSection?: string;
+  recControls: RecommendationControls; onToggleRecommendations: (enabled: boolean) => void; onResetRecommendations: () => void;
 }) {
   const [section, setSection] = useState(initialSection || "General");
   const [sessions, setSessions] = useState<DeviceSession[]>([]);
@@ -2122,7 +2129,7 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
       setDiagnostics(next);
     });
   }, []);
-  const nav = ["General", "Account", "Profiles", "Playback", "Streaming", "Audio", "Subtitles", "Storage", "Devices", "Advanced", "About"];
+  const nav = ["General", "Account", "Profiles", "Playback", "Recommendations", "Streaming", "Audio", "Subtitles", "Storage", "Devices", "Advanced", "About"];
   const currentPrefs = store?.view.prefs ?? defaults;
   return (
     <div className="mv-settings">
@@ -2166,6 +2173,16 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
         {section === "Playback" && (
           <section className="mv-settings-section"><h2>Playback</h2><label className="mv-field">Preferred language<select value={currentPrefs.language ?? "en"} onChange={(e) => void updatePrefs({ language: e.target.value })}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label><label className="mv-switch-row"><span>Autoplay next episode</span><input type="checkbox" checked={currentPrefs.autoplay ?? false} onChange={(e) => void updatePrefs({ autoplay: e.currentTarget.checked })} /></label><label className="mv-switch-row"><span>Open stream playback in a separate player window</span><input type="checkbox" checked={externalPlayer} onChange={(e) => { const next = e.currentTarget.checked; setExternalPlayer(next); localStorage.setItem("movirune:external", next ? "yes" : "no"); onToast("Player window preference saved."); }} /></label><label className="mv-field">Hardware acceleration<select value={hwdecPreference} onChange={(e) => updateHwdecPreference(e.currentTarget.value as "auto-safe" | "nvdec-copy" | "no")}><option value="auto-safe">Automatic (safe, NVIDIA NVDEC where available)</option><option value="nvdec-copy">NVIDIA NVDEC copy-back</option><option value="no">Software decoding</option></select></label><label className="mv-field">Source sorting<select value={currentPrefs.sourceSort ?? "best"} onChange={(e) => void updatePrefs({ sourceSort: e.currentTarget.value as "best" | "name" | "provider" })}><option value="best">Provider order</option><option value="name">Source name</option><option value="provider">Provider</option></select></label>
             <p className="mv-muted">Native hardware decoding and source selection use the active desktop player engine. Cinematic pause timers remain 2.5 s playing and 3 s paused.</p></section>
+        )}
+        {section === "Recommendations" && (
+          <section className="mv-settings-section"><h2>Recommendations</h2>
+            <p>Recommendations are profile-scoped and based on this profile's watch history, progress, watchlist/favorites and metadata preferences on this device. Movirune does not send viewing history to unrelated external services.</p>
+            <label className="mv-switch-row"><span>Personalized recommendations</span><input type="checkbox" checked={recControls.enabled} onChange={(e) => onToggleRecommendations(e.currentTarget.checked)} /></label>
+            <div className="mv-actions"><button type="button" className="mv-btn" onClick={onResetRecommendations}>Reset recommendations</button></div>
+            <p className="mv-muted">Hidden titles: {recControls.hidden.length}. Use “Not interested” on a recommendation card to hide it from this profile.</p>
+            {recControls.hidden.length > 0 && <details className="mv-about-build"><summary>Hidden recommendations</summary><ul className="mv-muted">{recControls.hidden.slice(-20).reverse().map((id) => <li key={id}>{id}</li>)}</ul></details>}
+            <p className="mv-muted">Why you see recommendations: recent meaningful watches carry more weight than old activity, accidental/very short plays are ignored, and completed series are aggregated so one long show does not dominate.</p>
+          </section>
         )}
         {section === "Streaming" && (
           <section className="mv-settings-section"><h2>Streaming</h2><p>Persistent device preferences for P2P playback, recovery and bandwidth. These settings apply across profiles and restarts.</p>
@@ -2294,7 +2311,7 @@ export default function AppV3() {
   const [profile, setProfile] = useState<Profile>();
   const [store, setStore] = useState<ProfileStore | null>(null);
   const [guest, setGuest] = useState<Guest>({ saved: [], favorites: [], collections: [], addons: [], hidden: [], progress: {}, providers: [], error: false });
-  const [, setGuestMode] = useState(false);
+  const [guestMode, setGuestMode] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -3023,6 +3040,73 @@ export default function AppV3() {
   );
 
   const [viewStack, setViewStack] = useState<Array<{ page: Page; catalogueView?: { title: string; query: Browse }; addonCatalogueView?: { addon: LocalAddon; catalog: ManifestCatalog }; addonDetail?: { addon: LocalAddon; initial: AddonMeta }; detailId?: string; detailSummary?: MediaRecord; personId?: string; personInitial?: { name: string; profile?: string } }>>([]);
+  const recScope = (session?.account ?? "guest") + ":" + (profileId ?? (guestMode ? "guest" : "anon"));
+  const [recControls, setRecControls] = useState<RecommendationControls>(() => loadControls("guest:guest"));
+  const [recShelves, setRecShelves] = useState<RecommendationShelves>({ shelves: [], signature: "" });
+  const [recLoading, setRecLoading] = useState(false);
+  const [recError, setRecError] = useState("");
+  const recRefreshRef = useRef(0);
+  const [recNonce, setRecNonce] = useState(0);
+  useEffect(() => { setRecControls(loadControls(recScope)); setRecShelves({ shelves: [], signature: "" }); }, [recScope]);
+  const recHistory = useMemo(() => historyEntries.map((entry) => {
+    const value = entry as { id: string; name?: string; position?: number; duration?: number; completed?: boolean };
+    return { id: value.id, name: value.name ?? value.id, position: value.position ?? 0, duration: value.duration ?? 0, completed: Boolean(value.completed) };
+  }), [historyEntries]);
+  const recSignature = useMemo(() => historySignature(recHistory, recControls, saved, favorites), [recHistory, recControls, saved.join(","), favorites.join(",")]);
+  useEffect(() => {
+    if (!discoveryApi || !recControls.enabled) { setRecShelves({ shelves: [], signature: recSignature }); setRecLoading(false); return; }
+    let active = true;
+    setRecLoading(true);
+    setRecError("");
+    const control = new AbortController();
+    const run = async () => {
+      try {
+        const shelves = await getRecommendations({
+          scope: recScope,
+          api: discoveryApi,
+          profile: profileId,
+          history: recHistory,
+          known: mediaCache,
+          savedIds: saved,
+          favoriteIds: favorites,
+          controls: recControls,
+          language: preferredLanguage,
+          kids: Boolean(profile?.system_kind === "kids" || ((profile?.max_age ?? 21) > 0 && (profile?.max_age ?? 21) <= 12)),
+          force: recRefreshRef.current > 0,
+          signal: control.signal,
+        });
+        if (!active) return;
+        recRefreshRef.current = 0;
+        setRecShelves(shelves);
+        if (shelves.hero) setMediaCache((previous) => previous[shelves.hero!.id] ? previous : { ...previous, [shelves.hero!.id]: shelves.hero! });
+        for (const shelf of shelves.shelves) for (const item of shelf.items) setMediaCache((previous) => previous[item.id] ? previous : { ...previous, [item.id]: item });
+      } catch (e) {
+        if (!active || control.signal.aborted) return;
+        setRecError(errorMessage(e));
+      } finally {
+        if (active) setRecLoading(false);
+      }
+    };
+    void run();
+    return () => { active = false; control.abort(); };
+  }, [discoveryApi, recScope, profileId, preferredLanguage, recSignature, recNonce, profile?.system_kind, profile?.max_age, saved.join(","), favorites.join(",")]);
+  function markNotInterested(id: string) {
+    const parent = canonicalMediaIdentity(id).parentId;
+    const next = { ...recControls, hidden: recControls.hidden.includes(parent) ? recControls.hidden : [...recControls.hidden, parent].slice(-1000), reasons: { ...recControls.reasons, [parent]: "Hidden by you" } };
+    setRecControls(next); saveControls(recScope, next); clearRecommendationCache(recScope);
+    setRecShelves((current) => ({ ...current, shelves: current.shelves.map((shelf) => ({ ...shelf, items: shelf.items.filter((item) => canonicalMediaIdentity(item.id).parentId !== parent) })).filter((shelf) => shelf.items.length > 0), hero: current.hero && canonicalMediaIdentity(current.hero.id).parentId === parent ? undefined : current.hero }));
+    setToast("This title will be hidden from recommendations.");
+  }
+  function resetRecommendations() {
+    const next = defaultControls();
+    recRefreshRef.current = Date.now();
+    setRecControls(next); saveControls(recScope, next); clearRecommendationCache(recScope); setRecShelves({ shelves: [], signature: "" }); setRecNonce((v) => v + 1); setToast("Recommendations reset for this profile.");
+  }
+  function toggleRecommendations(enabled: boolean) {
+    const next = { ...recControls, enabled };
+    recRefreshRef.current = Date.now();
+    setRecControls(next); saveControls(recScope, next); clearRecommendationCache(recScope); setRecShelves({ shelves: [], signature: "" }); setRecNonce((v) => v + 1); setToast(enabled ? "Personalized recommendations enabled." : "Personalized recommendations disabled.");
+  }
   const snapshot = () => ({ page, catalogueView, addonCatalogueView, addonDetail, detailId, detailSummary, personId, personInitial });
   function pushView() { setViewStack((stack) => [...stack.slice(-40), snapshot()]); }
   function goBack() {
@@ -3168,16 +3252,24 @@ export default function AppV3() {
         ) : page === "Home" ? (
           <>
             {!profileId && <div className="mv-inline-signin"><span>Browsing live metadata as a guest. Sign in to sync watchlists, profiles and progress across devices.</span><button className="mv-btn" onClick={() => { setStage("auth"); setGuestMode(false); }}>Sign in</button></div>}
-            <Hero media={featured} saved={featured ? saved.includes(featured.id) : false} onDetails={() => featured && openDetails(featured)} onPlay={() => featured && openDetails(featured)} onWatchlist={() => featured && void toggleSaved(featured.id, featured)} />
-            {trending.error && <div className="mv-inline-error">{trending.error}</div>}
+            {(() => {
+              const hero = (recControls.enabled ? recShelves.hero : undefined) ?? featured;
+              return <Hero media={hero} saved={hero ? saved.includes(hero.id) : false} onDetails={() => hero && openDetails(hero)} onPlay={() => hero && openDetails(hero)} onWatchlist={() => hero && void toggleSaved(hero.id, hero)} />;
+            })()}
+            {trending.error && !recShelves.shelves.length && <div className="mv-inline-error">{trending.error}</div>}
             <ContinueWatching store={store} guest={guest} api={discoveryApi} profile={profileId} mediaCache={mediaCache} onCache={(id, item) => setMediaCache((previous) => previous[id] ? previous : { ...previous, [id]: item })} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onRemove={(id) => handleProgress(id, null)} onReady={setContinueReady} />
-            {discoveryApi && <><MediaRow title="Trending movies" query={{ kind: "movie", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
+            {recControls.enabled && recLoading && !recShelves.shelves.length && <section className="mv-row"><div className="mv-shelf-head standalone"><h2>Recommended for You</h2><p className="mv-muted mv-shelf-reason">Personalizing this profile…</p></div><SkeletonCards count={6} /></section>}
+            {recControls.enabled && recError && !recShelves.shelves.length && <div className="mv-inline-error">{recError}</div>}
+            {recControls.enabled ? recShelves.shelves.map((shelf) => (
+              <MediaRow key={shelf.key} title={shelf.title} items={shelf.items} reason={shelf.reason} onOpen={openDetails} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} onNotInterested={markNotInterested} />
+            )) : null}
+            {(!recControls.enabled || (!recLoading && recShelves.shelves.length === 0)) && discoveryApi && <><MediaRow title="Trending movies" query={{ kind: "movie", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
             <MediaRow title="Popular movies" query={{ kind: "movie", feed: "popular", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
             <MediaRow title="Trending series" query={{ kind: "tv", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} /></>}
             {addonCatalogShelves.map(({ addon, catalog }) => <AddonCatalogShelf key={addon.manifest.id + ":" + catalog.type + ":" + catalog.id} addon={addon} catalog={catalog} account={session?.account} onOpen={openAddonMeta} onViewAll={openAddonCatalogue} />)}
           </>
         ) : page === "Discover" ? (
-          !discoveryApi ? <AuthRequired title="Discover films and series" description="Connect to the Movirune service to browse live metadata." onSignIn={() => setStage("auth")} /> : <DiscoverView api={discoveryApi} profile={profileId} saved={saved} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} onViewAll={openCatalogue} language={preferredLanguage} addonShelves={addonCatalogShelves.map(({ addon, catalog }) => <AddonCatalogShelf key={addon.manifest.id + ":" + catalog.type + ":" + catalog.id} addon={addon} catalog={catalog} account={session?.account} onOpen={openAddonMeta} onViewAll={openAddonCatalogue} />)} />
+          !discoveryApi ? <AuthRequired title="Discover films and series" description="Connect to the Movirune service to browse live metadata." onSignIn={() => setStage("auth")} /> : <DiscoverView api={discoveryApi} profile={profileId} saved={saved} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} onViewAll={openCatalogue} language={preferredLanguage} recommended={recControls.enabled ? recShelves : undefined} onNotInterested={markNotInterested} addonShelves={addonCatalogShelves.map(({ addon, catalog }) => <AddonCatalogShelf key={addon.manifest.id + ":" + catalog.type + ":" + catalog.id} addon={addon} catalog={catalog} account={session?.account} onOpen={openAddonMeta} onViewAll={openAddonCatalogue} />)} />
         ) : page === "Search" ? (
           <div className={"mv-search-page" + (debounced ? " has-query" : "") + (documentHidden ? " is-paused" : "")}>
             {!discoveryApi && <div className="mv-search-inner"><AuthRequired title="Search movies and series" description="Connect to the Movirune service to search live metadata." onSignIn={() => setStage("auth")} /></div>}
@@ -3281,7 +3373,7 @@ export default function AppV3() {
         ) : page === "Add-ons" ? (
           <AddonsView api={api} profile={profileId} guest={guest} onGuestChange={saveGuest} account={session?.account} onToast={setToast} onChanged={refreshAddons} />
         ) : page === "Settings" ? (
-          <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} initialSection={settingsStartSection} />
+          <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} initialSection={settingsStartSection} recControls={recControls} onToggleRecommendations={toggleRecommendations} onResetRecommendations={resetRecommendations} />
         ) : null}
       </main>
       {watchTarget && (
