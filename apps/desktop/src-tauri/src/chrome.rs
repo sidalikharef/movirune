@@ -208,6 +208,17 @@ fn clear(container: &GtkBox) {
 fn section(container: &GtkBox, text: &str) {
     container.pack_start(&label(text, "mv-popover-section"), false, false, 0);
 }
+fn show_popover_content(content: &GtkBox) {
+    content.show_all();
+    if let Some(parent) = content.parent() {
+        // Parent is the GtkScrolledWindow.
+        parent.show_all();
+        if let Some(grand) = parent.parent() {
+            grand.show_all();
+        }
+    }
+}
+
 fn popover(button: &Button) -> (Popover, GtkBox) {
     let popover = Popover::new(Some(button));
     popover.set_position(gtk::PositionType::Top);
@@ -222,6 +233,7 @@ fn popover(button: &Button) -> (Popover, GtkBox) {
     let content = GtkBox::new(Orientation::Vertical, 6);
     content.style_context().add_class("mv-popover-box");
     scroller.add(&content);
+    scroller.show_all();
     popover.add(&scroller);
     popover.connect_show(|popover| popover.set_position(gtk::PositionType::Top));
     (popover, content)
@@ -1423,7 +1435,6 @@ impl Chrome {
         }
         // Keep control affordances stable while menus are open or playback is buffering.
         // Never hide/relocate menu anchors while active.
-        let menu_open = self.menu_open();
         self.audio_button.set_sensitive(true);
         self.subtitles_button.set_sensitive(true);
         self.episodes_button.set_sensitive(true);
@@ -1435,7 +1446,6 @@ impl Chrome {
         self.settings_button.set_sensitive(true);
         self.mute.set_sensitive(true);
         self.volume.set_sensitive(true);
-        let _ = menu_open;
         let playing = matches!(snapshot.state, movirune_mpv::PlaybackState::Playing)
             && !snapshot.paused
             && !buffering
@@ -1476,7 +1486,7 @@ fn rebuild_audio(
             false,
             0,
         );
-        content.show_all();
+        show_popover_content(content);
         return;
     };
     let tracks: Vec<Track> = snapshot
@@ -1636,7 +1646,7 @@ fn rebuild_audio(
     reset.connect_clicked(move |_| control(session_reset.clone(), Action::AudioDelay(0)));
     chips.pack_start(&reset, false, false, 0);
     content.pack_start(&chips, false, false, 0);
-    content.show_all();
+    show_popover_content(content);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1681,7 +1691,7 @@ fn rebuild_subtitles(
             false,
             0,
         );
-        content.show_all();
+        show_popover_content(content);
         return;
     };
     let tracks: Vec<Track> = snapshot
@@ -1820,7 +1830,7 @@ fn rebuild_subtitles(
     reset.connect_clicked(move |_| control(session_reset.clone(), Action::SubtitleDelay(0)));
     timing.pack_start(&reset, false, false, 0);
     content.pack_start(&timing, false, false, 0);
-    content.show_all();
+    show_popover_content(content);
 }
 
 fn rebuild_episodes(
@@ -1902,7 +1912,7 @@ fn rebuild_episodes(
     }
     content.pack_start(&body, false, false, 0);
     rebuild_episode_cards(&body, &meta, window, session, current_season);
-    content.show_all();
+    show_popover_content(content);
 }
 
 fn rebuild_episode_cards(
@@ -2038,7 +2048,7 @@ fn rebuild_episode_cards(
             content.pack_start(&row, false, false, 0);
         }
     }
-    content.show_all();
+    show_popover_content(content);
 }
 
 fn rebuild_settings(
@@ -2057,6 +2067,29 @@ fn rebuild_settings(
         0,
     );
     let snapshot = latest_snapshot(latest);
+    section(content, "VIDEO QUALITY");
+    let quality_note = if let Some(s) = snapshot.as_ref() {
+        let res = match (s.width, s.height) {
+            (Some(w), Some(h)) => format!("{w}x{h}"),
+            _ => "unknown resolution".to_string(),
+        };
+        let codec = if s.video_codec.is_empty() {
+            "unknown codec".to_string()
+        } else {
+            s.video_codec.clone()
+        };
+        let fps = s
+            .fps
+            .map(|v| format!("{v:.3} fps"))
+            .unwrap_or_else(|| "fps unavailable".to_string());
+        format!(
+            "Actual decoded: {res} · {codec} · {fps}. Source quality is determined by the selected stream; use Change source to switch available sources."
+        )
+    } else {
+        "Actual decoded quality unavailable until playback reports video state. Use Change source to select an available source.".to_string()
+    };
+    content.pack_start(&label(&quality_note, "mv-popover-note"), false, false, 0);
+    content.pack_start(&label("Picture modes (aspect/zoom) only scale display; they do not increase source resolution.", "mv-popover-note"), false, false, 0);
     section(
         content,
         &format!(
@@ -2223,7 +2256,7 @@ fn rebuild_settings(
     advanced.pack_start(&source, false, false, 0);
     content.pack_start(&advanced, false, false, 0);
     let _ = (session, latest);
-    content.show_all();
+    show_popover_content(content);
 }
 
 fn rebuild_diagnostics(content: &GtkBox, session: &Rc<Cell<u64>>) {
@@ -2392,7 +2425,7 @@ fn rebuild_diagnostics(content: &GtkBox, session: &Rc<Cell<u64>>) {
         });
     }
     content.pack_start(&copy, false, false, 0);
-    content.show_all();
+    show_popover_content(content);
 }
 
 #[allow(clippy::too_many_arguments)]

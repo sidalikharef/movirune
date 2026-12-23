@@ -1190,10 +1190,17 @@ export function Library({
       } else if (commandName.startsWith("failed:")) {
         failPlayback(commandName.slice("failed:".length) || "Playback failed. Retry or choose another source.");
       } else if (commandName === "changeSource") {
+        const sample = lastNativeSnapshot.current ?? stateRef.current;
+        if (sample) saveProgress({ ...sample, position: lastKnownPosition.current ?? sample.position }, current, true);
         leaveTo(stream?.live ? stream.close : stream?.changeSource ?? stream?.close, !stream?.live);
       } else if (commandName === "quality") {
-        say("Quality shows the actual decoded resolution. Use Change source to switch to another source for this title.");
-        leaveTo(stream?.live ? stream.close : stream?.changeSource ?? stream?.close, !stream?.live);
+        const details = [
+          stream?.quality ? `Source: ${stream.quality}` : null,
+          state?.width && state?.height ? `Decoded: ${state.width}×${state.height}` : null,
+          state?.video_codec ? `Codec: ${state.video_codec}` : null,
+          state?.fps ? `FPS: ${state.fps.toFixed ? state.fps.toFixed(3) : state.fps}` : null,
+        ].filter(Boolean).join(" · ");
+        say(details ? `${details}. Use Change source to switch available sources; picture modes only scale.` : "Actual decoded quality is unavailable. Use Change source to switch available sources; picture modes only scale.");
       } else if (commandName === "prevEpisode") {
         leaveTo(stream?.previousEpisode, true);
       } else if (commandName === "nextEpisode") {
@@ -1778,7 +1785,7 @@ export function Library({
           onRetry={playingError ? () => void retryPlayback() : undefined}
           onChangeSource={
             playingError && stream
-              ? () => leaveTo(stream.changeSource ?? stream.close)
+              ? () => { const sample = lastNativeSnapshot.current ?? stateRef.current; if (sample) saveProgress({ ...sample, position: lastKnownPosition.current ?? sample.position }, current, true); leaveTo(stream.changeSource ?? stream.close); }
               : undefined
           }
           onCopyDiagnostics={() => {
@@ -2097,7 +2104,7 @@ export function Library({
                       <Icon path={icons.next} />
                     </button>
                   ) : null}
-                  <button type="button" className="player-icon" aria-label="Change source" title="Change source" onClick={() => leaveTo(stream?.changeSource, false)}>
+                  <button type="button" className="player-icon" aria-label="Change source" title="Change source" onClick={() => { const sample = lastNativeSnapshot.current ?? stateRef.current; if (sample) saveProgress({ ...sample, position: lastKnownPosition.current ?? sample.position }, current, true); leaveTo(stream?.changeSource, false); }}>
                     <Icon path={icons.source} />
                   </button>
                   <button type="button" className={"player-icon" + (menu === "settings" ? " active" : "")} aria-label="Playback settings" aria-haspopup="dialog" aria-expanded={menu === "settings"} title="Playback settings" onClick={() => setMenu(menu === "settings" ? null : "settings")}>
@@ -2200,7 +2207,7 @@ export function Library({
                 <div className="player-setting-block"><span>Video fit</span><div className="player-chip-row">{[["Fit", 0], ["Fill", 1], ["Original size", 2]].map(([label, index]) => <button type="button" key={String(label)} className={"player-chip" + ((settings.aspectMode ?? 0) === Number(index) ? " selected" : "")} onClick={() => changeSetting({ aspectMode: Number(index) }, { aspectMode: Number(index) })}>{String(label)}</button>)}</div></div>
                 <div className="player-setting-block"><span>Hardware decoding · {state.hw || "Unknown"}</span><div className="player-chip-row"><button type="button" className={"player-chip" + ((settings.hwdec ?? "auto-safe") === "auto-safe" ? " selected" : "")} onClick={() => changeSetting({ hwdec: "auto-safe" }, { hwdec: 0 })}>Auto-safe</button><button type="button" className={"player-chip" + ((settings.hwdec ?? "auto-safe") === "nvdec-copy" ? " selected" : "")} onClick={() => changeSetting({ hwdec: "nvdec-copy" }, { hwdec: 2 })}>NVIDIA NVDEC</button><button type="button" className={"player-chip" + ((settings.hwdec ?? "auto-safe") === "no" ? " selected" : "")} onClick={() => changeSetting({ hwdec: "no" }, { hwdec: 1 })}>Software</button></div></div>
                 <div className="player-setting-block"><span>Audio / subtitle sync</span><div className="player-chip-row"><button type="button" className="player-chip" onClick={() => void command({ audioDelay: Math.max(-10000, Math.round(1000 * (state.audio_delay ?? 0)) - 100) })}>Audio −100 ms</button><button type="button" className="player-chip" onClick={() => void command({ audioDelay: Math.min(10000, Math.round(1000 * (state.audio_delay ?? 0)) + 100) })}>Audio +100 ms</button><button type="button" className="player-chip" onClick={() => void command({ subtitleDelay: Math.max(-60000, Math.round(1000 * (state.subtitle_delay ?? 0)) - 100) })}>Subtitle −100 ms</button><button type="button" className="player-chip" onClick={() => void command({ subtitleDelay: Math.min(60000, Math.round(1000 * (state.subtitle_delay ?? 0)) + 100) })}>Subtitle +100 ms</button></div></div>
-                <div className="player-setting-block"><span>Advanced</span><div className="player-chip-row"><button type="button" className={"player-chip" + (infoOpen ? " selected" : "")} onClick={() => setInfoOpen((value) => !value)}>Playback diagnostics</button><button type="button" className="player-chip" onClick={() => leaveTo(stream?.changeSource, false)}>Change source</button></div></div>
+                <div className="player-setting-block"><span>Advanced</span><div className="player-chip-row"><button type="button" className={"player-chip" + (infoOpen ? " selected" : "")} onClick={() => setInfoOpen((value) => !value)}>Playback diagnostics</button><button type="button" className="player-chip" onClick={() => { const sample = lastNativeSnapshot.current ?? stateRef.current; if (sample) saveProgress({ ...sample, position: lastKnownPosition.current ?? sample.position }, current, true); leaveTo(stream?.changeSource, false); }}>Change source</button></div></div>
               </div>
             </div>
           ) : null}
