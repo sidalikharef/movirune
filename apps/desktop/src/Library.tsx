@@ -1190,10 +1190,17 @@ export function Library({
       } else if (commandName.startsWith("failed:")) {
         failPlayback(commandName.slice("failed:".length) || "Playback failed. Retry or choose another source.");
       } else if (commandName === "changeSource") {
+        const sample = lastNativeSnapshot.current ?? stateRef.current;
+        if (sample) saveProgress({ ...sample, position: lastKnownPosition.current ?? sample.position }, current, true);
         leaveTo(stream?.live ? stream.close : stream?.changeSource ?? stream?.close, !stream?.live);
       } else if (commandName === "quality") {
-        say("Quality shows the actual decoded resolution. Use Change source to switch to another source for this title.");
-        leaveTo(stream?.live ? stream.close : stream?.changeSource ?? stream?.close, !stream?.live);
+        const details = [
+          stream?.quality ? `Source: ${stream.quality}` : null,
+          state?.width && state?.height ? `Decoded: ${state.width}×${state.height}` : null,
+          state?.video_codec ? `Codec: ${state.video_codec}` : null,
+          state?.fps ? `FPS: ${state.fps.toFixed ? state.fps.toFixed(3) : state.fps}` : null,
+        ].filter(Boolean).join(" · ");
+        say(details ? `${details}. Use Change source to switch available sources; picture modes only scale.` : "Actual decoded quality is unavailable. Use Change source to switch available sources; picture modes only scale.");
       } else if (commandName === "prevEpisode") {
         leaveTo(stream?.previousEpisode, true);
       } else if (commandName === "nextEpisode") {
