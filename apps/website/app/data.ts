@@ -235,88 +235,40 @@ export interface PlatformItem {
 
 export const platforms: PlatformItem[] = [
   {
-    name: "Linux (Fedora)",
-    status: "experimental",
-    icon: "🐧",
-    note: "Primary Fedora 45 desktop alpha with integrated libmpv playback and Live TV.",
-  },
-  {
-    name: "Windows",
+    name: "Windows x86_64 (EXE/MSI)",
     status: "in-development",
     icon: "🪟",
-    note: "Windows desktop shell in development; interactive testing pending.",
+    note: "Release-candidate CI build configured; runtime/install/signing verification pending.",
   },
   {
-    name: "macOS",
-    status: "planned",
-    icon: "🍎",
-    note: "Intel and Apple Silicon validation planned.",
-  },
-  {
-    name: "Hisense VIDAA",
+    name: "Fedora Linux x86_64 (RPM)",
     status: "experimental",
-    icon: "📺",
-    note: "Important TV target. Experimental web client; physical device validation pending.",
+    icon: "🐧",
+    note: "Primary alpha platform. Alpha 96 RPM built/verified locally; physical NVIDIA/Wayland acceptance still pending.",
   },
   {
-    name: "Android TV",
+    name: "Arch Linux x86_64 (PKGBUILD/pkg)",
+    status: "in-development",
+    icon: "🐧",
+    note: "Packaging workflow/PKGBUILD added; runtime/install verification pending.",
+  },
+  {
+    name: "Debian/Ubuntu x86_64 (DEB)",
+    status: "in-development",
+    icon: "🐧",
+    note: "Tauri DEB bundle configured in CI; runtime/install verification pending.",
+  },
+  {
+    name: "Linux AppImage x86_64",
+    status: "in-development",
+    icon: "🐧",
+    note: "Tauri AppImage bundle configured in CI; runtime/install verification pending.",
+  },
+  {
+    name: "macOS / TV / mobile targets",
     status: "planned",
     icon: "📺",
-    note: "Remote testing pending.",
-  },
-  {
-    name: "Google TV",
-    status: "planned",
-    icon: "📺",
-    note: "Remote testing pending.",
-  },
-  {
-    name: "Samsung Tizen",
-    status: "planned",
-    icon: "📺",
-    note: "Browser and packaging checks planned.",
-  },
-  {
-    name: "LG webOS",
-    status: "planned",
-    icon: "📺",
-    note: "Browser and packaging checks planned.",
-  },
-  {
-    name: "Amazon Fire TV",
-    status: "planned",
-    icon: "📺",
-    note: "Planned; not yet tested on device.",
-  },
-  {
-    name: "Android",
-    status: "planned",
-    icon: "📱",
-    note: "Phones and tablets planned.",
-  },
-  {
-    name: "iOS and iPadOS",
-    status: "planned",
-    icon: "📱",
-    note: "iPhone and iPad planned.",
-  },
-  {
-    name: "Apple TV",
-    status: "planned",
-    icon: "📺",
-    note: "tvOS planned.",
-  },
-  {
-    name: "Web",
-    status: "planned",
-    icon: "🌐",
-    note: "Browser client and PWA planned.",
-  },
-  {
-    name: "Roku",
-    status: "planned",
-    icon: "📺",
-    note: "Exploratory platform; subject to feasibility.",
+    note: "Not claimed for v0.1.0. See roadmap for future targets.",
   },
 ];
 
@@ -380,40 +332,38 @@ export const roadmap: RoadmapItem[] = [
 ];
 
 export const performance = {
-  title: "Engineering measurements",
+  title: "Performance (measured, no fabrication)",
   intro:
-    "The figures below are single local observations from the project's measurement scripts on a Fedora 45 host (Intel i7-6700K, 31 GiB RAM). They are indicative and include scheduling noise, not guaranteed cold starts.",
+    "Only reproducible measurements are published. Values below come from repository measurement notes/scripts; this v0.1.0 release pass did not rerun full physical playback benchmarks.",
   rows: [
     {
-      label: "Desktop initial JavaScript (gzip)",
-      value: "≈ 16.73 KB",
-      note: "Measured with the latest lightweight client build; warm-cache reference.",
+      label: "Fedora Alpha 96 RPM size",
+      value: "9.6 MiB",
+      note: "Local verified package: movirune-0.1.0-0.alpha.96.d9ae1a4a23a6.fc45.x86_64.rpm (SHA256 recorded in docs).",
     },
     {
-      label: "TV initial JavaScript (gzip)",
-      value: "≈ 9.65 KB",
-      note: "TV client bundle measured independently of the desktop shell.",
+      label: "Desktop initial JS gzip (historical checkpoints)",
+      value: "16.7–20.9 KB",
+      note: "Range from docs/performance.md checkpoints; not a single cold-start guarantee.",
     },
     {
-      label: "Static website JavaScript",
-      value: "No external JS bundles",
-      note: "Small inline scripts for navigation and reduced-motion-aware motion only; no framework runtime.",
+      label: "Idle CPU (headless Weston sample)",
+      value: "6.40% -> 0.00%",
+      note: "Alpha 46 baseline vs optimized sample; software-rendered headless session, not owner NVIDIA desktop.",
     },
     {
-      label: "Release startup (warm cache)",
-      value: "≈ 865 ms",
-      note: "New process to accessible view in a warm-cache observation on Fedora.",
+      label: "Idle process-tree PSS (headless Weston sample)",
+      value: "288.5 MB -> 297.7 MB",
+      note: "Above 150 MB target; WebKit-dominated. Physical desktop measurements still required.",
     },
   ],
   conditions: [
-    "Headless Chromium loads local artifacts at 1280×800.",
-    "Sizes are gzip level 9 per loaded script; initial raw JS figures differ.",
-    "CDP heap sampled after 500 ms; navigation p95 measured over repeated transitions.",
-    "Native launch measured with a graphical session; XWayland and the Fedora WebKit DMABUF workaround active.",
-    "OS disk caches were not flushed; results are individual launches, not guarantees.",
+    "Release/performance claims must use production builds and recorded environment details.",
+    "Not measured in this pass: cold/warm startup, 1080p/4K playback CPU/GPU/RAM, HW decode confirmation, seek latency, dropped frames, long-run memory growth.",
+    "See docs/performance/v0.1.0-results.md for the full status table.",
   ],
   memoryNote:
-    "The desktop memory target (150 MB process tree) remains unmet in the latest release observations. Image decoding and graphics buffer retention are still over budget.",
+    "Memory remains above the 150 MB idle target in measured samples. No fabricated benchmark numbers are published.",
 };
 
 export const architecture = {

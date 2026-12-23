@@ -1,45 +1,70 @@
 <div align="center">
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="assets/branding/dark.png">
-<img src="assets/branding/light.png" width="390" alt="Movirune">
+<img src="assets/branding/light.png" width="420" alt="Movirune">
 </picture>
 
-# Your media. Every screen.
+# Movirune
 
-An independent, open-source media player and discovery platform. A cinematic desktop experience with native playback, a personal library and user-configured add-ons.
+**Your media. Every screen.**
+
+A cinematic, open-source desktop media application for discovering titles, managing a personal library, and playing authorized local or provider-sourced media with native playback.
 
 [![Foundation CI](https://github.com/sidalikharef/movirune/actions/workflows/foundation.yml/badge.svg?branch=develop)](https://github.com/sidalikharef/movirune/actions/workflows/foundation.yml)
+[![Release Candidates](https://github.com/sidalikharef/movirune/actions/workflows/release-candidates.yml/badge.svg?branch=develop)](https://github.com/sidalikharef/movirune/actions/workflows/release-candidates.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-6846bd)](LICENSE)
-![Stars](https://img.shields.io/github/stars/sidalikharef/movirune)
-![Forks](https://img.shields.io/github/forks/sidalikharef/movirune)
-![Contributors](https://img.shields.io/github/contributors/sidalikharef/movirune)
-![Status](https://img.shields.io/badge/status-in_development-6750bc)
-[![Discord](https://img.shields.io/badge/Discord-Join_the_community-5865F2?logo=discord&logoColor=white)](https://discord.gg/bcdaaJrh5)
+[![Version](https://img.shields.io/badge/version-0.1.0--rc-d97706)](CHANGELOG.md)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-2563eb)](#platform-compatibility)
+[![Security](https://img.shields.io/badge/security-policy-0f766e)](SECURITY.md)
 
-[Website](https://movirune.sidalikharef.cc) · [Docs](docs/architecture/overview.md) · [Discord](https://discord.gg/bcdaaJrh5) · [Discussions](https://github.com/sidalikharef/movirune/discussions) · [Issues](https://github.com/sidalikharef/movirune/issues) · [Roadmap](ROADMAP.md)
+[Website](https://movirune.sidalikharef.cc/) · [Downloads](#installation-and-downloads) · [Docs](docs/architecture/overview.md) · [Performance](docs/performance/README.md) · [Security](SECURITY.md) · [Discord](https://discord.gg/bcdaaJrh5)
 </div>
 
-**Development branch.** The default branch is `develop`. Stable releases are reserved for [main](https://github.com/sidalikharef/movirune/tree/main). Only founder Sid-Ali Kharef may authorize a release and personally merge develop into main.
+> **Release status:** `develop` is the active integration branch. v0.1.0 stable is release-candidate/preparation state only. Stable downloads/tags/publication require explicit owner approval. Alpha/development artifacts may be unsigned validation builds.
 
-## Stream freely. Watch anywhere.
 
-Movirune brings movie, TV series and anime discovery, personal libraries, and native media playback into one desktop application. It is built around Tauri, Rust and libmpv, with Preact for the interface and an optional Go/PostgreSQL service for accounts and synchronization.
+## Table of contents
 
-The desktop app is in **active alpha development**. The current `develop` branch uses real metadata rather than the original fictional demo. It is not a stable release or a bundled streaming subscription.
+- [Why Movirune](#why-movirune)
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Performance](#performance)
+- [System requirements](#system-requirements)
+- [Platform compatibility](#platform-compatibility)
+- [Architecture](#architecture)
+- [Installation and downloads](#installation-and-downloads)
+- [Build locally](#build-locally)
+- [Security and privacy](#security-and-privacy)
+- [Open source community](#open-source-community)
+- [License and content](#license-and-content)
 
-## What you can do today
+## Why Movirune
 
-- **Discover:** browse trending, popular, recent and upcoming movies, series and anime, with paginated shelves and genre and language filters.
-- **Search:** find movies, series, anime and people, including localized and original titles.
-- **Explore titles:** cinematic artwork, cast and filmographies, season artwork, episode metadata and trailers where available.
-- **Watch Now:** choose authorized sources in a dedicated cinematic page, filter by provider, quality, audio and subtitles, and distinguish provider-reported metadata from confirmed playback tracks.
-- **Play:** use the native player for local files, supported remote HTTPS streams, adaptive HLS/DASH, live MPEG-TS where supported and Linux opt-in P2P media. On Linux the default integrated libmpv player renders inside the Movirune window and uses bundled, pinned uosc 5.13.0 controls drawn through libmpv OSD for timeline, volume, audio/subtitle tracks, speed, fullscreen, episodes, Live TV channels, source changes, progress sync and optional diagnostics. Only the audited bundled script and input bindings load; user scripts and automatic script discovery stay disabled.
-- **Live TV:** import your own authorized public HTTPS M3U/M3U8 playlists and optional XMLTV guides, keep source credentials in OS secure storage, browse by favorites, recents, categories, countries and languages, read a timezone-aware programme guide, and watch live channels in the integrated native player with channel switching, LIVE connection status and bounded reconnection. Compatible installed TV add-on catalogues can also supply channels. No channel lists or provider credentials are bundled.
-- **Build your library:** continue watching, watchlist, favorites, history, collections and local folders.
-- **Personalize:** guest mode or an account with profile avatars, PIN protection, preferences and a permanent Kids profile with content-certification filtering and restricted provider actions.
-- **Extend:** install compatible public HTTPS add-ons once per account, enable independently per profile, and configure providers locally. Guest installations also persist locally.
+Movirune is built for people who want a modern media app without giving up native playback. It combines a cinematic desktop UI, local library management, account/profile sync, and user-configured provider discovery in one application.
 
-Availability depends on the platform, configured metadata providers and authorized sources. Movie or series metadata does not mean a playable stream is available.
+- **Native playback:** libmpv-based playback path instead of bundling a full Chromium media runtime.
+- **Desktop-first:** Tauri + Rust native integration with a lightweight web UI.
+- **User-controlled sources:** local files and user-configured authorized providers/add-ons; no bundled pirated streams.
+- **Privacy-aware:** account service is optional and not a media relay; provider secrets are intended for OS secure storage where supported.
+- **Open source:** GPL-3.0-or-later, public development, auditable release process.
+
+Movirune does not claim to be faster than every alternative; comparative claims require reproducible public benchmarks. Measured results are documented in [`docs/performance/`](docs/performance/README.md).
+
+## Features
+
+Implemented/available in current `develop` (feature freeze for v0.1.0 stabilization):
+
+- **Discovery & search:** trending/popular/recent/upcoming movies, series, anime; localized/original-title search; people pages; genre/language filters.
+- **Title details:** cinematic artwork, cast/crew, seasons/episodes, trailers where available.
+- **Watch Now:** dedicated source-selection page with provider/quality/audio/subtitle filters, episode picker, resumable episode selection, and provider-reported vs player-confirmed metadata labels.
+- **Native playback:** local files and supported authorized HTTPS progressive/HLS/DASH sources; Linux integrated libmpv (same-window GTK GLArea) with native controls, track/subtitle controls, resume/progress sync; Linux opt-in P2P with explicit consent.
+- **Live TV:** user-supplied authorized public HTTPS M3U/M3U8 + optional XMLTV, OS-keyring source URLs, EPG/guide, channel switching/reconnect handling (bounded).
+- **Library:** continue watching, watchlist, favorites, history, collections, local folders.
+- **Profiles/accounts:** guest mode or optional account, profile avatars, PIN protection, preferences sync, permanent Kids profile with certification filtering/restrictions.
+- **Add-ons:** public HTTPS manifest install (including `stremio://` normalized to HTTPS before validation), per-profile enablement, local config/OS credential storage where supported.
+
+Availability depends on platform, configured metadata providers, and authorized user-selected sources. Movie/series metadata does not imply a playable stream.
+
 
 ## Screenshots
 
@@ -65,95 +90,164 @@ Real Movirune desktop alpha captures from the Fedora GNOME application, supplied
 | --- | --- |
 | [![Movirune profile selection with Kids and PIN-protected profiles](docs/screenshots/current/profiles.webp)](docs/screenshots/current/profiles.webp) | [![Movirune sign-in and guest mode](docs/screenshots/current/sign-in.webp)](docs/screenshots/current/sign-in.webp) |
 
-[Capture notes and full-size gallery files](docs/screenshots/current/README.md). Earlier [prototype captures](docs/screenshots) are retained as development history. Integrated player and Live TV documentation captures will be added only after the remaining physical acceptance checks; external provider content is not published in documentation.
+[Capture notes and full-size gallery files](docs/screenshots/current/README.md). Earlier [prototype captures](docs/screenshots) are retained as development history. Integrated player and Live TV documentation captures will be added only after remaining physical acceptance checks; external provider content is not published in documentation.
 
-## Release integrity
+## Performance
 
-- Alpha/development artifacts may be unsigned validation builds.
-- Stable Windows signing is planned through SignPath Foundation; Linux checksum manifests are planned to be GPG-signed.
-- Release candidates should include SHA-256 checksums, SBOM/provenance metadata, and explicit signing status.
-- See [privacy policy](PRIVACY.md), [code signing policy](docs/release/code-signing-policy.md), [SignPath preparation](docs/release/signpath-foundation.md), and [checksums/SBOM](docs/release/checksums-and-sbom.md).
+Measured results are published only when reproducible. This pass does **not** fabricate numbers.
 
-## Playback and privacy
+| Metric (verified/measured) | Value | Context |
+|---|---:|---|
+| Fedora Alpha 96 RPM size | 9.6 MiB (9,977,027 bytes) | `movirune-0.1.0-0.alpha.96.d9ae1a4a23a6.fc45.x86_64.rpm`, SHA256 `043e25db...0dc2` |
+| Idle process-tree CPU (headless Weston sample) | 6.40% -> 0.00% | Alpha 46 baseline vs optimized sample; not owner GPU session ([details](docs/performance-v3.md)) |
+| Idle process-tree PSS (headless Weston sample) | 288.5 MB -> 297.7 MB | Above 150 MB target; WebKit-dominated ([details](docs/performance-v3.md)) |
+| Desktop initial JS gzip (historical checkpoints) | 16.7–20.9 KB | See [performance notes](docs/performance.md) |
+| TV initial JS gzip (historical) | ~9.6 KB | See [performance notes](docs/performance.md) |
+| Website client JS (historical) | 0 bytes | Static Astro output |
 
-| Transport / capability | Desktop alpha status |
-| --- | --- |
-| Local media | Native playback |
-| HTTPS progressive | Native playback for supported media |
-| HLS / DASH | Validated adaptive playback; rolling live HLS token reuse/eviction and bounded reconnection are implemented, while full live-DASH refresh is not implemented |
-| BitTorrent / P2P | Linux, explicit per-session opt-in; bounded local cache and cleanup |
-| Audio and subtitles | Native track selection and supported local/remote subtitle files on Linux |
-| External / YouTube stream sources | Not supported by the native source player; trailer embedding is separate |
-| DRM-protected services | Not supported; no DRM bypass |
+Not measured in this pass (must be measured before stable performance claims): cold/warm startup, browsing/playback RAM, 1080p/4K playback CPU/GPU/RAM, hardware decode confirmation, playback startup latency, seek latency, dropped frames, search latency, long-playback/resource growth, Windows/macOS/Wayland NVIDIA physical acceptance.
 
-Media requests, playback, optional P2P traffic and provider secrets remain client-side; the account service is not a media relay. P2P involves direct network participation and can expose your IP address to peers. Use only authorized sources. The earlier invisible-video/loading-overlay regression was traced to GtkGLArea framebuffer clearing and unreliable transparent WebKit compositing over OpenGL, and replaced with a native GLArea video path plus native GTK player controls while the WebView is hidden during playback. Automated native checks and physical Fedora 45 NVIDIA X11 playback validation have passed for the tested local/HLS paths; full Wayland/X11, codec, GPU, live-switching and extended-session acceptance remains in progress.
+Full methodology and results: [docs/performance/README.md](docs/performance/README.md), [benchmark methodology](docs/performance/benchmark-methodology.md), [v0.1.0 results](docs/performance/v0.1.0-results.md).
 
-See the [playback architecture](docs/architecture/playback.md), [provider architecture](docs/architecture/providers.md), [security threat model](docs/security/threat-model.md) and [desktop release checklist](docs/desktop-release-checklist.md) for implementation details and known limitations.
+## System requirements
 
-## Platforms
+| Area | Minimum (application) | Recommended (4K / heavy playback) |
+|---|---|---|
+| CPU | x86_64 dual-core | Modern x86_64 quad-core+ |
+| RAM | 4 GB | 8–16 GB+ |
+| GPU/driver | GPU/driver compatible with OS graphics + WebKitGTK (Linux) / system WebView2 (Windows) | Recent NVIDIA/Intel/AMD driver with working hardware decode path |
+| Disk | ~200 MB for app + cache space | Additional space for cache/local media |
+| OS | Windows 10/11 x86_64 (build-targeted), Fedora Linux x86_64 (primary alpha) | Same, fully updated |
+| Linux runtime deps | `mpv`, `ffmpeg`/`ffprobe`, WebKitGTK 4.1, GTK3, libsecret/`secret-tool`, `zenity` | Plus VA-API/NVDEC-capable driver stack where supported |
+| Network | Required for metadata/account/provider features | Stable broadband for high-bitrate remote streams |
 
-| Platform | Status |
-| --- | --- |
-| Fedora Linux | Primary desktop alpha; native same-window playback with Wayland/XWayland checks; physical GPU acceptance in progress |
-| Windows | CI builds; runtime player integration, credential storage and feature parity still in progress |
-| Hisense VIDAA | Experimental web client and platform investigation |
-| Android TV / Google TV, LG webOS, mobile, macOS and browser | Planned or experimental; see the [roadmap](ROADMAP.md) |
+Minimum means the app may launch; 4K playback depends on codec, bitrate, GPU decode/driver, display server, and source quality. Hardware decode availability is reported as "not fully verified" until measured per platform.
 
-Live TV and an electronic programme guide are included for user-authorized public HTTPS playlists and XMLTV data; Movirune does not bundle channel lists or provider credentials. There is no claim of device-store approval or universal codec compatibility.
+## Platform compatibility
+
+| Platform | Architecture | Package | Build | Install | Runtime | Native playback | HW accel | Upgrade | Signing |
+|---|---|---|---|---|---|---|---|---|---|
+| Windows | x86_64 | EXE (NSIS) / MSI | CI workflow configured | Not verified in this environment | Not verified in this environment | Not verified | Not verified | Not verified | Unsigned (SignPath pending) |
+| Fedora | x86_64 | RPM | Verified (local Alpha 96) | Package verified locally; owner install path documented | Alpha runtime previously exercised by owner flow; this pass no GUI run | Linux path implemented; full acceptance pending | Not fully verified | `dnf install --allowerasing` supported | Unsigned/checksum only |
+| Arch Linux | x86_64 | PKGBUILD / `.pkg.tar.zst` | CI workflow configured | Not verified in this environment | Not verified | Linux path implemented; Arch runtime not verified | Not verified | `pacman -U` expected | Unsigned/checksum only |
+| Debian / Ubuntu | x86_64 | DEB | CI workflow configured | Not verified in this environment | Not verified | Linux path implemented; distro runtime not verified | Not verified | `dpkg -i`/`apt` expected | Unsigned/checksum only |
+| Compatible Linux distros | x86_64 | AppImage | CI workflow configured | Not verified in this environment | Not verified | Depends on host libs/runtime | Not verified | Replace file | Unsigned/checksum only |
+
+Not claimed as implemented/validated: macOS, Android TV, Google TV, Samsung Tizen, LG webOS, iOS/iPadOS, Apple TV, Roku. VIDAA remains experimental (separate web client investigation).
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  UI["Desktop UI · Tauri / Preact"] --> Native["Rust native playback and transport"]
-  UI --> API["Optional Go account and metadata API"]
-  API --> DB["PostgreSQL"]
-  API --> Metadata["Metadata services"]
-  Native --> Player["libmpv"]
-  Native --> Local["Local files"]
+  UI["Desktop UI (Tauri + Preact/TypeScript)"] --> Native["Rust native commands/integration"]
+  Native --> Player["libmpv playback engine"]
+  Native --> FS["Local files / OS services"]
   Native --> Sources["User-configured authorized providers"]
   Native --> Vault["OS credential storage"]
+  UI --> API["Optional Go account API"]
+  API --> DB["PostgreSQL"]
+  API --> Metadata["Metadata services"]
+  Player --> HW["System codecs / optional HW decode"]
 ```
 
-- `apps/desktop/` — desktop interface, Tauri native commands, transport and rendering integration.
-- `apps/api/` — Go account, profile, metadata and sync service backed by PostgreSQL.
-- `crates/` — Rust playback planning, inspection, backend contracts and native playback components.
-- `packages/` — shared UI, navigation, localization tokens and TypeScript contracts.
-- `apps/website/` — project website; platform experiments and future clients are kept separate from the desktop alpha.
-- `assets/branding/` — [brand resources](BRAND_GUIDELINES.md).
+- **Tauri desktop app:** native shell/windowing, IPC commands, packaging.
+- **Rust native integration:** playback lifecycle, local/server/provider transport boundaries, OS integration.
+- **Frontend:** Preact/TypeScript UI (React compatibility aliases in build), cinematic desktop interface.
+- **Native MPV playback:** libmpv for local/remote playback; Linux integrated GTK GLArea path.
+- **Go backend API:** optional accounts/profiles/sync/metadata endpoints.
+- **PostgreSQL:** optional account/profile/sync persistence.
+- **Local storage:** local app data/cache/config; provider secrets use OS credential storage where supported.
+- **Updater:** Tauri updater not enabled by default in this release candidate; signing procedure documented for owner setup.
 
-## Build locally
+Why Tauri + native playback: smaller desktop shell than bundling a full Chromium+media runtime, while delegating media decode/playback to system/native libmpv where available.
 
-Install stable Rust, Node 22.24+, pnpm 10.33.0 and the [Fedora](docs/development/fedora.md) or [Windows](docs/development/windows.md) prerequisites. Clone the development branch and run from the repository root.
+## Installation and downloads
 
-```sh
-git clone --branch develop https://github.com/sidalikharef/movirune.git
-cd movirune
-pnpm install --frozen-lockfile
-pnpm desktop:dev:alpha
+### Current verified local alpha (Fedora)
+
+```bash
+sudo dnf install --allowerasing /home/sid/projects/opensource/movirune/target/alpha/movirune-0.1.0-0.alpha.96.d9ae1a4a23a6.fc45.x86_64.rpm
+sha256sum -c - <<'SUM'
+043e25db392fddc42d9302ab0b7255ee0489286894181ebb7e9077472d480dc2  /home/sid/projects/opensource/movirune/target/alpha/movirune-0.1.0-0.alpha.96.d9ae1a4a23a6.fc45.x86_64.rpm
+SUM
 ```
 
-For Fedora X11 development, use `pnpm desktop:dev:alpha:x11`. To build a local alpha package, use `pnpm desktop:build:alpha` and follow the generated artifact path in the build output. Local builds are not signed stable releases; check the file exists before installing. The [API development guide](docs/development/api.md) describes server configuration and metadata credentials.
+### Release candidate packages (CI-built, unsigned unless stated)
 
-Run the development checks:
+Stable v0.1.0 download URLs will be published only after owner approval. Use GitHub Actions release-candidate artifacts or the future GitHub Release assets.
 
-```sh
-pnpm lint && pnpm typecheck && pnpm test && pnpm build
-cargo fmt --all -- --check
-cargo check --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+| Platform | Install |
+|---|---|
+| Windows EXE (NSIS) | Download `.exe` from release assets, verify SHA256, then run installer (SmartScreen may warn for unsigned builds). |
+| Windows MSI | `msiexec /i Movirune-<version>-x64.msi` (after checksum/signature verification). |
+| Fedora RPM | `sudo dnf install --allowerasing ./movirune-<version>.x86_64.rpm` |
+| Arch Linux | `makepkg -si` from `packaging/arch/PKGBUILD` (or `sudo pacman -U ./movirune-<version>-x86_64.pkg.tar.zst`) |
+| Debian/Ubuntu DEB | `sudo apt install ./movirune_<version>_amd64.deb` |
+| AppImage | `chmod +x Movirune-<version>-x86_64.AppImage && ./Movirune-<version>-x86_64.AppImage` |
+
+### Upgrade from Alpha 96
+
+- Fedora: install newer RPM with `--allowerasing`.
+- Windows: install newer NSIS/MSI over previous user install after verification.
+- DEB/Arch/AppImage: install/replace package file.
+- Keep user data; back up profile/app data before major upgrades.
+
+### Uninstall
+
+- Fedora: `sudo dnf remove movirune`
+- Debian/Ubuntu: `sudo apt remove movirune`
+- Arch: `sudo pacman -R movirune`
+- Windows: Settings > Apps > Movirune (or MSI uninstall).
+- AppImage: remove the file.
+
+### User data/config locations
+
+- Linux config/data/cache: `$XDG_CONFIG_HOME`/`$XDG_DATA_HOME`/`$XDG_CACHE_HOME` (or `~/.config`, `~/.local/share`, `~/.cache`) under Movirune/Tauri app identifiers.
+- Windows: `%APPDATA%` / `%LOCALAPPDATA%` Movirune app directories.
+- Exact paths can vary by packaging/runtime; back up before removing.
+
+### Verification
+
+```bash
+sha256sum -c SHA256SUMS
+# when GPG is configured:
+gpg --verify SHA256SUMS.asc SHA256SUMS
+# GitHub artifact attestation (for CI-built artifacts):
+gh attestation verify <artifact> --repo sidalikharef/movirune
 ```
 
-For platform experiments, see the [VIDAA test guide](docs/platforms/vidaa.md) or the [website](apps/website/README.md). See [performance measurements](docs/performance.md) and the [engineering backlog](docs/BACKLOG.md) for further work.
+Windows Authenticode/SignPath status: **not signed** until owner-approved SignPath credentials/certificates are configured.
 
-## Community
+### Troubleshooting
 
-[Join the official Movirune Discord server](https://discord.gg/bcdaaJrh5) to discuss development, follow announcements, share feedback, ask for support and connect with contributors. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+- Missing playback deps (Linux): install `mpv ffmpeg webkit2gtk4.1 gtk3 libsecret zenity`.
+- Wayland issues: test X11 session/`GDK_BACKEND=x11` for diagnosis.
+- Unsigned Windows warning: expected for unsigned alpha/release-candidate builds; verify checksums/provenance.
 
-## Open source. Built for everyone.
+## Security and privacy
 
-Start by testing a remote, adding a planner case, translating a label or improving the install guides. Discuss significant changes, fork, create a focused branch, test and sign off commits with `git commit -s`. Start from `develop` and open your pull request against `develop`. Address CI and review feedback before maintainer integration. See the [branch workflow](docs/development/workflow.md). Read [Contributing](CONTRIBUTING.md), [Governance](GOVERNANCE.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+- **Permissions:** local filesystem access for user-selected media, network for configured metadata/providers/account service, OS keyring for secrets where supported.
+- **Credentials:** no provider secrets/tokens in source; secrets stored in OS credential storage where supported.
+- **Privacy:** see [PRIVACY.md](PRIVACY.md). Account service is optional and not a media relay.
+- **Providers:** third-party add-ons/providers are user-configured; Movirune does not host/distribute media content.
+- **Security reporting:** see [SECURITY.md](SECURITY.md).
+- **Threat model:** [docs/security/threat-model.md](docs/security/threat-model.md).
+- **SBOM/checksums/attestations:** [docs/release/checksums-and-sbom.md](docs/release/checksums-and-sbom.md).
+- **Signing policy:** [docs/release/code-signing-policy.md](docs/release/code-signing-policy.md).
+- **SignPath:** preparation documented; no approval/production signing claimed.
+
+## Open source community
+
+- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Development workflow: [docs/development/workflow.md](docs/development/workflow.md)
+- Code of Conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- Roadmap: [ROADMAP.md](ROADMAP.md)
+- Changelog: [CHANGELOG.md](CHANGELOG.md)
+- Issues: https://github.com/sidalikharef/movirune/issues
+- Discussions: https://github.com/sidalikharef/movirune/discussions
+- Discord: https://discord.gg/bcdaaJrh5
+
+Pull requests target `develop`, use Conventional Commits, include DCO sign-off (`git commit -s`), and must pass required CI/review.
 
 ## Founder & contact
 

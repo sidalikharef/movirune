@@ -1,0 +1,42 @@
+{
+  "productName": "Movirune",
+  "identifier": "org.movirune.desktop",
+  "build": {
+    "frontendDist": "../dist",
+    "beforeBuildCommand": "pnpm build"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: https:; frame-src https://www.youtube-nocookie.com; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "licenseFile": "../../../LICENSE",
+    "category": "Video",
+    "shortDescription": "Cinematic desktop media player and discovery app",
+    "longDescription": "Movirune is an open-source desktop media application with native playback, library management, and user-configured add-ons.",
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "deb": {
+        "depends": ["mpv", "zenity", "libwebkit2gtk-4.1-0", "ffmpeg", "libsecret-tools"]
+      },
+      "rpm": {
+        "depends": ["mpv", "zenity", "webkit2gtk4.1", "/usr/bin/ffprobe", "/usr/bin/secret-tool", "/usr/bin/timeout"]
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  }
+}
