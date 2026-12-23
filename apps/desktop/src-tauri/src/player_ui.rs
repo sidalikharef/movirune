@@ -1117,10 +1117,31 @@ pub fn attach(
         overlay_gdk.reparent(&host_gdk, 0, 0);
         overlay_gdk.raise();
         overlay_gdk.set_event_compression(false);
+        overlay_gdk.set_events(
+            overlay_gdk.events()
+                | gtk::gdk::EventMask::POINTER_MOTION_MASK
+                | gtk::gdk::EventMask::BUTTON_PRESS_MASK
+                | gtk::gdk::EventMask::BUTTON_RELEASE_MASK
+                | gtk::gdk::EventMask::ENTER_NOTIFY_MASK
+                | gtk::gdk::EventMask::LEAVE_NOTIFY_MASK
+                | gtk::gdk::EventMask::SCROLL_MASK
+                | gtk::gdk::EventMask::KEY_PRESS_MASK
+                | gtk::gdk::EventMask::KEY_RELEASE_MASK,
+        );
         if let Some(wv_gdk) = webview.window() {
             wv_gdk.set_event_compression(false);
+            wv_gdk.set_events(
+                wv_gdk.events()
+                    | gtk::gdk::EventMask::POINTER_MOTION_MASK
+                    | gtk::gdk::EventMask::BUTTON_PRESS_MASK
+                    | gtk::gdk::EventMask::BUTTON_RELEASE_MASK
+                    | gtk::gdk::EventMask::ENTER_NOTIFY_MASK
+                    | gtk::gdk::EventMask::LEAVE_NOTIFY_MASK
+                    | gtk::gdk::EventMask::SCROLL_MASK
+                    | gtk::gdk::EventMask::KEY_PRESS_MASK
+                    | gtk::gdk::EventMask::KEY_RELEASE_MASK,
+            );
         }
-        // Keep a normal cursor initially; hide/show is driven by controls visibility.
         let display = gtk::prelude::WidgetExt::display(&overlay_window);
         if let Some(cursor) = gtk::gdk::Cursor::from_name(&display, "default") {
             overlay_gdk.set_cursor(Some(&cursor));

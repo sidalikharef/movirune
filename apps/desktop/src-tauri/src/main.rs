@@ -169,8 +169,8 @@ mod p2p {
 #[cfg(not(target_os = "linux"))]
 mod addons {
     #[tauri::command]
-    pub async fn addon_fetch(_url: String) -> Result<String, u16> {
-        Err(501)
+    pub async fn addon_fetch(_url: String) -> Result<String, String> {
+        Err("501:Native add-on command is unavailable on this platform or build.".into())
     }
     #[tauri::command]
     pub async fn livetv_fetch(_url: String) -> Result<String, u16> {

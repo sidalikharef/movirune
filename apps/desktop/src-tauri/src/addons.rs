@@ -87,15 +87,18 @@ fn host_for(raw: &str) -> Result<String> {
 }
 
 #[tauri::command]
-pub async fn addon_fetch(url: String) -> Result<String> {
+pub async fn addon_fetch(url: String) -> std::result::Result<String, String> {
     if url.len() > 2048 {
-        return Err(400);
+        return Err("400:Invalid manifest URL.".into());
     }
-    let host = host_for(&url)?;
-    let endpoint = Url::parse(&url).map_err(|_| 400u16)?;
+    let host = host_for(&url).map_err(|code| format!("{code}:invalid URL"))?;
+    let endpoint = Url::parse(&url).map_err(|_| "400:invalid URL".to_string())?;
     let addresses = tokio::net::lookup_host((host.as_str(), 443))
         .await
-        .map_err(|_| 460u16)?;
+        .map_err(|_| {
+            "460:Provider unreachable. DNS failed or the HTTPS connection could not be established."
+                .to_string()
+        })?;
     let mut pinned: Option<SocketAddr> = None;
     for address in addresses {
         if let IpAddr::V4(ip) = address.ip()
@@ -105,7 +108,8 @@ pub async fn addon_fetch(url: String) -> Result<String> {
             break;
         }
     }
-    let pinned = pinned.ok_or(460u16)?;
+    let pinned = pinned
+        .ok_or_else(|| "460:Provider unreachable. No public IPv4 address resolved.".to_string())?;
     let client = Client::builder()
         .redirect(Policy::none())
         .no_proxy()
@@ -113,7 +117,7 @@ pub async fn addon_fetch(url: String) -> Result<String> {
         .connect_timeout(Duration::from_secs(3))
         .resolve(&host, pinned)
         .build()
-        .map_err(|_| 468u16)?;
+        .map_err(|_| "468:The native provider client could not be initialized.".to_string())?;
     let response = client
         .get(endpoint)
         .header("Accept", "application/json")
@@ -123,51 +127,71 @@ pub async fn addon_fetch(url: String) -> Result<String> {
         )
         .send()
         .await
-        .map_err(|error| -> u16 {
+        .map_err(|error| {
             if error.is_timeout() {
-                461
+                "461:Connection timed out while contacting the provider.".to_string()
             } else if error.is_connect() {
-                460
+                "460:Provider unreachable. The HTTPS connection could not be established."
+                    .to_string()
             } else {
                 let text = format!("{error:?}").to_ascii_lowercase();
                 if text.contains("certificate") || text.contains("tls") || text.contains("ssl") {
-                    462
+                    "462:The provider's HTTPS certificate could not be verified.".to_string()
                 } else {
-                    460
+                    "460:Provider unreachable.".to_string()
                 }
             }
         })?;
-    if response.status().is_redirection() {
-        return Err(466);
-    }
-    if response.status() == 404 || response.status() == 410 {
-        return Err(469);
-    }
-    if response.status() != 200 {
-        return Err(463);
-    }
+    let status = response.status().as_u16();
     let content_type = response
         .headers()
         .get("content-type")
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
-        .to_ascii_lowercase();
-    if !content_type.starts_with("application/json") {
-        return Err(463);
+        .chars()
+        .take(80)
+        .collect::<String>();
+    if response.status().is_redirection() {
+        return Err(format!(
+            "466:The provider attempted an unsupported redirect (HTTP {status})."
+        ));
+    }
+    if response.status() == 404 || response.status() == 410 {
+        return Err(format!(
+            "469:Manifest or resource not found (HTTP {status})."
+        ));
+    }
+    if response.status() != 200 {
+        return Err(format!(
+            "463:Provider returned an unexpected response (HTTP {status}, content-type {content_type})."
+        ));
+    }
+    let content_type_lc = content_type.to_ascii_lowercase();
+    if !content_type_lc.starts_with("application/json") && !content_type_lc.starts_with("text/json")
+    {
+        return Err(format!(
+            "463:Provider returned an invalid response (HTTP {status}, content-type {content_type}, expected JSON)."
+        ));
     }
     let mut body = Vec::new();
     let mut response = response;
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| if error.is_timeout() { 461u16 } else { 463u16 })?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        if error.is_timeout() {
+            "461:Connection timed out while reading the provider response.".to_string()
+        } else {
+            "463:Provider response could not be read.".to_string()
+        }
+    })? {
         if body.len() + chunk.len() > 512 * 1024 {
-            return Err(465);
+            return Err(format!(
+                "465:The provider response is larger than the allowed 512 KB limit (>{} bytes).",
+                body.len() + chunk.len()
+            ));
         }
         body.extend_from_slice(&chunk);
     }
-    String::from_utf8(body).map_err(|_| 463u16)
+    let size = body.len();
+    String::from_utf8(body).map_err(|_| format!("463:Provider returned invalid UTF-8 JSON (HTTP {status}, content-type {content_type}, {size} bytes)."))
 }
 
 #[tauri::command]
