@@ -26,6 +26,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for file in AGENTS.md docs/development/workflow.md README.md LICENSE CONTRIBUTING.md SECURITY.md GOVERNANCE.md CODE_OF_CONDUCT.md ROADMAP.md CHANGELOG.md AUTHORS.md NOTICE .github/CODEOWNERS .github/PULL_REQUEST_TEMPLATE.md docs/architecture.md; do
+          for file in AGENTS.md docs/development/workflow.md README.md LICENSE CONTRIBUTING.md SECURITY.md GOVERNANCE.md CODE_OF_CONDUCT.md ROADMAP.md CHANGELOG.md AUTHORS.md NOTICE .github/CODEOWNERS .github/PULL_REQUEST_TEMPLATE.md docs/architecture.md PRIVACY.md docs/release/code-signing-policy.md docs/release/signpath-foundation.md docs/release/checksums-and-sbom.md; do
             test -s "$file"
           done
