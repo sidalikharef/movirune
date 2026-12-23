@@ -166,6 +166,25 @@ export function addonPlaybackSummary(manifest: ManifestInfo): { declaresStream: 
 }
 
 function nativeError(error: unknown): Error {
+  if (typeof error === "string" && error.trim()) {
+    const match = /^(\d{3}):(.*)$/.exec(error);
+    if (match) {
+      const code = Number(match[1]);
+      const detail = match[2].trim();
+      if (code === 400 || code === 467) return Error("Invalid manifest URL. Use a public HTTPS host without credentials, fragments or a custom port.");
+      if (code === 460) return Error(detail || "Provider unreachable. DNS failed or the HTTPS connection could not be established.");
+      if (code === 461) return Error(detail || "Connection timed out while contacting the provider.");
+      if (code === 462) return Error(detail || "The provider's HTTPS certificate could not be verified.");
+      if (code === 463) return Error(detail || "The provider returned an invalid response (expected JSON).");
+      if (code === 465) return Error(detail || "The provider response is larger than the allowed 512 KB limit.");
+      if (code === 466) return Error(detail || "The provider attempted an unsupported redirect.");
+      if (code === 469) return Error(detail || "Provider resource not found (HTTP 404).");
+      if (code === 468) return Error(detail || "The native provider client could not be initialized.");
+      if (code === 501) return Error("Native add-on command is unavailable on this platform or build.");
+      return Error(detail || "Provider request failed.");
+    }
+    return Error(error.slice(0, 240));
+  }
   const code = typeof error === "number" ? error : 0;
   if (code === 400 || code === 467) return Error("Invalid manifest URL. Use a public HTTPS host without credentials, fragments or a custom port.");
   if (code === 460) return Error("Provider unreachable. DNS failed or the HTTPS connection could not be established.");
@@ -183,7 +202,7 @@ async function fetchJsonNative(url: string): Promise<unknown> {
   let body: string;
   try { body = await invoke<string>("addon_fetch", { url }); }
   catch (error) { throw nativeError(error); }
-  try { return JSON.parse(body); } catch { throw Error("The provider did not return valid JSON."); }
+  try { return JSON.parse(body); } catch { throw Error(`The provider did not return valid JSON (${body.length} bytes).`); }
 }
 
 export async function fetchManifestNative(url: string): Promise<ManifestInfo> {
@@ -600,13 +619,18 @@ export async function fetchAddonStreams(addon: LocalAddon, type: "movie" | "seri
   if (!isTauri()) return [];
   if (!addonSupports(addon.manifest, "stream", type, id)) return [];
   const url = await resourceUrl(addon, "/stream/" + type + "/" + encodeURIComponent(id) + ".json", account);
-  const reply = await fetchJsonNative(url) as { streams?: Array<Record<string, unknown>> };
-  if (!reply || !Array.isArray(reply.streams) || reply.streams.length > 100) throw Error("Provider stream response is invalid.");
+  const reply = await fetchJsonNative(url) as Record<string, unknown>;
+  if (!reply || typeof reply !== "object" || Array.isArray(reply)) throw Error("Provider stream response is invalid (expected object).");
+  if (!("streams" in reply) || reply.streams === undefined || reply.streams === null) return [];
+  if (!Array.isArray(reply.streams)) throw Error("Provider stream response is invalid (streams must be an array).");
+  const streams = reply.streams.slice(0, 100) as Array<Record<string, unknown>>;
   const out: ResolvedSource[] = [];
-  for (const stream of reply.streams) {
+  for (const raw of streams) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const stream = raw as Record<string, unknown>;
     const name = String(stream.name || addon.manifest.name).slice(0, 120);
     const detail = String(stream.title || stream.description || "").replace(/\n/g, " · ").slice(0, 260);
-    const behavior = (stream.behaviorHints ?? {}) as Record<string, unknown>;
+    const behavior = (stream.behaviorHints && typeof stream.behaviorHints === "object" && !Array.isArray(stream.behaviorHints)) ? stream.behaviorHints as Record<string, unknown> : {};
     const hints = [typeof behavior.filename === "string" ? behavior.filename.slice(0, 100) : "", behavior.notWebReady === true ? "not marked web-ready" : ""].filter(Boolean).join(" · ");
     const combined = [detail, hints].filter(Boolean).join(" · ");
     const meta = { providerId: addon.manifest.id, metadataSource: "provider" as const, ...sourceMetadata(stream) };
@@ -634,10 +658,14 @@ export async function fetchAddonSubtitles(addon: LocalAddon, type: "movie" | "se
   if (!isTauri()) return [];
   if (!addonSupports(addon.manifest, "subtitles", type, id)) return [];
   const url = await resourceUrl(addon, "/subtitles/" + type + "/" + encodeURIComponent(id) + ".json", account);
-  const reply = await fetchJsonNative(url) as { subtitles?: Array<Record<string, unknown>> };
-  if (!reply || !Array.isArray(reply.subtitles) || reply.subtitles.length > 100) throw Error("Provider subtitle response is invalid.");
+  const reply = await fetchJsonNative(url) as Record<string, unknown>;
+  if (!reply || typeof reply !== "object" || Array.isArray(reply)) throw Error("Provider subtitle response is invalid.");
+  if (!("subtitles" in reply) || reply.subtitles === undefined || reply.subtitles === null) return [];
+  if (!Array.isArray(reply.subtitles)) throw Error("Provider subtitle response is invalid.");
   const out: AddonSubtitle[] = [];
-  for (const entry of reply.subtitles) {
+  for (const raw of (reply.subtitles as unknown[]).slice(0, 100)) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const entry = raw as Record<string, unknown>;
     const rawUrl = typeof entry.url === "string" ? entry.url : "";
     const checked = mediaUrlSupported(rawUrl);
     if (!checked.url) continue;

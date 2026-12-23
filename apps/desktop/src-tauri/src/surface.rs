@@ -604,8 +604,8 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
         host.overlay.show();
         host.area.realize();
         host.area.make_current();
-        // Experimental Nuvio HTML player UI (X11/XWayland only). Falls back to GTK chrome.
-        let disable_html = std::env::var("MOVIRUNE_DISABLE_HTML_PLAYER_UI")
+        // Experimental Nuvio HTML player UI (X11/XWayland only). Opt-in until input routing is proven.
+        let enable_html = std::env::var("MOVIRUNE_ENABLE_HTML_PLAYER_UI")
             .ok()
             .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
             .unwrap_or(false);
@@ -614,8 +614,8 @@ fn attach_inner(window: &tauri::WebviewWindow, handle: usize, session: u64) -> R
             .ok()
             .map(|v| v.eq_ignore_ascii_case("wayland"))
             .unwrap_or_else(|| std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("DISPLAY").is_none());
-        let html_ui = if disable_html {
-            eprintln!("[MOVIRUNE_SURFACE] html player ui disabled by MOVIRUNE_DISABLE_HTML_PLAYER_UI");
+        let html_ui = if !enable_html {
+            eprintln!("[MOVIRUNE_SURFACE] html player ui disabled by default (set MOVIRUNE_ENABLE_HTML_PLAYER_UI=1 to opt in); using native chrome");
             false
         } else if !display_present {
             eprintln!("[MOVIRUNE_SURFACE] html player ui unavailable: DISPLAY missing; using native chrome");
