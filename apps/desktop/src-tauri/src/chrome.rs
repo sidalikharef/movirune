@@ -61,6 +61,13 @@ fn load_thumbnail_async(image: &gtk::Image, url: String, width: i32, height: i32
 const CSS: &str = r#"
 .mv-native-top { padding: 10px 20px 12px; background-color: #090912; border-bottom: 1px solid #211f31; }
 .mv-native-bottom { padding: 12px 20px 14px; background-color: #090912; border-top: 1px solid #211f31; }
+.mv-native-bottom.mv-compact { padding: 10px 12px 12px; }
+.mv-native-btn.mv-icon.mv-compact { min-width: 36px; min-height: 36px; }
+.mv-native-btn.mv-icon.mv-primary.mv-compact { min-width: 42px; min-height: 42px; }
+.mv-native-btn.mv-text.mv-compact { padding: 6px 10px; font-size: 10px; }
+.mv-native-btn.mv-icon.mv-tight { min-width: 32px; min-height: 32px; }
+.mv-native-btn.mv-icon.mv-primary.mv-tight { min-width: 38px; min-height: 38px; }
+.mv-native-btn.mv-text.mv-tight { padding: 5px 8px; font-size: 10px; }
 .mv-native-top.mv-idle, .mv-native-bottom.mv-idle { opacity: 0; }
 .mv-native-title { color: #f7f5ff; font-size: 17px; font-weight: 700; }
 .mv-native-sub { color: #c8c2db; font-size: 12px; }
@@ -204,7 +211,7 @@ fn section(container: &GtkBox, text: &str) {
 fn popover(button: &Button) -> (Popover, GtkBox) {
     let popover = Popover::new(Some(button));
     popover.set_position(gtk::PositionType::Top);
-    popover.set_modal(true);
+    popover.set_modal(false);
     popover.set_constrain_to(gtk::PopoverConstraint::Window);
     popover.style_context().add_class("mv-popover");
     let scroller = ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
@@ -318,13 +325,11 @@ pub struct Chrome {
     episodes_button: Button,
     source_button: Button,
     settings_button: Button,
-    more_button: Button,
     audio_popover: Popover,
     subtitles_popover: Popover,
     episodes_popover: Popover,
     settings_popover: Popover,
     diagnostics_popover: Popover,
-    more_popover: Popover,
     session: Rc<Cell<u64>>,
     window: tauri::WebviewWindow,
     active: Rc<Cell<bool>>,
@@ -747,12 +752,6 @@ impl Chrome {
             "Playback settings",
             "mv-native-btn mv-icon",
         );
-        let more_button = icon_button(
-            "open-menu-symbolic",
-            "More controls",
-            "mv-native-btn mv-icon",
-        );
-        more_button.set_visible(false);
         let fullscreen = icon_button(
             "view-fullscreen-symbolic",
             "Enter fullscreen",
@@ -773,7 +772,6 @@ impl Chrome {
         right.pack_start(&episodes_button, false, false, 0);
         right.pack_start(&source_button, false, false, 0);
         right.pack_start(&settings_button, false, false, 0);
-        right.pack_start(&more_button, false, false, 0);
         right.pack_end(&fullscreen, false, false, 0);
         controls.pack_end(&right, false, false, 0);
         bottom.pack_start(&controls, false, false, 0);
@@ -791,47 +789,23 @@ impl Chrome {
         let (episodes_popover, episodes_content) = popover(&episodes_button);
         let (settings_popover, settings_content) = popover(&settings_button);
         let (diagnostics_popover, diagnostics_content) = popover(&settings_button);
-        let more_popover = Popover::new(Some(&more_button));
-        more_popover.set_position(gtk::PositionType::Top);
-        more_popover.set_modal(true);
-        more_popover.set_constrain_to(gtk::PopoverConstraint::Window);
-        more_popover.style_context().add_class("mv-popover");
-        let more_scroller = ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
-        more_scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        more_scroller.set_max_content_height(420);
-        more_scroller.set_propagate_natural_height(true);
-        more_scroller.set_propagate_natural_width(true);
-        let more_content = GtkBox::new(Orientation::Vertical, 5);
-        more_content.style_context().add_class("mv-popover-box");
-        more_scroller.add(&more_content);
-        more_popover.add(&more_scroller);
-        {
-            let more_for_items = more_button.clone();
-            let more_popover_for_items = more_popover.clone();
-            for (label_text, target) in [
-                ("Audio tracks", audio_popover.clone()),
-                ("Subtitles", subtitles_popover.clone()),
-                ("Episodes", episodes_popover.clone()),
-                ("Playback settings", settings_popover.clone()),
-            ] {
-                let item = button(label_text, "mv-native-btn mv-option");
-                let more = more_for_items.clone();
-                let more_popover = more_popover_for_items.clone();
-                item.connect_clicked(move |_| {
-                    more_popover.popdown();
-                    target.set_relative_to(Some(&more));
-                    target.popup();
-                });
-                more_content.pack_start(&item, false, false, 0);
-            }
-            let source_item = button("Change source", "mv-native-btn mv-option");
-            let source_window = window.clone();
-            let more_popover = more_popover_for_items.clone();
-            source_item.connect_clicked(move |_| {
-                more_popover.popdown();
-                emit(&source_window, "changeSource");
+        for pop in [
+            &audio_popover,
+            &subtitles_popover,
+            &episodes_popover,
+            &settings_popover,
+            &diagnostics_popover,
+        ] {
+            let last_activity = last_activity.clone();
+            let play_pause = play_pause.clone();
+            let window = window.clone();
+            pop.connect_closed(move |_| {
+                last_activity.set(Instant::now());
+                // Restore keyboard focus to a stable control after menu dismissal.
+                if !window.is_fullscreen().unwrap_or(false) || true {
+                    play_pause.grab_focus();
+                }
             });
-            more_content.pack_start(&source_item, false, false, 0);
         }
         let all_popovers = vec![
             audio_popover.clone(),
@@ -839,7 +813,6 @@ impl Chrome {
             episodes_popover.clone(),
             settings_popover.clone(),
             diagnostics_popover.clone(),
-            more_popover.clone(),
         ];
         {
             let target = audio_popover.clone();
@@ -910,24 +883,6 @@ impl Chrome {
                         }
                     }
                     target.popup();
-                }
-            });
-        }
-        {
-            let relative = more_button.clone();
-            let popup = more_popover.clone();
-            let others = all_popovers.clone();
-            more_button.connect_clicked(move |_| {
-                popup.set_relative_to(Some(&relative));
-                if popup.is_visible() {
-                    popup.popdown();
-                } else {
-                    for p in &others {
-                        if p != &popup && p.is_visible() {
-                            p.popdown();
-                        }
-                    }
-                    popup.popup();
                 }
             });
         }
@@ -1007,7 +962,12 @@ impl Chrome {
             let last_activity = last_activity.clone();
             let idle = idle.clone();
             let window = window.clone();
-            shell.connect_button_press_event(move |_, event| {
+            let audio_popover_for_click = audio_popover.clone();
+            let subtitles_popover_for_click = subtitles_popover.clone();
+            let episodes_popover_for_click = episodes_popover.clone();
+            let settings_popover_for_click = settings_popover.clone();
+            let diagnostics_popover_for_click = diagnostics_popover.clone();
+            shell.connect_button_press_event(move |shell, event| {
                 last_activity.set(Instant::now());
                 if idle.replace(false) {
                     remove_class(&top, "mv-idle");
@@ -1018,6 +978,24 @@ impl Chrome {
                 if event.event_type() == gtk::gdk::EventType::DoubleButtonPress {
                     toggle_fullscreen(&window);
                     return Propagation::Stop;
+                }
+                // Outside-click dismissal only for background clicks on the chrome shell.
+                let on_shell_bg = event
+                    .window()
+                    .zip(shell.window())
+                    .is_some_and(|(hit, own)| hit == own);
+                if on_shell_bg {
+                    for pop in [
+                        &audio_popover_for_click,
+                        &subtitles_popover_for_click,
+                        &episodes_popover_for_click,
+                        &settings_popover_for_click,
+                        &diagnostics_popover_for_click,
+                    ] {
+                        if pop.is_visible() {
+                            pop.popdown();
+                        }
+                    }
                 }
                 Propagation::Proceed
             });
@@ -1039,7 +1017,6 @@ impl Chrome {
                 episodes_popover.clone(),
                 settings_popover.clone(),
                 diagnostics_popover.clone(),
-                more_popover.clone(),
             ],
         );
         Chrome {
@@ -1075,13 +1052,11 @@ impl Chrome {
             episodes_button,
             source_button,
             settings_button,
-            more_button,
             audio_popover,
             subtitles_popover,
             episodes_popover,
             settings_popover,
             diagnostics_popover,
-            more_popover,
             session,
             window,
             active,
@@ -1129,7 +1104,6 @@ impl Chrome {
             || self.episodes_popover.is_visible()
             || self.settings_popover.is_visible()
             || self.diagnostics_popover.is_visible()
-            || self.more_popover.is_visible()
     }
 
     pub fn activate(&self) {
@@ -1158,7 +1132,6 @@ impl Chrome {
         self.episodes_popover.popdown();
         self.settings_popover.popdown();
         self.diagnostics_popover.popdown();
-        self.more_popover.popdown();
         remove_class(&self.top, "mv-idle");
         remove_class(&self.bottom, "mv-idle");
         self.top.set_visible(true);
@@ -1363,22 +1336,68 @@ impl Chrome {
         } else {
             "Mute (M)"
         }));
-        let width = self
-            .window
-            .inner_size()
-            .map(|size| size.width as f64 / self.window.scale_factor().unwrap_or(1.0))
-            .unwrap_or(1100.0);
-        let narrow = width < 860.0;
-        self.audio_button.set_visible(!narrow);
-        self.subtitles_button.set_visible(!narrow);
+        let width = {
+            let allocated = self.bottom.allocated_width();
+            if allocated > 0 {
+                allocated as f64
+            } else {
+                self.window
+                    .inner_size()
+                    .map(|size| size.width as f64 / self.window.scale_factor().unwrap_or(1.0))
+                    .unwrap_or(1100.0)
+            }
+        };
+        let compact = width < 980.0;
+        let tight = width < 760.0;
+        for widget in [
+            self.audio_button.upcast_ref::<gtk::Widget>(),
+            self.subtitles_button.upcast_ref::<gtk::Widget>(),
+            self.settings_button.upcast_ref::<gtk::Widget>(),
+            self.fullscreen.upcast_ref::<gtk::Widget>(),
+            self.source_button.upcast_ref::<gtk::Widget>(),
+            self.episodes_button.upcast_ref::<gtk::Widget>(),
+            self.mute.upcast_ref::<gtk::Widget>(),
+            self.prev_episode.upcast_ref::<gtk::Widget>(),
+            self.back10.upcast_ref::<gtk::Widget>(),
+            self.play_pause.upcast_ref::<gtk::Widget>(),
+            self.forward10.upcast_ref::<gtk::Widget>(),
+            self.next_episode.upcast_ref::<gtk::Widget>(),
+            self.go_live.upcast_ref::<gtk::Widget>(),
+        ] {
+            if compact {
+                add_class(widget, "mv-compact");
+            } else {
+                remove_class(widget, "mv-compact");
+            }
+            if tight {
+                add_class(widget, "mv-tight");
+            } else {
+                remove_class(widget, "mv-tight");
+            }
+        }
+        if compact {
+            add_class(&self.bottom, "mv-compact");
+        } else {
+            remove_class(&self.bottom, "mv-compact");
+        }
+        self.audio_button.set_visible(true);
+        self.subtitles_button.set_visible(true);
+        let episodes_visible = !meta.live && !meta.episodes.is_empty();
+        let source_visible = meta.live || meta.can_change_source;
+        // Never hide an active menu anchor.
         self.episodes_button
-            .set_visible(!narrow && !meta.live && !meta.episodes.is_empty());
-        self.source_button
-            .set_visible(!narrow && (meta.live || meta.can_change_source));
-        self.settings_button.set_visible(!narrow);
-        self.more_button.set_visible(narrow);
-        self.volume.set_visible(width >= 760.0);
+            .set_visible(episodes_visible || self.episodes_popover.is_visible());
+        self.source_button.set_visible(source_visible);
+        self.settings_button.set_visible(true);
         self.fullscreen.set_visible(true);
+        self.volume.set_visible(true);
+        self.volume.set_width_request(if tight {
+            72
+        } else if compact {
+            96
+        } else {
+            118
+        });
         self.volume_adj
             .set_value(snapshot.volume.unwrap_or(0.0).clamp(0.0, 100.0));
         let buffering = !snapshot.first_frame
@@ -1402,11 +1421,28 @@ impl Chrome {
         if menu_open {
             self.last_activity.set(Instant::now());
         }
+        // Keep control affordances stable while menus are open or playback is buffering.
+        // Never hide/relocate menu anchors while active.
+        let menu_open = self.menu_open();
+        self.audio_button.set_sensitive(true);
+        self.subtitles_button.set_sensitive(true);
+        self.episodes_button.set_sensitive(true);
+        self.source_button.set_sensitive(if meta.live {
+            true
+        } else {
+            meta.can_change_source
+        });
+        self.settings_button.set_sensitive(true);
+        self.mute.set_sensitive(true);
+        self.volume.set_sensitive(true);
+        let _ = menu_open;
         let playing = matches!(snapshot.state, movirune_mpv::PlaybackState::Playing)
             && !snapshot.paused
             && !buffering
             && !menu_open;
-        let should_idle = playing && self.last_activity.get().elapsed() > Duration::from_secs(3);
+        let dragging = self.timeline.has_grab() || self.volume.has_grab();
+        let should_idle =
+            playing && !dragging && self.last_activity.get().elapsed() > Duration::from_secs(3);
         if should_idle {
             add_class(&self.top, "mv-idle");
             add_class(&self.bottom, "mv-idle");
