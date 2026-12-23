@@ -808,15 +808,42 @@ impl Chrome {
             &settings_popover,
             &diagnostics_popover,
         ] {
-            let last_activity = last_activity.clone();
+            let last_activity_closed = last_activity.clone();
             let play_pause = play_pause.clone();
             let window = window.clone();
             pop.connect_closed(move |_| {
-                last_activity.set(Instant::now());
-                // Restore keyboard focus to a stable control after menu dismissal.
-                if !window.is_fullscreen().unwrap_or(false) || true {
-                    play_pause.grab_focus();
+                last_activity_closed.set(Instant::now());
+                play_pause.grab_focus();
+                let _ = window.is_fullscreen();
+            });
+            let last_activity_motion = last_activity.clone();
+            let top_motion = top.clone();
+            let bottom_motion = bottom.clone();
+            let idle_motion = idle.clone();
+            let shell_motion = shell.clone();
+            let active_motion = active.clone();
+            pop.connect_motion_notify_event(move |_, _| {
+                if active_motion.get() {
+                    last_activity_motion.set(Instant::now());
+                    if idle_motion.replace(false) {
+                        remove_class(&top_motion, "mv-idle");
+                        remove_class(&bottom_motion, "mv-idle");
+                    }
+                    top_motion.set_visible(true);
+                    bottom_motion.set_visible(true);
+                    shell_motion.show();
                 }
+                Propagation::Proceed
+            });
+            let last_activity_press = last_activity.clone();
+            pop.connect_button_press_event(move |_, _| {
+                last_activity_press.set(Instant::now());
+                Propagation::Proceed
+            });
+            let last_activity_key = last_activity.clone();
+            pop.connect_key_press_event(move |_, _| {
+                last_activity_key.set(Instant::now());
+                Propagation::Proceed
             });
         }
         let all_popovers = vec![
@@ -1108,6 +1135,14 @@ impl Chrome {
         self.top.set_visible(true);
         self.bottom.set_visible(true);
         self.shell.show();
+        if let Some(window) = self.shell.window() {
+            window.set_cursor(None);
+        }
+        if let Ok(gtk_window) = self.window.gtk_window()
+            && let Some(gdk_window) = gtk_window.window()
+        {
+            gdk_window.set_cursor(None);
+        }
     }
 
     pub fn menu_open(&self) -> bool {
@@ -1429,8 +1464,9 @@ impl Chrome {
         } else {
             self.buffer_chip.set_visible(false);
         }
+        let dragging = self.timeline.has_grab() || self.volume.has_grab();
         let menu_open = self.menu_open();
-        if menu_open {
+        if dragging {
             self.last_activity.set(Instant::now());
         }
         // Keep control affordances stable while menus are open or playback is buffering.
@@ -1446,19 +1482,30 @@ impl Chrome {
         self.settings_button.set_sensitive(true);
         self.mute.set_sensitive(true);
         self.volume.set_sensitive(true);
-        let playing = matches!(snapshot.state, movirune_mpv::PlaybackState::Playing)
-            && !snapshot.paused
-            && !buffering
-            && !menu_open;
-        let dragging = self.timeline.has_grab() || self.volume.has_grab();
-        let should_idle =
-            playing && !dragging && self.last_activity.get().elapsed() > Duration::from_secs(3);
+        let inactive = self.last_activity.get().elapsed() > Duration::from_secs(3);
+        let should_idle = inactive && !dragging;
         if should_idle {
+            // Close menus on inactivity, then hide controls/cursor. No reopen on next mouse move.
+            if menu_open {
+                self.audio_popover.popdown();
+                self.subtitles_popover.popdown();
+                self.episodes_popover.popdown();
+                self.settings_popover.popdown();
+                self.diagnostics_popover.popdown();
+            }
             add_class(&self.top, "mv-idle");
             add_class(&self.bottom, "mv-idle");
-            // Hide whole chrome overlay so GLArea receives pointer motion/clicks everywhere.
-            // GLArea motion handlers call note_activity() to reveal controls.
             self.shell.hide();
+            if let Some(window) = self.shell.window() {
+                window.set_cursor(gtk::gdk::Cursor::from_name(&window.display(), "none").as_ref());
+            }
+            if let Ok(gtk_window) = self.window.gtk_window()
+                && let Some(gdk_window) = gtk_window.window()
+            {
+                gdk_window.set_cursor(
+                    gtk::gdk::Cursor::from_name(&gdk_window.display(), "none").as_ref(),
+                );
+            }
             self.idle.set(true);
         } else {
             remove_class(&self.top, "mv-idle");
@@ -1466,6 +1513,14 @@ impl Chrome {
             self.top.set_visible(true);
             self.bottom.set_visible(true);
             self.shell.show();
+            if let Some(window) = self.shell.window() {
+                window.set_cursor(None);
+            }
+            if let Ok(gtk_window) = self.window.gtk_window()
+                && let Some(gdk_window) = gtk_window.window()
+            {
+                gdk_window.set_cursor(None);
+            }
             self.idle.set(false);
         }
         self.updating.set(false);
