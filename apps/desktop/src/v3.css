@@ -1334,6 +1334,20 @@ button.mv-icon-btn > svg, .mv-toast-close > svg, .mv-sidebar-toggle > svg, .mv-s
 .mv-watch-filter select:focus-visible { outline: 2px solid #c4b5fd; outline-offset: 1px; }
 .mv-watch-note { margin: 0; color: #8d899f; font-size: .72rem; line-height: 1.4; }
 .mv-watch-subtitle-file { margin-top: 2px; }
+.mv-watch-episode-picker { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.mv-watch-episode-select select { font-size:.8rem; }
+.mv-watch-episode-strip { display:flex; gap:8px; overflow-x:auto; overflow-y:hidden; padding-bottom:2px; min-width:0; scrollbar-width:thin; }
+.mv-watch-episode-chip { flex:0 0 180px; display:flex; gap:8px; align-items:center; min-width:0; padding:6px; border-radius:10px; border:1px solid #ffffff10; background:#ffffff06; color:inherit; text-align:left; cursor:pointer; }
+.mv-watch-episode-chip:hover { background:#ffffff0d; border-color:#ffffff20; }
+.mv-watch-episode-chip.active { border-color:#a78bfa99; background:#7c3aed22; box-shadow:0 0 0 1px #a78bfa44; }
+.mv-watch-episode-chip:focus-visible { outline:2px solid #c4b5fd; outline-offset:2px; }
+.mv-watch-episode-thumb { flex:none; width:64px; aspect-ratio:16/9; border-radius:7px; overflow:hidden; background:#1a1824; display:grid; place-items:center; }
+.mv-watch-episode-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+.mv-watch-episode-thumb .mv-art-fallback { width:100%; height:100%; display:grid; place-items:center; font-size:.62rem; color:#b8b4c9; }
+.mv-watch-episode-copy { min-width:0; display:flex; flex-direction:column; gap:2px; }
+.mv-watch-episode-copy b, .mv-watch-episode-copy small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mv-watch-episode-copy b { font-size:.74rem; color:#f2effb; }
+.mv-watch-episode-copy small { font-size:.68rem; color:#a9a5bb; }
 .mv-watch-p2p { display: grid; gap: 5px; padding: 9px 10px; border-radius: 10px; border: 1px solid #f59e0b45; background: #f59e0b12; color: #f2e8d5; font-size: .74rem; line-height: 1.4; }
 .mv-watch-p2p label { display: flex; align-items: center; gap: 7px; font-weight: 650; cursor: pointer; }
 .mv-watch-p2p input { accent-color: #f59e0b; }

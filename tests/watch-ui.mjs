@@ -102,11 +102,15 @@ try {
   assert.equal(await shelf.locator(".mv-season-card").count(), 14, "all real seasons render in the shelf");
   const selectedSeason = shelf.locator(".mv-season-card.selected");
   assert.equal(await selectedSeason.getAttribute("aria-selected"), "true");
-  assert.match(await selectedSeason.innerText(), /Season 1/);
-  assert.match(await selectedSeason.innerText(), /8 episodes/i);
-  assert.match(await selectedSeason.innerText(), /2021/);
-  assert.match(await selectedSeason.locator("img").getAttribute("src"), /image\.tmdb\.org\/t\/p\/w342\/season-1\.jpg/);
-  const seasonTwo = shelf.locator(".mv-season-card").filter({ hasText: "Season 2" });
+  // In-progress history (S2E1) should auto-select Season 2.
+  assert.match(await selectedSeason.innerText(), /Season 2/);
+  const seasonOne = shelf.locator('.mv-season-card').nth(1);
+  await seasonOne.waitFor();
+  assert.match(await seasonOne.innerText(), /Season 1/);
+  assert.match(await seasonOne.innerText(), /8 episodes/i);
+  assert.match(await seasonOne.innerText(), /2021/);
+  assert.match(await seasonOne.locator("img").getAttribute("src"), /image\.tmdb\.org\/t\/p\/w342\/season-1\.jpg/);
+  const seasonTwo = shelf.locator('.mv-season-card').nth(2);
   assert.equal(await seasonTwo.locator(".mv-season-poster-fallback").count(), 1, "missing season artwork uses an honest fallback");
   assert.match(await shelf.locator(".mv-season-card").filter({ hasText: "Specials" }).innerText(), /Specials/);
   assert.ok(await page.locator('select[aria-label="Season selector"]').count() === 1, "dozens of seasons expose compact dropdown alternative");
@@ -115,15 +119,15 @@ try {
 
   // Keyboard season navigation immediately loads another season without reloading the page.
   await selectedSeason.focus();
-  await page.keyboard.press("ArrowRight");
-  await page.waitForFunction(() => document.querySelector(".mv-season-card.selected")?.textContent?.includes("Season 2"));
-  await page.getByText("A Very Long Episode Title That Should Clamp Across Two Lines Without Shifting The Card").first().waitFor();
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForFunction(() => document.querySelector(".mv-season-card.selected")?.textContent?.includes("Season 1"));
+  await page.getByText("First Light", { exact: true }).waitFor();
   assert.equal(navigations, initialNavigations, "changing seasons does not reload the details page");
-  assert.equal(await page.locator('.mv-season-card[aria-selected="true"]').innerText().then((text) => text.includes("Season 2")), true);
+  assert.equal(await page.locator('.mv-season-card[aria-selected="true"]').innerText().then((text) => text.includes("Season 1")), true);
   await page.locator('.mv-season-card').filter({ hasText: "Specials" }).click();
   await page.getByText("Festival Short", { exact: true }).waitFor();
   assert.match(await page.locator(".mv-season-card.selected").innerText(), /Specials/);
-  await page.locator('.mv-season-card').filter({ hasText: "Season 2" }).click();
+  await shelf.locator('.mv-season-card').nth(2).click();
   await page.getByText("A Very Long Episode Title That Should Clamp Across Two Lines Without Shifting The Card").first().waitFor();
 
   // Cinematic episode cards.

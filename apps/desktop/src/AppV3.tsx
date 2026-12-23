@@ -23,7 +23,7 @@ import markUrl from "./mark.svg";
 import portraitUrl from "./assets/sid-ali-kharef.webp";
 import { nativeAccount } from "./nativeAccount";
 import { loadGuest, persistGuest, ProfileStore, defaults, type Guest, type LocalAddon, type LocalCollection, type LocalProgress } from "./local";
-import { addonPlaybackSummary, addonSourceId, addonSupports, deleteAddonSecret, fetchAddonCatalog, fetchAddonMeta, fetchManifestNative, loadAddonConfig, saveAddonConfig, saveAddonSecret, testAddon, validateAddonConfig, type AddonCatalogResult, type AddonConfigValues, type AddonDiagnostic, type AddonMeta, type AddonVideo } from "./addonTransport";
+import { addonPlaybackSummary, addonSourceId, addonSupports, deleteAddonSecret, fetchAddonCatalog, fetchAddonMeta, fetchManifestNative, loadAddonConfig, normalizeManifestInput, saveAddonConfig, saveAddonSecret, testAddon, validateAddonConfig, type AddonCatalogResult, type AddonConfigValues, type AddonDiagnostic, type AddonMeta, type AddonVideo } from "./addonTransport";
 import { Library } from "./Library";
 import { WatchPage, type WatchEpisode, type WatchTarget } from "./WatchPage";
 import { canonicalMediaIdentity } from "./mediaIdentity";
@@ -574,9 +574,19 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
   }, [id]);
   useEffect(() => {
     const seasons = media?.Seasons ?? [];
+    if (!media || kind !== "tv" || !seasons.length || season !== undefined) return;
+    const inProgress = Array.from(history.entries()).find(([key, value]) => key.startsWith(id + ":s") && !value.completed && value.position > 0);
+    if (inProgress) {
+      const match = /^tmdb:tv:[^:]+:s(\d+):e\d+$/.exec(inProgress[0]);
+      const seasonNumber = match ? Number(match[1]) : NaN;
+      if (Number.isFinite(seasonNumber) && seasons.some((item) => item.Season === seasonNumber)) {
+        setSeason(seasonNumber);
+        return;
+      }
+    }
     const first = seasons.find((s) => s.Season > 0) ?? seasons.find((s) => s.Season >= 0);
-    if (media && kind === "tv" && first && season === undefined) setSeason(first.Season);
-  }, [media?.id]);
+    if (first) setSeason(first.Season);
+  }, [media?.id, season, history, id, kind]);
   useEffect(() => {
     if (!season && season !== 0) return;
     const control = new AbortController();
@@ -621,6 +631,7 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
   }
   function watchTarget(episode?: Chapter): WatchTarget | undefined {
     if (!media) return undefined;
+    if (kind === "tv" && !episode) return undefined;
     const ep = episode ? {
       season: episode.Season, number: episode.Number, title: episode.Name || "Episode " + episode.Number, id: episode.ID !== undefined ? String(episode.ID) : undefined,
       overview: episode.Overview || undefined, still: artwork(episode.Still, "still") || undefined,
@@ -650,14 +661,28 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
     const runtime = episode.Runtime > 0 ? episode.Runtime * 60 : 3600;
     onEpisodeProgress(epId, p?.completed ? null : { name: media.Name + " S" + episode.Season + "E" + episode.Number, position: runtime, duration: runtime, completed: true });
   }
-  const heroEpisode = kind === "tv" ? (seasonItems[0]?.Episodes ?? [])[0] : undefined;
+  const episodes = seasonItems[0]?.Episodes ?? [];
+  const isReleased = (episode: Chapter) => {
+    if (!episode.Date) return true;
+    const ts = Date.parse(episode.Date);
+    return !Number.isFinite(ts) || ts <= Date.now();
+  };
+  const nextUpcomingIndex = episodes.findIndex((episode) => !isReleased(episode));
+  const browseEpisodes = nextUpcomingIndex >= 0 ? episodes.slice(0, nextUpcomingIndex + 1) : episodes;
+  const heroEpisode = kind === "tv"
+    ? (episodes.find((episode) => {
+        const progress = history.get(id + ":s" + episode.Season + ":e" + episode.Number);
+        return Boolean(progress && !progress.completed && progress.position > 0 && isReleased(episode));
+      }) ?? episodes.find((episode) => isReleased(episode) && !history.get(id + ":s" + episode.Season + ":e" + episode.Number)?.completed)
+      ?? episodes.find(isReleased)
+      ?? episodes[0])
+    : undefined;
   const heroProgressKey = heroEpisode ? id + ":s" + heroEpisode.Season + ":e" + heroEpisode.Number : id;
   const heroProgress = history.get(heroProgressKey);
   if (loading && !media) return <div className="mv-detail-page"><PageBackButton onClick={onClose ?? onBack ?? (() => undefined)} /><div className="mv-detail-hero mv-detail-loading-hero"><div className="mv-hero-copy"><span className="mv-skeleton-line short" /><span className="mv-skeleton-line title" /><span className="mv-skeleton-line" /><div className="mv-skeleton-actions"><span /><span /><span /></div></div></div><section className="mv-section"><SkeletonCards count={8} /></section></div>;
   if (error || !media) return <div className="mv-detail-page"><button className="mv-btn" onClick={onClose ?? onBack}><Icon name="Back" /> Back</button><div className="mv-empty-state"><h2>Could not load title</h2><p>{error || "This title is no longer available."}</p></div></div>;
   const backdrop = artwork(media.Backdrop, "backdrop");
-  const episodes = seasonItems[0]?.Episodes ?? [];
-  const visibleEpisodes = episodes.slice(0, episodeLimit);
+  const visibleEpisodes = browseEpisodes.slice(0, episodeLimit);
   const selectedSeasonLabel = selectedSeasonInfo?.Name || (season === 0 ? "Specials" : season !== undefined ? "Season " + season : "Episodes");
   return (
     <div className="mv-detail-page">
@@ -711,7 +736,7 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
           </section>
           <section className="mv-section mv-episodes-section" aria-label="Episodes">
             <div className="mv-section-head">
-              <div><h2>Episodes{episodes.length ? " · " + episodes.length : ""}</h2><span className="mv-section-note">{selectedSeasonLabel}{selectedSeasonInfo?.Date ? " · " + selectedSeasonInfo.Date.slice(0, 4) : ""}</span></div>
+              <div><h2>Episodes{browseEpisodes.length ? " · " + browseEpisodes.length : ""}</h2><span className="mv-section-note">{selectedSeasonLabel}{selectedSeasonInfo?.Date ? " · " + selectedSeasonInfo.Date.slice(0, 4) : ""}{nextUpcomingIndex >= 0 ? " · showing next upcoming episode" : ""}</span></div>
               <div className="mv-episode-tools">
                 <button type="button" className="mv-btn compact" onClick={() => setEpisodeView((value) => value === "shelf" ? "list" : "shelf")}>{episodeView === "shelf" ? "List view" : "Shelf view"}</button>
                 {episodeView === "shelf" && <div className="mv-episode-nav"><button type="button" className="mv-icon-btn" aria-label="Previous episodes" title="Previous episodes" onClick={() => scrollEpisodeShelf(-1)}><Icon name="Chevron" size={18} /></button><button type="button" className="mv-icon-btn" aria-label="Next episodes" title="Next episodes" onClick={() => scrollEpisodeShelf(1)}><Icon name="Chevron" size={18} /></button></div>}
@@ -719,7 +744,7 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
             </div>
             {seasonError ? <div className="mv-inline-error" role="alert">Episodes could not be loaded: {seasonError} <button type="button" className="mv-btn compact" onClick={() => setSeasonReload((value) => value + 1)}>Retry</button></div> : seasonLoading ? (
               episodeView === "shelf" ? <div className="mv-episode-shelf" aria-hidden="true">{[0, 1, 2, 3].map((item) => <span className="mv-episode-skeleton" key={item} />)}</div> : <SkeletonCards count={4} />
-            ) : episodes.length ? (
+            ) : browseEpisodes.length ? (
               episodeView === "shelf" ? (
                 <div className="mv-episode-shelf" ref={episodeShelfRef}>
                   {visibleEpisodes.map((ep) => {
@@ -749,7 +774,7 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
             ) : (
               <div className="mv-empty-compact"><div><h3>No episodes in this season</h3><p>{selectedSeasonLabel} has no released episodes.</p></div></div>
             )}
-            {episodes.length > episodeLimit && <div className="mv-pagination"><button type="button" className="mv-btn" onClick={() => setEpisodeLimit((value) => value + 24)}>Show more episodes ({episodes.length - episodeLimit} remaining)</button></div>}
+            {browseEpisodes.length > episodeLimit && <div className="mv-pagination"><button type="button" className="mv-btn" onClick={() => setEpisodeLimit((value) => value + 24)}>Show more episodes ({browseEpisodes.length - episodeLimit} remaining)</button></div>}
           </section>
         </>
       ) : null}
@@ -1466,10 +1491,27 @@ function AddonDetailsPage({ addon, initial, account, history, onWatch, onBack }:
   useEffect(() => {
     if (season === undefined && seasons.length) setSeason(seasons.find((value) => value > 0) ?? seasons[0]);
   }, [seasons, season]);
-  const episodes = useMemo(() => meta.videos.filter((video) => video.season === season), [meta.videos, season]);
-  function targetFor(video?: AddonVideo): WatchTarget {
+  const episodes = useMemo(() => {
+    const seasonVideos = meta.videos.filter((video) => video.season === season);
+    const nextUpcomingIndex = seasonVideos.findIndex((video) => {
+      if (!video.released) return false;
+      const ts = Date.parse(video.released);
+      return Number.isFinite(ts) && ts > Date.now();
+    });
+    return nextUpcomingIndex >= 0 ? seasonVideos.slice(0, nextUpcomingIndex + 1) : seasonVideos;
+  }, [meta.videos, season]);
+      function targetFor(video?: AddonVideo): WatchTarget | undefined {
+    if (meta.type === "series" && !video?.id) return undefined;
     const sourceId = video?.id ?? meta.originalId;
     const key = addonSourceId(addon.manifest.id, meta.type, sourceId);
+    const isReleased = (item: AddonVideo) => {
+      if (!item.released) return true;
+      const ts = Date.parse(item.released);
+      return !Number.isFinite(ts) || ts <= Date.now();
+    };
+    const seasonVideos = video ? meta.videos.filter((item) => item.season === video.season) : [];
+    const nextUpcomingIndex = seasonVideos.findIndex((item) => !isReleased(item));
+    const visibleSeasonVideos = nextUpcomingIndex >= 0 ? seasonVideos.slice(0, nextUpcomingIndex + 1) : seasonVideos;
     return {
       key, sourceKind: "addon", mediaId: key, mediaType: meta.type, title: meta.name, overview: meta.description,
       logo: meta.logo || undefined, backdrop: meta.background || undefined, sourceBaseId: sourceId, addon,
@@ -1481,7 +1523,7 @@ function AddonDetailsPage({ addon, initial, account, history, onWatch, onBack }:
       } : undefined,
       ...(video ? {
         season: video.season,
-        episodes: meta.videos.filter((item) => item.season === video.season).map((item) => ({
+        episodes: visibleSeasonVideos.map((item) => ({
           season: item.season, number: item.episode, title: item.title, id: item.id, overview: item.overview,
           still: artwork(item.thumbnail, "still") || undefined,
           runtime: item.runtime ? Number(item.runtime.replace(/[^0-9]/g, "")) || undefined : undefined,
@@ -1491,9 +1533,23 @@ function AddonDetailsPage({ addon, initial, account, history, onWatch, onBack }:
     };
   }
   function openWatch(video?: AddonVideo) {
-    onWatch(targetFor(video));
+    const target = targetFor(video);
+    if (target) onWatch(target);
   }
-  const heroEpisode = meta.type === "series" ? (episodes[0] ?? meta.videos[0]) : undefined;
+  const isReleasedVideo = (video: AddonVideo) => {
+    if (!video.released) return true;
+    const ts = Date.parse(video.released);
+    return !Number.isFinite(ts) || ts <= Date.now();
+  };
+  const heroEpisode = meta.type === "series"
+    ? (episodes.find((video) => {
+        const progress = history.get(addonSourceId(addon.manifest.id, "series", video.id));
+        return Boolean(progress && !progress.completed && progress.position > 0 && isReleasedVideo(video));
+      }) ?? episodes.find((video) => isReleasedVideo(video) && !history.get(addonSourceId(addon.manifest.id, "series", video.id))?.completed)
+      ?? episodes.find(isReleasedVideo)
+      ?? episodes[0]
+      ?? meta.videos[0])
+    : undefined;
   const heroKey = addonSourceId(addon.manifest.id, meta.type, heroEpisode?.id ?? meta.originalId);
   const heroProgress = history.get(heroKey);
   const backdrop = meta.background;
@@ -1720,7 +1776,7 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
     return true;
   }
   async function previewUrl(raw: string) {
-    const value = raw.trim();
+    const value = normalizeManifestInput(raw);
     if (!value || busy) return;
     setBusy(true); setInstallError(""); setPreview(undefined); setDescriptionExpanded(false);
     try {
@@ -1731,7 +1787,7 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
   }
   async function installAddon() {
     if (!preview || !url.trim() || busy) return;
-    const origin = url.trim();
+    const origin = normalizeManifestInput(url);
     setBusy(true); setInstallError("");
     try {
       if (!await prepareConfig(preview, origin, configValues, secretValues, setInstallError)) return;
@@ -1878,7 +1934,7 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
           {!preview ? (
             <form id="addon-url-form" className="mv-form" onSubmit={(e) => { e.preventDefault(); void previewUrl(url); }}>
               <label className="mv-field">Manifest URL<input autoFocus type="url" required value={url} placeholder="https://provider.example/manifest.json" onChange={(e) => { setUrl(e.currentTarget.value); if (installError) setInstallError(""); }} /></label>
-              <p className="mv-muted">Enter a direct HTTPS URL ending in /manifest.json. {localMode ? "Guest manifests are validated and stored locally on this device." : "Installed once for your account and available to all profiles."} Public network access, certificate, size and schema are checked before review.</p>
+              <p className="mv-muted">Enter an HTTPS manifest URL ending in /manifest.json (or a stremio:// manifest link). {localMode ? "Guest manifests are validated and stored locally on this device." : "Installed once for your account and available to all profiles."} Public network access, certificate, size and schema are checked before review.</p>
               {installError && <div className="mv-source-status error" role="alert"><p>{installError}</p><button type="button" className="mv-btn compact" disabled={busy || !url.trim()} onClick={() => void previewUrl(url)}>Retry</button></div>}
             </form>
           ) : (
@@ -3156,10 +3212,11 @@ export default function AppV3() {
   }) : undefined;
   const hasNextEpisode = Boolean(nextEpisodeCandidate);
   const hasPreviousEpisode = episodeIndex > 0;
-  function targetForEpisode(seasonNumber: number, number: number): WatchTarget | undefined {
+    function targetForEpisode(seasonNumber: number, number: number): WatchTarget | undefined {
     const target = watchTarget;
     const episode = target?.episodes?.find((item) => item.season === seasonNumber && item.number === number);
     if (!target || !episode) return undefined;
+    if (target.sourceKind === "addon" && !episode.id) return undefined;
     const key = target.sourceKind === "addon" && target.addon && episode.id
       ? addonSourceId(target.addon.manifest.id, target.mediaType, episode.id)
       : target.mediaId + ":s" + episode.season + ":e" + episode.number;
@@ -3389,6 +3446,7 @@ export default function AppV3() {
           hidden={Boolean(playing)}
           onClose={() => setWatchTarget(undefined)}
           onManageAddons={() => { setWatchTarget(undefined); navigatePage("Add-ons"); }}
+          onSelectEpisode={(seasonNumber, number) => { const next = targetForEpisode(seasonNumber, number); if (next) setWatchTarget(next); }}
           onPlay={(source, start, subtitle, subtitleChoices) => {
             const target = watchTarget;
             const ep = target.episode;
