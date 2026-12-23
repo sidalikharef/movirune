@@ -1,0 +1,94 @@
+:root {
+  color-scheme: dark;
+  --primary: #8b5cf6;
+  --accent: #6366f1;
+  --primary-soft: #c4b5fd;
+  --bg: #07070c;
+  --bg-elevated: #0b0c13;
+  --surface: #12131a;
+  --surface-raised: #1a1c26;
+  --surface-soft: #222533;
+  --ink: #f5f3ff;
+  --ink-soft: #d8d6e4;
+  --muted: #a8a6b8;
+  --subtle: #777588;
+  --line: #ffffff1a;
+  --line-strong: #ffffff2e;
+  --focus: #c4b5fd;
+  --focus-ring: #e9e1ff;
+  --ok: #86efac;
+  --error: #fda4af;
+  --warning: #fde68a;
+  --rating: #ffdc8d;
+  --overlay: #05050af2;
+  --space: 8px;
+  --radius: 16px;
+  --radius-sm: 10px;
+  --radius-lg: 24px;
+  --radius-pill: 999px;
+  --shadow: 0 24px 70px #000000a6;
+  --shadow-soft: 0 12px 34px #00000066;
+  --brand: linear-gradient(125deg, var(--primary), var(--accent));
+  --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --title: clamp(2.25rem, 5.6vw, 6.5rem);
+  --title-detail: clamp(2rem, 4.4vw, 5rem);
+  --heading: clamp(1.35rem, 1.6vw, 1.75rem);
+  --body: 1.0625rem;
+  --small: 0.8125rem;
+  --motion: 200ms;
+  --motion-slow: 420ms;
+  --nav-width: 84px;
+  --nav-expanded: 248px;
+  --hero-min: clamp(540px, 78vh, 900px);
+  --player-gutter: clamp(16px, 3vw, 52px);
+  --content-gutter: clamp(20px, 4.2vw, 72px);
+  --player-control: #08080de6;
+  --player-ink: #f8f7ff;
+  --z-nav: 20;
+  --z-floating: 30;
+  --z-player: 60;
+  --z-trailer: 70;
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #faf9ff;
+  --bg-elevated: #f3f1fb;
+  --surface: #efebff;
+  --surface-raised: #ffffff;
+  --surface-soft: #e5dff8;
+  --ink: #161428;
+  --ink-soft: #2c2940;
+  --muted: #534f67;
+  --subtle: #6f6a84;
+  --line: #1614281a;
+  --line-strong: #16142833;
+  --focus: #5635ad;
+  --focus-ring: #3c2384;
+  --ok: #166534;
+  --error: #9f1239;
+  --warning: #854d0e;
+  --rating: #92400e;
+  --overlay: #faf9fff2;
+  --player-control: #161428e6;
+  --player-ink: #faf9ff;
+}
+:focus:not(:focus-visible) {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus-ring) 78%, transparent);
+  outline-offset: 3px;
+}
+::selection {
+  background: color-mix(in srgb, var(--primary) 55%, transparent);
+  color: #fff;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    scroll-behavior: auto !important;
+    transition: none !important;
+  }
+}

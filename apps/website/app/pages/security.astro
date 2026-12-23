@@ -1,0 +1,26 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, repo } from "../data";
+---
+<BaseLayout
+  title="Security Reporting"
+  description="Report Movirune security vulnerabilities privately through GitHub private vulnerability reporting."
+  pathname="/security/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Security</span>
+        <h1 class="section-title">Report privately</h1>
+        <p class="section-sub">Use GitHub private vulnerability reporting for suspected vulnerabilities.</p>
+      </div>
+      <ul>
+        <li>Never post exploit details in a public issue.</li>
+        <li>Include affected versions, impact and minimal reproduction steps using your own systems.</li>
+        <li>Avoid including personal data, serial numbers, credentials or private media links in reports.</li>
+      </ul>
+      <p class="small" style="margin-top:16px;"><a href={repo + "/security/advisories/new"} target="_blank" rel="noopener">GitHub private vulnerability reporting ↗</a> · <a href={repo + "/blob/develop/SECURITY.md"} target="_blank" rel="noopener">Security policy ↗</a></p>
+    </div>
+  </section>
+</BaseLayout>

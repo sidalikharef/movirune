@@ -1,0 +1,33 @@
+[package]
+name = "movirune-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-localhost = "2.4.0"
+tauri-plugin-single-instance = "2"
+serde.workspace = true
+serde_json.workspace = true
+flate2 = "1"
+rusqlite = {version="0.41",features= ["bundled"] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+javascriptcore-rs = "2"
+movirune-mpv = { path = "../../../crates/movirune-mpv" }
+gtk = "0.19"
+gdkx11 = "0.19"
+webkit2gtk = "3.1"
+libmpv-sys = "3.1"
+libc = "0.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls-no-alpn","json","blocking"] }
+tokio = { version = "1", features = ["sync", "net", "rt", "rt-multi-thread", "time", "io-util", "macros"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }

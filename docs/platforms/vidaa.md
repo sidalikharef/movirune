@@ -1,0 +1,7 @@
+# VIDAA test protocol
+
+Run `pnpm --filter @movirune/vidaa dev` for local browser testing. For a device, serve the built dist folder at the root of an approved test origin. Provide authorized files at /media/test.mp4 and /media/test.m3u8 with correct MIME types and local segments. Only use reviewed playlists with same-origin resources. No samples ship.
+
+Use arrows to select, Enter to start or pause, Back to restore focus. Record model, generation, firmware, key codes, codec hints, observed playback and errors without identifiers. Legacy JavaScript targets Chromium 53 as a baseline. Remote codes, older engines, autoplay and native HLS vary. No physical TV certification or testing yet.
+
+The Preact client keeps three menu actions and one video element. The Chrome 53 legacy bundle is an experimental transpilation target. Missing IndexedDB disables resume without preventing playback. The two fixed local test slots retain finite-duration checkpoints at roughly 30-second intervals and on pause, exit and completion. Use byte-range support for seeking. A replacement file with the same duration can inherit a test slot, so clear site data when changing fixtures. Future libraries need stable media IDs. Run MOVIRUNE_TEST_MP4=/path/to/five-second.mp4 node tests/vidaa.mjs in Chromium after building. Test real remote keys, storage, HLS, codecs and legacy syntax on hardware before setting a support floor.

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-playback-capabilities"
+description = "Enables the playback_capabilities command without any pre-configured scope."
+commands.allow = ["playback_capabilities"]
+
+[[permission]]
+identifier = "deny-playback-capabilities"
+description = "Denies the playback_capabilities command without any pre-configured scope."
+commands.deny = ["playback_capabilities"]

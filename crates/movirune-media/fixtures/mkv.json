@@ -1,0 +1,6 @@
+{"format":{"format_name":"matroska,webm"},"streams":[
+ {"codec_type":"video","codec_name":"hevc","index":0},
+ {"codec_type":"audio","codec_name":"dts","index":1},
+ {"codec_type":"audio","codec_name":"aac","index":2},
+ {"codec_type":"subtitle","codec_name":"subrip","index":3}
+]}

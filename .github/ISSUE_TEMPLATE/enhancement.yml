@@ -1,0 +1,9 @@
+name: Add-on development
+description: Resource type, authorization model, permissions and use case
+body:
+  - type: textarea
+    attributes:
+      label: Resource type, authorization model, permissions and use case
+      description: Exclude private URLs and secrets. Report vulnerabilities privately through GitHub Security.
+    validations:
+      required: true

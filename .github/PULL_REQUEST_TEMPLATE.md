@@ -1,6 +1,8 @@
+Target `develop` for all ordinary work. Only the founder may approve a release and merge `develop` into `main`.
+
 ## Summary
 
-## Related issue
+## Related issue and parent PR (if stacked)
 
 ## Validation (commands and actual results)
 

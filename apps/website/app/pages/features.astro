@@ -1,0 +1,30 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, features, statusLabel, repo } from "../data";
+---
+<BaseLayout
+  title="Features"
+  description="Movirune's engineering objectives, honestly labeled: lightweight by design, native playback, personal discovery, optional accounts, independent profiles, local-first storage, sync, add-ons, privacy, self-hosting and Smart TV accessibility."
+  pathname="/features/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Features</span>
+        <h1 class="section-title">Engineering objectives</h1>
+        <p class="section-sub">Each feature carries its real delivery status. Implemented means working in the current clients; experimental means a prototype exists; in development means active work; planned means not yet started.</p>
+      </div>
+      <div class="feature-grid">
+        {features.map((item) => (
+          <div class="feature-card">
+            <span class="status-badge {item.status}">{statusLabel[item.status]}</span>
+            <h3>{item.title}</h3>
+            <p>{item.description}</p>
+          </div>
+        ))}
+      </div>
+      <p class="small" style="margin-top:18px;">View the source and discussion on <a href={repo} target="_blank" rel="noopener">GitHub ↗</a>.</p>
+    </div>
+  </section>
+</BaseLayout>

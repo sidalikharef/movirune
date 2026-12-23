@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-local-folders"
+description = "Enables the local_folders command without any pre-configured scope."
+commands.allow = ["local_folders"]
+
+[[permission]]
+identifier = "deny-local-folders"
+description = "Denies the local_folders command without any pre-configured scope."
+commands.deny = ["local_folders"]

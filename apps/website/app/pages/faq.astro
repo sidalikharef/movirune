@@ -1,0 +1,27 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, faq, repo, discord } from "../data";
+---
+<BaseLayout
+  title="FAQ"
+  description="Frequently asked questions about Movirune: availability, platforms, subscriptions, tracking and how to contribute."
+  pathname="/faq/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">FAQ</span>
+        <h1 class="section-title">Common questions</h1>
+        <p class="section-sub">Straight answers about availability, platforms and the project.</p>
+      </div>
+      {faq.map((item) => (
+        <details>
+          <summary>{item.q}</summary>
+          <p>{item.a}</p>
+        </details>
+      ))}
+      <p class="small" style="margin-top:26px;">Still need help? <a href={repo + "/discussions"} target="_blank" rel="noopener">GitHub Discussions ↗</a> or <a href={discord} target="_blank" rel="noopener">join the Discord ↗</a>.</p>
+    </div>
+  </section>
+</BaseLayout>

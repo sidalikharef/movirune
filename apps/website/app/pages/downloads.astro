@@ -1,0 +1,45 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { repo } from "../data";
+---
+<BaseLayout
+  title="Downloads"
+  description="Movirune v0.1.0 release-candidate download and verification instructions. Stable downloads publish only after owner approval."
+  pathname="/downloads/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Downloads</span>
+        <h1 class="section-title">Downloads</h1>
+        <p class="section-sub">v0.1.0 is in release-candidate preparation. Stable release assets will be published only after explicit owner approval.</p>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h3 style="margin:0 0 10px;">Release candidate artifacts</h3>
+          <p style="margin:0 0 12px;">Unsigned validation builds are produced by GitHub Actions for Windows (EXE/MSI), Fedora RPM, Debian/Ubuntu DEB, AppImage, and Arch package targets.</p>
+          <a class="button" href={repo + "/actions/workflows/release-candidates.yml"} target="_blank" rel="noopener">Release candidate workflow ↗</a>
+        </div>
+        <div class="card">
+          <h3 style="margin:0 0 10px;">Verify before install</h3>
+          <pre style="margin:0;background:#0a0914;border:1px solid #2d2948;border-radius:10px;padding:14px;font-size:12.5px;overflow-x:auto;">sha256sum -c SHA256SUMS
+# when published:
+gpg --verify SHA256SUMS.asc SHA256SUMS
+gh attestation verify &lt;artifact&gt; --repo sidalikharef/movirune</pre>
+        </div>
+      </div>
+      <div class="card" style="margin-top:26px;">
+        <h3 style="margin:0 0 10px;">Install commands (after download + checksum verification)</h3>
+        <ul style="margin:0;color:var(--muted);font-size:0.97rem;">
+          <li><strong>Fedora RPM:</strong> <code>sudo dnf install --allowerasing ./movirune-&lt;version&gt;.x86_64.rpm</code></li>
+          <li><strong>Debian/Ubuntu:</strong> <code>sudo apt install ./movirune_&lt;version&gt;_amd64.deb</code></li>
+          <li><strong>Arch:</strong> <code>sudo pacman -U ./movirune-&lt;version&gt;-x86_64.pkg.tar.zst</code></li>
+          <li><strong>AppImage:</strong> <code>chmod +x Movirune-&lt;version&gt;-x86_64.AppImage && ./Movirune-&lt;version&gt;-x86_64.AppImage</code></li>
+          <li><strong>Windows:</strong> run NSIS <code>.exe</code> or install MSI with <code>msiexec /i Movirune-&lt;version&gt;-x64.msi</code></li>
+        </ul>
+      </div>
+      <p class="small" style="margin-top:14px;">Windows signing is pending SignPath Foundation approval/credentials. Linux GPG signing is owner-controlled and documented. Do not treat unsigned alpha/RC artifacts as trusted stable releases.</p>
+    </div>
+  </section>
+</BaseLayout>

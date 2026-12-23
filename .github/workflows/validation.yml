@@ -1,0 +1,139 @@
+name: Validation
+on:
+  push:
+    branches: [develop, main]
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [develop, main]
+permissions:
+  contents: read
+env:
+  POSTGRES_IMAGE: public.ecr.aws/docker/library/postgres:17-alpine@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428
+  GO_BUILDER: public.ecr.aws/docker/library/golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d
+  ASTRO_TELEMETRY_DISABLED: "1"
+  TURBO_TELEMETRY_DISABLED: "1"
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+      - run: npm install -g pnpm@10.33.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - if: runner.os == 'Linux'
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm --filter @movirune/desktop build:fixture
+          node tests/production-build.mjs
+          VITE_MOVIRUNE_API=https://api.test pnpm --filter @movirune/desktop build
+          node tests/v3-layout.mjs
+          node tests/addon-dialog.mjs
+          node tests/native-guest-addon.mjs
+          node tests/watch-ui.mjs
+          node tools/reference-addon/test.mjs
+          node --import tsx tools/reference-addon/transport.test.mjs
+          node tests/desktop.mjs
+          node tests/posters.mjs
+          node tests/cinematic.mjs
+          node tests/trailer.mjs
+          node tests/website.mjs
+          export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          export CORS_ORIGINS=http://127.0.0.1:15173
+          trap 'docker compose -f apps/api/compose.yaml down -v' EXIT
+          docker compose -f apps/api/compose.yaml up --build -d --wait
+          node tests/accounts.mjs
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev python3-gi-cairo python3-pil gir1.2-rsvg-2.0 fonts-liberation mpv libmpv-dev ffmpeg
+          /usr/bin/python3 scripts/brand.py
+          pnpm audit
+          pnpm licenses list --json > /tmp/licenses.json
+          python3 scripts/licenses.py /tmp/licenses.json
+      - run: rustup update stable
+      - run: rustup default stable
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo check --workspace --locked
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - if: runner.os == 'Linux'
+        name: Native account transport against disposable PostgreSQL
+        run: |
+          export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          export API_PORT=19187 MOVIRUNE_TEST_API=http://127.0.0.1:19187
+          export COMPOSE_PROJECT_NAME=movirune-native-${GITHUB_RUN_ID}
+          trap 'docker compose -f apps/api/compose.yaml down -v' EXIT
+          docker compose -f apps/api/compose.yaml up --build -d --wait
+          cargo test -p movirune-desktop real_rotation -- --ignored
+          DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null cargo test -p movirune-desktop keyring_unavailable -- --ignored
+      - if: runner.os == 'Linux'
+        name: Exercise MP4 inspection and native decoding
+        run: |
+          export MOVIRUNE_TEST_MP4="$RUNNER_TEMP/movirune.mp4"
+          ffmpeg -nostdin -v error -f lavfi -i color=c=indigo:size=640x360:duration=5 -c:v libx264 -pix_fmt yuv420p "$MOVIRUNE_TEST_MP4"
+          cargo test -p movirune-mpv native_mp4 -- --ignored
+          bash scripts/native-fixture.sh "$RUNNER_TEMP/native"
+          MOVIRUNE_TEST_TRACKS="$RUNNER_TEMP/native/tracks.mkv" cargo test -p movirune-mpv native_tracks -- --ignored
+          cargo test -p movirune-media local_mp4 -- --ignored
+          bash scripts/stream/tls.sh
+          node tests/vidaa.mjs
+      - run: cargo build --locked -p movirune-desktop --features custom-protocol
+  advisories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check advisories and licenses with cargo-deny
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          curl --fail --silent --show-error --location --retry 3 https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz -o "$d/deny.tgz"
+          echo "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  $d/deny.tgz" | sha256sum -c -
+          tar -xzf "$d/deny.tgz" --strip-components=1 -C "$d"
+          PATH="$d:$PATH" cargo deny check advisories licenses
+  api:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: apps/api/go.mod
+          cache-dependency-path: apps/api/go.sum
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - name: Integration and race tests on isolated PostgreSQL
+        run: |
+          set -euo pipefail
+          export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          db=$(docker run --rm -d -e POSTGRES_PASSWORD -p 127.0.0.1::5432 "$POSTGRES_IMAGE")
+          trap 'docker stop "$db" >/dev/null' EXIT
+          port=$(docker port "$db" 5432/tcp | cut -d: -f2)
+          for i in {1..30}; do
+            if docker exec "$db" pg_isready -U postgres -h 127.0.0.1; then break; fi
+            sleep 1
+          done
+          export PGPASSWORD="$POSTGRES_PASSWORD"
+          export TEST_DATABASE_URL="postgres://postgres@127.0.0.1:$port/postgres?sslmode=disable"
+          go test -race -count=1 ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - run: docker build --build-arg GO_BUILDER="$GO_BUILDER" -t movirune-api:ci .

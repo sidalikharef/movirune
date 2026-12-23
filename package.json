@@ -1,0 +1,31 @@
+{
+  "name": "movirune",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "lint": "eslint apps packages",
+    "typecheck": "tsc && tsc -p apps/website",
+    "build": "turbo run build",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "desktop:dev:alpha": "node scripts/desktop-launch.mjs dev",
+    "desktop:dev:alpha:x11": "node scripts/desktop-launch.mjs dev --x11",
+    "desktop:build:alpha": "node scripts/desktop-launch.mjs build-alpha",
+    "desktop:run:alpha": "node scripts/desktop-launch.mjs run",
+    "desktop:dev:local": "node scripts/desktop-launch.mjs dev --local-api",
+    "desktop:dev:guest": "node scripts/desktop-launch.mjs dev --guest",
+    "desktop:run:guest": "node scripts/desktop-launch.mjs run --guest"
+  },
+  "devDependencies": {
+    "@types/react": "^18",
+    "@types/react-dom": "^18",
+    "eslint": "^9",
+    "playwright": "1.64.1",
+    "prettier": "^3",
+    "tsx": "^4",
+    "turbo": "^2",
+    "typescript": "^5.9",
+    "typescript-eslint": "^8"
+  }
+}

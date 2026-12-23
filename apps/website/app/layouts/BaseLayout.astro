@@ -1,0 +1,152 @@
+---
+import "../style.css";
+import Nav from "../components/Nav.astro";
+import Footer from "../components/Footer.astro";
+import { site, repo, discord, founder, nav, footerProduct, footerDeveloper, footerCommunity, footerLegal } from "../data";
+interface Props {
+  title?: string;
+  description?: string;
+  pathname?: string;
+  image?: string;
+  noIndex?: boolean;
+}
+const {
+  title = "Movirune",
+  description = "Your media. Every screen. A lightweight, open-source media player built for the screens you already own.",
+  pathname = "/",
+  image = "/og.png",
+  noIndex = false,
+} = Astro.props;
+
+const url = new URL(pathname === "/" ? "/" : pathname, site);
+const canonical = url.href;
+const imageUrl = new URL(image, site).href;
+const label = title + " | Movirune";
+const robots = noIndex ? "noindex,nofollow" : "index,follow";
+
+const schema = JSON.stringify([
+  {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: "Movirune",
+    url: site.href,
+    logo: new URL("/monogram.svg", site).href,
+    sameAs: [repo, discord, founder.portfolio, founder.github, founder.linkedin],
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "Movirune",
+    applicationCategory: "MultimediaApplication",
+    operatingSystem: "Linux (experimental)",
+    url: site.href,
+    description,
+    author: { "@type": "Person", name: founder.name },
+    url: repo,
+  },
+]).replaceAll("<", "\\u003c");
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{label}</title>
+    <meta name="description" content={description} />
+    <meta name="robots" content={robots} />
+    <link rel="canonical" href={canonical} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={label} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={imageUrl} />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={label} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={imageUrl} />
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <script type="application/ld+json" is:inline set:html={schema} />
+  </head>
+  <body>
+    <a href="#main" class="visually-hidden focusable">Skip to main content</a>
+    <header class="site-header" role="banner">
+      <Nav pathname={pathname} />
+    </header>
+    <main id="main">
+      <slot />
+    </main>
+    <Footer pathname={pathname} />
+    <script is:inline>
+      (function () {
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        if (!("IntersectionObserver" in window)) return;
+        var els = document.querySelectorAll("[data-reveal]");
+        if (!els.length) return;
+        document.documentElement.classList.add("js-reveal");
+        var vh = window.innerHeight || 800;
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (e) {
+            if (e.isIntersecting) {
+              e.target.classList.add("is-visible");
+              io.unobserve(e.target);
+            }
+          });
+        }, { threshold: 0.12, rootMargin: "0px 0px -40px 0px" });
+        for (var i = 0; i < els.length; i++) {
+          var r = els[i].getBoundingClientRect();
+          if (r.top < vh && r.bottom > 0) {
+            els[i].classList.add("is-visible");
+          } else {
+            io.observe(els[i]);
+          }
+        }
+      })();
+    </script>
+    <script is:inline>
+      (function () {
+        var btn = document.querySelector('[data-motion-toggle]');
+        if (!btn) return;
+        btn.hidden = false;
+        var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+        if (reduce.matches) {
+          btn.setAttribute('aria-pressed', 'false');
+          btn.querySelector('.motion-toggle-label').textContent = 'Motion reduced';
+          btn.querySelector('.motion-toggle-icon').textContent = '—';
+          btn.setAttribute('aria-label', 'Motion reduced');
+          btn.disabled = true;
+          return;
+        }
+        function setPaused(paused) {
+          document.documentElement.setAttribute('data-motion', paused ? 'paused' : 'playing');
+          btn.setAttribute('aria-pressed', paused ? 'false' : 'true');
+          btn.querySelector('.motion-toggle-label').textContent = paused ? 'Play motion' : 'Pause motion';
+          btn.querySelector('.motion-toggle-icon').textContent = paused ? '▶' : '❚❚';
+          btn.setAttribute('aria-label', paused ? 'Play motion' : 'Pause motion');
+        }
+        var paused = false;
+        try { paused = localStorage.getItem('movirune-motion') === 'paused'; } catch (e) {}
+        setPaused(paused);
+        btn.addEventListener('click', function () {
+          paused = !paused;
+          setPaused(paused);
+          try { localStorage.setItem('movirune-motion', paused ? 'paused' : 'playing'); } catch (e) {}
+        });
+
+        // pause when hero is offscreen to save work
+        var hero = document.querySelector('.cine-hero');
+        if (hero && 'IntersectionObserver' in window) {
+          var io = new IntersectionObserver(function (entries) {
+            entries.forEach(function (e) {
+              hero.classList.toggle('is-offscreen', !e.isIntersecting);
+            });
+          }, { threshold: 0.05 });
+          io.observe(hero);
+        }
+      })();
+    </script>
+  </body>
+</html>

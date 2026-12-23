@@ -1,12 +1,42 @@
 # Roadmap
 
-- Phase 0: community foundation, repository governance, contribution workflow.
-- Phase 1: Rust workspace, media probing, playback contracts and test fixtures.
-- Phase 2: Tauri desktop app, Linux and Windows builds, player integration.
-- Phase 3: VIDAA proof of concept, remote navigation, actual-device codec tests.
-- Phase 4: add-on SDK, metadata, subtitles and authorized media providers.
-- Phase 5: self-hosted streaming engine, remux/transcode, secure LAN pairing.
-- Phase 6: accessibility, localization, packaging, security and reliability.
-- Phase 7: public releases and VIDAA partner submission subject to certification.
+Phase 0 established governance. Phase 1 covers workspace setup, playback contracts, local inspection, a planner, desktop and TV prototypes, identity and a public site awaiting approval.
 
-Milestones are directional, not delivery commitments.
+| Status | Targets |
+| --- | --- |
+| Experimental | Fedora desktop shell, VIDAA OS client for Hisense TVs across feasible generations |
+| In development | Windows desktop shell |
+| Planned | Ubuntu, Debian, Arch and other Linux distributions, macOS Intel and Apple Silicon |
+| Planned | Android TV, Google TV, LG webOS, Samsung Tizen, Amazon Fire TV, Apple TV / tvOS |
+| Planned subject to feasibility | Roku, other compatible smart TVs and streaming devices |
+| Planned | Android phones and tablets, iPhone, iPad, web browsers and PWA |
+| Planned | Docker, Linux servers, home media servers and feasible NAS devices |
+
+Tested means a documented result for a specific environment. Supported requires ongoing maintenance. Released requires an actual published build. No target currently has supported or released status. Historical device coverage depends on hardware and firmware.
+
+## Desktop-first focus (current)
+
+New platform expansion is frozen pending explicit owner approval. Preserve existing VIDAA/mobile/web source and contracts, but concentrate development on backend reliability, the Tauri/Rust/React desktop client, continuous owner testing against the live alpha service, Linux and Windows desktop beta readiness and stable desktop release preparation. The optional Go/PostgreSQL backend handles only accounts and synchronization; media transport and artwork remain client-side.
+
+## Integration
+
+Each milestone enters `develop` through review. Only the founder may authorize and personally merge a stable promotion from `develop` into `main`. See the [development workflow](docs/development/workflow.md).
+
+## Delivery order
+
+1. Rust core and workspace foundations (initial implementation).
+2. Cinematic desktop discovery (offline prototype).
+3. TVmaze live series search and an optional TMDB adapter implemented. TMDB live verification, provider crosswalks and localization remain pending.
+4. Optional Go accounts and isolated profiles (initial PostgreSQL API implemented, recovery pending).
+5. Profile-scoped TVmaze search and restricted community catalogue imports implemented. Private configuration and source resolution remain pending.
+6. Indexed local playback supports GTK X11 embedding with a separate Linux player fallback. Native Wayland embedding and Windows playback remain pending.
+7. Incremental profile sync API implemented. Full device pairing remains planned.
+8. VIDAA application and physical device verification.
+9. Mobile and additional TV platforms.
+10. Self-hosted services, accessibility review and release preparation.
+
+See [engineering backlog](docs/BACKLOG.md) for acceptance criteria. Each stage gets a dedicated feature branch and review.
+
+## Desktop alpha
+
+The [acceptance checklist](docs/development/desktop-alpha.md) covers the experimental Fedora RPM, Linux account restoration, X11 playback and restricted progressive HTTPS sources. Windows installer validation is separate from Windows media integration. Native Wayland rendering, authenticated provider acceptance, extended offline reconciliation and physical GPU validation remain open. See [measurements](docs/performance.md) for current resource gaps.
