@@ -1607,3 +1607,13 @@ button.mv-person:not(:disabled):focus-visible,
 }
 .mv-poster .mv-poster-quick { opacity: 1; pointer-events: auto; transform: none !important; }
 .poster img, .poster:hover img, .mv-poster img, .mv-poster:hover img, .mv-poster-open img { transform: none !important; scale: 1 !important; }
+
+/* Keep lazy rails one card-row tall even on narrow windows: loading a shelf
+   should not turn a two-row grid into a short rail and jump the viewport. */
+.mv-shelf-skeleton { overflow: hidden; pointer-events: none; }
+.mv-shelf-skeleton > .mv-skeleton-card { flex: 0 0 var(--mv-poster-width); min-width: var(--mv-poster-width); }
+/* Shelf controls describe logical start/end, including right-to-left rails. */
+[dir="rtl"] .mv-rail-arrow.previous svg,
+[dir="rtl"] .mv-shelf-nav .mv-rail-arrow.previous > svg { transform: none; }
+[dir="rtl"] .mv-rail-arrow.next svg,
+[dir="rtl"] .mv-shelf-nav .mv-rail-arrow.next > svg { transform: rotate(180deg); }
