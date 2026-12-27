@@ -52,3 +52,49 @@ The benchmark also asserts that cached grid back-navigation restores scroll, Ctr
 - No framework replacement, API change, packaging, release, main/develop merge or production deployment. No real account registration or integration against the owner's running service.
 
 Next: on Fedora, build the tested branch using the repository's existing desktop alpha workflow and compare actual startup, scroll and navigation while the trusted account service is available. Do not interrupt playback or replace the installed build automatically.
+
+## Second pass: browsing, Discover and motion
+
+The first pass addressed startup latency; the owner clarified that actual pain is scrolling, selecting a film, and moving between screens. Targeted the browse/render path rather than playback:
+
+- The previous full-page opacity/transform animation included all poster shelves, and Discover applied another animation to its catalogue. Remove full-surface and nested entrance motion while keeping a 100 ms opacity reveal on short headings/detail text, native smooth horizontal rails, a subdued moving search wall, and reduced-motion support. Avoid animating sidebar grid/width layout; keep its small icon transition.
+- Poster cards keep their geometry and accessible buttons, but one shared IntersectionObserver waits until the image actually approaches the viewport before assigning its source. Native lazy loading had requested many nested-shelf images well before they could be seen. No source or provider change. Newly approached lazy shelves are scheduled at most one per display frame, and abandoned reveals cancel. Static, predictable skeletons replace repeatedly repainting gradients; remove per-poster shadows and redundant masked backdrop processing while preserving the cinematic gradient.
+- Discover tab and filter state are kept in the current account/profile scope, and scroll memory is per tab. Returning from a card no longer unexpectedly opens For You. Cached metadata is read synchronously, identical cache state is not committed again, and the selected title summary appears without waiting for richer detail data. Detail state is keyed by title to prevent stale episode state.
+- Shelf controls keep a stable header width at either edge. Repeated arrow clicks accumulate from the requested endpoint instead of a partially completed scroll; the browser executes the motion natively. Wheel, touch/pointer, keyboard and direction changes reset the pending endpoint. Edge measurements only update state when the logical edge changes. RTL and reduced-motion behavior remain intact.
+- An early experiment with per-artwork content-visibility was removed because the CPU-throttled browser fixture showed extra layout/jank. Preact's startTransition compatibility shim is not relied on for scheduling. No permanent GPU-layer promotion, JS scroll hijacking, framework switch or new dependency.
+
+### Scroll and movie-selection benchmark
+
+`tests/desktop-scroll-motion.mjs` uses three fresh 1366×768 contexts with **normal motion**, fictional 24-title shelves with distinct synthetic locally fulfilled SVG artwork, a 350 ms details response, real wheel gestures in Discover, horizontal rail controls, and a movie open/back. It rejects all external requests. CDP 4× CPU throttling stresses only the browser renderer; this is not a physical WebKitGTK/NVIDIA test. Baseline is the first-pass PR #109 build, not original develop.
+
+```sh
+VITE_MOVIRUNE_API=https://api.test pnpm --filter @movirune/desktop build
+CHROME_PATH=/path/to/chromium node tests/desktop-scroll-motion.mjs
+MOVIRUNE_CPU_THROTTLE=4 CHROME_PATH=/path/to/chromium node tests/desktop-scroll-motion.mjs
+# Baseline: same harness, same Vite environment, preserved first-pass dist
+MOVIRUNE_BASELINE=1 MOVIRUNE_CPU_THROTTLE=4 MOVIRUNE_DIST=/path/to/first-pass/dist CHROME_PATH=/path/to/chromium node tests/desktop-scroll-motion.mjs
+```
+
+Observed medians in the 4× CPU fixture (three runs each, before helper extraction; its algorithm is unchanged and covered by a new unit test):
+
+| Metric | First pass | Second pass |
+| --- | ---: | ---: |
+| Initial synthetic artwork requests (Home + Discover Movies entry) | 41 | 14 |
+| Additional artwork requests during the scripted vertical scroll | 52 | 24 |
+| Combined artwork requests | 93 | 38 |
+| RAF p95 frame interval | 17 ms | 17 ms |
+| Largest frame interval, median of runs | 33 ms | 50 ms |
+| Renderer task duration during scroll | 790 ms | 819 ms |
+| Layout duration | 25 ms | 30 ms |
+| Card click → title heading | 70 ms | 83 ms |
+| Back retains selected Movies tab | 0/3 | 3/3 |
+| Scroll restoration delta | 0 px (wrong tab) | 4 px (correct tab) |
+| Horizontal shelf forward and return | 3/3 | 3/3 |
+
+The request count is down 59% on this controlled workload. The median frame interval did not get faster; the candidate had a worst individual 267 ms gap, and the fixture does not reproduce native GPU/compositor jank. Do **not** present this as a universal FPS improvement or claim native freezes are fixed. The proven gains are less offscreen artwork work, removal of full scrolling-surface animations, correct navigation state, and bounded arrow destinations.
+
+### Native acceptance and next priorities
+
+1. Test the draft branch on the real Fedora/NVIDIA desktop, with the installed version unchanged until approval. Compare default Wayland and the repository's existing `pnpm desktop:dev:alpha:x11` launch mode when no playback is active. Keep the existing WebKit DMA-BUF compatibility safeguard; its removal previously caused blank windows. Note Diagnostics → Graphics compatibility. Do not blindly change the system driver or global environment.
+2. With the same profile/resolution and dataset, record a fixed sequence: enter Discover, switch Movies/Series/Anime, scroll down/up repeatedly including horizontal shelves, select a movie/series, Back, repeat ten times. Check responsiveness and actual frame/long-task trace in WebKit developer tools where available; monitor process CPU/PSS separately with existing native diagnostics. Compare warm and cold image cache separately, avoid using actual video playback in browse-only benchmarks.
+3. If native long frames persist, identify whether WebKit rendering/rasterization, image decoding or DOM/layout is dominating; then consider true bounded-window rail/grid rendering with focus/RTL/scroll anchoring regression tests. Do not add large spring animations, perpetual filters, hidden pages kept mounted, blanket GPU layers, or replace Tauri based on Chromium tests.

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Accounts, type Browse, type MediaRecord } from "../packages/api-client/accounts";
 import { cachedDiscovery, discoveryKey, requestDiscovery } from "../apps/desktop/src/discoveryBroker";
-import { railEdges, railStep } from "../apps/desktop/src/railMotion";
+import { railEdges, railStep, railTarget } from "../apps/desktop/src/railMotion";
 import { ProfileStore } from "../apps/desktop/src/local";
 
 const query: Browse = { kind: "movie", feed: "trending", page: 1, language: "en" };
@@ -81,4 +81,15 @@ test("unchanged profile projection reuses its references without sharing across 
   assert.equal(a.view.history,a.view.history);
   assert.notEqual(a.view,b.view);
   assert.notEqual(a.view.history,b.view.history);
+});
+
+test("rapid rail clicks queue against the requested endpoint and clamp in both directions", () => {
+  for (const rtl of [false, true]) {
+    const sign = rtl ? -1 : 1;
+    const first = railTarget(0, undefined, 1, 352, 900, rtl);
+    assert.equal(first, sign * 352);
+    assert.equal(railTarget(sign * 30, first, 1, 352, 900, rtl), sign * 704);
+    assert.equal(Math.abs(railTarget(sign * 30, first, -1, 352, 900, rtl)), 0);
+    assert.equal(railTarget(sign * 600, sign * 704, 1, 352, 900, rtl), sign * 900);
+  }
 });
