@@ -25,6 +25,103 @@ branding and dark cinematic palette.
   and requires reauthentication to leave Kids mode. No guest route or
   registration bypass is shipped in this preview.
 
+## Expo Build configuration
+
+The same phone application has a committed `eas.json` in this directory
+(`clients/android`), not the monorepo root. Use the existing npm lockfile
+and the SDK 58 build images. The native Rust loopback diagnostic is bundled
+into the same binary; it is not a separate app or a hosted video relay.
+Expo Go cannot load this custom native module.
+
+| Profile | Android | iOS | Use |
+| --- | --- | --- | --- |
+| development | debug APK | registered-device development build | Connect to Metro and iterate |
+| development-simulator | debug APK | unsigned simulator .app | Test in Xcode Simulator |
+| preview | release APK | internal-distribution IPA | Physical-device QA without Metro |
+| production | AAB | App Store archive | Only after separate release/signing approval |
+
+Initialize this project once under your own Expo account, from this directory:
+
+    cd clients/android
+    npm ci
+    npx eas-cli@28.5.0 login
+    npx eas-cli@28.5.0 init
+    npx expo config --type public
+
+Review the generated `extra.eas.projectId` and owner/slug; do not copy one
+from another app. Commit the non-secret project linkage on an approved
+branch (the build configuration requires a clean Git worktree). Do not reset
+or reuse another project's signing keys. Both Android and iOS identifiers
+remain `cc.sidalikharef.movirune`; development and preview builds do not
+install side-by-side with a released build using that same identifier. Use
+a test device/account or separate simulator; never uninstall an existing
+app just to resolve a conflicting signing key, because local data may be lost.
+
+First build Android preview to test the standalone app without Metro:
+
+    npx eas-cli@28.5.0 build --platform android --profile preview
+
+Keep internal build URLs private. For a development client that connects to Metro, use:
+
+    npx eas-cli@28.5.0 build --platform android --profile development
+    npm run start:dev-client
+
+For the limited Expo Go JS-only preview, explicitly run `npx expo start --go`.
+
+For iPhone, an internally distributed native build needs the correct Apple
+Developer membership, signing credentials and registered test device.
+When those are available under your own account:
+
+    npx eas-cli@28.5.0 build --platform ios --profile preview
+
+An iOS simulator build can be made without provisioning a physical iPhone,
+but running it requires macOS/Xcode:
+
+    npx eas-cli@28.5.0 build --platform ios --profile development-simulator
+
+Do not submit to either store or start a paid build/upgrade automatically.
+Check your Expo account's remaining free build allocation before requesting
+cloud builds. The production profile is only configuration, not approval
+to build/upload/release. The owner increments Android versionCode/iOS
+buildNumber in app.json when preparing subsequent release builds.
+
+The native pre-install hook compiles the locked Rust workspace for Android
+arm64/x86_64 or the iOS device/simulator XCFramework **before** Expo
+prebuild and CocoaPods. The build upload must include root Cargo.toml,
+Cargo.lock and crates/, as well as this folder. EAS SDK 58 Android uses
+NDK 27.1.12297006; missing SDK/NDK/Apple toolchain or compilation error
+fails the build, never silently omits the library. On the ephemeral EAS
+worker the hook installs official rustup if missing (verifies the HTTPS
+download checksum), selects stable as in existing CI, and compiles using
+`cargo build --locked`. On local machines it requires an installed rustup.
+No credential, media URL, release certificate, APK or IPA is committed.
+
+The account API defaults to `https://movirune-server.sidalikharef.cc`.
+Set `EXPO_PUBLIC_MOVIRUNE_API_ORIGIN` and optionally
+`EXPO_PUBLIC_MOVIRUNE_MEDIA_ORIGIN` per EAS environment if a different
+authorized HTTPS origin is needed (development/preview should use isolated test
+accounts). HTTP opt-in is disabled in every cloud profile. These are public
+bundle values, never secrets; keep signing files in the Expo credential
+manager or private ignored storage. The default API does not establish
+native transport compatibility with real-title sources.
+
+Validation of this configuration: all eight platform/profile combinations
+parsed using the official @expo/eas-json 28.5.0 schema; TypeScript, all
+24 tests, Android and iOS Hermes exports, both native prebuilds, Android
+loopback/permission and iOS ATS assertions, and both-platform native
+module autolinking passed. npm production audit reported 0 known
+vulnerabilities. Android Hermes remains 1,679,309 bytes (767,168 gzip);
+iOS remains 1,674,641 bytes (764,151 gzip); the mobile application code
+did not change. The SDK-aligned dev-client dependency and six transitive
+packages are MIT licensed. Native binaries, Expo cloud build, Rust hook
+on a worker, Apple signing and physical device acceptance are **not**
+verified by these checks.
+
+Reference: [Expo Build profiles](https://docs.expo.dev/build/eas-json/),
+[monorepos](https://docs.expo.dev/build-reference/build-with-monorepos/),
+[build hooks](https://docs.expo.dev/build-reference/npm-hooks/),
+[build images](https://docs.expo.dev/build-reference/infrastructure/).
+
 ## Local build (no paid service)
 
 Prerequisites: Node 24, npm, JDK 21 (available free on Fedora), Android
@@ -49,6 +146,7 @@ Review Android SDK licenses locally. Then from this repository:
     npm test
     npm run export:android
     npm run export:ios
+    npm run native:android
     npx expo prebuild --clean --platform android --no-install
     npm run android -- --device
 
@@ -76,6 +174,26 @@ remain to be performed by the owner. JDK21 was present; native Expo prebuild
 and actual Hermes Android export were verified, rather than only a syntax
 check. The app is not published.
 
+For a local standalone Android QA APK that bundles JavaScript and the
+native Rust transport without Metro, use the generated, debug-signed
+release variant (not a store release):
+
+    npm run native:android
+    npx expo prebuild --clean --platform android --no-install
+    cd android
+    ./gradlew --no-daemon :app:assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64
+    apk=app/build/outputs/apk/release/app-release.apk
+    test -s "$apk"
+    unzip -l "$apk" | grep 'assets/index.android.bundle'
+    unzip -l "$apk" | grep 'lib/arm64-v8a/libmovirune_mobile_transport.so'
+    unzip -l "$apk" | grep 'lib/x86_64/libmovirune_mobile_transport.so'
+    "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
+    adb install -r "$apk"
+
+Do not overwrite a production installation or distribute the generated
+debug-signed APK. The actual Gradle build and device installation must be
+verified on the owner's SDK-enabled workstation.
+
 ## iPhone / iPad preview
 
 The same Expo codebase and official icon are configured for both platforms.
@@ -86,6 +204,7 @@ development setup:
     cd clients/android
     npm ci --legacy-peer-deps
     cp .env.example .env.local
+    npm run native:ios
     npx expo prebuild --platform ios --no-install
     npm run ios
 

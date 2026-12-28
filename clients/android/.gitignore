@@ -8,3 +8,12 @@ dist/
 .env
 .env.local
 dist-ios/
+
+credentials.json
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+*.ipa
+*.pem
+*.p8

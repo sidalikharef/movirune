@@ -1,0 +1,63 @@
+{
+  "cli": {
+    "version": ">= 28.5.0 < 29.0.0",
+    "requireCommit": true,
+    "appVersionSource": "local"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "environment": "development",
+      "node": "24.24.0",
+      "env": {
+        "EXPO_PUBLIC_MOVIRUNE_DEV_HTTP": "0"
+      },
+      "android": {
+        "image": "sdk-58",
+        "ndk": "27.1.12297006"
+      },
+      "ios": {
+        "image": "sdk-58"
+      }
+    },
+    "development-simulator": {
+      "extends": "development",
+      "ios": {
+        "simulator": true
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "environment": "preview",
+      "node": "24.24.0",
+      "env": {
+        "EXPO_PUBLIC_MOVIRUNE_DEV_HTTP": "0"
+      },
+      "android": {
+        "image": "sdk-58",
+        "ndk": "27.1.12297006",
+        "buildType": "apk"
+      },
+      "ios": {
+        "image": "sdk-58"
+      }
+    },
+    "production": {
+      "distribution": "store",
+      "environment": "production",
+      "node": "24.24.0",
+      "env": {
+        "EXPO_PUBLIC_MOVIRUNE_DEV_HTTP": "0"
+      },
+      "android": {
+        "image": "sdk-58",
+        "ndk": "27.1.12297006",
+        "buildType": "app-bundle"
+      },
+      "ios": {
+        "image": "sdk-58"
+      }
+    }
+  }
+}
