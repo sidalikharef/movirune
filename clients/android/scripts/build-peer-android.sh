@@ -13,7 +13,7 @@ cd "$root"
 for entry in 'aarch64-linux-android arm64-v8a aarch64-linux-android24-clang' 'x86_64-linux-android x86_64 x86_64-linux-android24-clang'; do
  read -r target abi linker <<< "$entry"
  rustup target add "$target"
- upper="${target^^}"; upper="${upper//-/_}"
+ upper="$(printf %s "$target" | tr "[:lower:]-" "[:upper:]_")"
  lower="${target//-/_}"
  export "CARGO_TARGET_${upper}_LINKER=$bin/$linker" "CC_${lower}=$bin/$linker" "AR_${lower}=$bin/llvm-ar"
  cargo build --locked --release -p movirune-mobile-transport --target "$target"
