@@ -30,6 +30,7 @@ import { canonicalMediaIdentity } from "./mediaIdentity";
 import { LoadingScreen } from "./LoadingScreen";
 import { cachedDiscovery, discoveryKey, requestDiscovery, type DiscoveryData } from "./discoveryBroker";
 import { railEdges, railStep, railTarget, reducedMotion } from "./railMotion";
+import { FrameBudgetQueue } from "./frameBudget";
 import { LiveTvPage } from "./LiveTvPage";
 import { matchEpgChannel, nowNext, type EpgData, type LiveChannel } from "./liveTv";
 import { FloatingTrailer } from "./Trailer";
@@ -407,20 +408,30 @@ function Modal({ title, children, footer, onClose, size = "standard", wide = fal
 // and its accessible controls laid out, but don't decode offscreen artwork.
 let posterObserver: IntersectionObserver | undefined;
 const observedPosters = new WeakMap<Element, (width: number) => void>();
+const artworkReveals = new FrameBudgetQueue<Element>(3, callback => requestAnimationFrame(callback), frame => cancelAnimationFrame(frame));
 function observePoster(node: HTMLImageElement, load: (width: number) => void) {
   if (typeof IntersectionObserver !== "function") { load(node.clientWidth); return () => {}; }
   posterObserver ??= new IntersectionObserver(entries => {
     for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      const reveal = observedPosters.get(entry.target);
-      posterObserver?.unobserve(entry.target);
-      observedPosters.delete(entry.target);
-      reveal?.(entry.boundingClientRect.width);
+      const target = entry.target;
+      if (!entry.isIntersecting) { artworkReveals.remove(target); continue; }
+      const reveal = observedPosters.get(target);
+      if (!reveal) continue;
+      // Prefer the actual viewport over overscan without forcing layout.
+      const rect = entry.boundingClientRect;
+      const visible = rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth;
+      const priority = (visible ? 1_000_000 : 0) - Math.abs(rect.top + rect.height / 2 - window.innerHeight / 2);
+      artworkReveals.add(target, priority, () => {
+        if (observedPosters.get(target) !== reveal || !target.isConnected) return;
+        posterObserver?.unobserve(target);
+        observedPosters.delete(target);
+        reveal(rect.width);
+      });
     }
   }, { rootMargin: "160px 80px" });
   observedPosters.set(node, load);
   posterObserver.observe(node);
-  return () => { posterObserver?.unobserve(node); observedPosters.delete(node); };
+  return () => { artworkReveals.remove(node); posterObserver?.unobserve(node); observedPosters.delete(node); };
 }
 function ViewportPosterImage({ src, compact }: { src: string; compact?: string }) {
   const image = useRef<HTMLImageElement>(null);
@@ -467,7 +478,11 @@ const Poster = React.memo(function Poster({ media, onOpen, progress, saved = fal
   );
 });
 
-function ContentShelf({ children, header, className = "", label = "shelf" }: { children: React.ReactNode; header?: React.ReactNode; className?: string; label?: string }) {
+const ShelfViewContext = React.createContext("");
+const shelfScrollPositions = new Map<string, number>();
+function ContentShelf({ children, header, className = "", label = "shelf", memoryKey }: { children: React.ReactNode; header?: React.ReactNode; className?: string; label?: string; memoryKey?: string }) {
+  const scope = React.useContext(ShelfViewContext);
+  const scrollKey = scope && memoryKey ? JSON.stringify([scope, memoryKey]) : "";
   const track = useRef<HTMLDivElement>(null);
   const pendingScroll = useRef<number>();
   const pendingTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -481,14 +496,23 @@ function ContentShelf({ children, header, className = "", label = "shelf" }: { c
     const node = track.current;
     if (!node) return;
     let frame = 0;
+    const restored = scrollKey ? shelfScrollPositions.get(scrollKey) : undefined;
+    if (restored !== undefined) {
+      const maximum = Math.max(0, node.scrollWidth - node.clientWidth);
+      const rtl = getComputedStyle(node).direction === "rtl";
+      node.scrollLeft = (rtl ? -1 : 1) * Math.min(restored, maximum);
+    }
+    let lastOffset = Math.abs(node.scrollLeft);
     const measure = () => {
       frame = 0;
+      lastOffset = Math.abs(node.scrollLeft);
       const next = railEdges(node.scrollLeft, node.clientWidth, node.scrollWidth);
       if (measuredEdges.current.start !== next.start || measuredEdges.current.end !== next.end) { measuredEdges.current = next; setEdges(next); }
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
     measure();
-    node.addEventListener("scroll", schedule, { passive: true });
+    const remember = () => { lastOffset = Math.abs(node.scrollLeft); schedule(); };
+    node.addEventListener("scroll", remember, { passive: true });
     const settled = () => {
       if (pendingScroll.current !== undefined && Math.abs(node.scrollLeft - pendingScroll.current) < 2) clearPending();
     };
@@ -505,7 +529,12 @@ function ContentShelf({ children, header, className = "", label = "shelf" }: { c
     window.addEventListener("resize", schedule, { passive: true });
     return () => {
       if (frame) cancelAnimationFrame(frame);
-      node.removeEventListener("scroll", schedule);
+      if (scrollKey) {
+        shelfScrollPositions.delete(scrollKey);
+        shelfScrollPositions.set(scrollKey, lastOffset);
+        while (shelfScrollPositions.size > 100) shelfScrollPositions.delete(shelfScrollPositions.keys().next().value!);
+      }
+      node.removeEventListener("scroll", remember);
       node.removeEventListener("scrollend", settled);
       node.removeEventListener("wheel", clearPending);
       node.removeEventListener("pointerdown", clearPending);
@@ -515,7 +544,7 @@ function ContentShelf({ children, header, className = "", label = "shelf" }: { c
       childrenObserver?.disconnect();
       window.removeEventListener("resize", schedule);
     };
-  }, [clearPending]);
+  }, [clearPending, scrollKey]);
   const scroll = (direction: number) => {
     const node = track.current;
     if (!node) return;
@@ -607,34 +636,46 @@ function scheduleShelfReveal(reveal: () => void) {
   };
 }
 
-function MediaRow({ title, query, api, profile, onOpen, onViewAll, saved = [], onToggleSaved, items: fixedItems, reason, onNotInterested }: {
-  title: string; query?: Browse; api?: Accounts; profile?: string; onOpen: (m: MediaRecord) => void; onViewAll?: (title: string, query: Browse) => void; saved?: string[]; onToggleSaved?: (id: string, media?: MediaRecord) => void; items?: MediaRecord[]; reason?: string; onNotInterested?: (id: string) => void;
-}) {
+function useNearShelf() {
   const row = useRef<HTMLElement>(null);
-  const [near, setNear] = useState(Boolean(fixedItems));
+  const [near, setNear] = useState(false);
   useEffect(() => {
-    if (fixedItems || near) { if (!near) setNear(true); return; }
+    if (near) return;
     if (typeof IntersectionObserver !== "function") { setNear(true); return; }
     let cancelReveal: (() => void) | undefined;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        observer.disconnect();
-        cancelReveal = scheduleShelfReveal(() => setNear(true));
-      }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        cancelReveal?.();
+        cancelReveal = scheduleShelfReveal(() => { observer.disconnect(); setNear(true); });
+      } else { cancelReveal?.(); cancelReveal = undefined; }
     }, { root: document.getElementById("movirune-main"), rootMargin: "360px 0px" });
     if (row.current) observer.observe(row.current);
     return () => { observer.disconnect(); cancelReveal?.(); };
-  }, [Boolean(fixedItems), near]);
+  }, [near]);
+  return { row, near };
+}
+
+type MediaRowProps = {
+  title: string; query?: Browse; api?: Accounts; profile?: string; onOpen: (m: MediaRecord) => void; onViewAll?: (title: string, query: Browse) => void; saved?: string[]; onToggleSaved?: (id: string, media?: MediaRecord) => void; items?: MediaRecord[]; reason?: string; onNotInterested?: (id: string) => void;
+};
+const MediaRow = React.memo(function MediaRow({ title, query, api, profile, onOpen, onViewAll, saved = [], onToggleSaved, items: fixedItems, reason, onNotInterested }: MediaRowProps) {
+  const { row, near } = useNearShelf();
   const { data, loading, error } = useDiscovery(api, profile, !fixedItems && near ? query : undefined);
   const items = fixedItems ?? data?.Items ?? [];
   return (
     <section ref={row} className="mv-row">
-      {!near || (loading && !fixedItems) ? <><div className="mv-shelf-head standalone"><h2>{title}</h2>{reason && <p className="mv-muted mv-shelf-reason">{reason}</p>}</div><SkeletonCards count={6} shelf /></> : error && !fixedItems ? <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><div className="mv-inline-error">{error}</div></> : items.length ? (
-        <ContentShelf label={title} header={<div className="mv-shelf-title"><h2>{title}</h2>{reason && <p className="mv-muted mv-shelf-reason">{reason}</p>}{onViewAll && query && <button type="button" className="mv-view-all" onClick={() => onViewAll(title, query)}>View all</button>}</div>}>{items.map((m) => <Poster key={m.id} media={m} onOpen={onOpen} saved={saved.includes(m.id)} onToggleSaved={onToggleSaved} reason={(m as MediaRecord & { _reason?: string })._reason} onNotInterested={onNotInterested} />)}</ContentShelf>
+      {!near || (loading && !fixedItems) ? <><div className="mv-shelf-head standalone"><h2>{title}</h2>{reason && <p className="mv-muted mv-shelf-reason">{reason}</p>}{onViewAll && query && <button type="button" className="mv-view-all" onClick={() => onViewAll(title, query)}>View all</button>}</div><SkeletonCards count={6} shelf /></> : error && !fixedItems ? <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><div className="mv-inline-error">{error}</div></> : items.length ? (
+        <ContentShelf label={title} memoryKey={query ? discoveryKey(profile, query) : "recommendation:" + title} header={<div className="mv-shelf-title"><h2>{title}</h2>{reason && <p className="mv-muted mv-shelf-reason">{reason}</p>}{onViewAll && query && <button type="button" className="mv-view-all" onClick={() => onViewAll(title, query)}>View all</button>}</div>}>{items.map((m) => <Poster key={m.id} media={m} onOpen={onOpen} saved={saved.includes(m.id)} onToggleSaved={onToggleSaved} reason={(m as MediaRecord & { _reason?: string })._reason} onNotInterested={onNotInterested} />)}</ContentShelf>
       ) : <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><p className="mv-empty">No titles available right now.</p></>}
     </section>
   );
-}
+}, (previous, next) =>
+  previous.title === next.title && previous.api === next.api && previous.profile === next.profile &&
+  previous.onOpen === next.onOpen && previous.onViewAll === next.onViewAll && previous.saved === next.saved &&
+  previous.onToggleSaved === next.onToggleSaved && previous.items === next.items && previous.reason === next.reason &&
+  previous.onNotInterested === next.onNotInterested &&
+  (previous.query === next.query || (!!previous.query && !!next.query && discoveryKey(previous.profile, previous.query) === discoveryKey(next.profile, next.query)))
+);
 
 function Hero({ media, onDetails, onPlay, saved, onWatchlist }: {
   media?: MediaRecord; onDetails: () => void; onPlay: () => void; saved: boolean; onWatchlist: () => void;
@@ -1130,11 +1171,12 @@ function CatalogueView({ api, profile, title, query, saved, onOpen, onToggleSave
   api: Accounts; profile?: string; title: string; query: Browse; saved: string[];
   onOpen: (media: MediaRecord) => void; onToggleSaved?: (id: string, media?: MediaRecord) => void; onBack: () => void;
 }) {
-  const key = (profile ?? "public") + ":" + JSON.stringify(query);
-  const [items, setItems] = useState<MediaRecord[]>([]);
-  const [page, setPage] = useState(0);
-  const [more, setMore] = useState(true);
-  const [loading, setLoading] = useState(true);
+  const key = discoveryKey(profile, query);
+  const initial = catalogueCache.get(api)?.get(key);
+  const [items, setItems] = useState<MediaRecord[]>(() => initial?.items ?? []);
+  const [page, setPage] = useState(() => initial?.page ?? 0);
+  const [more, setMore] = useState(() => initial?.more ?? true);
+  const [loading, setLoading] = useState(() => !initial);
   const [error, setError] = useState("");
   const requestRef = useRef(0);
   const abortRef = useRef<AbortController>();
@@ -1151,14 +1193,16 @@ function CatalogueView({ api, profile, title, query, saved, onOpen, onToggleSave
     setLoading(true); setError("");
     try {
       const requestQuery: Browse = { ...query, page: nextPage };
-      const result = profile ? await api.discovery(profile, requestQuery, control.signal) : await api.publicDiscovery(requestQuery, control.signal);
+      const result = await requestDiscovery(api, profile, requestQuery, control.signal);
       if (control.signal.aborted || request !== requestRef.current) return;
       const map = cache();
       const previous = replace ? [] : (map.get(key)?.items ?? items);
       const seen = new Set(previous.map((item) => item.id));
       const merged = [...previous];
       for (const item of result.Items) if (!seen.has(item.id)) { seen.add(item.id); merged.push(item); }
+      map.delete(key);
       map.set(key, { items: merged, page: nextPage, more: result.More });
+      while (map.size > 12) map.delete(map.keys().next().value!);
       setItems(merged); setPage(nextPage); setMore(result.More); setLoading(false);
     } catch (failure) {
       if (control.signal.aborted || request !== requestRef.current) return;
@@ -1166,12 +1210,17 @@ function CatalogueView({ api, profile, title, query, saved, onOpen, onToggleSave
     }
   }, [api, profile, query, key, items, cache]);
   useEffect(() => {
-    const cached = cache().get(key);
-    if (cached) { setItems(cached.items); setPage(cached.page); setMore(cached.more); setLoading(false); return; }
-    setItems([]); setPage(0); setMore(true);
-    void loadPage(1, true);
+    const map = cache();
+    const cached = map.get(key);
+    if (cached) {
+      map.delete(key); map.set(key, cached);
+      setItems(cached.items); setPage(cached.page); setMore(cached.more); setLoading(false);
+    } else {
+      setItems([]); setPage(0); setMore(true);
+      void loadPage(1, true);
+    }
     return () => { requestRef.current++; abortRef.current?.abort(); };
-  }, [key]);
+  }, [api, key]);
   return (
     <div className="mv-catalogue-page">
       <PageBackButton onClick={onBack} />
@@ -1575,15 +1624,17 @@ function addonMetaToMedia(meta: AddonMeta): MediaRecord {
   };
 }
 
-function AddonCatalogShelf({ addon, catalog, account, onOpen, onViewAll }: {
+const AddonCatalogShelf = React.memo(function AddonCatalogShelf({ addon, catalog, account, onOpen, onViewAll }: {
   addon: LocalAddon; catalog: ManifestCatalog; account?: string;
   onOpen: (addon: LocalAddon, meta: AddonMeta) => void; onViewAll: (addon: LocalAddon, catalog: ManifestCatalog) => void;
 }) {
+  const { row, near } = useNearShelf();
   const [data, setData] = useState<AddonCatalogResult>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const title = catalog.name || addon.manifest.name;
   useEffect(() => {
+    if (!near) return;
     let active = true;
     setLoading(true); setError(""); setData(undefined);
     if (catalog.type !== "movie" && catalog.type !== "series") { setLoading(false); return; }
@@ -1592,18 +1643,18 @@ function AddonCatalogShelf({ addon, catalog, account, onOpen, onViewAll }: {
       (failure) => { if (active) { setError(errorMessage(failure)); setLoading(false); } },
     );
     return () => { active = false; };
-  }, [addon.origin, addon.manifest.id, catalog.id, catalog.type, account]);
-  if (loading) return <section className="mv-row"><div className="mv-shelf-head standalone"><h2>{title}</h2></div><SkeletonCards count={6} /></section>;
+  }, [addon.origin, addon.manifest.id, catalog.id, catalog.type, account, near]);
+  if (!near || loading) return <section ref={row} className="mv-row mv-addon-shelf" aria-busy="true"><div className="mv-shelf-head standalone"><h2>{title}</h2><button type="button" className="mv-view-all" onClick={() => onViewAll(addon, catalog)}>View all</button></div><SkeletonCards count={6} shelf /></section>;
   if (error) return <section className="mv-row"><div className="mv-shelf-head standalone"><h2>{title}</h2><span className="mv-addon-provider-note">{addon.manifest.name}</span></div><p className="mv-empty">Provider catalogue unavailable: {error}</p></section>;
   if (!data?.metas.length) return null;
   return (
-    <section className="mv-row mv-addon-shelf">
-      <ContentShelf label={title} header={<div className="mv-shelf-title"><h2>{title}</h2><span className="mv-addon-provider-note">{addon.manifest.name} · {catalog.type}</span><button type="button" className="mv-view-all" onClick={() => onViewAll(addon, catalog)}>View all</button></div>}>
+    <section ref={row} className="mv-row mv-addon-shelf">
+      <ContentShelf label={title} memoryKey={JSON.stringify([addon.manifest.id, catalog.type, catalog.id])} header={<div className="mv-shelf-title"><h2>{title}</h2><span className="mv-addon-provider-note">{addon.manifest.name} · {catalog.type}</span><button type="button" className="mv-view-all" onClick={() => onViewAll(addon, catalog)}>View all</button></div>}>
         {data.metas.map((meta) => <Poster key={meta.id} media={addonMetaToMedia(meta)} onOpen={() => onOpen(addon, meta)} />)}
       </ContentShelf>
     </section>
   );
-}
+});
 
 function AddonCataloguePage({ addon, catalog, account, onOpen, onBack }: {
   addon: LocalAddon; catalog: ManifestCatalog; account?: string;
@@ -2789,39 +2840,58 @@ export default function AppV3() {
     if (mediaCacheLoaded !== mediaCacheKey) return;
     // Persist a metadata cache, never user progress or credentials, off the
     // navigation/render path. Closing the app may discard only fresh cache rows.
-    const timer = window.setTimeout(() => {
+    const persist = () => {
       try {
         const bounded: Record<string, MediaRecord> = {};
         for (const [id, item] of Object.entries(mediaCache).slice(-200)) bounded[id] = item;
         localStorage.setItem(mediaCacheKey, JSON.stringify(bounded));
       } catch { /* storage full */ }
-    }, 300);
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const idle = window.requestIdleCallback(persist, { timeout: 2500 });
+      return () => window.cancelIdleCallback(idle);
+    }
+    const timer = window.setTimeout(persist, 1000);
     return () => clearTimeout(timer);
   }, [mediaCache, mediaCacheLoaded, mediaCacheKey]);
+  const libraryVisible = stage === "main" && page === "My Library" && !detailId && !personId && !catalogueView && !addonDetail && !addonCatalogueView;
   useEffect(() => {
-    if (!discoveryApi || mediaCacheLoaded !== mediaCacheKey) return;
+    if (!libraryVisible || !discoveryApi || mediaCacheLoaded !== mediaCacheKey) return;
     const missing = libraryIds.filter((id) => !mediaCache[id] && !savedFailures[id]);
     if (!missing.length) return;
     const control = new AbortController();
     const queue = [...missing];
+    // Hydrate in batches rather than re-rendering the entire shell for
+    // every individual metadata response.
     const requestOne = async (id: string) => {
       try {
         const query: Browse = { kind: mediaKind(id), feed: "details", id: mediaNumber(id), page: 1, language: preferredLanguage };
         const result = await requestDiscovery(discoveryApi, profileId, query, control.signal);
-        if (control.signal.aborted) return;
         const item = result.Items[0];
-        if (item) setMediaCache((previous) => previous[id] ? previous : { ...previous, [id]: item });
-        else setSavedFailures((previous) => ({ ...previous, [id]: "Metadata unavailable" }));
-      } catch (failure) {
-        if (!control.signal.aborted) setSavedFailures((previous) => ({ ...previous, [id]: errorMessage(failure) }));
-      }
+        return { id, item, error: item ? "" : "Metadata unavailable" };
+      } catch (failure) { return { id, item: undefined, error: errorMessage(failure) }; }
     };
     void (async () => {
-      const workers = Array.from({ length: 3 }, async () => { while (!control.signal.aborted && queue.length) await requestOne(queue.shift()!); });
-      await Promise.all(workers);
+      while (!control.signal.aborted && queue.length) {
+        const batch = await Promise.all(queue.splice(0, 3).map(requestOne));
+        if (control.signal.aborted) return;
+        const hits = batch.filter(result => result.item);
+        const misses = batch.filter(result => !result.item);
+        if (hits.length) setMediaCache(previous => {
+          const next = { ...previous };
+          let changed = false;
+          for (const result of hits) if (!next[result.id] && result.item) { next[result.id] = result.item; changed = true; }
+          return changed ? next : previous;
+        });
+        if (misses.length) setSavedFailures(previous => {
+          const next = { ...previous };
+          for (const result of misses) next[result.id] = result.error;
+          return next;
+        });
+      }
     })();
     return () => control.abort();
-  }, [discoveryApi, mediaCacheLoaded, mediaCacheKey, profileId, preferredLanguage, libraryIds.join(","), savedRetryTick]);
+  }, [libraryVisible, discoveryApi, mediaCacheLoaded, mediaCacheKey, profileId, preferredLanguage, libraryIds.join(","), savedRetryTick]);
   const rememberMedia = useCallback((id: string, item: MediaRecord) => {
     setMediaCache((previous) => previous[id] ? previous : { ...previous, [id]: item });
   }, []);
@@ -3210,13 +3280,13 @@ export default function AppV3() {
     void run();
     return () => { active = false; control.abort(); };
   }, [profileReady, mainPageVisible, page, discoveryApi, recScope, recScopeLoaded, profileId, preferredLanguage, recSignature, recNonce, profile?.system_kind, profile?.max_age, saved.join(","), favorites.join(",")]);
-  function markNotInterested(id: string) {
+  const markNotInterested = useCallback((id: string) => {
     const parent = canonicalMediaIdentity(id).parentId;
     const next = { ...recControls, hidden: recControls.hidden.includes(parent) ? recControls.hidden : [...recControls.hidden, parent].slice(-1000), reasons: { ...recControls.reasons, [parent]: "Hidden by you" } };
     setRecControls(next); saveControls(recScope, next); clearRecommendationCache(recScope);
     setRecShelves((current) => ({ ...current, shelves: current.shelves.map((shelf) => ({ ...shelf, items: shelf.items.filter((item) => canonicalMediaIdentity(item.id).parentId !== parent) })).filter((shelf) => shelf.items.length > 0), hero: current.hero && canonicalMediaIdentity(current.hero.id).parentId === parent ? undefined : current.hero }));
     setToast("This title will be hidden from recommendations.");
-  }
+  }, [recControls, recScope]);
   function resetRecommendations() {
     const next = defaultControls();
     recRefreshRef.current = Date.now();
@@ -3523,6 +3593,7 @@ export default function AppV3() {
           )}
         </div>
       </aside>
+      <ShelfViewContext.Provider value={mainViewKey}>
       <main className="mv-main" id="movirune-main">
         {toast && <div className="mv-toast" role="status">{toast}<IconButton label="Dismiss notification" title="Dismiss" className="mv-toast-close" onClick={() => setToast("")}><Icon name="Close" size={16} /></IconButton></div>}
         {kidsMode && !["Home", "Discover", "Movies", "Series", "Anime"].includes(page as string) ? (
@@ -3536,7 +3607,7 @@ export default function AppV3() {
         ) : detailId && discoveryApi ? (
           <DetailsView key={detailId} api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={toggleSaved} onToggleFavorite={toggleFavorite} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onWatch={setWatchTarget} onClose={goBack} language={preferredLanguage} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
         ) : catalogueView && discoveryApi ? (
-          <CatalogueView api={discoveryApi} profile={profileId} title={catalogueView.title} query={catalogueView.query} saved={saved} onOpen={openDetails} onToggleSaved={toggleSaved} onBack={goBack} />
+          <CatalogueView key={mainViewKey} api={discoveryApi} profile={profileId} title={catalogueView.title} query={catalogueView.query} saved={saved} onOpen={openDetails} onToggleSaved={toggleSaved} onBack={goBack} />
         ) : page === "Home" ? (
           <>
             {!profileId && <div className="mv-inline-signin"><span>Browsing live metadata as a guest. Sign in to sync watchlists, profiles and progress across devices.</span><button className="mv-btn" onClick={() => { setStage("auth"); setGuestMode(false); }}>Sign in</button></div>}
@@ -3664,6 +3735,7 @@ export default function AppV3() {
           <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} initialSection={settingsStartSection} recControls={recControls} onToggleRecommendations={toggleRecommendations} onResetRecommendations={resetRecommendations} />
         ) : null}
       </main>
+      </ShelfViewContext.Provider>
       {watchTarget && (
         <WatchPage
           target={watchTarget}
