@@ -1,0 +1,23 @@
+{
+  "name": "@movirune/vidaa",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite --strictPort"
+  },
+  "dependencies": {
+    "@movirune/player": "workspace:*",
+    "@movirune/tv-navigation": "workspace:*",
+    "@movirune/ui": "workspace:*",
+    "preact": "^10.29.8",
+    "react": "^18",
+    "react-dom": "^18"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-legacy": "^7",
+    "terser": "^5",
+    "vite": "^7"
+  }
+}

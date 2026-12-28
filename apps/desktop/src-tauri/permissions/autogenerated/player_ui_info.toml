@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-player-ui-info"
+description = "Enables the player_ui_info command without any pre-configured scope."
+commands.allow = ["player_ui_info"]
+
+[[permission]]
+identifier = "deny-player-ui-info"
+description = "Denies the player_ui_info command without any pre-configured scope."
+commands.deny = ["player_ui_info"]

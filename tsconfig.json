@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "strict": true, "noEmit": true, "moduleResolution": "Bundler",
+    "module":"ESNext", "target":"ES2018", "jsx":"react-jsx", "skipLibCheck":true
+  },
+  "include":["packages","apps/*/src"]
+}

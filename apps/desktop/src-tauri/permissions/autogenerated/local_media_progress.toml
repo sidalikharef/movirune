@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-local-media-progress"
+description = "Enables the local_media_progress command without any pre-configured scope."
+commands.allow = ["local_media_progress"]
+
+[[permission]]
+identifier = "deny-local-media-progress"
+description = "Denies the local_media_progress command without any pre-configured scope."
+commands.deny = ["local_media_progress"]

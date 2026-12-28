@@ -1,0 +1,12 @@
+[package]
+name = "movirune-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+movirune-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["process","time","io-util","macros","rt"] }

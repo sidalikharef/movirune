@@ -1,0 +1,30 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, openSource, repo } from "../data";
+---
+<BaseLayout
+  title="Open Source"
+  description="Movirune is GPL-3.0-or-later open source. Transparent development, community contributions, public roadmap, GitHub Issues and contributing guide."
+  pathname="/open-source/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Open Source</span>
+        <h1 class="section-title">Open source by design</h1>
+        <p class="section-sub">{openSource.intro}</p>
+      </div>
+      <div class="card" style="margin-bottom:26px;">
+        <p style="margin:0 0 10px;"><strong>License:</strong> {openSource.license}</p>
+        <p style="margin:0;">You can study, modify and redistribute Movirune under GNU GPL version 3 or any later version. Review the full license for source-distribution obligations and warranty terms. Third-party components retain their own notices.</p>
+      </div>
+      <div class="open-source-grid">
+        {openSource.links.map((link) => (
+          <a href={link.url} target="_blank" rel="noopener">{link.label}</a>
+        ))}
+      </div>
+      <p class="small" style="margin-top:18px;">No statistics are faked or polled. Links above go to live GitHub information. Contributions follow the project's contributing guidelines and DCO sign-off (<code>git commit -s</code>).</p>
+    </div>
+  </section>
+</BaseLayout>

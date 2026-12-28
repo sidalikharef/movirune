@@ -1,0 +1,9 @@
+name: Device compatibility
+description: Model, OS, firmware, remote keys and observed behavior
+body:
+  - type: textarea
+    attributes:
+      label: Model, OS, firmware, remote keys and observed behavior
+      description: Exclude private URLs and secrets. Report vulnerabilities privately through GitHub Security.
+    validations:
+      required: true

@@ -1,0 +1,34 @@
+name: movirune-website-prod
+services:
+  website:
+    build:
+      context: ../..
+      dockerfile: apps/website/Dockerfile
+      args:
+        SITE_URL: ${SITE_URL:-https://movirune.sidalikharef.cc}
+        DISCORD_INVITE: ${DISCORD_INVITE:-}
+    image: movirune-website-prod:${VERSION:-latest}
+    ports:
+      - "127.0.0.1:17650:8080"
+    mem_limit: 128m
+    cpus: "0.50"
+    security_opt:
+      - no-new-privileges:true
+    user: "101:101"
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

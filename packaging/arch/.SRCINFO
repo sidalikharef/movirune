@@ -1,0 +1,22 @@
+pkgbase = movirune
+	pkgdesc = Cinematic desktop media player and discovery app
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://movirune.sidalikharef.cc
+	arch = x86_64
+	license = GPL-3.0-or-later
+	depends = mpv
+	depends = webkit2gtk-4.1
+	depends = zenity
+	depends = ffmpeg
+	depends = libsecret
+	makedepends = cargo
+	makedepends = rust
+	makedepends = pnpm
+	makedepends = nodejs
+	makedepends = npm
+	makedepends = git
+	source = movirune-0.1.0.tar.gz::https://github.com/sidalikharef/movirune/archive/refs/tags/v0.1.0.tar.gz
+	sha256sums = SKIP
+
+pkgname = movirune

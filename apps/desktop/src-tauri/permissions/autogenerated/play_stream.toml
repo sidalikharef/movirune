@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-play-stream"
+description = "Enables the play_stream command without any pre-configured scope."
+commands.allow = ["play_stream"]
+
+[[permission]]
+identifier = "deny-play-stream"
+description = "Denies the play_stream command without any pre-configured scope."
+commands.deny = ["play_stream"]

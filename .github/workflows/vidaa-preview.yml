@@ -1,0 +1,102 @@
+name: VIDAA TV preview
+on:
+  push:
+    branches: [develop, main]
+    paths:
+      - 'apps/vidaa/**'
+      - 'packages/ui/**'
+      - 'packages/tv-navigation/**'
+      - 'packages/player/**'
+      - 'packages/api-client/**'
+      - 'packages/types/**'
+      - 'tests/vidaa*'
+      - 'docs/platforms/vidaa.md'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'tsconfig.json'
+      - 'eslint.config.*'
+      - '.github/workflows/vidaa-preview.yml'
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - 'apps/vidaa/**'
+      - 'packages/ui/**'
+      - 'packages/tv-navigation/**'
+      - 'packages/player/**'
+      - 'packages/api-client/**'
+      - 'packages/types/**'
+      - 'tests/vidaa*'
+      - 'docs/platforms/vidaa.md'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'tsconfig.json'
+      - 'eslint.config.*'
+      - '.github/workflows/vidaa-preview.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VITE_VIDAA_API_ORIGIN: https://movirune-server.sidalikharef.cc
+      VITE_VIDAA_MEDIA_ORIGIN: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+      - run: npm install -g pnpm@10.33.0
+      - run: pnpm install --frozen-lockfile
+      - name: Validate VIDAA source
+        run: |
+          pnpm exec eslint apps/vidaa/src
+          pnpm exec tsc --noEmit
+          node --import tsx --test tests/vidaa-source.test.ts
+      - name: Build modern and legacy TV assets
+        run: |
+          set -euo pipefail
+          pnpm --filter @movirune/vidaa build
+          grep -Fq 'Chrome >= 53' apps/vidaa/vite.config.ts
+          test -s apps/vidaa/dist/index.html
+          find apps/vidaa/dist/assets -type f -name 'index-legacy-*.js' -size +0c | grep .
+          find apps/vidaa/dist/assets -type f -name 'polyfills-legacy-*.js' -size +0c | grep .
+          grep -q 'nomodule' apps/vidaa/dist/index.html
+      - name: Install browser and local fixture tooling
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+      - name: Exercise intercepted TV login and remote navigation
+        run: node tests/vidaa-app.mjs
+      - name: Exercise local silent MP4 playback and resume
+        run: |
+          set -euo pipefail
+          export MOVIRUNE_TEST_MP4="$RUNNER_TEMP/movirune-vidaa-fixture.mp4"
+          ffmpeg -nostdin -v error -f lavfi -i color=c=indigo:size=640x360:duration=5 -c:v libx264 -pix_fmt yuv420p -an -movflags +faststart "$MOVIRUNE_TEST_MP4"
+          node tests/vidaa.mjs
+      - name: Package tested static preview
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vidaa-preview"
+          tar -czf "$RUNNER_TEMP/vidaa-preview/movirune-vidaa-static.tar.gz" -C apps/vidaa/dist .
+          (
+            cd "$RUNNER_TEMP/vidaa-preview"
+            sha256sum movirune-vidaa-static.tar.gz > SHA256SUMS
+            printf 'source_commit=%s\napi_origin=%s\nmedia_origin=disabled\n' "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" "$VITE_VIDAA_API_ORIGIN" > BUILD-INFO.txt
+          )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: movirune-vidaa-static-preview
+          path: ${{ runner.temp }}/vidaa-preview/
+          if-no-files-found: error
+          retention-days: 14

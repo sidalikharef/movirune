@@ -1,0 +1,9 @@
+name: Translation
+description: Locale, source label, proposed translation and context
+body:
+  - type: textarea
+    attributes:
+      label: Locale, source label, proposed translation and context
+      description: Exclude private URLs and secrets. Report vulnerabilities privately through GitHub Security.
+    validations:
+      required: true

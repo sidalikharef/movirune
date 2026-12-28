@@ -1,0 +1,29 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { site, repo } from "../data";
+---
+<BaseLayout
+  title="Privacy"
+  description="Movirune privacy: no mandatory analytics, no tracking cookies, local browser capability checks, optional series searches via the account server."
+  pathname="/privacy/"
+  image="/og.png"
+>
+  <section class="section">
+    <div class="container">
+      <div class="page-head">
+        <span class="section-label">Privacy</span>
+        <h1 class="section-title">Privacy and control</h1>
+        <p class="section-sub">These clients have no mandatory analytics. The website sets no tracking cookies and runs no external marketing scripts.</p>
+      </div>
+      <ul>
+        <li><strong>No mandatory analytics.</strong> Browser capability checks run locally.</li>
+        <li><strong>No tracking cookies.</strong> This website sets none.</li>
+        <li><strong>Local-first.</strong> Preferences, watchlists and playback state stay on your device by default.</li>
+        <li><strong>Optional series searches.</strong> Query text goes through the account server to TVmaze; web requests expose network information to hosting providers.</li>
+        <li><strong>External links.</strong> GitHub, Discord and other linked services apply their own policies.</li>
+        <li><strong>Reports.</strong> Avoid including personal data, serial numbers, credentials or private media links in public issues.</li>
+      </ul>
+      <p class="small" style="margin-top:18px;">Read the full policy and reporting process in the repository's <a href={repo + "/blob/develop/SECURITY.md"} target="_blank" rel="noopener">SECURITY.md ↗</a>.</p>
+    </div>
+  </section>
+</BaseLayout>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-p2p-stop"
+description = "Enables the p2p_stop command without any pre-configured scope."
+commands.allow = ["p2p_stop"]
+
+[[permission]]
+identifier = "deny-p2p-stop"
+description = "Denies the p2p_stop command without any pre-configured scope."
+commands.deny = ["p2p_stop"]

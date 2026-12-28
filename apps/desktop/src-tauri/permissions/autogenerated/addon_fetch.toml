@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-addon-fetch"
+description = "Enables the addon_fetch command without any pre-configured scope."
+commands.allow = ["addon_fetch"]
+
+[[permission]]
+identifier = "deny-addon-fetch"
+description = "Denies the addon_fetch command without any pre-configured scope."
+commands.deny = ["addon_fetch"]

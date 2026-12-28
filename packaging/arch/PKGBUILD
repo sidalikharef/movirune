@@ -1,0 +1,47 @@
+# Maintainer: Sid-Ali Kharef <sidalikharef@gmail.com>
+pkgname=movirune
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Cinematic desktop media player and discovery app"
+arch=('x86_64')
+url="https://movirune.sidalikharef.cc"
+license=('GPL-3.0-or-later')
+depends=('mpv' 'webkit2gtk-4.1' 'zenity' 'ffmpeg' 'libsecret')
+makedepends=('cargo' 'rust' 'pnpm' 'nodejs' 'npm' 'git')
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/sidalikharef/movirune/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP') # Replace with release tarball SHA256 before publishing.
+
+prepare() {
+  cd "$srcdir/movirune-$pkgver"
+  pnpm install --frozen-lockfile
+}
+
+build() {
+  cd "$srcdir/movirune-$pkgver"
+  pnpm --filter @movirune/desktop build
+  export MOVIRUNE_ALPHA_ACCOUNT_ORIGIN="${MOVIRUNE_ALPHA_ACCOUNT_ORIGIN:-https://movirune-server.sidalikharef.cc}"
+  cargo build --locked --release -p movirune-desktop --features custom-protocol
+}
+
+package() {
+  cd "$srcdir/movirune-$pkgver"
+  install -Dm755 target/release/movirune-desktop "$pkgdir/usr/bin/movirune-desktop"
+  install -Dm644 assets/branding/icon-256.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/org.movirune.desktop.png"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 crates/movirune-mpv/resources/uosc/LICENSE.LGPL "$pkgdir/usr/share/licenses/$pkgname/uosc/LICENSE.LGPL"
+  install -Dm644 crates/movirune-mpv/resources/uosc/LICENSE-MaterialIcons.txt "$pkgdir/usr/share/licenses/$pkgname/uosc/LICENSE-MaterialIcons.txt"
+  install -Dm644 crates/movirune-mpv/resources/uosc/NOTICE.md "$pkgdir/usr/share/licenses/$pkgname/uosc/NOTICE.md"
+  install -Dm644 apps/desktop/src-tauri/player-ui/NOTICE.md "$pkgdir/usr/share/licenses/$pkgname/player-ui/NOTICE.md"
+  install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/org.movirune.desktop.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Movirune
+Comment=Browse and play personal media
+Exec=movirune-desktop
+Icon=org.movirune.desktop
+Terminal=false
+Categories=AudioVideo;Video;Player;
+StartupWMClass=movirune-desktop
+DESKTOP
+}

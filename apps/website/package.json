@@ -1,0 +1,18 @@
+{
+  "name": "@movirune/website",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "dev": "node prepare.mjs && astro dev",
+    "build": "node prepare.mjs && astro build"
+  },
+  "dependencies": {
+    "@movirune/ui": "workspace:*"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^22",
+    "astro": "^7.5.2",
+    "tailwindcss": "^4"
+  }
+}

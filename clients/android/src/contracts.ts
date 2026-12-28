@@ -1,0 +1,14 @@
+export type Profile={id:string;name:string;avatar:string;locked:boolean;max_age:number;system_kind?:""|"kids"};
+export type Chapter={Name:string;Overview:string;Season:number;Number:number;ID:number;Runtime:number;Still?:string;Poster?:string;Date?:string;EpisodeCount?:number};
+export type Media={id:string;Name:string;OriginalTitle?:string|null;Date:string;Language:string;Overview:string;Rating:number|null;Runtime:number;Poster:string;Backdrop:string;Genres:string[]|null;Cast?:{Name:string;Role:string}[]|null;Seasons:Chapter[]|null;Episodes:Chapter[]|null};
+export type Results={Items:Media[];More:boolean};
+export type Browse={kind:"movie"|"tv";feed:"popular"|"trending"|"recent"|"upcoming"|"search"|"details";page:number;query?:string;id?:number;season?:number;language?:string};
+export type Progress={position:number;duration:number;completed:boolean;series?:string};
+export type Entry={item:string;kind:string;value:Progress|null|boolean|object;revision:number;updated:string};
+export type Page={cursor:number;more:boolean;entries:Entry[]};
+export type PlaybackTarget={item:string;series?:string;title:string;progress?:Progress;base:number};
+export function mediaIdentity(id:string){const m=/^tmdb:(movie|tv):([1-9]\d{0,9})(?::s(\d{1,3}):e([1-9]\d{0,3}))?$/.exec(id);if(!m||Number(m[2])>2147483647||(m[1]==="movie"&&m[3]!==undefined))return null;return{kind:m[1] as "movie"|"tv",id:Number(m[2]),season:m[3]===undefined?undefined:Number(m[3]),episode:m[4]===undefined?undefined:Number(m[4]),parent:"tmdb:"+m[1]+":"+m[2]};}
+export function art(path:string|undefined,size:"w342"|"w780"="w342"){return path&&/^\/[A-Za-z0-9_-]{1,100}\.(jpg|png)$/.test(path)?"https://image.tmdb.org/t/p/"+size+path:undefined;}
+export function isProgress(value:unknown):value is Progress{if(!value||typeof value!=="object")return false;const v=value as Progress;return Number.isSafeInteger(v.position)&&Number.isSafeInteger(v.duration)&&v.position>=0&&v.duration>0&&v.position<=v.duration&&typeof v.completed==="boolean";}
+export function safeOrigin(value:string,allowDevHttp=false){const url=new URL(value);if(value!==url.origin||url.username||url.password||!(url.protocol==="https:"||(allowDevHttp&&url.protocol==="http:"&&["127.0.0.1","10.0.2.2","localhost"].includes(url.hostname))))throw new Error("Set a trusted bare HTTPS API origin.");return url.origin;}
+export function authorizedMedia(value:string,origin:string,confirmed:boolean,kids:boolean){if(!confirmed||kids||!origin)throw new Error("Playback requires an adult profile and an explicitly authorized media origin.");const allowed=safeOrigin(origin);const url=new URL(value.trim());if(url.protocol!=="https:"||url.origin!==allowed||url.username||url.password||url.hash||!/^\/[^?#]*\.mp4$/i.test(url.pathname))throw new Error("Only direct HTTPS MP4 files on the configured media origin are supported.");return url.href;}

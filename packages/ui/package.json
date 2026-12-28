@@ -1,0 +1,10 @@
+{
+  "name": "@movirune/ui",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "exports": "./index.tsx",
+  "peerDependencies": {
+    "react": "^18"
+  }
+}

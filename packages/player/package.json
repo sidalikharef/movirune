@@ -1,0 +1,7 @@
+{
+  "name": "@movirune/player",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "exports": "./index.ts"
+}
