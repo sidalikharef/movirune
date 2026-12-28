@@ -12,6 +12,7 @@ import {enabledProviderInfo,mobileSources,streamQuery,type MobileSource,type Pro
 import {AccountPage,AboutPage,Avatar,BackControl} from "./src/ProfileScreens";
 import {DetailScreen} from "./src/DetailScreen";
 import {initialSeason} from "./src/episodes";
+import {openPeerDiagnostic,peerAvailable} from "./src/nativePeer";
 
 const colors={bg:"#07070c",surface:"#12131a",raised:"#1a1c26",ink:"#f5f3ff",muted:"#a8a6b8",brand:"#8b5cf6",accent:"#6366f1",line:"#ffffff1a",error:"#fda4af"};
 const apiOrigin=process.env.EXPO_PUBLIC_MOVIRUNE_API_ORIGIN||"https://movirune-server.sidalikharef.cc";
@@ -59,12 +60,12 @@ function Main(){
  const [episodeLoading,setEpisodeLoading]=useState(false),[episodeError,setEpisodeError]=useState("");
  const [accountView,setAccountView]=useState<"profile"|"about"|null>(null);
  const [source,setSource]=useState<PlaybackTarget|null>(null),[playing,setPlaying]=useState<{target:PlaybackTarget;url:string}|null>(null);
- const [demo,setDemo]=useState(false),[checkpointPending,setCheckpointPending]=useState(false);
+ const [demo,setDemo]=useState(false),[peerTest,setPeerTest]=useState(false),[checkpointPending,setCheckpointPending]=useState(false);
  const checkpointAbort=useRef<AbortController|null>(null);
  const closeSources=()=>{checkpointAbort.current?.abort();checkpointAbort.current=null;setCheckpointPending(false);setSource(null);};
  const detailGeneration=useRef(0),actionLock=useRef(false),detailAbort=useRef<AbortController|null>(null);
  const closeDetail=()=>{detailAbort.current?.abort();detailGeneration.current++;setDetail(null);setDetailLoading(false);setEpisodeLoading(false);};
- const resetView=()=>{closeDetail();setAccountView(null);setSeason(null);setEpisodes([]);closeSources();setPlaying(null);setDemo(false);setDetailError("");setEpisodeError("");setTab("Home");};
+ const resetView=()=>{closeDetail();setAccountView(null);setSeason(null);setEpisodes([]);closeSources();setPlaying(null);setDemo(false);setPeerTest(false);setDetailError("");setEpisodeError("");setTab("Home");};
  const loadProfiles=async()=>{const data=await client.profiles();if(!Array.isArray(data))throw new Error("Invalid profile response.");setProfiles(data);setStage("profiles");};
  useEffect(()=>{let live=true;(async()=>{try{const restored=await client.restore();if(!live)return;if(restored)await loadProfiles();else {let seen:string|null=null;try{seen=await SecureStore.getItemAsync("movirune.intro.seen.v1");}catch{}if(live)setStage(seen?"login":"intro");}}catch{if(live){setError("Saved session could not be restored.");setStage("login");}}})();return()=>{live=false;};},[client]);
  const finishIntro=()=>{setStage("login");void SecureStore.setItemAsync("movirune.intro.seen.v1","1").catch(()=>{});};
@@ -118,6 +119,7 @@ function Main(){
  }
  function resumeEntry(entry:Entry,title?:string){const id=mediaIdentity(entry.item);if(!id||!profile||profile.system_kind==="kids")return;const label=id.kind==="movie"?"Movie":"Series";preparePlayback(entry.item,(title||label+" "+id.id)+(id.episode?" · S"+id.season+" E"+id.episode:""),id.kind==="tv"?id.parent:undefined,undefined,entry);}
  useEffect(()=>{const sub=BackHandler.addEventListener("hardwareBackPress",()=>{
+   if(peerTest){setPeerTest(false);return true;}
    if(demo){setDemo(false);return true;}
    if(accountView){setAccountView(accountView==="about"?"profile":null);return true;}
    if(stage==="intro"){finishIntro();return true;}
@@ -127,22 +129,23 @@ function Main(){
    if(stage==="catalog"&&tab!=="Home"){setTab("Home");return true;}
    if(stage==="profiles"&&pendingProfile){setPendingProfile(null);setPin("");return true;}
    return false;
- });return()=>sub.remove();},[playing,source,detail,stage,tab,pendingProfile,accountView,demo]);
+ });return()=>sub.remove();},[playing,source,detail,stage,tab,pendingProfile,accountView,demo,peerTest]);
  if(stage==="startup")return <Shell><SplashScreen/></Shell>;
  if(stage==="intro")return <Shell><IntroScreens done={finishIntro}/></Shell>;
  if(stage==="login")return <Shell><LoginScreen email={email} password={password} remember={remember} busy={busy} error={error} setEmail={setEmail} setPassword={setPassword} setRemember={setRemember} signIn={signIn} showIntro={()=>setStage("intro")}/></Shell>;
  if(stage==="profiles")return <Shell><View style={styles.catalogArea}><CinemaBackground/><ScrollView contentContainerStyle={styles.form}><Brand/><Text style={styles.eyebrow}>WELCOME BACK</Text><Heading title="Who’s watching?" caption="Choose your profile to enter your cinema."/><Message message={error}/>{!pendingProfile&&<View style={styles.profileGrid}>{profiles.map(p=><Pressable key={p.id} accessibilityRole="button" onPress={()=>void act(()=>enter(p))} disabled={busy} style={styles.profileTile}><Avatar profile={p} size={68}/><Text numberOfLines={1} style={styles.cardTitle}>{p.name}</Text><Text style={styles.small}>{p.system_kind==="kids"?"Kids · protected":p.locked?"PIN required":"Personal profile"}</Text></Pressable>)}</View>}{pendingProfile&&<View style={styles.panel}><Avatar profile={pendingProfile} size={64}/><Heading title={"Unlock "+pendingProfile.name} caption="This profile is protected by its desktop PIN."/><TextInput accessibilityLabel="Profile PIN" placeholder="PIN" placeholderTextColor={colors.muted} keyboardType="number-pad" secureTextEntry autoFocus maxLength={10} value={pin} onChangeText={setPin} style={styles.input}/><Button title="Unlock" disabled={busy||!/^\d{4,10}$/.test(pin)} onPress={()=>void act(()=>enter(pendingProfile,pin))}/><Button title="Cancel" secondary onPress={()=>{setPendingProfile(null);setPin("");}}/></View>}<Button title="Sign out" secondary disabled={busy} onPress={()=>void act(signOut)}/></ScrollView></View></Shell>;
  if(!profile)return <Shell><View style={styles.center}><Text style={styles.muted}>Profile not selected</Text><Button title="Choose profile" onPress={()=>setStage("profiles")}/></View></Shell>;
+ if(peerTest)return <Shell><PeerDiagnostic close={()=>setPeerTest(false)}/></Shell>;
  if(demo)return <Shell><Playback key="builtin-test" url={require("./assets/demo/player-test.mp4")} target={{item:"local-player-test",title:"Built-in playback test"}} demo close={()=>setDemo(false)} changeSource={()=>setDemo(false)}/></Shell>;
  if(playing)return <Shell><Playback key={playing.target.item} url={playing.url} target={playing.target} save={(progress,key,base)=>client.sync(profile.id,playing.target.item,base,progress,key)} changeSource={()=>setPlaying(null)} close={()=>{setPlaying(null);closeSources();closeDetail();setTab("Library");}}/></Shell>;
- if(source)return <Shell><SourceScreen client={client} profile={profile} target={source} back={closeSources} checkpointPending={checkpointPending} testPlayer={()=>setDemo(true)} start={url=>{if(!checkpointPending)setPlaying({url,target:source});}}/></Shell>;
+ if(source)return <Shell><SourceScreen client={client} profile={profile} target={source} back={closeSources} checkpointPending={checkpointPending} testPlayer={()=>setDemo(true)} testPeer={()=>setPeerTest(true)} start={url=>{if(!checkpointPending)setPlaying({url,target:source});}}/></Shell>;
  return <Shell><View style={styles.top}><Pressable accessibilityRole="button" accessibilityLabel="Open account page" onPress={()=>setAccountView("profile")}><Brand/></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Open profile and account" onPress={()=>setAccountView("profile")}><Avatar profile={profile} size={44}/></Pressable></View><Message message={error}/>
  <View style={styles.catalogArea}>
   <View style={styles.catalogArea} pointerEvents={detail||accountView?"none":"auto"} accessibilityElementsHidden={!!detail||!!accountView} importantForAccessibility={detail||accountView?"no-hide-descendants":"auto"}>
    {tab==="Library"?<Library key={profile.id} client={client} profile={profile} resume={(e,title)=>void resumeEntry(e,title)}/>:tab==="TV"?<LiveTV/>:<Catalog key={profile.id+tab} client={client} profile={profile} search={tab==="Search"} fixedCategory={tab==="Movies"?"movies":tab==="Series"?"series":tab==="Anime"?"anime":undefined} open={m=>void openDetails(m)}/>}
   </View>
   {detail&&<View style={styles.detailOverlay} pointerEvents={accountView?"none":"auto"} accessibilityElementsHidden={!!accountView} importantForAccessibility={accountView?"no-hide-descendants":"auto"}><DetailScreen key={detail.id} media={detail} kids={profile.system_kind==="kids"} loading={detailLoading} busy={busy} episodeLoading={episodeLoading} error={detailError} episodeError={episodeError} season={season} episodes={episodes} back={closeDetail} chooseSeason={n=>void openSeason(n)} watch={ep=>void (ep?preparePlayback(detail.id+":s"+ep.Season+":e"+ep.Number,detail.Name+" · S"+ep.Season+" E"+ep.Number,detail.id,detail.IMDB):preparePlayback(detail.id,detail.Name,undefined,detail.IMDB))}/></View>}
-  {accountView&&<View style={styles.detailOverlay}>{accountView==="about"?<AboutPage back={()=>setAccountView("profile")} testPlayer={()=>setDemo(true)}/>:<AccountPage profile={profile} busy={busy} back={()=>setAccountView(null)} change={backToProfiles} signOut={()=>Alert.alert("Disconnect from Movirune?","Sign out of this device. Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void act(signOut)}])} about={()=>setAccountView("about")}/>}</View>}
+  {accountView&&<View style={styles.detailOverlay}>{accountView==="about"?<AboutPage back={()=>setAccountView("profile")} testPlayer={()=>setDemo(true)} testPeer={()=>setPeerTest(true)} peerAvailable={peerAvailable}/>:<AccountPage profile={profile} busy={busy} back={()=>setAccountView(null)} change={backToProfiles} signOut={()=>Alert.alert("Disconnect from Movirune?","Sign out of this device. Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void act(signOut)}])} about={()=>setAccountView("about")}/>}</View>}
  </View>
  {!detail&&!accountView&&<BottomNav selected={tab} choose={setTab} kids={profile.system_kind==="kids"}/>}
 
@@ -249,7 +252,7 @@ function Library({client,profile,resume}:{client:Client;profile:Profile;resume:(
  ListHeaderComponent={<View style={styles.catalogHeader}><Text style={styles.eyebrow}>YOUR LIBRARY</Text><Heading title="Continue watching" caption="Pick up exactly where your last session left off."/><Message message={error}/>{profile.system_kind==="kids"&&<Text style={styles.muted}>Playback history is protected in Kids mode.</Text>}</View>}
  ListFooterComponent={<View style={styles.catalogFooter}>{loading&&<LoadingState message="Loading your cinema…"/>}{!loading&&!entries.length&&profile.system_kind!=="kids"&&!error&&<View style={styles.panel}><Text style={styles.cardTitle}>Your next story starts here.</Text><Text style={styles.muted}>Start watching a title to see its progress on this device.</Text></View>}{more&&<Button title="Load more" secondary disabled={loading} onPress={()=>setCursor(next)}/>}<Button title="Refresh library" secondary disabled={loading} onPress={()=>{setCursor(0);setRetry(x=>x+1);}}/></View>}/>;
 }
-function SourceScreen({client,profile,target,back,start,checkpointPending,testPlayer}:{client:Client;profile:Profile;target:PlaybackTarget;back:()=>void;start:(url:string)=>void;checkpointPending:boolean;testPlayer:()=>void}){
+function SourceScreen({client,profile,target,back,start,checkpointPending,testPlayer,testPeer}:{client:Client;profile:Profile;target:PlaybackTarget;back:()=>void;start:(url:string)=>void;checkpointPending:boolean;testPlayer:()=>void;testPeer:()=>void}){
   const [providers,setProviders]=useState<ProviderInfo[]>([]),[sources,setSources]=useState<MobileSource[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState(""),[retry,setRetry]=useState(0);
   useEffect(()=>{
     const controller=new AbortController();let live=true;
@@ -298,11 +301,27 @@ function SourceScreen({client,profile,target,back,start,checkpointPending,testPl
     {providers.filter(p=>p.desktopConfigRequired||p.desktopOnlyPlatform).map(provider=><View key={provider.name} style={styles.panel}><Text style={styles.cardTitle}>{provider.name}</Text><Text style={styles.muted}>{provider.desktopConfigRequired?"This provider requires local desktop configuration.":"The provider only declares support for other platforms."}</Text></View>)}
     {unavailable.length>0&&<View style={styles.catalogHeader}><Text style={styles.sectionTitle}>Desktop-only results · {unavailable.length}</Text>{unavailable.map(source=><View key={source.key} style={styles.panel}><Text style={styles.cardTitle}>{source.name}</Text><Text style={styles.small}>{source.provider}</Text>{!!source.detail&&<Text numberOfLines={2} style={styles.muted}>{source.detail}</Text>}<Text style={styles.small}>{source.reason}</Text></View>)}</View>}
     {!loading&&<Button title="Refresh sources" secondary onPress={()=>setRetry(x=>x+1)}/>}
-    <View style={styles.panel}><Text style={styles.cardTitle}>Test this device’s player</Text><Text style={styles.muted}>An original 12-second silent sample is included in Movirune. It works offline and does not play this title or modify your library.</Text><Button title="Play built-in sample" secondary onPress={testPlayer}/></View>
+    <View style={styles.panel}><Text style={styles.cardTitle}>Test this device’s player</Text><Text style={styles.muted}>An original 12-second silent sample is included in Movirune. It works offline and does not play this title or modify your library.</Text><Button title="Play built-in sample" secondary onPress={testPlayer}/><Button title={peerAvailable?"Test native peer transport":"Native peer test · standalone build"} secondary onPress={testPeer}/></View>
   </ScrollView>;
 
 }
-function Playback({url,target,save,changeSource,close,demo=false}:{url:string|number;target:PlaybackTarget;save?:(p:{position:number;duration:number;completed:boolean;series?:string},key:string,base:number)=>Promise<{revisions:number[]}>;changeSource:()=>void;close:()=>void;demo?:boolean}){
+function PeerDiagnostic({close}:{close:()=>void}){
+ const [url,setURL]=useState<string|null>(null),[error,setError]=useState("");
+ const closeRef=useRef(close);closeRef.current=close;
+ useEffect(()=>{
+   if(!peerAvailable){setError("Install the standalone Movirune development build to test the embedded peer engine. Expo Go does not contain it.");return;}
+   let live=true;
+   const lease=openPeerDiagnostic();
+   const sub=AppState.addEventListener("change",state=>{if(state!=="active")closeRef.current();});
+   void lease.ready.then(value=>{if(live)setURL(value);}).catch(()=>{if(live)setError("The native peer test could not start. Try again in the standalone build.");});
+   return()=>{live=false;sub.remove();lease.close();};
+ },[]);
+ if(url)return <Playback url={url} target={{item:"native-peer-test",title:"Native peer transport test"}} demo peerDemo close={close} changeSource={close}/>;
+ return <View style={[styles.body,styles.center]}><BackControl back={close}/><Heading title="Native peer transport" caption="The embedded Rust engine transfers our original sample over a private, on-device BitTorrent connection. No external provider or other installation."/>
+ {error?<Message message={error}/>:<LoadingState message="Starting native peer transport…"/>}
+ <Button title="Close" secondary onPress={close}/></View>;
+}
+function Playback({url,target,save,changeSource,close,demo=false,peerDemo=false}:{url:string|number;target:PlaybackTarget;save?:(p:{position:number;duration:number;completed:boolean;series?:string},key:string,base:number)=>Promise<{revisions:number[]}>;changeSource:()=>void;close:()=>void;demo?:boolean;peerDemo?:boolean}){
  const player=useVideoPlayer(typeof url==="number"?url:{uri:url,contentType:"progressive"},p=>{p.loop=false;p.play();});
  const [error,setError]=useState(""),[saving,setSaving]=useState(false),[ready,setReady]=useState(false),[status,setStatus]=useState("loading");
  const restored=useRef(false),pending=useRef<{key:string;progress:{position:number;duration:number;completed:boolean;series?:string}}|null>(null);
@@ -313,7 +332,7 @@ function Playback({url,target,save,changeSource,close,demo=false}:{url:string|nu
  const goSources=()=>{if(saving)return;player.pause();if(ready&&player.currentTime>(target.progress?.position||0)+5){Alert.alert("Change source?","This will discard this session’s unsaved progress.",[{text:"Stay",style:"cancel"},{text:"Change source",onPress:changeSource}]);}else changeSource();};
  return <ScrollView contentContainerStyle={styles.playerBody}>
   <BackControl back={demo?close:goSources} label={demo?"Back":"Sources"}/>
-  <Text style={styles.eyebrow}>{demo?"LOCAL DIAGNOSTIC · NO NETWORK":"NOW PLAYING"}</Text><Text style={styles.sourceTitle}>{target.title}</Text>
+  <Text style={styles.eyebrow}>{demo?(peerDemo?"NATIVE PEER DIAGNOSTIC · DEVICE ONLY":"LOCAL DIAGNOSTIC · NO NETWORK"):"NOW PLAYING"}</Text><Text style={styles.sourceTitle}>{target.title}</Text>
   <View style={styles.playerFrame}><VideoView player={player} style={styles.playerVideo} nativeControls contentFit="contain" fullscreenOptions={{enable:true}}/>
    {status==="loading"&&<View pointerEvents="none" style={styles.playerLoading}><ActivityIndicator color="#c4b5fd" size="large"/><Text style={styles.muted}>Preparing playback…</Text></View>}
   </View>
@@ -324,7 +343,7 @@ function Playback({url,target,save,changeSource,close,demo=false}:{url:string|nu
   {!demo&&<Button title="Change source" secondary disabled={saving} onPress={goSources}/>}
   {demo&&<Button title="Replay sample" secondary disabled={!ready} onPress={()=>{player.currentTime=0;player.play();}}/>}
   <Button title={demo?"Close test":"Close without saving"} secondary disabled={saving} onPress={()=>{player.pause();close();}}/>
-  <Text style={styles.small}>{demo?"Original silent H.264 sample · 640 × 360 · 12 seconds":"Native player controls · Fullscreen · Resume checkpoint"}</Text>
+  <Text style={styles.small}>{demo?(peerDemo?"Verified torrent pieces · Local HTTP range stream · No history writes":"Original silent H.264 sample · 640 × 360 · 12 seconds"):"Native player controls · Fullscreen · Resume checkpoint"}</Text>
  </ScrollView>;
 }
 export default function App(){try{safeOrigin(apiOrigin,__DEV__&&process.env.EXPO_PUBLIC_MOVIRUNE_DEV_HTTP==="1");}catch{return <SafeAreaProvider><Shell><View style={styles.center}><Brand/><Text style={styles.error}>Invalid trusted API origin configuration.</Text></View></Shell></SafeAreaProvider>;}return <SafeAreaProvider><Main/></SafeAreaProvider>;}

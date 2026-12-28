@@ -34,7 +34,8 @@
           "resizeMode": "contain",
           "backgroundColor": "#07070c"
         }
-      ]
+      ],
+      "./modules/movirune-transport/withLoopback"
     ],
     "platforms": [
       "android",

@@ -3108,6 +3108,18 @@ name = "movirune-metadata"
 version = "0.1.0"
 
 [[package]]
+name = "movirune-mobile-transport"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "jni 0.21.1",
+ "librqbit",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "movirune-mpv"
 version = "0.1.0"
 dependencies = [
