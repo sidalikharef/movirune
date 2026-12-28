@@ -9,7 +9,7 @@ const mark=require("../assets/icon.png");
 /** One compositor-driven ambient animation; no timer-driven React renders,
  * no network artwork, no artificial startup delay. Stop on background and
  * honor the OS reduced-motion setting. */
-export function CinemaBackground(){
+export function CinemaBackground({enabled=true}:{enabled?:boolean}){
   const phase=useRef(new Animated.Value(0)).current;
   const [allowed,setAllowed]=useState(false);
   const [active,setActive]=useState(AppState.currentState==="active");
@@ -21,14 +21,14 @@ export function CinemaBackground(){
     return()=>{live=false;reduce.remove();app.remove();};
   },[]);
   useEffect(()=>{
-    if(!allowed||!active){phase.setValue(0);return;}
+    if(!enabled||!allowed||!active){phase.setValue(0);return;}
     const loop=Animated.loop(Animated.sequence([
       Animated.timing(phase,{toValue:1,duration:5200,easing:Easing.inOut(Easing.sin),useNativeDriver:true,isInteraction:false}),
       Animated.timing(phase,{toValue:0,duration:5200,easing:Easing.inOut(Easing.sin),useNativeDriver:true,isInteraction:false})
     ]));
     loop.start();
     return()=>{loop.stop();phase.stopAnimation();phase.setValue(0);};
-  },[phase,allowed,active]);
+  },[phase,allowed,active,enabled]);
   const drift=phase.interpolate({inputRange:[0,1],outputRange:[-24,24]});
   const lift=phase.interpolate({inputRange:[0,1],outputRange:[-12,25]});
   const shift=phase.interpolate({inputRange:[0,1],outputRange:[22,-22]});

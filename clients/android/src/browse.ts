@@ -49,3 +49,39 @@ export function appendUnique(old: Media[], next: Media[]): Media[] {
     return true;
   }));
 }
+
+/** Short-lived in-memory snapshots keep recent tabs responsive without
+ * retaining an entire catalogue or persisting profile data to disk. */
+export interface CatalogueSnapshot {
+  category: Category;
+  query: string;
+  page: number;
+  items: Media[];
+  more: boolean;
+  offset: number;
+  savedAt: number;
+}
+export class CatalogueCache {
+  private readonly entries = new Map<string, CatalogueSnapshot>();
+  constructor(private readonly capacity = 3, private readonly ttl = 120_000, private readonly maxItems = 120) {}
+  read(key: string, now = Date.now()): CatalogueSnapshot | undefined {
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    this.entries.delete(key);
+    if (now - entry.savedAt >= this.ttl) return;
+    this.entries.set(key, entry);
+    return entry;
+  }
+  save(key: string, entry: CatalogueSnapshot) {
+    this.entries.delete(key);
+    if (entry.items.length > this.maxItems) return;
+    this.entries.set(key, {...entry});
+    while (this.entries.size > this.capacity) this.entries.delete(this.entries.keys().next().value!);
+  }
+  scroll(key: string, offset: number) {
+    const entry = this.entries.get(key);
+    if (entry && Number.isFinite(offset)) entry.offset = Math.max(0, offset);
+  }
+  discard(key: string) { this.entries.delete(key); }
+  clear() { this.entries.clear(); }
+}

@@ -266,3 +266,37 @@ Android Hermes 1,663,685 bytes vs baseline 1,594,988 (+4.31% raw), gzip
 avatar/brand assets are local. Device startup/idle CPU/process-tree RAM/FPS
 and actual account playback remain unmeasured. Expo Go's own developer
 overlay is not a Movirune screen. No backend or dependency change.
+
+### Mobile browsing polish
+
+Search now keeps the field and category filters fixed above the virtualized
+results, with a lightweight native-driver ambient background only on the
+empty, unfocused search screen. The animation stops for app backgrounding,
+reduced motion, typing, results and overlays. No additional artwork or
+dependency is introduced. Poster cells are memoized with a stable open-title
+callback and immediate press feedback.
+
+Up to three recently visited catalogue tabs keep successful results in
+memory for two minutes (120 titles maximum per tab), including the chosen
+category, search query, page and best-effort scroll offset. Returning to a
+cached first page avoids its one or two discovery requests; changing the
+query/category or refreshing invalidates the snapshot. Switching profile or
+signing out clears all snapshots. Nothing is persisted or cached across
+accounts. Search page-one debounce remains 260 ms; later pages have no
+extra debounce. All metadata still uses the existing profile-scoped API.
+
+Validation on Linux x86_64 cloud (Node 24.24.0, npm 11.21.3):
+`npm ci --no-audit --no-fund`, `npm run typecheck`, `npm test` (22 passed),
+`npm run export:android`, and `npm run export:ios`. Hermes output measured
+with `wc -c <bundle>` and `gzip -c <bundle> | wc -c` (default compression).
+Android baseline at 6afdc59: 1,673,581 raw / 764,261 gzip bytes;
+updated: 1,678,907 raw / 767,084 gzip bytes (+0.32% / +0.37%).
+Updated iOS: 1,674,226 raw / 763,849 gzip bytes; baseline iOS was not rebuilt
+for this pass. No CSS or new asset bundle. These are JS export sizes, not
+a measured startup, FPS, idle CPU or phone process-tree RAM improvement.
+No physical Android/iOS runner was available; confirm the following on
+device with authorized accounts/metadata before claiming acceptance:
+Search idle animation / OS reduced motion, uninterrupted keyboard entry,
+rapid query cancellation, scroll results, return from another catalogue
+tab, switch profile, resume the original sample player, and check native
+peer diagnostic separately. No production account or media was used.

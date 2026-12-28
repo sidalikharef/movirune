@@ -6,7 +6,7 @@ import * as Crypto from "expo-crypto";
 import {VideoView,useVideoPlayer} from "expo-video";
 import {Client,ApiError} from "./src/api";
 import {art,isProgress,mediaIdentity,safeOrigin,type Entry,type Media,type Profile,type PlaybackTarget,type Chapter} from "./src/contracts";
-import {appendUnique,catalogueRequests,categories,combinePages,type Category} from "./src/browse";
+import {appendUnique,catalogueRequests,categories,combinePages,CatalogueCache,type Category} from "./src/browse";
 import {CinemaBackground,IntroScreens,LoadingState,LoginScreen,SplashScreen} from "./src/AuthScreens";
 import {enabledProviderInfo,mobileSources,streamQuery,type MobileSource,type ProviderInfo} from "./src/sources";
 import {AccountPage,AboutPage,Avatar,BackControl} from "./src/ProfileScreens";
@@ -28,7 +28,7 @@ function Button({title,onPress,disabled=false,secondary=false}:{title:string;onP
 function Brand(){return <View style={styles.brandLockup}><Image source={require("./assets/icon.png")} style={styles.brandMark} accessibilityLabel="Movirune"/><Text style={styles.brandText}>movirune</Text></View>;}
 function Message({message}:{message:string}){return message?<Text accessibilityRole="alert" style={styles.error}>{message}</Text>:null;}
 function Heading({title,caption}:{title:string;caption?:string}){return <View><Text style={styles.heading}>{title}</Text>{!!caption&&<Text style={styles.muted}>{caption}</Text>}</View>;}
-function Poster({media,onPress,width=132}:{media:Media;onPress:()=>void;width?:number}){const uri=art(media.Poster);return <Pressable accessibilityRole="button" accessibilityLabel={"Details for "+media.Name} onPress={onPress} style={{width,gap:7,marginBottom:16}}><View style={[styles.poster,{height:width*1.5}]}>{uri?<Image source={{uri}} resizeMode="cover" fadeDuration={0} style={StyleSheet.absoluteFill}/>:<Text style={styles.muted}>No artwork</Text>}</View><Text numberOfLines={2} style={styles.cardTitle}>{media.Name}</Text><Text style={styles.small}>{media.Date?.slice(0,4)||"—"}{media.Rating!=null?" · ★ "+media.Rating.toFixed(1):""}{media.Anime?" · Anime":""}</Text></Pressable>;}
+const Poster=React.memo(function Poster({media,open,width=132}:{media:Media;open:(media:Media)=>void;width?:number}){const uri=art(media.Poster);return <Pressable accessibilityRole="button" accessibilityLabel={"Details for "+media.Name} onPress={()=>open(media)} style={({pressed})=>[{width,gap:7,marginBottom:16},pressed&&styles.posterPressed]}><View style={[styles.poster,{height:width*1.5}]}>{uri?<Image source={{uri}} resizeMode="cover" fadeDuration={0} style={StyleSheet.absoluteFill}/>:<Text style={styles.muted}>No artwork</Text>}</View><Text numberOfLines={2} style={styles.cardTitle}>{media.Name}</Text><Text style={styles.small}>{media.Date?.slice(0,4)||"—"}{media.Rating!=null?" · ★ "+media.Rating.toFixed(1):""}{media.Anime?" · Anime":""}</Text></Pressable>;});
 function profileAccent(id:string){const palette=["#6d4ac7","#4f46b5","#9b467a","#286775","#8b5a2b"];let n=0;for(const c of id)n=(n*31+c.charCodeAt(0))>>>0;return palette[n%palette.length];}
 type NativeChildren=React.ReactElement|boolean|null|undefined|NativeChildren[];
 function Shell({children}:{children:NativeChildren}){return <SafeAreaView style={styles.safe}><StatusBar barStyle="light-content"/>{children}</SafeAreaView>;}
@@ -62,10 +62,11 @@ function Main(){
  const [source,setSource]=useState<PlaybackTarget|null>(null),[playing,setPlaying]=useState<{target:PlaybackTarget;url:string}|null>(null);
  const [demo,setDemo]=useState(false),[peerTest,setPeerTest]=useState(false),[checkpointPending,setCheckpointPending]=useState(false);
  const checkpointAbort=useRef<AbortController|null>(null);
+ const [catalogueCache]=useState(()=>new CatalogueCache());
  const closeSources=()=>{checkpointAbort.current?.abort();checkpointAbort.current=null;setCheckpointPending(false);setSource(null);};
  const detailGeneration=useRef(0),actionLock=useRef(false),detailAbort=useRef<AbortController|null>(null);
  const closeDetail=()=>{detailAbort.current?.abort();detailGeneration.current++;setDetail(null);setDetailLoading(false);setEpisodeLoading(false);};
- const resetView=()=>{closeDetail();setAccountView(null);setSeason(null);setEpisodes([]);closeSources();setPlaying(null);setDemo(false);setPeerTest(false);setDetailError("");setEpisodeError("");setTab("Home");};
+ const resetView=()=>{catalogueCache.clear();closeDetail();setAccountView(null);setSeason(null);setEpisodes([]);closeSources();setPlaying(null);setDemo(false);setPeerTest(false);setDetailError("");setEpisodeError("");setTab("Home");};
  const loadProfiles=async()=>{const data=await client.profiles();if(!Array.isArray(data))throw new Error("Invalid profile response.");setProfiles(data);setStage("profiles");};
  useEffect(()=>{let live=true;(async()=>{try{const restored=await client.restore();if(!live)return;if(restored)await loadProfiles();else {let seen:string|null=null;try{seen=await SecureStore.getItemAsync("movirune.intro.seen.v1");}catch{}if(live)setStage(seen?"login":"intro");}}catch{if(live){setError("Saved session could not be restored.");setStage("login");}}})();return()=>{live=false;};},[client]);
  const finishIntro=()=>{setStage("login");void SecureStore.setItemAsync("movirune.intro.seen.v1","1").catch(()=>{});};
@@ -142,7 +143,7 @@ function Main(){
  return <Shell><View style={styles.top}><Pressable accessibilityRole="button" accessibilityLabel="Open account page" onPress={()=>setAccountView("profile")}><Brand/></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Open profile and account" onPress={()=>setAccountView("profile")}><Avatar profile={profile} size={44}/></Pressable></View><Message message={error}/>
  <View style={styles.catalogArea}>
   <View style={styles.catalogArea} pointerEvents={detail||accountView?"none":"auto"} accessibilityElementsHidden={!!detail||!!accountView} importantForAccessibility={detail||accountView?"no-hide-descendants":"auto"}>
-   {tab==="Library"?<Library key={profile.id} client={client} profile={profile} resume={(e,title)=>void resumeEntry(e,title)}/>:tab==="TV"?<LiveTV/>:<Catalog key={profile.id+tab} client={client} profile={profile} search={tab==="Search"} fixedCategory={tab==="Movies"?"movies":tab==="Series"?"series":tab==="Anime"?"anime":undefined} open={m=>void openDetails(m)}/>}
+   {tab==="Library"?<Library key={profile.id} client={client} profile={profile} resume={(e,title)=>void resumeEntry(e,title)}/>:tab==="TV"?<LiveTV/>:<Catalog key={profile.id+tab} client={client} profile={profile} search={tab==="Search"} fixedCategory={tab==="Movies"?"movies":tab==="Series"?"series":tab==="Anime"?"anime":undefined} cache={catalogueCache} cacheKey={profile.id+":"+tab} visible={!detail&&!accountView} open={m=>void openDetails(m)}/>}
   </View>
   {detail&&<View style={styles.detailOverlay} pointerEvents={accountView?"none":"auto"} accessibilityElementsHidden={!!accountView} importantForAccessibility={accountView?"no-hide-descendants":"auto"}><DetailScreen key={detail.id} media={detail} kids={profile.system_kind==="kids"} loading={detailLoading} busy={busy} episodeLoading={episodeLoading} error={detailError} episodeError={episodeError} season={season} episodes={episodes} back={closeDetail} chooseSeason={n=>void openSeason(n)} watch={ep=>void (ep?preparePlayback(detail.id+":s"+ep.Season+":e"+ep.Number,detail.Name+" · S"+ep.Season+" E"+ep.Number,detail.id,detail.IMDB):preparePlayback(detail.id,detail.Name,undefined,detail.IMDB))}/></View>}
   {accountView&&<View style={styles.detailOverlay}>{accountView==="about"?<AboutPage back={()=>setAccountView("profile")} testPlayer={()=>setDemo(true)} testPeer={()=>setPeerTest(true)} peerAvailable={peerAvailable}/>:<AccountPage profile={profile} busy={busy} back={()=>setAccountView(null)} change={backToProfiles} signOut={()=>Alert.alert("Disconnect from Movirune?","Sign out of this device. Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void act(signOut)}])} about={()=>setAccountView("about")}/>}</View>}
@@ -151,65 +152,99 @@ function Main(){
 
  </Shell>;
 }
-function Catalog({client,profile,search,fixedCategory,open}:{client:Client;profile:Profile;search:boolean;fixedCategory?:Category;open:(media:Media)=>void}){
-  const [category,setCategory]=useState<Category>(fixedCategory||"all");
-  const [query,setQuery]=useState(""),[items,setItems]=useState<Media[]>([]);
-  const [page,setPage]=useState(1),[more,setMore]=useState(false);
-  const [loading,setLoading]=useState(true),[error,setError]=useState(""),[retry,setRetry]=useState(0);
+function Catalog({client,profile,search,fixedCategory,cache,cacheKey,visible,open}:{client:Client;profile:Profile;search:boolean;fixedCategory?:Category;cache:CatalogueCache;cacheKey:string;visible:boolean;open:(media:Media)=>void}){
+  const [restored]=useState(()=>cache.read(cacheKey));
+  const [category,setCategory]=useState<Category>(restored?.category??fixedCategory??"all");
+  const [query,setQuery]=useState(restored?.query??""),[items,setItems]=useState<Media[]>(restored?.items??[]);
+  const [page,setPage]=useState(restored?.page??1),[more,setMore]=useState(restored?.more??false);
+  const [loading,setLoading]=useState(!restored),[error,setError]=useState(""),[retry,setRetry]=useState(0);
+  const [focused,setFocused]=useState(false);
   const {width}=useWindowDimensions();
   const columns=width>=720?4:width>=520?3:2;
   const gap=12;
-  const cardWidth=Math.floor((width-40-gap*(columns-1))/columns);
-  const seq=useRef(0);
+  const cardWidth=Math.max(80,Math.floor((width-40-gap*(columns-1))/columns));
+  const seq=useRef(0),skipRestore=useRef(!!restored);
+  const list=useRef<FlatList<Media>>(null),offset=useRef(restored?.offset??0);
+  const restoreOffset=useRef(restored?.offset??0);
+  const currentItems=useRef(items);
+  const openRef=useRef(open);openRef.current=open;
+  const stableOpen=useCallback((media:Media)=>openRef.current(media),[]);
+  const normalizedQuery=query.trim();
   useEffect(()=>{
+    // A freshly restored snapshot needs no duplicate network round-trip.
+    // Later changes always use the account API with its profile isolation.
+    if(skipRestore.current){skipRestore.current=false;return;}
     const gen=++seq.current,controller=new AbortController();
     setLoading(true);setError("");
-    if(page===1){setItems([]);setMore(false);}
-    const requests=catalogueRequests(category,search,query,page);
+    const requests=catalogueRequests(category,search,normalizedQuery,page);
     if(!requests.length){setLoading(false);setMore(false);return ()=>controller.abort();}
     const timer=setTimeout(()=>{
       Promise.all(requests.map(request=>client.discovery(profile.id,request,controller.signal)))
         .then(pages=>{if(gen!==seq.current||controller.signal.aborted)return;
           const result=combinePages(category,pages);
-          setItems(old=>page===1?result.Items:appendUnique(old,result.Items));
-          setMore(result.More&&page<500);
+          const next=page===1?result.Items:appendUnique(currentItems.current,result.Items);
+          const hasMore=result.More&&page<500;
+          currentItems.current=next;setItems(next);setMore(hasMore);
+          cache.save(cacheKey,{category,query:normalizedQuery,page,items:next,more:hasMore,offset:offset.current,savedAt:Date.now()});
         }).catch(e=>{
           if(gen===seq.current&&!controller.signal.aborted){setError(labelError(e));setMore(false);}
         }).finally(()=>{if(gen===seq.current&&!controller.signal.aborted)setLoading(false);});
-    },search?260:0);
+    },search&&page===1?260:0);
     return()=>{clearTimeout(timer);controller.abort();seq.current++;};
-  },[client,profile.id,category,query,page,search,retry]);
-  function changeCategory(value:Category){
-    if(value===category)return;
-    setItems([]);setMore(false);setError("");setLoading(true);setPage(1);setCategory(value);
+  },[client,profile.id,category,normalizedQuery,page,search,retry,cache,cacheKey]);
+  function resetResults(){
+    // Preserve old results only while a subsequent page is loading; changing
+    // query or category invalidates the previous cache immediately.
+    seq.current++;cache.discard(cacheKey);currentItems.current=[];setItems([]);setMore(false);setError("");setLoading(true);setPage(1);
+    restoreOffset.current=0;offset.current=0;list.current?.scrollToOffset({offset:0,animated:false});
   }
-  const hero=search?undefined:items.find(m=>!!art(m.Backdrop,"w780"))??items[0];
+  function changeCategory(value:Category){
+    if(value===category)return;resetResults();setCategory(value);
+  }
+  function changeQuery(value:string){
+    const next=value.slice(0,100);
+    if(next.trim()!==normalizedQuery)resetResults();
+    setQuery(next);
+  }
+  function refresh(){
+    resetResults();setRetry(x=>x+1);
+  }
+  const hero=useMemo(()=>search?undefined:items.find(m=>!!art(m.Backdrop,"w780"))??items[0],[search,items]);
   const posters=useMemo(()=>hero?items.filter(m=>m.id!==hero.id):items,[items,hero]);
-  const renderItem=useCallback(({item}:{item:Media})=><Poster media={item} onPress={()=>open(item)} width={cardWidth}/>,[open,cardWidth]);
+  const renderItem=useCallback(({item}:{item:Media})=><Poster media={item} open={stableOpen} width={cardWidth}/>,[stableOpen,cardWidth]);
   const section=categories.find(c=>c.id===category)?.label||"Titles";
+  const categoryControls=!fixedCategory&&<View style={styles.categoryRow}>{categories.map(c=><Pressable key={c.id} accessibilityRole="tab" accessibilityState={{selected:category===c.id}} onPress={()=>changeCategory(c.id)} style={[styles.chip,category===c.id&&styles.chipActive]}><Text style={[styles.chipText,category===c.id&&styles.chipTextActive]}>{c.label}</Text></Pressable>)}</View>;
   const header=<View style={styles.catalogHeader}>
-    <Text style={styles.eyebrow}>{search?"EXPLORE THE CATALOGUE":"MOVIRUNE · DISCOVER"}</Text>
-    <Heading title={search?"Find your next watch":fixedCategory?section:"Cinema, on your terms."} caption={search?"Search movies, series and anime.":"Trending picks, selected for your screen."}/>
-    {search&&<View style={styles.searchBox}><Image source={require("./assets/nav/search.png")} style={[styles.navIcon,{tintColor:"#c4b5fd"}]}/><TextInput accessibilityLabel="Search titles" placeholder="Search titles…" placeholderTextColor={colors.muted} autoCorrect={false} value={query} onChangeText={t=>{setQuery(t.slice(0,100));setPage(1);setItems([]);setMore(false);}} style={styles.searchInput}/>{!!query&&<Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={()=>{setQuery("");setItems([]);setPage(1);}} hitSlop={10}><Text style={styles.clearText}>×</Text></Pressable>}</View>}
-    {!fixedCategory&&<View style={styles.categoryRow}>{categories.map(c=><Pressable key={c.id} accessibilityRole="tab" accessibilityState={{selected:category===c.id}} onPress={()=>changeCategory(c.id)} style={[styles.chip,category===c.id&&styles.chipActive]}><Text style={[styles.chipText,category===c.id&&styles.chipTextActive]}>{c.label}</Text></Pressable>)}</View>}
+    {!search&&<><Text style={styles.eyebrow}>MOVIRUNE · DISCOVER</Text><Heading title={fixedCategory?section:"Cinema, on your terms."} caption="Trending picks, selected for your screen."/>{categoryControls}</>}
     <Message message={error}/>
     {!!error&&<Button title="Retry" secondary onPress={()=>setRetry(x=>x+1)}/>}
-    {hero&&<Pressable accessibilityRole="button" accessibilityLabel={"Open "+hero.Name} onPress={()=>open(hero)} style={styles.heroCard}>
+    {hero&&<Pressable accessibilityRole="button" accessibilityLabel={"Open "+hero.Name} onPress={()=>stableOpen(hero)} style={styles.heroCard}>
       {!!art(hero.Backdrop,"w780")&&<Image source={{uri:art(hero.Backdrop,"w780")!}} style={StyleSheet.absoluteFill} resizeMode="cover" fadeDuration={0}/>}
       <View style={styles.heroShade}><View style={styles.heroMeta}><Text style={styles.heroBadge}>FEATURED</Text><Text style={styles.small}>{hero.Date?.slice(0,4)||""}{hero.Rating!=null?" · ★ "+hero.Rating.toFixed(1):""}</Text></View><Text numberOfLines={2} style={styles.heroTitle}>{hero.Name}</Text><Text numberOfLines={2} style={styles.text}>{hero.Overview}</Text><View style={styles.heroAction}><Text style={styles.buttonText}>View details ›</Text></View></View>
     </Pressable>}
-    <View style={styles.sectionRow}><Text style={styles.sectionTitle}>{search?(query.trim()?"Search results":"Search"):category==="all"?"Trending now":"Trending "+section.toLowerCase()}</Text><Text style={styles.small}>{items.length?items.length+" titles":""}</Text></View>
+    {(!search||!!normalizedQuery)&&<View style={styles.sectionRow}><Text style={styles.sectionTitle}>{search?"Search results":category==="all"?"Trending now":"Trending "+section.toLowerCase()}</Text><Text style={styles.small}>{items.length?items.length+" titles":""}</Text></View>}
   </View>;
   const footer=<View style={styles.catalogFooter}>
-    {loading&&<LoadingState message="Loading your cinema…"/>}
-    {!loading&&!items.length&&!error&&<Text style={styles.muted}>{search&&!query.trim()?"Enter a title to search.":more?"No matching titles on this page. Load more results.":"No titles found."}</Text>}
-    {more&&<Button title="Load more" secondary disabled={loading} onPress={()=>setPage(p=>p+1)}/>}
+    {loading&&<LoadingState message={search?"Finding titles…":"Loading your cinema…"}/>}
+    {!loading&&!items.length&&!error&&<View style={styles.emptyCatalogue}><Image source={require("./assets/nav/search.png")} style={styles.emptyIcon}/><Text style={styles.sectionTitle}>{search&&!normalizedQuery?"What's your next watch?":more?"More titles available":"No titles found"}</Text><Text style={[styles.muted,styles.emptyCopy]}>{search&&!normalizedQuery?"Search movies, series and anime from your catalogue.":more?"Load more results to continue exploring.":"Try another search or category."}</Text></View>}
+    {more&&<Button title="Load more" secondary disabled={loading} onPress={()=>setPage(page+1)}/>}
+    {!search&&!loading&&!!items.length&&<Button title="Refresh catalogue" secondary onPress={refresh}/>}
   </View>;
-  return <FlatList key={columns} data={posters} keyExtractor={m=>m.id} renderItem={renderItem} numColumns={columns}
-    ListHeaderComponent={header} ListFooterComponent={footer} contentContainerStyle={styles.catalogList}
-    columnWrapperStyle={{gap}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-    initialNumToRender={8} maxToRenderPerBatch={8} updateCellsBatchingPeriod={50} windowSize={5}
-    removeClippedSubviews={Platform.OS==="android"} showsVerticalScrollIndicator={false}/>;
+  return <View style={styles.catalogArea}>
+    {search&&!normalizedQuery&&<CinemaBackground enabled={visible&&!focused}/>}
+    {search&&<View style={styles.searchHeader}>
+      <Text style={styles.eyebrow}>EXPLORE THE CATALOGUE</Text><Text style={styles.heading}>Search</Text>
+      <View style={[styles.searchBox,focused&&styles.searchFocused]}><Image source={require("./assets/nav/search.png")} style={[styles.navIcon,{tintColor:"#c4b5fd"}]}/><TextInput accessibilityLabel="Search titles" placeholder="Search titles…" placeholderTextColor={colors.muted} autoCorrect={false} autoCapitalize="none" returnKeyType="search" maxLength={100} value={query} onFocus={()=>setFocused(true)} onBlur={()=>setFocused(false)} onChangeText={changeQuery} style={styles.searchInput}/>{!!query&&<Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={()=>changeQuery("")} style={styles.searchClear}><Text style={styles.clearText}>×</Text></Pressable>}</View>
+      {categoryControls}
+    </View>}
+    <FlatList ref={list} key={columns} data={posters} keyExtractor={m=>m.id} renderItem={renderItem} numColumns={columns}
+      ListHeaderComponent={header} ListFooterComponent={footer} contentContainerStyle={styles.catalogList}
+      columnWrapperStyle={{gap}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      initialNumToRender={8} maxToRenderPerBatch={8} updateCellsBatchingPeriod={50} windowSize={5}
+      onContentSizeChange={(_,height)=>{if(restoreOffset.current>0&&height>restoreOffset.current){const target=restoreOffset.current;restoreOffset.current=0;list.current?.scrollToOffset({offset:target,animated:false});}}}
+      onScroll={e=>{if(restoreOffset.current>0)return;const y=e.nativeEvent.contentOffset.y;offset.current=Math.max(0,y);cache.scroll(cacheKey,y);}} scrollEventThrottle={200}
+      removeClippedSubviews={Platform.OS==="android"} showsVerticalScrollIndicator={false}/>
+  </View>;
 }
 function LiveTV(){return <View style={[styles.body,styles.center]}><Image source={require("./assets/nav/tv.png")} style={{width:52,height:52,tintColor:"#c4b5fd"}}/><Heading title="Live TV" caption="Your live channel experience"/><View style={styles.panel}><Text style={styles.cardTitle}>Channels aren't synced to mobile yet.</Text><Text style={styles.muted}>Live TV source settings currently belong to the desktop player. This view will show channels when secure mobile sync is available.</Text></View></View>;}
 function Library({client,profile,resume}:{client:Client;profile:Profile;resume:(entry:Entry,title?:string)=>void}){
@@ -347,7 +382,7 @@ function Playback({url,target,save,changeSource,close,demo=false,peerDemo=false}
  </ScrollView>;
 }
 export default function App(){try{safeOrigin(apiOrigin,__DEV__&&process.env.EXPO_PUBLIC_MOVIRUNE_DEV_HTTP==="1");}catch{return <SafeAreaProvider><Shell><View style={styles.center}><Brand/><Text style={styles.error}>Invalid trusted API origin configuration.</Text></View></Shell></SafeAreaProvider>;}return <SafeAreaProvider><Main/></SafeAreaProvider>;}
-const styles=StyleSheet.create({safe:{flex:1,backgroundColor:colors.bg},center:{flex:1,alignItems:"center",justifyContent:"center",gap:16,padding:24},form:{padding:24,gap:18,flexGrow:1},login:{justifyContent:"center"},brandLockup:{flexDirection:"row",alignItems:"center",alignSelf:"center",gap:8,minHeight:44},brandMark:{width:38,height:38,borderRadius:10},brandText:{color:colors.ink,fontSize:22,fontWeight:"800",letterSpacing:-.6},top:{paddingHorizontal:18,paddingVertical:8,flexDirection:"row",alignItems:"center",justifyContent:"space-between",borderBottomWidth:1,borderBottomColor:colors.line},avatarSmall:{width:44,height:44,borderRadius:22,alignItems:"center",justifyContent:"center",backgroundColor:colors.raised},body:{padding:20,gap:16,paddingBottom:28},heading:{fontSize:28,fontWeight:"800",color:colors.ink,letterSpacing:-0.7},text:{fontSize:15,lineHeight:23,color:colors.ink},muted:{fontSize:14,lineHeight:21,color:colors.muted},small:{fontSize:12,color:colors.muted},error:{fontSize:14,lineHeight:20,color:colors.error,padding:8},input:{minHeight:48,borderWidth:1,borderColor:colors.line,backgroundColor:colors.surface,borderRadius:12,padding:14,color:colors.ink,fontSize:15},button:{backgroundColor:colors.brand,borderRadius:14,minHeight:44,paddingHorizontal:18,paddingVertical:13,alignItems:"center",justifyContent:"center"},secondary:{backgroundColor:colors.raised,borderColor:colors.line,borderWidth:1},disabled:{opacity:.42},buttonText:{color:colors.ink,fontWeight:"700",fontSize:14},row:{flexDirection:"row",alignItems:"center",gap:12,flexWrap:"wrap"},panel:{borderWidth:1,borderColor:colors.line,backgroundColor:colors.surface,borderRadius:16,padding:16,gap:12},profile:{backgroundColor:colors.surface,borderRadius:18,borderWidth:1,borderColor:colors.line,padding:14,flexDirection:"row",alignItems:"center",gap:14,justifyContent:"space-between"},avatar:{width:52,height:52,borderRadius:18,backgroundColor:colors.accent,justifyContent:"center",alignItems:"center"},avatarText:{fontWeight:"800",fontSize:24,color:colors.ink},cardTitle:{color:colors.ink,fontSize:15,fontWeight:"700"},poster:{backgroundColor:colors.raised,borderRadius:14,overflow:"hidden",alignItems:"center",justifyContent:"center"},grid:{flexDirection:"row",flexWrap:"wrap",gap:12,justifyContent:"center"},hero:{width:"100%",height:220,borderRadius:18,backgroundColor:colors.surface},heroCard:{height:338,borderRadius:24,overflow:"hidden",backgroundColor:colors.surface,justifyContent:"flex-end"},heroShade:{padding:18,gap:8,backgroundColor:"#07070cd8"},nav:{borderTopWidth:1,borderTopColor:colors.line,backgroundColor:colors.surface,paddingHorizontal:6,paddingVertical:5},navRow:{flexDirection:"row",alignItems:"center"},navItem:{minHeight:56,borderRadius:12,alignItems:"center",justifyContent:"center",gap:5},navIcon:{width:24,height:24},navLabel:{fontSize:10,fontWeight:"600",color:colors.muted},navLabelActive:{color:"#c4b5fd",fontWeight:"800"},navActive:{backgroundColor:"#8b5cf61f",borderWidth:1,borderColor:"#8b5cf64d"},progress:{height:5,borderRadius:5,backgroundColor:colors.raised,overflow:"hidden"},progressFill:{height:5,backgroundColor:colors.brand},video:{width:"100%",height:240,backgroundColor:"#000",borderRadius:14},
+const styles=StyleSheet.create({safe:{flex:1,backgroundColor:colors.bg},center:{flex:1,alignItems:"center",justifyContent:"center",gap:16,padding:24},form:{padding:24,gap:18,flexGrow:1},login:{justifyContent:"center"},brandLockup:{flexDirection:"row",alignItems:"center",alignSelf:"center",gap:8,minHeight:44},brandMark:{width:38,height:38,borderRadius:10},brandText:{color:colors.ink,fontSize:22,fontWeight:"800",letterSpacing:-.6},top:{paddingHorizontal:18,paddingVertical:8,flexDirection:"row",alignItems:"center",justifyContent:"space-between",borderBottomWidth:1,borderBottomColor:colors.line},avatarSmall:{width:44,height:44,borderRadius:22,alignItems:"center",justifyContent:"center",backgroundColor:colors.raised},body:{padding:20,gap:16,paddingBottom:28},heading:{fontSize:28,fontWeight:"800",color:colors.ink,letterSpacing:-0.7},text:{fontSize:15,lineHeight:23,color:colors.ink},muted:{fontSize:14,lineHeight:21,color:colors.muted},small:{fontSize:12,color:colors.muted},error:{fontSize:14,lineHeight:20,color:colors.error,padding:8},input:{minHeight:48,borderWidth:1,borderColor:colors.line,backgroundColor:colors.surface,borderRadius:12,padding:14,color:colors.ink,fontSize:15},button:{backgroundColor:colors.brand,borderRadius:14,minHeight:44,paddingHorizontal:18,paddingVertical:13,alignItems:"center",justifyContent:"center"},secondary:{backgroundColor:colors.raised,borderColor:colors.line,borderWidth:1},disabled:{opacity:.42},buttonText:{color:colors.ink,fontWeight:"700",fontSize:14},row:{flexDirection:"row",alignItems:"center",gap:12,flexWrap:"wrap"},panel:{borderWidth:1,borderColor:colors.line,backgroundColor:colors.surface,borderRadius:16,padding:16,gap:12},profile:{backgroundColor:colors.surface,borderRadius:18,borderWidth:1,borderColor:colors.line,padding:14,flexDirection:"row",alignItems:"center",gap:14,justifyContent:"space-between"},avatar:{width:52,height:52,borderRadius:18,backgroundColor:colors.accent,justifyContent:"center",alignItems:"center"},avatarText:{fontWeight:"800",fontSize:24,color:colors.ink},cardTitle:{color:colors.ink,fontSize:15,fontWeight:"700"},posterPressed:{opacity:.78},poster:{backgroundColor:colors.raised,borderRadius:14,overflow:"hidden",alignItems:"center",justifyContent:"center"},grid:{flexDirection:"row",flexWrap:"wrap",gap:12,justifyContent:"center"},hero:{width:"100%",height:220,borderRadius:18,backgroundColor:colors.surface},heroCard:{height:338,borderRadius:24,overflow:"hidden",backgroundColor:colors.surface,justifyContent:"flex-end"},heroShade:{padding:18,gap:8,backgroundColor:"#07070cd8"},nav:{borderTopWidth:1,borderTopColor:colors.line,backgroundColor:colors.surface,paddingHorizontal:6,paddingVertical:5},navRow:{flexDirection:"row",alignItems:"center"},navItem:{minHeight:56,borderRadius:12,alignItems:"center",justifyContent:"center",gap:5},navIcon:{width:24,height:24},navLabel:{fontSize:10,fontWeight:"600",color:colors.muted},navLabelActive:{color:"#c4b5fd",fontWeight:"800"},navActive:{backgroundColor:"#8b5cf61f",borderWidth:1,borderColor:"#8b5cf64d"},progress:{height:5,borderRadius:5,backgroundColor:colors.raised,overflow:"hidden"},progressFill:{height:5,backgroundColor:colors.brand},video:{width:"100%",height:240,backgroundColor:"#000",borderRadius:14},
 eyebrow:{color:"#c4b5fd",fontSize:11,fontWeight:"800",letterSpacing:1.7},
 profileGrid:{flexDirection:"row",flexWrap:"wrap",justifyContent:"center",gap:12},
 profileTile:{width:"47%",minHeight:148,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderRadius:20,padding:14,alignItems:"center",justifyContent:"center",gap:8},
@@ -362,5 +397,5 @@ categoryRow:{flexDirection:"row",gap:8},chip:{flex:1,minHeight:44,borderRadius:9
 chipActive:{backgroundColor:"#8b5cf626",borderColor:colors.brand},chipText:{fontSize:14,fontWeight:"600",color:colors.muted},chipTextActive:{color:colors.ink,fontWeight:"800"},
 sectionRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center"},sectionTitle:{fontSize:19,fontWeight:"800",color:colors.ink},
 heroMeta:{flexDirection:"row",alignItems:"center",gap:8},heroBadge:{color:"#c4b5fd",fontSize:11,fontWeight:"800",letterSpacing:1.5},heroTitle:{fontSize:28,fontWeight:"900",color:colors.ink,letterSpacing:-.6},heroAction:{alignSelf:"flex-start",paddingHorizontal:16,minHeight:44,borderRadius:12,justifyContent:"center",backgroundColor:colors.brand},
-searchBox:{flexDirection:"row",alignItems:"center",borderWidth:1,borderColor:colors.line,backgroundColor:colors.surface,minHeight:50,paddingHorizontal:14,borderRadius:14,gap:10},searchIcon:{fontSize:24,color:"#c4b5fd"},searchInput:{flex:1,color:colors.ink,fontSize:16,minHeight:48},clearText:{fontSize:24,color:colors.muted}
+searchHeader:{paddingHorizontal:20,paddingTop:12,paddingBottom:8,gap:10},searchFocused:{borderColor:colors.brand},searchClear:{width:44,minHeight:44,alignItems:"center",justifyContent:"center"},emptyCatalogue:{paddingVertical:32,gap:12,alignItems:"center",paddingHorizontal:12},emptyIcon:{width:44,height:44,tintColor:"#c4b5fd"},emptyCopy:{textAlign:"center"},searchBox:{flexDirection:"row",alignItems:"center",borderWidth:1,borderColor:colors.line,backgroundColor:colors.surface,minHeight:50,paddingHorizontal:14,borderRadius:14,gap:10},searchIcon:{fontSize:24,color:"#c4b5fd"},searchInput:{flex:1,color:colors.ink,fontSize:16,minHeight:48},clearText:{fontSize:24,color:colors.muted}
 });
