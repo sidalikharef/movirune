@@ -35,7 +35,7 @@ const c={bg:"#07070c",surface:"#12131a",line:"#ffffff1a",ink:"#f5f3ff",muted:"#a
 export function Avatar({profile,size=64}:{profile:Pick<Profile,"name"|"avatar">;size?:number}){
  const picture=Object.hasOwn(art,profile.avatar)?art[profile.avatar]:undefined;
  const sizeStyle={width:size,height:size,borderRadius:Math.round(size*.29)};
- return <View style={[s.avatar,sizeStyle,{backgroundColor:Object.hasOwn(palette,profile.avatar)?palette[profile.avatar]:"#39316c"}]}>{picture?<Image source={picture} style={StyleSheet.absoluteFill} resizeMode="cover" fadeDuration={0} accessibilityLabel={profile.name+" avatar"}/>:<Text style={[s.initial,{fontSize:size*.42}]}>{profile.name.slice(0,1).toUpperCase()}</Text>}</View>;
+ return <View style={[s.avatar,sizeStyle,{backgroundColor:Object.hasOwn(palette,profile.avatar)?palette[profile.avatar]:"#39316c"}]}>{picture?<Image source={picture} style={{width:size-2,height:size-2,borderRadius:Math.round(size*.29)-1}} resizeMode="contain" fadeDuration={0} accessibilityLabel={profile.name+" avatar"}/>:<Text style={[s.initial,{fontSize:size*.42}]}>{profile.name.slice(0,1).toUpperCase()}</Text>}</View>;
 }
 export function BackControl({back,label="Back"}:{back:()=>void;label?:string}){
  return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={back} style={s.back}><Image source={require("../assets/nav/back.png")} style={s.backIcon}/><Text style={s.action}>{label}</Text></Pressable>;
@@ -51,11 +51,12 @@ export function AccountPage({profile,busy,back,change,signOut,about}:{profile:Pr
  </ScrollView></View>;
 }
 const links=[{label:"Official website",url:"https://movirune.sidalikharef.cc/"},{label:"GitHub project",url:"https://github.com/sidalikharef/movirune"},{label:"Developer portfolio",url:"https://sidalikharef.cc/"}] as const;
-export function AboutPage({back}:{back:()=>void}){
+export function AboutPage({back,testPlayer}:{back:()=>void;testPlayer:()=>void}){
  return <View style={s.scene}><CinemaBackground/><ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}><BackControl back={back}/><View style={s.aboutHero}><Image source={require("../assets/icon.png")} style={s.appMark}/><Text style={s.title}>Movirune</Text><Text style={s.eyebrow}>0.1.0 · MOBILE PREVIEW</Text><Text style={s.muted}>Your media. Every screen.</Text></View>
  <View style={s.group}><Text style={s.name}>About the developer</Text><Text style={s.action}>Sid-Ali Kharef</Text><Text style={s.muted}>Creator of Movirune, an independent open-source media player. One account, your profiles and your personal library, across screens.</Text></View>
  <View style={s.group}>{links.map(link=><Pressable key={link.url} accessibilityRole="link" onPress={()=>void Linking.openURL(link.url).catch(()=>{})} style={s.actionRow}><Text style={s.action}>{link.label}</Text><Text style={s.chevron}>↗</Text></Pressable>)}</View>
- <Text style={s.footer}>GPL-3.0-or-later • No media bundled • Development preview</Text></ScrollView></View>;
+ <Pressable accessibilityRole="button" onPress={testPlayer} style={s.actionRow}><Text style={s.action}>Test built-in player</Text><Text style={s.chevron}>›</Text></Pressable>
+ <Text style={s.footer}>GPL-3.0-or-later • Original silent test clip included • Development preview</Text></ScrollView></View>;
 }
 const s=StyleSheet.create({scene:{flex:1,backgroundColor:c.bg},body:{padding:24,gap:18,paddingBottom:40},flex:{flex:1},
  avatar:{overflow:"hidden",alignItems:"center",justifyContent:"center",borderWidth:1,borderColor:"#c4b5fd35"},initial:{fontWeight:"900",color:c.ink},

@@ -6,7 +6,7 @@ export type Browse={kind:"movie"|"tv";feed:"popular"|"trending"|"recent"|"upcomi
 export type Progress={position:number;duration:number;completed:boolean;series?:string};
 export type Entry={item:string;kind:string;value:Progress|null|boolean|object;revision:number;updated:string};
 export type Page={cursor:number;more:boolean;entries:Entry[]};
-export type PlaybackTarget={item:string;series?:string;title:string;imdb?:string;progress?:Progress;base:number};
+export type PlaybackTarget={item:string;series?:string;title:string;imdb?:string;progress?:Progress;base?:number};
 export function mediaIdentity(id:string){const m=/^tmdb:(movie|tv):([1-9]\d{0,9})(?::s(\d{1,3}):e([1-9]\d{0,3}))?$/.exec(id);if(!m||Number(m[2])>2147483647||(m[1]==="movie"&&m[3]!==undefined))return null;return{kind:m[1] as "movie"|"tv",id:Number(m[2]),season:m[3]===undefined?undefined:Number(m[3]),episode:m[4]===undefined?undefined:Number(m[4]),parent:"tmdb:"+m[1]+":"+m[2]};}
 export function art(path:string|undefined,size:"w342"|"w780"="w342"){return path&&/^\/[A-Za-z0-9_-]{1,100}\.(jpg|png)$/.test(path)?"https://image.tmdb.org/t/p/"+size+path:undefined;}
 export function isProgress(value:unknown):value is Progress{if(!value||typeof value!=="object")return false;const v=value as Progress;return Number.isSafeInteger(v.position)&&Number.isSafeInteger(v.duration)&&v.position>=0&&v.duration>0&&v.position<=v.duration&&typeof v.completed==="boolean";}

@@ -43,7 +43,21 @@ export class Client {
  discovery(profile:string|null,query:Browse,signal?:AbortSignal){return this.request<Results>(profile?"/v1/profiles/"+encodeURIComponent(profile)+"/discovery":"/v1/public/discovery","POST",query,!!profile,true,signal);}
  addons(profile:string,signal?:AbortSignal){return this.request<unknown>("/v1/profiles/"+encodeURIComponent(profile)+"/community","POST",{action:"list"},true,true,signal);}
  streams(profile:string,type:"movie"|"series",id:string,signal?:AbortSignal){return this.request<unknown>("/v1/profiles/"+encodeURIComponent(profile)+"/community","POST",{action:"streams",type,id},true,true,signal);}
- collection(profile:string,kind:"continue"|"history",after=0,signal?:AbortSignal){return this.request<Page>("/v1/profiles/"+encodeURIComponent(profile)+"/"+kind+"?after="+after,"GET",undefined,true,true,signal);}
+ collection(profile:string,kind:"continue"|"history"|"sync",after=0,signal?:AbortSignal){return this.request<Page>("/v1/profiles/"+encodeURIComponent(profile)+"/"+kind+"?after="+after,"GET",undefined,true,true,signal);}
  async entries(profile:string,kind:"continue"|"history"){let cursor=0;const items:Page["entries"]=[];for(let i=0;i<20;i++){const page=await this.collection(profile,kind,cursor);if(!Array.isArray(page.entries)||page.entries.length>50||!Number.isSafeInteger(page.cursor)||page.cursor<cursor)throw new Error("Invalid library response");items.push(...page.entries);if(!page.more)return items;if(page.cursor===cursor)throw new Error("Library cursor stalled");cursor=page.cursor;}throw new Error("Library exceeds this preview's 1,000 entry limit.");}
+ /** Find only the selected checkpoint, including deleted revisions. Incomplete
+  * reads must never be interpreted as a new item at revision zero. */
+ async checkpoint(profile:string,item:string,signal?:AbortSignal){
+  let cursor=0;
+  for(let i=0;i<20;i++){
+   const page=await this.collection(profile,"sync",cursor,signal);
+   if(!Array.isArray(page.entries)||page.entries.length>50||!Number.isSafeInteger(page.cursor)||page.cursor<cursor||(page.more&&page.cursor===cursor))throw new Error("Invalid checkpoint response");
+   const entry=page.entries.find(e=>e.item===item&&e.kind==="progress");
+   if(entry){if(!Number.isSafeInteger(entry.revision)||entry.revision<=0||entry.revision>page.cursor)throw new Error("Invalid checkpoint revision");return entry;}
+   if(!page.more)return null;
+   cursor=page.cursor;
+  }
+  throw new Error("Checkpoint lookup incomplete");
+ }
  sync(profile:string,item:string,base:number,progress:Progress,key:string){return this.request<{revisions:number[]}>("/v1/profiles/"+encodeURIComponent(profile)+"/sync","POST",{changes:[{key,kind:"progress",item,base,...progress}]});}
 }

@@ -65,3 +65,30 @@ test("watch sources are resolved from the signed-in profile's existing account c
  assert.equal(result.length,1);
  assert.deepEqual(requests,[{path:"/v1/profiles/profile/community",body:{action:"streams",type:"series",id:"tt1234567:1:2"},auth:"Bearer token"}]);
 });
+test("selected checkpoint stops as soon as the matching revision is found, including tombstones",async()=>{
+ let calls=0;
+ const api=new Client(origin,memory(),async(url)=>{
+   if(url.endsWith("/login"))return json({access:"token",refresh:"refresh"});
+   calls++;const after=Number(new URL(url).searchParams.get("after"));
+   assert.ok(url.includes("/sync?"));
+   return after===0?json({cursor:10,more:true,entries:[{item:"tmdb:movie:12",kind:"progress",revision:10,value:null}]}):json({cursor:42,more:true,entries:[{item:"tmdb:movie:42",kind:"progress",revision:42,value:null}]});
+ });
+ await api.login("fixture@example.invalid","fixture-password",false);
+ const entry=await api.checkpoint("profile","tmdb:movie:42");
+ assert.equal(entry.revision,42);assert.equal(entry.value,null);assert.equal(calls,2);
+});
+test("absent checkpoint is null only after a complete read, incomplete or malformed reads reject",async()=>{
+ let mode="complete",calls=0;
+ const api=new Client(origin,memory(),async(url)=>{
+   if(url.endsWith("/login"))return json({access:"token",refresh:"refresh"});
+   calls++;const after=Number(new URL(url).searchParams.get("after"));
+   if(mode==="failure")return json({error:"offline"},503);
+   if(mode==="stalled")return json({cursor:after,more:true,entries:[]});
+   return json({cursor:after+1,more:mode==="incomplete",entries:[]});
+ });
+ await api.login("fixture@example.invalid","fixture-password",false);
+ assert.equal(await api.checkpoint("profile","tmdb:movie:42"),null);
+ mode="stalled";await assert.rejects(api.checkpoint("profile","tmdb:movie:42"),/Invalid checkpoint/);
+ mode="failure";await assert.rejects(api.checkpoint("profile","tmdb:movie:42"));
+ mode="incomplete";calls=0;await assert.rejects(api.checkpoint("profile","tmdb:movie:42"),/incomplete/);assert.equal(calls,20);
+});
