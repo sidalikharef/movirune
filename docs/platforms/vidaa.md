@@ -1,7 +1,63 @@
-# VIDAA test protocol
+# VIDAA TV hosted-app preview
 
-Run `pnpm --filter @movirune/vidaa dev` for local browser testing. For a device, serve the built dist folder at the root of an approved test origin. Provide authorized files at /media/test.mp4 and /media/test.m3u8 with correct MIME types and local segments. Only use reviewed playlists with same-origin resources. No samples ship.
+Movirune's existing lightweight Preact TV shell now has a signed-in TV
+experience: profile selection, PIN unlock, trending movie/series catalogue,
+search, details, seasons/episodes, and a restricted direct-video watch screen.
+It is not a VIDAA store-certified app. Login is memory-only and requires an
+existing Movirune account. Create accounts/profiles and manage providers on a
+supported desktop client. TV restart intentionally signs out.
 
-Use arrows to select, Enter to start or pause, Back to restore focus. Record model, generation, firmware, key codes, codec hints, observed playback and errors without identifiers. Legacy JavaScript targets Chromium 53 as a baseline. Remote codes, older engines, autoplay and native HLS vary. No physical TV certification or testing yet.
+## Build and test
 
-The Preact client keeps three menu actions and one video element. The Chrome 53 legacy bundle is an experimental transpilation target. Missing IndexedDB disables resume without preventing playback. The two fixed local test slots retain finite-duration checkpoints at roughly 30-second intervals and on pause, exit and completion. Use byte-range support for seeking. A replacement file with the same duration can inherit a test slot, so clear site data when changing fixtures. Future libraries need stable media IDs. Run MOVIRUNE_TEST_MP4=/path/to/five-second.mp4 node tests/vidaa.mjs in Chromium after building. Test real remote keys, storage, HLS, codecs and legacy syntax on hardware before setting a support floor.
+From the repository root, `pnpm install --frozen-lockfile`, then
+`pnpm --filter @movirune/vidaa build`. Serve `apps/vidaa/dist` at the root
+of an HTTPS test origin. The Vite modern and legacy bundles are included.
+Development: `pnpm --filter @movirune/vidaa dev --host 127.0.0.1`.
+
+- `VITE_VIDAA_API_ORIGIN` is an exact origin (default:
+  `https://movirune-server.sidalikharef.cc`). Only HTTPS or HTTP loopback
+  is accepted. Add the **exact authorized TV test origin** to the API's
+  existing `CORS_ORIGINS` operator configuration before login; never use
+  wildcard CORS or disable TLS. No production server changes are made here.
+- Playback is disabled until an operator supplies
+  `VITE_VIDAA_MEDIA_ORIGIN=https://your-authorized-media-origin.example`
+  at build time. The origin must be under the operator's authorized control
+  and only serve media they have rights to distribute. Only progressive
+  HTTPS MP4 paths returned by the existing profile's enabled sources are
+  offered. Configure the media host not to redirect outside its approved
+  origin, and enforce a deployment CSP media-src restricted to that origin
+  and self. HLS manifests, P2P, DASH, DRM bypass and arbitrary URLs are
+  intentionally excluded from this watch flow. Kids profiles cannot use
+  community playback. No credentials, private endpoints or samples ship.
+- Run `node tests/vidaa-app.mjs` after building; it uses intercepted API
+  fixtures, no real account, provider or media traffic. Optional
+  `MOVIRUNE_TEST_CHROMIUM=/usr/bin/chromium` selects an installed executable.
+
+## Diagnostics and TV testing
+
+The original local codec test is still available on the login screen or
+`/?diagnostics=1`. Provide an authorized same-origin five-second MP4 at
+`/media/test.mp4`; HLS diagnostic only uses a reviewed, same-origin
+`/media/test.m3u8` and local segments. Serve correct MIME and byte-range
+headers. Run `MOVIRUNE_TEST_MP4=/path/to/five-second.mp4 node tests/vidaa.mjs`
+to verify playback, focus and local resume in Chromium. Test checkpoint
+storage is restricted to the fixed diagnostic slots; changing a file to
+one with the same duration may retain the slot position. Clear test-site
+data when replacing fixtures.
+
+Use arrow keys and OK/Enter to navigate. Back/Escape leaves details,
+watch or playback and restores the selected catalogue card; on text
+fields Backspace remains editing. At profiles Back signs out. Hardware
+key codes, system keyboard, decoder capability and native HLS vary by model.
+Check your TV's supported browser/developer test process with VIDAA; do
+not enable undocumented debug ports, alter firmware or circumvent platform
+security. The official [WebApp Development Guide](https://www.vidaa.com/wp-content/uploads/2020/12/WebApp_Development_Guide_for_VIDAA.pdf)
+describes hosted HTML5 apps; approved testing, partner onboarding and
+store distribution are separate processes. Chromium 53 is an experimental
+legacy build target, not a verified hardware support guarantee.
+
+On the physical TV verify remote key codes, Back, on-screen keyboard,
+HTTPS/CORS and PIN lock, 720p/1080p focus/overscan, memory/CPU, media codec
+hints, play/pause/seek, network retries and session clearing when switching
+profile or closing. No physical TV test, app signing, certification, store
+submission or deployment has been performed.

@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 const fixture = process.env.MOVIRUNE_TEST_MP4;
 assert(fixture && fs.existsSync(fixture), "Supply a local five-second MP4");
-const browser = await chromium.launch();
+const browser = await chromium.launch({
+  executablePath: process.env.MOVIRUNE_TEST_CHROMIUM || undefined,
+});
 try {
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
@@ -35,7 +37,7 @@ try {
       ? route.fulfill({ path: file })
       : route.fulfill({ status: 404 });
   });
-  await page.goto("http://vidaa.test/");
+  await page.goto("http://vidaa.test/?diagnostics=1");
   await page.locator("button:focus").waitFor();
   await page.evaluate(() => {
     window.focusLog = [];
