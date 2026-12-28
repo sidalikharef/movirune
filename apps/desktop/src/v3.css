@@ -1667,22 +1667,27 @@ button.mv-person:not(:disabled):focus-visible,
 }
 .mv-wall-grid {
   display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 10px;
-  width: calc(100% + 144px);
-  margin-inline-start: -72px;
+  width: calc(100% + 56px);
+  margin-inline-start: -28px;
   margin-top: 5vh;
-  animation: mvWallDrift 26s linear infinite alternate;
+  animation: mvWallDrift 32s ease-in-out infinite alternate;
 }
-.mv-wall-strip { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px; }
+.mv-wall-strip { display: contents; }
 .mv-wall-strip > * { width: 100%; aspect-ratio: 2 / 3; border-radius: 6px; object-fit: cover; display: block; }
-@keyframes mvWallDrift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-72px, 0, 0); } }
+@keyframes mvWallDrift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-28px, 0, 0); } }
 /* On software-composited WebKitGTK, animate only the lower poster strip.
    The upper strip remains static and the moving strip is approximately
    half the full wall's raster area. Motion is visible below the search copy. */
-.mv-poster-wall.is-compatibility .mv-wall-grid { animation: none; }
+.mv-poster-wall.is-compatibility .mv-wall-grid { animation: none; grid-template-columns: 1fr; width: calc(100% + 144px); margin-inline-start: -72px; }
+.mv-poster-wall.is-compatibility .mv-wall-strip { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px; }
 .mv-poster-wall.is-compatibility .mv-wall-strip:last-child { animation: mvWallStripDrift 20s linear infinite alternate; }
 @keyframes mvWallStripDrift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-72px, 0, 0); } }
 .mv-search-page:not(.has-query)::before {
+  background: radial-gradient(ellipse at 50% 23%, #07070cdb 0%, #07070cb3 35%, #07070cd9 72%, #07070c 100%);
+}
+.mv-search-page:has(.mv-poster-wall.is-compatibility):not(.has-query)::before {
   background: radial-gradient(ellipse at 50% 23%, #07070cd9 0%, #07070c9f 38%, #07070cbf 70%, #07070ce8 100%);
 }
 .mv-search-page.has-query::before { background: none; }
@@ -1695,7 +1700,7 @@ button.mv-person:not(:disabled):focus-visible,
 .mv-search-box:focus-within { border-color: #b39dff; outline: 1px solid #b39dff; }
 .mv-search-box input { min-width: 0; flex: 1; }
 .mv-results { box-shadow: none; background: #0b0b12; }
-@media (max-width: 800px) { .mv-wall-strip { grid-template-columns: repeat(6, minmax(0, 1fr)); } .mv-wall-strip > :nth-child(n+7) { display: none; } }
+@media (max-width: 800px) { .mv-wall-grid, .mv-poster-wall.is-compatibility .mv-wall-strip { grid-template-columns: repeat(6, minmax(0, 1fr)); } .mv-poster-wall.is-compatibility .mv-wall-strip > :nth-child(n+7) { display: none; } }
 @media (prefers-reduced-motion: reduce) { .mv-wall-grid, .mv-poster-wall.is-compatibility .mv-wall-strip { animation: none !important; } }
 
 /* The always-present quick actions used to paint a full-width translucent
