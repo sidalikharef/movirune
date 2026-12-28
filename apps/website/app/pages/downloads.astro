@@ -98,11 +98,11 @@ const quote = (filename: string) => '"' + filename + '"';
             <pre><code>sudo apt install {quote("./" + (deb?.filename ?? "Movirune_0.1.0_amd64.deb"))}</code></pre>
           </div>
           <div><h3>AppImage</h3><p>Portable Linux preview.</p>
-            {appimage ? <a class="button" href={appimage.url}>{appimage.label} ↓</a> : <span class="asset-pending">AppImage pending</span>}
+            {appimage ? <a class="button" href={appimage.url}>{appimage.label} ↓</a> : <span class="asset-pending">{desktopRelease ? "Public upload pending · " : "AppImage pending"}{desktopRelease && <a href={desktopRelease.buildUrl}>Developer CI build ↗</a>}</span>}
             <pre><code>{`chmod +x ${quote(appimage?.filename ?? "Movirune_0.1.0_amd64.AppImage")}\n${quote("./" + (appimage?.filename ?? "Movirune_0.1.0_amd64.AppImage"))}`}</code></pre>
           </div>
           <div><h3>Arch Linux</h3><p>Native Arch package.</p>
-            {arch ? <a class="button" href={arch.url}>{arch.label} ↓</a> : <span class="asset-pending">Arch package pending</span>}
+            {arch ? <a class="button" href={arch.url}>{arch.label} ↓</a> : <span class="asset-pending">{desktopRelease ? "Public upload pending · " : "Arch package pending"}{desktopRelease && <a href={desktopRelease.buildUrl}>Developer CI build ↗</a>}</span>}
             <pre><code>sudo pacman -U {quote("./" + (arch?.filename ?? "movirune-0.1.0-1-x86_64.pkg.tar.zst"))}</code></pre>
           </div>
         </div>
