@@ -20,7 +20,7 @@ A cinematic, open-source desktop media application for discovering titles, manag
 [Website](https://movirune.sidalikharef.cc/) · [Downloads](#installation-and-downloads) · [Docs](docs/architecture/overview.md) · [Performance](docs/performance/README.md) · [Security](SECURITY.md) · [Discord](https://discord.gg/bcdaaJrh5)
 </div>
 
-> **Release status:** `develop` is the active integration branch. v0.1.0 stable is release-candidate/preparation state only. Stable downloads/tags/publication require explicit owner approval. Alpha/development artifacts may be unsigned validation builds.
+> **First public desktop preview:** [v0.1.0-rc.1](https://github.com/sidalikharef/movirune/releases/tag/v0.1.0-rc.1) is available for Windows and Linux. Packages are unsigned validation builds, not a signed stable release. `develop` remains the integration branch; stable signing and release require owner approval.
 
 
 ## Table of contents
@@ -163,7 +163,7 @@ Why Tauri + native playback: smaller desktop shell than bundling a full Chromium
 
 ## Installation and downloads
 
-### Current verified local alpha (Fedora)
+### Previous verified local alpha (Fedora)
 
 ```bash
 sudo dnf install --allowerasing /home/sid/projects/opensource/movirune/target/alpha/movirune-0.1.0-0.alpha.96.d9ae1a4a23a6.fc45.x86_64.rpm
@@ -174,7 +174,7 @@ SUM
 
 ### Release candidate packages (CI-built, unsigned unless stated)
 
-Stable v0.1.0 download URLs will be published only after owner approval. Use GitHub Actions release-candidate artifacts or the future GitHub Release assets.
+[Download v0.1.0-rc.1 from GitHub Releases](https://github.com/sidalikharef/movirune/releases/tag/v0.1.0-rc.1). Windows EXE/MSI, Fedora RPM and Debian/Ubuntu DEB are attached with SHA-256 checksums. AppImage and Arch builds passed in Actions but are not yet publicly attached. Verify checksums and review release limitations before installation.
 
 | Platform | Install |
 |---|---|
