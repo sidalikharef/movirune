@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import {
   Accounts,
   AccountError,
@@ -2267,22 +2266,22 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
   const [passwordError, setPasswordError] = useState("");
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [externalPlayer, setExternalPlayer] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem("movirune:external") === "yes");
-  const [desktopConfig, setDesktopConfig] = useState<{ trayEnabled: boolean; hideOnClose: boolean; startMinimized: boolean; autostart: boolean } | null>(null);
+  const [desktopConfig, setDesktopConfig] = useState<{ autostart: boolean } | null>(null);
   const [desktopConfigBusy, setDesktopConfigBusy] = useState(false);
   useEffect(() => {
     if (!isTauri()) return;
-    invoke<{ trayEnabled: boolean; hideOnClose: boolean; startMinimized: boolean; autostart: boolean }>("desktop_config_get")
+    invoke<{ autostart: boolean }>("desktop_config_get")
       .then(setDesktopConfig)
       .catch(() => setDesktopConfig(null));
   }, []);
-  async function updateDesktopConfig(patch: Partial<{ trayEnabled: boolean; hideOnClose: boolean; startMinimized: boolean; autostart: boolean }>) {
+  async function updateDesktopConfig(patch: Partial<{ autostart: boolean }>) {
     if (!isTauri() || !desktopConfig) return;
     const next = { ...desktopConfig, ...patch };
     setDesktopConfigBusy(true);
     try {
       const saved = await invoke<typeof next>("desktop_config_set", { config: next });
       setDesktopConfig(saved);
-      onToast("Desktop startup and system tray behaviour saved.");
+      onToast("Desktop startup preference saved.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : typeof error === "string" ? error : "Unable to save desktop settings.");
     } finally { setDesktopConfigBusy(false); }
@@ -2429,16 +2428,13 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
             <label className="mv-field">Interface language<select value={interfaceLanguage} onChange={(e) => { onLanguageChange(e.currentTarget.value); onToast("Interface language preference saved."); }}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
             <button className="mv-btn" onClick={onProfileSwitch}>Switch profile</button>
             <div className="mv-desktop-settings">
-              <h3>System tray and startup</h3>
+              <h3>Desktop startup</h3>
               {desktopConfig ? (
                 <>
-                  <label className="mv-switch-row"><span>Keep Movirune in the system tray</span><input type="checkbox" disabled={desktopConfigBusy} checked={desktopConfig.trayEnabled} onChange={(e) => void updateDesktopConfig({ trayEnabled: e.currentTarget.checked })} /></label>
-                  <label className="mv-switch-row"><span>Hide to tray when closing the window</span><input type="checkbox" disabled={desktopConfigBusy || !desktopConfig.trayEnabled} checked={desktopConfig.hideOnClose} onChange={(e) => void updateDesktopConfig({ hideOnClose: e.currentTarget.checked })} /></label>
-                  <label className="mv-switch-row"><span>Start minimized to tray</span><input type="checkbox" disabled={desktopConfigBusy || !desktopConfig.trayEnabled} checked={desktopConfig.startMinimized} onChange={(e) => void updateDesktopConfig({ startMinimized: e.currentTarget.checked })} /></label>
                   <label className="mv-switch-row"><span>Launch Movirune at system startup</span><input type="checkbox" disabled={desktopConfigBusy} checked={desktopConfig.autostart} onChange={(e) => void updateDesktopConfig({ autostart: e.currentTarget.checked })} /></label>
-                  <p className="mv-muted">Closing with tray enabled hides the window and safely stops active playback. Use “Quit Movirune” from the tray menu to exit completely.</p>
+                  <p className="mv-muted">Closing the window stops playback and quits Movirune.</p>
                 </>
-              ) : <p className="mv-muted">System tray and startup controls are available in the native desktop application.</p>}
+              ) : <p className="mv-muted">Startup controls are available in the native desktop application.</p>}
               {message && <p className="mv-inline-error" role="alert">{message}</p>}
             </div>
           </section>
@@ -3332,20 +3328,6 @@ export default function AppV3() {
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   }, [profileReady, profile?.system_kind, playing, watchTarget, navigatePage]);
-  useEffect(() => {
-    if (!isTauri() || !profileReady) return;
-    let disposed = false;
-    let cleanups: Array<() => void> = [];
-    const goTo = (target: Page) => {
-      setPage(target); setCatalogueView(undefined); setAddonCatalogueView(undefined); setAddonDetail(undefined);
-      setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); setWatchTarget(undefined);
-    };
-    void Promise.all([
-      listen("movirune-tray-resume", () => { if (disposed) return; goTo("My Library"); setLibraryTab("continue"); }),
-      listen("movirune-tray-settings", () => { if (disposed) return; goTo("Settings"); }),
-    ]).then((unlisteners) => { if (disposed) unlisteners.forEach((unlisten) => unlisten()); else cleanups = unlisteners; }).catch(() => undefined);
-    return () => { disposed = true; cleanups.forEach((unlisten) => unlisten()); };
-  }, [profileReady]);
   useEffect(() => {
     const onBack = (event: KeyboardEvent) => { if (event.altKey && event.key === "ArrowLeft" && stage === "main") { event.preventDefault(); if (watchTarget) setWatchTarget(undefined); else goBack(); } };
     window.addEventListener("keydown", onBack);

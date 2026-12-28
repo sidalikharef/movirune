@@ -93,7 +93,7 @@ mod imp {
             let _ = window.set_decorations(true);
             let _ = window.unmaximize();
         }
-        // Do not force show/focus here: tray-hide calls shutdown while intentionally hiding.
+        // Restoring window geometry during player shutdown must not show or focus a closing window.
         Ok(())
     }
 
