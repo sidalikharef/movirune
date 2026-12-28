@@ -29,3 +29,184 @@ p {
 dl div {
   padding: 0.3em 0;
 }
+.tv-shell {
+  background: #0b0d15;
+  padding: 4vh 5vw 3vh;
+  font-size: 1.55vw;
+  font-size: clamp(15px, 1.55vw, 29px);
+  min-height: 100vh;
+}
+.tv-shell header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 3vh;
+}
+.tv-shell .eyebrow {
+  color: #a9b0d2;
+  font-size: 0.72em;
+  font-weight: 700;
+  letter-spacing: 0.17em;
+  display: block;
+}
+.tv-shell h1 {
+  font-size: 2.5em;
+  line-height: 1.05;
+  letter-spacing: -0.045em;
+  margin: 0.4em 0;
+}
+.tv-shell h2 {
+  font-size: 1.25em;
+  margin: 1.3em 0 0.45em;
+}
+.tv-shell p {
+  max-width: 47em;
+  color: #c5c8d6;
+}
+.tv-shell button {
+  min-height: 48px;
+  margin: 0.25em 0.6em 0.25em 0;
+  border-radius: 10px;
+  padding: 0.65em 1em;
+  display: inline-flex;
+  background: #202438;
+}
+.tv-shell button:focus,
+.tv-shell input:focus {
+  outline: 4px solid #c8afff;
+  outline-offset: 3px;
+  background: #d5c6ff;
+  color: #10121c;
+}
+.tv-shell button:disabled {
+  opacity: 0.44;
+}
+.tv-shell .auth {
+  width: 64%;
+  max-width: 850px;
+  padding: 5vh 5vw;
+  background: linear-gradient(135deg, #24203d, #121521);
+  border-radius: 20px;
+  margin: 2vh auto;
+}
+.tv-shell label {
+  display: block;
+  font-size: 0.85em;
+  margin: 0.75em 0;
+}
+.tv-shell input {
+  display: block;
+  width: 100%;
+  border: 1px solid #64627d;
+  border-radius: 8px;
+  padding: 0.65em;
+  background: #121522;
+  color: white;
+  font: inherit;
+  margin-top: 0.3em;
+}
+.tv-shell nav {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 1vh;
+}
+.tv-shell .profiles {
+  display: flex;
+  flex-wrap: wrap;
+}
+.tv-shell .profiles button {
+  flex-direction: column;
+  width: 17vw;
+  min-width: 140px;
+  padding: 1em;
+}
+.tv-shell .avatar {
+  display: block;
+  border-radius: 50%;
+  background: #493a6f;
+  color: white;
+  padding: 0.5em 1em;
+  font-size: 2em;
+}
+.tv-shell .hero {
+  min-height: 31vh;
+  border-radius: 16px;
+  background: #151827 center right/cover;
+  padding: 4vh 3vw;
+  margin: 1vh 0;
+}
+.tv-shell .detail {
+  min-height: 38vh;
+}
+.tv-shell .hero p {
+  max-width: 30em;
+  text-shadow: 0 1px 7px #000;
+}
+.tv-shell .cards {
+  display: flex;
+  flex-wrap: wrap;
+  margin: -0.25em;
+}
+.tv-shell .card {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  align-items: stretch;
+  width: 15.7%;
+  min-width: 130px;
+  padding: 0.3em;
+  margin: 0.25em;
+  overflow: hidden;
+}
+.tv-shell .card span {
+  font-size: 0.8em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tv-shell .card small {
+  color: #a9b0d2;
+  font-size: 0.68em;
+}
+.tv-shell .poster {
+  height: 20vw;
+  max-height: 320px;
+  background: linear-gradient(135deg, #302b4d, #151827);
+  overflow: hidden;
+}
+.tv-shell .poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.tv-shell .search {
+  max-width: 760px;
+}
+.tv-shell .source-list {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+}
+.tv-shell footer {
+  display: flex;
+  justify-content: space-between;
+  border-top: 1px solid #33364c;
+  margin-top: 3vh;
+  padding-top: 1em;
+  color: #a9b0d2;
+  font-size: 0.72em;
+}
+.tv-shell [role="alert"] {
+  color: #ffb1b1;
+}
+.tv-shell video {
+  height: 59vh;
+}
+.diagnostic-exit {
+  margin: 1rem 7vw;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tv-shell button {
+    transition: background-color 100ms ease;
+  }
+}
