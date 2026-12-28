@@ -1,5 +1,6 @@
 import type { Progress } from "@movirune/api-client";
 import type { Title } from "@movirune/types";
+import { isLiveChannelId } from "./mediaIdentity";
 
 export type CinematicProgress = {
   position: number;
@@ -62,7 +63,7 @@ export function selectContinueWatching(
   const seen = new Set<string>();
   if (history) {
     for (const [id, progress] of history) {
-      if (progress.position <= 0 || progress.duration <= 0) continue;
+      if (isLiveChannelId(id) || progress.position <= 0 || progress.duration <= 0) continue;
       const title = indexed.get(id);
       entries.push({
         ...progress,
@@ -77,7 +78,7 @@ export function selectContinueWatching(
     }
   } else {
     for (const [id, progress] of Object.entries(guestProgress)) {
-      if (progress.position <= 0 || progress.duration <= 0) continue;
+      if (isLiveChannelId(id) || progress.position <= 0 || progress.duration <= 0) continue;
       const title = indexed.get(id);
       entries.push({
         ...progress,

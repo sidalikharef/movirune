@@ -47,6 +47,7 @@ test("continue watching isolates guest and profile histories and omits completed
       "demo-2": { name: "Sunward", position: 30, duration: 114, completed: false },
       "demo-4": { name: "Far Light", position: 102, duration: 102, completed: true },
       "local:1": { name: "Private clip", position: 24, duration: 50, completed: false },
+      "live:ch-guest": { name: "Live News", position: 42, duration: 50, completed: false },
     },
     undefined,
     items,
@@ -58,6 +59,7 @@ test("continue watching isolates guest and profile histories and omits completed
     new Map([
       ["demo-0", { position: 42, duration: 128, completed: false, series: "S1 · E2" }],
       ["demo-1", { position: 48, duration: 48, completed: true }],
+      ["live:ch-profile", { position: 45, duration: 50, completed: false }],
     ]),
     items,
   );

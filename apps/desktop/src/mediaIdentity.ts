@@ -24,3 +24,8 @@ export function canonicalMediaIdentity(rawId: string): CanonicalMediaIdentity {
   if (/^anime:/i.test(parentId)) return { provider: "anime", parentId, kind: "tv", season, episode };
   return { provider: "unknown", parentId, kind: "movie", season, episode };
 }
+
+// Live channels have their own recent-channel history, not seekable movie progress.
+export function isLiveChannelId(rawId: string): boolean {
+  return /^live:/i.test(rawId.trim());
+}

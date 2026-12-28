@@ -25,7 +25,7 @@ import { loadGuest, persistGuest, ProfileStore, defaults, type Guest, type Local
 import { addonPlaybackSummary, addonSourceId, addonSupports, deleteAddonSecret, fetchAddonCatalog, fetchAddonMeta, fetchManifestNative, loadAddonConfig, normalizeManifestInput, saveAddonConfig, saveAddonSecret, testAddon, validateAddonConfig, type AddonCatalogResult, type AddonConfigValues, type AddonDiagnostic, type AddonMeta, type AddonVideo } from "./addonTransport";
 import { Library } from "./Library";
 import { WatchPage, type WatchEpisode, type WatchTarget } from "./WatchPage";
-import { canonicalMediaIdentity } from "./mediaIdentity";
+import { canonicalMediaIdentity, isLiveChannelId } from "./mediaIdentity";
 import { LoadingScreen } from "./LoadingScreen";
 import { cachedDiscovery, discoveryKey, requestDiscovery, type DiscoveryData } from "./discoveryBroker";
 import { railEdges, railStep, railTarget, reducedMotion } from "./railMotion";
@@ -128,10 +128,15 @@ const SearchBackdrop = React.memo(function SearchBackdrop({ items, paused, compa
   return (
     <div className={"mv-poster-wall" + (paused ? " is-paused" : "") + (compatibility ? " is-compatibility" : "")} aria-hidden="true">
       <div className="mv-wall-grid">
-        {Array.from({ length: 16 }, (_, i) => {
-          const src = posters[i % Math.max(1, posters.length)];
-          return src ? <img key={i} src={src} alt="" decoding="async" fetchPriority="low" draggable={false} /> : <span key={i} className="mv-art-fallback" />;
-        })}
+        {Array.from({ length: 2 }, (_, row) => (
+          <div key={row} className="mv-wall-strip">
+            {Array.from({ length: 8 }, (_, column) => {
+              const i = row * 8 + column;
+              const src = posters[i % Math.max(1, posters.length)];
+              return src ? <img key={column} src={src} alt="" decoding="async" fetchPriority="low" draggable={false} /> : <span key={column} className="mv-art-fallback" />;
+            })}
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -1285,7 +1290,7 @@ function DiscoverView({ api, profile, saved, onOpen, onToggleSaved, onViewAll, l
   );
 }
 
-function ContinueWatching({ store, guest, api, profile, mediaCache, language, onCache, onResume, onViewDetails, onMarkWatched, onRemove }: {
+function ContinueWatching({ store, guest, api, profile, mediaCache, language, onCache, onResume, onViewDetails, onMarkWatched, onRemove, showEmpty = false }: {
   store: ProfileStore | null; guest: Guest; api?: Accounts; profile?: string; language: string;
   mediaCache: Record<string, MediaRecord>;
   onCache: (id: string, media: MediaRecord) => void;
@@ -1293,13 +1298,14 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, language, on
   onViewDetails: (parentId: string) => void;
   onMarkWatched: (entryId: string, name: string, duration: number) => void;
   onRemove: (entryId: string) => void;
+  showEmpty?: boolean;
 }) {
   const entries = useMemo(() => {
     const raw = store
       ? Array.from(store.view.history, ([id, p]) => ({ id, ...p, name: id }))
       : Object.entries(guest.progress).map(([id, p]) => ({ id, ...p }));
     const seen = new Set<string>();
-    return raw.filter((entry) => Number.isFinite(entry.position) && entry.position > 0 && !entry.completed && !!entry.id && !seen.has(entry.id) && seen.add(entry.id)).slice(0, 12);
+    return raw.filter((entry) => Number.isFinite(entry.position) && entry.position > 0 && !entry.completed && !!entry.id && !isLiveChannelId(entry.id) && !seen.has(entry.id) && seen.add(entry.id)).slice(0, 12);
   }, [store?.view.history, guest.progress]);
   const [episodes, setEpisodes] = useState<Record<string, Chapter>>({});
   const [episodeLists, setEpisodeLists] = useState<Record<string, Chapter[]>>({});
@@ -1399,7 +1405,7 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, language, on
       </section>
     );
   }
-  if (!visibleEntries.length) return null;
+  if (!visibleEntries.length) return showEmpty ? <div className="mv-empty-compact"><div><h3>No resumable titles</h3><p>Unfinished movies and episodes appear here. Live broadcasts are available in Live TV.</p></div></div> : null;
   return (
     <section className="mv-row">
       <ContentShelf label="Continue Watching" header={<h2>Continue Watching</h2>}>
@@ -3078,6 +3084,10 @@ export default function AppV3() {
     }
   }
   function handleProgress(id: string, entry: LocalProgress | null) {
+    // Live TV maintains recent channel IDs separately. Its transient buffer
+    // duration is not a seekable VOD position; never create resume records.
+    // Explicit removal of a legacy record remains available.
+    if (entry && isLiveChannelId(id)) return;
     if (store) {
       void store.run(entry ? { kind: "progress", item: id, position: entry.position, duration: entry.duration, completed: entry.completed } : { kind: "progress", item: id, delete: true }).then(refreshView).catch(() => undefined);
       return;
@@ -3650,7 +3660,7 @@ export default function AppV3() {
               {([["continue", "Continue Watching"], ["watchlist", "Watchlist"], ["favorites", "Favorites"], ["history", "History"], ["collections", "Collections"], ["local", "Local Media"]] as const).map(([key, label]) => <button type="button" role="tab" aria-selected={libraryTab === key} key={key} className={libraryTab === key ? "active" : ""} onClick={() => setLibraryTab(key)}>{key === "watchlist" ? label + " (" + saved.length + ")" : key === "favorites" ? label + " (" + favorites.length + ")" : key === "collections" ? label + " (" + collections.length + ")" : label}</button>)}
             </div>
             {!profileId && <div className="mv-inline-signin"><span>Local media works without an account. Sign in to sync your watchlist and profiles.</span><button className="mv-btn" onClick={() => setStage("auth")}>Sign in</button></div>}
-            {libraryTab === "continue" && <div role="tabpanel"><ContinueWatching store={store} guest={guest} api={api} profile={profileId} mediaCache={mediaCache} language={preferredLanguage} onCache={rememberMedia} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onRemove={(id) => handleProgress(id, null)} /></div>}
+            {libraryTab === "continue" && <div role="tabpanel"><ContinueWatching showEmpty store={store} guest={guest} api={discoveryApi} profile={profileId} mediaCache={mediaCache} language={preferredLanguage} onCache={rememberMedia} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onRemove={(id) => handleProgress(id, null)} /></div>}
             {libraryTab === "watchlist" && <div role="tabpanel"><section className="mv-section">
               <div className="mv-section-head"><h2>Watchlist</h2></div>
               <div className="mv-watchlist-toolbar">
@@ -3685,6 +3695,14 @@ export default function AppV3() {
               <div className="mv-section-head"><h2>Viewing history</h2>{historyEntries.length > 0 && <button type="button" className="mv-btn ghost" onClick={() => void clearHistory()}>Clear history</button>}</div>
               {historyEntries.length === 0 ? <div className="mv-empty-compact"><div><h3>No viewing history yet</h3><p>Playback progress from movies, episodes and local media will appear here.</p><button className="mv-btn primary" onClick={() => navigatePage("Movies")}>Browse movies</button></div></div> : <div className="mv-history-list">{[...historyEntries].sort((a, b) => Number(b.completed) - Number(a.completed)).map((entry) => {
                 const media = mediaCache[entry.id];
+                if (isLiveChannelId(entry.id)) {
+                  const name = media?.Name || ("name" in entry && typeof entry.name === "string" ? entry.name : "");
+                  return <article className="mv-history-row" key={entry.id}>
+                    <div className="mv-history-thumb"><span className="mv-art-fallback"><Icon name="Live TV" size={20} /></span></div>
+                    <div><b>{name && !isLiveChannelId(name) ? name : "Live TV channel"}</b><small>Live broadcast · no resume position</small></div>
+                    <div className="mv-actions"><button type="button" className="mv-btn primary" onClick={() => navigatePage("Live TV")}>Open Live TV</button><button type="button" className="mv-btn ghost" onClick={() => handleProgress(entry.id, null)}>Remove</button></div>
+                  </article>;
+                }
                 const title = media?.Name ?? ("name" in entry && entry.name ? entry.name : savedFailures[entry.id] ? "Title unavailable" : "Loading title…");
                 const percent = entry.duration > 0 ? Math.min(100, Math.round(entry.position / entry.duration * 100)) : 0;
                 return <article className="mv-history-row" key={entry.id}>

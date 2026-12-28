@@ -70,14 +70,33 @@ try {
       assert(wall.images <= 16, "bounded decorative image count");
       assert.equal(wall.animations, motion === "reduce" ? 0 : 1, "one idle transform layer; reduced motion is static");
       assert.equal(await page.locator(".mv-poster-wall").evaluate(el => getComputedStyle(el).pointerEvents), "none");
-      const compatibility = await page.locator(".mv-poster-wall").evaluate(el => {
+      const compatibility = await page.locator(".mv-poster-wall").evaluate(async el => {
         el.classList.add("is-compatibility");
-        const result = { grid: getComputedStyle(el.querySelector(".mv-wall-grid")).animationName, accent: getComputedStyle(el, "::after").animationName };
-        el.classList.remove("is-compatibility");
+        const upper = el.querySelector(".mv-wall-strip:first-child");
+        const lower = el.querySelector(".mv-wall-strip:last-child");
+        const result = { grid: getComputedStyle(el.querySelector(".mv-wall-grid")).animationName, upper: getComputedStyle(upper).animationName, lower: getComputedStyle(lower).animationName };
+        const animations = el.getAnimations({ subtree: true });
+        if (animations.length) {
+          const animation = animations[0];
+          animation.pause();
+          animation.currentTime = 0;
+          const x0 = lower.getBoundingClientRect().x;
+          animation.currentTime = 10000;
+          result.travel = Math.abs(lower.getBoundingClientRect().x - x0);
+          animation.play();
+        }
+        el.classList.add("is-paused");
+        result.paused = getComputedStyle(lower).animationPlayState;
+        el.classList.remove("is-paused", "is-compatibility");
         return result;
       });
       assert.equal(compatibility.grid, "none", "native compatibility path does not animate the large wall");
-      assert.equal(compatibility.accent, motion === "reduce" ? "none" : "mvWallAccent", "only tiny compatibility accent animates");
+      assert.equal(compatibility.upper, "none", "upper poster strip stays static");
+      assert.equal(compatibility.lower, motion === "reduce" ? "none" : "mvWallStripDrift", "native compatibility animates one real poster strip visibly");
+      if (motion !== "reduce") {
+        assert(compatibility.travel >= 30, "visible poster tiles move on compatibility path");
+        assert.equal(compatibility.paused, "paused", "hidden document pauses the strip");
+      }
     }
     const system = await browser.newBrowserCDPSession();
     const sampleProcesses = async () => {
