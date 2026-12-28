@@ -139,4 +139,4 @@ MP4 playback and fullscreen, background pause, checkpoint sync and actual
 server conflict. No protected music/media is included. Verify dependency
 and platform security again before any installable public release.
 
-Dependency audit at validation time: the scoped @expo/fingerprint minimatch override to 11.0.8 eliminated the original three moderate findings, leaving one low-severity minimatch advisory (build-time dependency), zero moderate/high/critical. The override passed native prebuild, TypeScript, tests and Android export; native Gradle/device acceptance is still pending.
+Dependency audit at validation time: the scoped @expo/fingerprint minimatch override to 11.0.10 removed the original build-time audit findings. Production npm audit reports 0 known vulnerabilities (0 low/moderate/high/critical). The override passed native prebuild, TypeScript, tests and actual Android export; native Gradle/device acceptance still pending.
