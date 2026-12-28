@@ -13,11 +13,13 @@ try {
   await page.addInitScript(() => {
     const guestKey = "__budget_guest";
     const catalogs = Array.from({length:10}, (_,i)=>({type:"movie",id:"cat"+i,name:"Budget shelf "+i,extra:[]}));
-    const guest = { saved:Array.from({length:12},(_,i)=>"tmdb:movie:"+(500+i)),favorites:[],collections:[],progress:{},hidden:[],providers:[],
+    const liveProgress = Object.fromEntries(Array.from({length:14},(_,i)=>["live:ch-fixture-"+i,{name:"live:ch-fixture-"+i,position:15,duration:30,completed:false}]));
+    const guest = { saved:Array.from({length:12},(_,i)=>"tmdb:movie:"+(500+i)),favorites:[],collections:[],progress:{...liveProgress,"tmdb:movie:499":{name:"Resume fixture",position:180,duration:3600,completed:false}},hidden:[],providers:[],
       addons:[{origin:"https://provider.example/manifest.json",manifest:{id:"org.movirune.budget",name:"Budget provider",version:"1.0.0",types:["movie"],resources:["catalog","meta"],catalogs,configSchema:[],needsConfig:false,manifestVersion:1},enabled:true}] };
     localStorage.setItem(guestKey,JSON.stringify(guest));
     window.__budget = { details:[], catalogs:[] };
     const film = (id, name="Budget title "+id) => ({id:"tmdb:movie:"+id,Name:name,Date:"2024-01-01",Language:"en",Overview:"Synthetic fixture",Rating:7,Runtime:100,Poster:"/poster-"+id+".jpg",Backdrop:"/backdrop.jpg",Genres:["Drama"],Cast:[],Crew:[],Trailers:[],Seasons:[],Episodes:[],Related:[]});
+    localStorage.setItem("movirune:media-cache:guest:local",JSON.stringify(Object.fromEntries(Object.keys(liveProgress).map(id=>[id,{...film(1),id,Name:id,Poster:undefined,Backdrop:undefined}]))));
     window.isTauri=true;
     window.__TAURI_INTERNALS__={invoke:async(command,args={})=>{
       if(command==="diagnostics")return {os:"linux",version:"test",revision:"test",graphics_compat:"default"};
@@ -56,6 +58,11 @@ try {
   await page.locator(".mv-loading-screen").waitFor({state:"hidden"});
   await page.getByRole("button",{name:"View details",exact:true}).waitFor();
   await pause(600);
+  if (!baseline) {
+    await page.getByRole("button",{name:"Resume watching Budget title 499"}).waitFor();
+    assert.equal(await page.locator(".mv-continue-card").count(),1,"legacy live rows do not crowd out real resumable titles");
+    assert.equal(await page.getByText(/live:ch-fixture-/).count(),0,"never render raw live IDs in Continue Watching");
+  }
   const initial=await page.evaluate(()=>({addonRequests:window.__budget.catalogs.length,libraryDetails:window.__budget.details.filter(id=>id>=500&&id<512).length}));
   if(!baseline){assert(initial.addonRequests<10,"offscreen addon catalogs must not all request at startup");assert.equal(initial.libraryDetails,0,"Home must not hydrate the entire library");}
   const last=page.locator(".mv-addon-shelf").filter({hasText:"Budget shelf 9"});
@@ -96,6 +103,16 @@ try {
   const restored=await main.evaluate(el=>el.scrollTop);
   if(!baseline)assert(Math.abs(restored-offset)<12,"paged catalogue restores the deep scroll position");
   await page.getByRole("button",{name:"My Library",exact:true}).click();
+  if (!baseline) {
+    await page.getByRole("button",{name:"Resume watching Budget title 499"}).waitFor();
+    await page.getByRole("tab",{name:"History",exact:true}).click();
+    await page.getByText("Live broadcast · no resume position").first().waitFor();
+    assert.equal(await page.getByText("Live TV channel",{exact:true}).count(),14,"legacy live history retained with a non-movie fallback");
+    assert.equal(await page.getByText(/live:ch-fixture-/).count(),0,"history has no raw live IDs");
+    assert.equal(await page.getByRole("button",{name:"Open Live TV",exact:true}).count(),14,"live entries go to Live TV instead of movie details");
+    const retained=await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem("__budget_guest")).progress).length);
+    assert.equal(retained,15,"migration did not delete user progress");
+  }
   await page.getByRole("tab",{name:/Watchlist/}).click();
   await page.getByText("Saved title 511",{exact:true}).waitFor();
   const library=await page.evaluate(()=>window.__budget.details.filter(id=>id>=500&&id<512).length);

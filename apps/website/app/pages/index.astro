@@ -3,6 +3,9 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import { site, hero, discord, repo, founder, tmdb } from "../data";
 import { desktopRelease } from "../desktop-release";
 
+const windowsDownload = desktopRelease?.assets.find((asset) => asset.platform === "Windows" && asset.filename.endsWith(".exe"));
+const fedoraDownload = desktopRelease?.assets.find((asset) => asset.platform === "Fedora" && asset.filename.endsWith(".rpm"));
+
 const postersRowA = [
   { src: "/images/cinema/real/poster-dune.webp", alt: "Dune poster artwork from TMDB" },
   { src: "/images/cinema/real/poster-interstellar.webp", alt: "Interstellar poster artwork from TMDB" },
@@ -137,6 +140,14 @@ const screens = [
         <a class="button" href="#vision">Explore Movirune</a>
         <a class="button" href={discord} target="_blank" rel="noopener">Join the Community</a>
       </div>
+      {desktopRelease && (
+        <p class="cine-artwork-note" data-reveal style="margin-top:12px;">
+          Unsigned desktop preview · {windowsDownload && <a href={windowsDownload.url}>Windows EXE ↓</a>}
+          {windowsDownload && fedoraDownload && " · "}
+          {fedoraDownload && <a href={fedoraDownload.url}>Fedora RPM ↓</a>}
+          {" · "}<a href="/downloads/">Verify downloads</a>
+        </p>
+      )}
       <div class="cine-hero-meta" data-reveal>
         <span>Open source</span>
         <span aria-hidden="true" class="meta-sep"></span>

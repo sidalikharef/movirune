@@ -42,6 +42,8 @@ const initScript = ({ manifestUrl, manifest, catalog, meta, emptyMeta, initialGu
   const saveCommand = (name, args) => { const list = commands(); list.push({ name, args }); localStorage.setItem(commandKey, JSON.stringify(list)); };
   window.__TAURI_INTERNALS__ = {
     invoke: async (command, args = {}) => {
+      if (command === "desktop_config_get") return { autostart: false };
+      if (command === "desktop_config_set") { saveCommand(command, args); return args.config; }
       if (command === "diagnostics") return { os: "linux", version: "test", revision: "test" };
       if (command === "account_origin") return "https://api.test";
       if (command === "account_environment_command") return "guest";
@@ -102,6 +104,20 @@ try {
   });
   await page.goto("https://app.test/");
   await page.getByRole("button", { name: /Continue as guest/ }).click();
+  await page.getByRole("button", { name: "View details", exact: true }).waitFor();
+
+  // Startup remains optional; the tray and close-to-hide settings are no longer exposed.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("heading", { name: "Desktop startup", exact: true }).waitFor();
+  const startup = page.getByLabel("Launch Movirune at system startup");
+  assert.equal(await startup.isChecked(), false);
+  await startup.check();
+  await page.getByText("Desktop startup preference saved.", { exact: true }).waitFor();
+  const desktopConfig = await page.evaluate(() => JSON.parse(localStorage.getItem("__native_test_commands") || "[]").find((entry) => entry.name === "desktop_config_set"));
+  assert.deepEqual(desktopConfig.args, { config: { autostart: true } });
+  assert.equal(await page.getByText(/system tray|hide to tray|start minimized/i).count(), 0);
+  await page.getByText("Closing the window stops playback and quits Movirune.", { exact: true }).waitFor();
+  await page.locator(".mv-sidebar nav button", { hasText: "Home" }).click();
   await page.getByRole("button", { name: "View details", exact: true }).waitFor();
 
   // No enabled playback provider: clean empty state with Manage Add-ons shortcut, not a red error.
