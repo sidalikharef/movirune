@@ -233,11 +233,57 @@ export async function purgeAccount(api: Accounts, account: string) {
     tx.onabort = () => reject(tx.error);
   });
 }
+function projectProfileView(state: State) {
+  const saved = new Set<string>();
+  const favorites = new Set<string>();
+  const collections = new Map<string, LocalCollection>();
+  let prefs = defaults;
+  const history = new Map<string, Progress>();
+  for (const entry of Object.values(state.entries)) {
+    if (entry.kind === "watchlist" && entry.value) saved.add(entry.item);
+    if (entry.kind === "favorite" && entry.value) favorites.add(entry.item);
+    if (entry.kind === "collection" && entry.value && typeof entry.value === "object" && "name" in entry.value) {
+      const value = entry.value as { name: string; items: string[] };
+      collections.set(entry.item, { id: entry.item, name: value.name, items: Array.isArray(value.items) ? value.items : [] });
+    }
+    if (entry.kind === "preferences" && entry.value)
+      prefs = entry.value as Preferences;
+    if (entry.kind === "progress" && entry.value)
+      history.set(entry.item, entry.value as Progress);
+  }
+  for (const m of state.pending) {
+    if (m.kind === "watchlist") {
+      if (m.delete) saved.delete(m.item);
+      else saved.add(m.item);
+    }
+    if (m.kind === "favorite") {
+      if (m.delete) favorites.delete(m.item);
+      else favorites.add(m.item);
+    }
+    if (m.kind === "collection") {
+      if (m.delete) collections.delete(m.item);
+      else if (m.collection) collections.set(m.item, { id: m.item, name: m.collection.name, items: m.collection.items });
+    }
+    if (m.preferences) prefs = m.preferences;
+    if (m.kind === "progress" && m.delete) history.delete(m.item);
+  }
+  return {
+    saved: [...saved],
+    favorites: [...favorites],
+    collections: [...collections.values()],
+    hidden: prefs.hidden ?? [],
+    prefs,
+    history,
+    error: false,
+  };
+}
+
 export class ProfileStore {
   private state: State = { cursor: 0, entries: {}, pending: [] };
   private chain = Promise.resolve();
   private storageKey: string;
   private stopped = false;
+  private projected?: ReturnType<typeof projectProfileView>;
   constructor(
     private client: Accounts,
     account: string,
@@ -248,7 +294,7 @@ export class ProfileStore {
   async start() {
     // Never display an old local snapshot before the API authorizes this session.
     const data = await local(this.storageKey);
-    if (data) this.state = JSON.parse(data);
+    if (data) { this.state = JSON.parse(data); this.projected = undefined; }
     await this.download();
   }
   stop() {
@@ -276,53 +322,13 @@ export class ProfileStore {
       for (const entry of page.entries)
         this.state.entries[entry.kind + ":" + entry.item] = entry;
       this.state.cursor = page.cursor;
+      if (page.entries.length) this.projected = undefined;
       await this.save();
       if (!page.more) return;
     }
   }
   get view() {
-    const saved = new Set<string>();
-    const favorites = new Set<string>();
-    const collections = new Map<string, LocalCollection>();
-    let prefs = defaults;
-    const history = new Map<string, Progress>();
-    for (const entry of Object.values(this.state.entries)) {
-      if (entry.kind === "watchlist" && entry.value) saved.add(entry.item);
-      if (entry.kind === "favorite" && entry.value) favorites.add(entry.item);
-      if (entry.kind === "collection" && entry.value && typeof entry.value === "object" && "name" in entry.value) {
-        const value = entry.value as { name: string; items: string[] };
-        collections.set(entry.item, { id: entry.item, name: value.name, items: Array.isArray(value.items) ? value.items : [] });
-      }
-      if (entry.kind === "preferences" && entry.value)
-        prefs = entry.value as Preferences;
-      if (entry.kind === "progress" && entry.value)
-        history.set(entry.item, entry.value as Progress);
-    }
-    for (const m of this.state.pending) {
-      if (m.kind === "watchlist") {
-        if (m.delete) saved.delete(m.item);
-        else saved.add(m.item);
-      }
-      if (m.kind === "favorite") {
-        if (m.delete) favorites.delete(m.item);
-        else favorites.add(m.item);
-      }
-      if (m.kind === "collection") {
-        if (m.delete) collections.delete(m.item);
-        else if (m.collection) collections.set(m.item, { id: m.item, name: m.collection.name, items: m.collection.items });
-      }
-      if (m.preferences) prefs = m.preferences;
-      if (m.kind === "progress" && m.delete) history.delete(m.item);
-    }
-    return {
-      saved: [...saved],
-      favorites: [...favorites],
-      collections: [...collections.values()],
-      hidden: prefs.hidden ?? [],
-      prefs,
-      history,
-      error: false,
-    };
+    return this.projected ??= projectProfileView(this.state);
   }
   get queued() {
     return this.state.pending.length;
@@ -342,6 +348,7 @@ export class ProfileStore {
       if (this.stopped) return;
       if (discard) {
         this.state.pending = [];
+        this.projected = undefined;
         await this.save();
       }
       if (change) {
@@ -355,6 +362,7 @@ export class ProfileStore {
         const base =
           this.state.entries[change.kind + ":" + change.item]?.revision ?? 0;
         this.state.pending.push({ ...change, base, key: crypto.randomUUID() });
+        this.projected = undefined;
         await this.save();
       }
       while (this.queued && !this.stopped) {
@@ -362,6 +370,7 @@ export class ProfileStore {
         await this.client.push(this.profile, batch);
         await this.download();
         this.state.pending.splice(0, batch.length);
+        this.projected = undefined;
         await this.save();
       }
       if (!change) await this.download();
