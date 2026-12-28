@@ -90,11 +90,11 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
     </svg>
   );
 }
-function artwork(path: string | undefined, size: "poster" | "backdrop" | "logo" | "still" = "poster") {
+function artwork(path: string | undefined, size: "poster" | "wall" | "backdrop" | "logo" | "still" = "poster") {
   if (!path) return "";
   if (/^https:\/\//.test(path) && path.length <= 600 && !path.includes("@")) return path;
   if (!/^\/[A-Za-z0-9_-]+\.(jpg|png)$/.test(path)) return "";
-  const key = size === "poster" ? "w342" : size === "backdrop" || size === "still" ? "w1280" : "w500";
+  const key = size === "wall" ? "w185" : size === "poster" ? "w342" : size === "backdrop" || size === "still" ? "w1280" : "w500";
   return "https://image.tmdb.org/t/p/" + key + path;
 }
 function CinematicBackdrop({ path, priority = false }: { path?: string; priority?: boolean }) {
@@ -103,6 +103,73 @@ function CinematicBackdrop({ path, priority = false }: { path?: string; priority
     <div className="mv-backdrop" aria-hidden="true">
       <img className="mv-backdrop-image" src={path} alt="" decoding="async" fetchPriority={priority ? "high" : "auto"} draggable={false} />
       <div className="mv-backdrop-shade" />
+    </div>
+  );
+}
+
+let graphicsCompatibility: Promise<boolean> | undefined;
+function useGraphicsCompatibility() {
+  const linuxNative = isTauri() && /Linux/i.test(navigator.userAgent);
+  const [compatibility, setCompatibility] = useState(linuxNative);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    // Keep the existing native graphics workaround; don't override the GPU
+    // driver or renderer. Keep compositing work bounded on that path.
+    graphicsCompatibility ??= invoke<{ graphics_compat?: string }>("diagnostics")
+      .then(result => result.graphics_compat === "webkit-dmabuf-disabled", () => linuxNative);
+    void graphicsCompatibility.then(mode => { if (active) setCompatibility(mode); });
+    return () => { active = false; };
+  }, [linuxNative]);
+  return compatibility;
+}
+const SearchBackdrop = React.memo(function SearchBackdrop({ items, paused, compatibility }: { items?: MediaRecord[]; paused: boolean; compatibility: boolean }) {
+  const posters = useMemo(() => [...new Set((items ?? []).map(item => artwork(item.Poster, "wall")).filter(Boolean))].slice(0, 16), [items]);
+  return (
+    <div className={"mv-poster-wall" + (paused ? " is-paused" : "") + (compatibility ? " is-compatibility" : "")} aria-hidden="true">
+      <div className="mv-wall-grid">
+        {Array.from({ length: 16 }, (_, i) => {
+          const src = posters[i % Math.max(1, posters.length)];
+          return src ? <img key={i} src={src} alt="" decoding="async" fetchPriority="low" draggable={false} /> : <span key={i} className="mv-art-fallback" />;
+        })}
+      </div>
+    </div>
+  );
+});
+
+// Keep individual keystrokes inside this small component. Only the settled
+// query reaches the application shell and triggers provider requests.
+function SearchField({ value, onQuery, inputRef }: { value: string; onQuery: (value: string) => void; inputRef: React.RefObject<HTMLInputElement> }) {
+  const [draft, setDraft] = useState(value);
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const composing = useRef(false);
+  const lastCommitted = useRef(value);
+  const commit = (next: string) => { lastCommitted.current = next; onQuery(next); };
+  useLayoutEffect(() => {
+    // A late parent echo must not replace newer characters or move the caret.
+    if (value === lastCommitted.current) return;
+    clearTimeout(timer.current);
+    lastCommitted.current = value;
+    setDraft(value);
+  }, [value]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const update = (next: string) => {
+    setDraft(next);
+    clearTimeout(timer.current);
+    if (composing.current) return;
+    if (!next.trim()) commit(next);
+    else timer.current = setTimeout(() => commit(next), 180);
+  };
+  return (
+    <div className="mv-search-box" role="search">
+      <Icon name="Search" size={22} />
+      <input ref={inputRef} type="text" inputMode="search" value={draft} onChange={e => update(e.currentTarget.value)}
+        onCompositionStart={() => { composing.current = true; clearTimeout(timer.current); }}
+        onCompositionEnd={e => { composing.current = false; update(e.currentTarget.value); }}
+        onKeyDown={e => { if (e.key === "Enter" && !composing.current) { clearTimeout(timer.current); commit(draft); } }}
+        placeholder="Search movies, series or people…" aria-label="Search movies, series and people" />
+      <kbd>Ctrl K</kbd>
+      {draft && <IconButton label="Clear search" title="Clear search" onClick={() => { composing.current = false; update(""); inputRef.current?.focus({ preventScroll: true }); }}><Icon name="Close" size={18} /></IconButton>}
     </div>
   );
 }
@@ -339,23 +406,23 @@ function Modal({ title, children, footer, onClose, size = "standard", wide = fal
 // loading can fetch several screens of nested shelves at once. Keep the card
 // and its accessible controls laid out, but don't decode offscreen artwork.
 let posterObserver: IntersectionObserver | undefined;
-const observedPosters = new WeakMap<Element, () => void>();
-function observePoster(node: HTMLImageElement, load: () => void) {
-  if (typeof IntersectionObserver !== "function") { load(); return () => {}; }
+const observedPosters = new WeakMap<Element, (width: number) => void>();
+function observePoster(node: HTMLImageElement, load: (width: number) => void) {
+  if (typeof IntersectionObserver !== "function") { load(node.clientWidth); return () => {}; }
   posterObserver ??= new IntersectionObserver(entries => {
     for (const entry of entries) {
       if (!entry.isIntersecting) continue;
       const reveal = observedPosters.get(entry.target);
       posterObserver?.unobserve(entry.target);
       observedPosters.delete(entry.target);
-      reveal?.();
+      reveal?.(entry.boundingClientRect.width);
     }
   }, { rootMargin: "160px 80px" });
   observedPosters.set(node, load);
   posterObserver.observe(node);
   return () => { posterObserver?.unobserve(node); observedPosters.delete(node); };
 }
-function ViewportPosterImage({ src }: { src: string }) {
+function ViewportPosterImage({ src, compact }: { src: string; compact?: string }) {
   const image = useRef<HTMLImageElement>(null);
   useEffect(() => {
     const node = image.current;
@@ -363,8 +430,14 @@ function ViewportPosterImage({ src }: { src: string }) {
     // Imperative assignment avoids a React/Preact render for every arriving
     // poster, and the stable aspect ratio prevents image-driven layout shifts.
     node.removeAttribute("src");
-    return observePoster(node, () => { node.src = src; });
-  }, [src]);
+    return observePoster(node, width => {
+      // One URL per reveal avoids responsive-source reselection churn while
+      // scrolling. Only validated TMDB relative artwork has a smaller variant.
+      // Large and HiDPI cards retain the full size; no forced layout reads.
+      const physicalWidth = width * (window.devicePixelRatio || 1);
+      node.src = compact && compact !== src && physicalWidth > 0 && physicalWidth <= 185 ? compact : src;
+    });
+  }, [src, compact]);
   return <img ref={image} decoding="async" referrerPolicy="no-referrer" alt="" />;
 }
 
@@ -376,7 +449,7 @@ const Poster = React.memo(function Poster({ media, onOpen, progress, saved = fal
     <article className="mv-poster">
       <div className="mv-poster-art">
         <button type="button" className="mv-poster-open" onClick={() => onOpen(media)} aria-label={"Open " + media.Name}>
-          {src ? <ViewportPosterImage src={src} /> : <span className="mv-art-fallback"><Icon name="Movies" size={30} /></span>}
+          {src ? <ViewportPosterImage src={src} compact={artwork(media.Poster, "wall")} /> : <span className="mv-art-fallback"><Icon name="Movies" size={30} /></span>}
         </button>
         <div className="mv-poster-quick">
           {onPlay && <IconButton label={"Watch now " + media.Name} title="Watch now" className="mv-poster-quick-btn primary" onClick={() => onPlay(media)}><Icon name="Play" size={18} /></IconButton>}
@@ -458,7 +531,7 @@ function ContentShelf({ children, header, className = "", label = "shelf" }: { c
     clearTimeout(pendingTimer.current);
     pendingScroll.current = target;
     pendingTimer.current = setTimeout(clearPending, 1200);
-    node.scrollTo({ left: target, behavior: reducedMotion() ? "auto" : "smooth" });
+    node.scrollTo({ left: target, behavior: reducedMotion() || node.closest(".mv-app.is-graphics-compat") ? "auto" : "smooth" });
   };
   // Edges are logical, including negative scrollLeft in RTL.
   const previousDisabled = edges.start;
@@ -2465,6 +2538,7 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
 }
 
 export default function AppV3() {
+  const graphicsCompat = useGraphicsCompatibility();
   const [bootState, setBootState] = useState<"booting" | "checking" | "restoring" | "recoverable" | "ready">("booting");
   const [buildInfo, setBuildInfo] = useState<{ version?: string; revision?: string }>({});
   const [bootError, setBootError] = useState("");
@@ -2540,7 +2614,7 @@ export default function AppV3() {
   const [appLoading, setAppLoading] = useState(true);
   const [preparingProfile, setPreparingProfile] = useState<{ name: string; avatar: string } | null>(null);
   const [search, setSearch] = useState("");
-  const [debounced, setDebounced] = useState("");
+  const debounced = search.trim();
   const [searchType, setSearchType] = useState<"all" | "movie" | "tv" | "anime" | "people">("all");
   const [searchResults, setSearchResults] = useState<MediaRecord[]>([]);
   const [searchPeople, setSearchPeople] = useState<PersonSearchResult[]>([]);
@@ -2551,6 +2625,7 @@ export default function AppV3() {
   const [watchTarget, setWatchTarget] = useState<WatchTarget>();
   const [, setTick] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
+  const searchFocusRequested = useRef(false);
   const scrollMemory = useRef(new Map<string, number>());
   const lastScroll = useRef(0);
   const previousView = useRef<string>();
@@ -2576,10 +2651,14 @@ export default function AppV3() {
       scrollMemory.current.set(previous, lastScroll.current);
       while (scrollMemory.current.size > 80) scrollMemory.current.delete(scrollMemory.current.keys().next().value!);
     }
-    const target = scrollMemory.current.get(mainViewKey) ?? 0;
+    const target = searchFocusRequested.current ? 0 : scrollMemory.current.get(mainViewKey) ?? 0;
     main.scrollTop = target;
     lastScroll.current = target;
     previousView.current = mainViewKey;
+    if (searchFocusRequested.current) {
+      searchFocusRequested.current = false;
+      searchRef.current?.focus({ preventScroll: true });
+    }
   }, [stage, mainViewKey, store?.profile]);
   const compactViewport = useMediaQuery("(max-width: 999px)");
   const [documentHidden, setDocumentHidden] = useState(false);
@@ -2942,47 +3021,57 @@ export default function AppV3() {
     saveGuest({ ...guest, progress });
   }
   useEffect(() => {
-    const timer = setTimeout(() => setDebounced(search.trim()), 320);
-    return () => clearTimeout(timer);
-  }, [search]);
-  useEffect(() => {
     if (stage !== "main" || detailId || personId || catalogueView || addonDetail || addonCatalogueView || page !== "Search" || !debounced || !discoveryApi || searchType === "people") {
       if (page !== "Search" || !debounced || searchType === "people") { setSearchResults([]); setSearchLoading(false); setSearchError(""); }
       return;
     }
     const control = new AbortController();
-    setSearchLoading(true); setSearchError("");
+    setSearchResults([]); setSearchLoading(true); setSearchError("");
     const kinds: Array<"movie" | "tv"> = searchType === "tv" ? ["tv"] : searchType === "movie" ? ["movie"] : ["movie", "tv"];
     const queries: Browse[] = kinds.map((kind) => ({ kind, feed: "search", query: debounced, page: 1, language: preferredLanguage }));
-    Promise.all(queries.map((q) => requestDiscovery(discoveryApi, profileId, q, control.signal).then(
-      (value) => ({ ok: true as const, value }),
-      (reason: unknown) => ({ ok: false as const, reason }),
-    ))).then((results) => {
+    const needle = foldTitle(debounced);
+    const words = needle.split(" ").filter(Boolean);
+    const titleRank = (source: string | null | undefined) => {
+      const title = foldTitle(source || "");
+      if (!title) return 9;
+      if (title === needle) return 0;
+      if (title.startsWith(needle)) return 1;
+      if (title.includes(needle)) return 2;
+      if (words.length && words.every(word => title.includes(word))) return 3;
+      return 4;
+    };
+    const found = new Map<string, { item: MediaRecord; rank: number }>();
+    const displayed: MediaRecord[] = [];
+    const displayedIds = new Set<string>();
+    let pending = queries.length;
+    let succeeded = 0;
+    let firstError: unknown;
+    const publish = () => {
       if (control.signal.aborted) return;
-      const items: MediaRecord[] = [];
-      const seen = new Set<string>();
-      for (const result of results) {
-        if (result.ok) for (const item of result.value.Items) if (!seen.has(item.id) && (searchType !== "anime" || item.Anime)) { seen.add(item.id); items.push(item); }
+      const items = [...found.values()].filter(entry => !displayedIds.has(entry.item.id)).sort((a, b) => a.rank - b.rank || (b.item.Rating ?? 0) - (a.item.Rating ?? 0) || (b.item.Date || "").localeCompare(a.item.Date || ""));
+      // Preserve the position of already visible cards when a slower feed
+      // completes: don't move a title under the user's mouse or keyboard focus.
+      for (const { item } of items) {
+        if (displayed.length >= 60) break;
+        displayedIds.add(item.id); displayed.push(item);
       }
-      if (!items.length && results.every((r) => !r.ok)) {
-        const first = results[0];
-        if (first && !first.ok) setSearchError(errorMessage(first.reason));
+      if (displayed.length || !pending) {
+        setSearchResults(displayed.slice());
+        setSearchLoading(false);
       }
-      const needle = foldTitle(debounced);
-      const titleRank = (source: string | null | undefined) => {
-        const title = foldTitle(source || "");
-        if (!title) return 9;
-        if (title === needle) return 0;
-        if (title.startsWith(needle)) return 1;
-        if (title.includes(needle)) return 2;
-        const words = needle.split(" ").filter(Boolean);
-        if (words.length && words.every((word) => title.includes(word))) return 3;
-        return 4;
-      };
-      const rank = (item: MediaRecord) => Math.min(titleRank(item.Name), titleRank(item.OriginalTitle));
-      items.sort((a, b) => rank(a) - rank(b) || (b.Rating ?? 0) - (a.Rating ?? 0) || (b.Date || "").localeCompare(a.Date || ""));
-      setSearchResults(items.slice(0, 60)); setSearchLoading(false);
-    });
+      if (!pending && !succeeded) setSearchError(errorMessage(firstError));
+    };
+    for (const query of queries) void requestDiscovery(discoveryApi, profileId, query, control.signal).then(
+      value => {
+        if (control.signal.aborted) return;
+        succeeded++;
+        for (const item of value.Items) if (!found.has(item.id) && (searchType !== "anime" || item.Anime)) {
+          found.set(item.id, { item, rank: Math.min(titleRank(item.Name), titleRank(item.OriginalTitle)) });
+        }
+        pending--; publish();
+      },
+      error => { if (!control.signal.aborted) { firstError ??= error; pending--; publish(); } },
+    );
     return () => { control.abort(); setSearchLoading(false); };
   }, [stage, detailId, personId, catalogueView, addonDetail, addonCatalogueView, debounced, searchType, page, discoveryApi, profileId, preferredLanguage]);
   useEffect(() => {
@@ -3036,7 +3125,7 @@ export default function AppV3() {
     return shelves;
   }, [localAddons, profile?.system_kind]);
   useEffect(() => {
-    if (stage !== "main" || !mainPageVisible || page !== "Search" || !debounced || !localAddons.length || profile?.system_kind === "kids") { setAddonSearchResults([]); setAddonSearchLoading(false); return; }
+    if (stage !== "main" || !mainPageVisible || page !== "Search" || !debounced || searchType === "people" || !localAddons.length || profile?.system_kind === "kids") { setAddonSearchResults([]); setAddonSearchLoading(false); return; }
     let active = true;
     setAddonSearchLoading(true);
     const targets: Array<{ addon: LocalAddon; catalog: ManifestCatalog; type: "movie" | "series" }> = [];
@@ -3152,21 +3241,26 @@ export default function AppV3() {
   }, [resetNestedViews]);
   const navigatePage = useCallback((item: Page) => {
     const view = currentView.current;
-    if (item === view.page && !view.detailId && !view.personId && !view.catalogueView && !view.addonCatalogueView && !view.addonDetail) return;
+    if (item === view.page && !view.detailId && !view.personId && !view.catalogueView && !view.addonCatalogueView && !view.addonDetail) {
+      if (item === "Search") {
+        const main = document.getElementById("movirune-main");
+        if (main) main.scrollTop = 0;
+        searchRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    searchFocusRequested.current = item === "Search";
     pushView(); setPage(item); resetNestedViews();
   }, [pushView, resetNestedViews]);
   useEffect(() => {
     if (!profileReady || profile?.system_kind === "kids" || playing || watchTarget) return;
-    let frame = 0;
     const shortcut = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "k" || (!event.ctrlKey && !event.metaKey)) return;
       event.preventDefault();
       navigatePage("Search");
-      if (frame) cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => searchRef.current?.focus());
     };
     window.addEventListener("keydown", shortcut);
-    return () => { if (frame) cancelAnimationFrame(frame); window.removeEventListener("keydown", shortcut); };
+    return () => window.removeEventListener("keydown", shortcut);
   }, [profileReady, profile?.system_kind, playing, watchTarget, navigatePage]);
   useEffect(() => {
     if (!isTauri() || !profileReady) return;
@@ -3402,7 +3496,7 @@ export default function AppV3() {
   if (!profileReady) return <LoadingScreen message="Preparing your library…" avatar={<ProfileAvatar id={preparingProfile?.avatar ?? profile?.avatar ?? avatars[0]} name={preparingProfile?.name ?? profile?.name ?? "Profile"} />} profileName={preparingProfile?.name ?? profile?.name} />;
 
   return (
-    <div className={"mv-app " + (sidebarOpen ? "sidebar-expanded" : "sidebar-collapsed") + (watchTarget ? " watch-open" : "") + (playing ? " player-open" : "")}>
+    <div className={"mv-app " + (sidebarOpen ? "sidebar-expanded" : "sidebar-collapsed") + (watchTarget ? " watch-open" : "") + (playing ? " player-open" : "") + (graphicsCompat ? " is-graphics-compat" : "")}>
       {appLoading && (
         <LoadingScreen
           message="Preparing your library…"
@@ -3467,9 +3561,9 @@ export default function AppV3() {
         ) : page === "Search" ? (
           <div className={"mv-search-page" + (search.trim() ? " has-query" : "") + (documentHidden ? " is-paused" : "")}>
             {!discoveryApi && <div className="mv-search-inner"><AuthRequired title="Search movies and series" description="Connect to the Movirune service to search live metadata." onSignIn={() => setStage("auth")} /></div>}
-            {discoveryApi && !search.trim() && <div className="mv-poster-wall" aria-hidden="true">{[0, 1, 2].map((row) => <div className={"mv-wall-row row-" + row} key={row}>{Array.from({ length: 12 }, (_, i) => { const item = posterWall.data?.Items[(i + row * 3) % Math.max(posterWall.data.Items.length, 1)]; const src = artwork(item?.Poster); return src ? <img key={i} src={src} alt="" loading="lazy" /> : <span key={i} className="mv-art-fallback" />; })}</div>)}</div>}
+            {discoveryApi && !search.trim() && <SearchBackdrop items={posterWall.data?.Items} paused={documentHidden} compatibility={graphicsCompat} />}
             {discoveryApi && <div className="mv-search-inner">
-              <div className="mv-search-box"><Icon name="Search" size={22} /><input ref={searchRef} type="text" inputMode="search" autoFocus={false} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search movies, series or people…" aria-label="Search movies, series and people" /><kbd>Ctrl K</kbd>{search && <IconButton label="Clear search" title="Clear search" onClick={() => setSearch("")}><Icon name="Close" size={18} /></IconButton>}</div>
+              <SearchField value={search} onQuery={setSearch} inputRef={searchRef} />
               {!debounced ? <div className="mv-search-empty"><h2>Search movies, series, anime and people</h2><p>Type a title or a person's name to search live metadata.</p>{localStorage.getItem("movirune:recent-searches") ? <div className="mv-chip-row">{JSON.parse(localStorage.getItem("movirune:recent-searches") || "[]").slice(0, 5).map((q: string) => <button key={q} className="mv-chip" onClick={() => setSearch(q)}>{q}</button>)}</div> : null}</div> : (
                 <div className="mv-results">
                   <div className="mv-result-tabs">{(["all", "movie", "tv", "anime", "people"] as const).map((t) => <button key={t} className={searchType === t ? "active" : ""} onClick={() => setSearchType(t)}>{t === "all" ? "All" : t === "movie" ? "Movies" : t === "tv" ? "Series" : t === "anime" ? "Anime" : "People"}</button>)}</div>

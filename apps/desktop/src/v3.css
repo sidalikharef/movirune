@@ -1649,3 +1649,78 @@ button.mv-person:not(:disabled):focus-visible,
 /* Resizing an entire grid for every sidebar-animation frame is expensive on
    WebKitGTK; apply the new width once, keeping the small toggle icon transition. */
 .mv-app, .mv-sidebar, .mv-sidebar.expanded { transition: none; }
+
+/* Search: a single bounded decorative layer instead of three independently
+   moving, rotated full-width strips. The field remains at the same position
+   while typing and the background never intercepts pointer or keyboard input. */
+.mv-search-page, .mv-search-page.has-query { padding-top: clamp(34px, 6vh, 60px); }
+.mv-search-page { isolation: isolate; }
+.mv-poster-wall {
+  inset: 0 0 auto;
+  height: 100vh;
+  overflow: hidden;
+  display: block;
+  contain: strict;
+  opacity: 1 !important;
+  transform: none;
+  pointer-events: none;
+}
+.mv-wall-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 10px;
+  width: calc(100% + 56px);
+  margin-inline-start: -28px;
+  margin-top: 5vh;
+  animation: mvWallDrift 32s ease-in-out infinite alternate;
+}
+.mv-wall-grid > * { width: 100%; aspect-ratio: 2 / 3; border-radius: 6px; object-fit: cover; display: block; }
+@keyframes mvWallDrift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-28px, 0, 0); } }
+/* WebKitGTK's NVIDIA/Wayland DMA-BUF compatibility path may fall back to
+   costly software compositing. Keep posters static there and move a tiny
+   decorative accent instead of re-rasterizing the full wall. */
+.mv-poster-wall.is-compatibility .mv-wall-grid { animation: none; }
+.mv-poster-wall.is-compatibility::after {
+  content: "";
+  position: absolute;
+  top: 34%;
+  left: 8%;
+  width: 140px;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, #a78bfa, transparent);
+  animation: mvWallAccent 8s ease-in-out infinite alternate;
+}
+@keyframes mvWallAccent { from { transform: translateX(0); opacity: .35; } to { transform: translateX(40px); opacity: .9; } }
+.mv-poster-wall.is-paused::after,
+.mv-search-page:has(.mv-search-box input:not(:placeholder-shown)) .mv-poster-wall::after { animation-play-state: paused; }
+.mv-search-page:not(.has-query)::before {
+  background: radial-gradient(ellipse at 50% 23%, #07070cdb 0%, #07070cb3 35%, #07070cd9 72%, #07070c 100%);
+}
+.mv-search-page.has-query::before { background: none; }
+.mv-poster-wall.is-paused .mv-wall-grid,
+.mv-search-page:has(.mv-search-box input:not(:placeholder-shown)) .mv-wall-grid { animation-play-state: paused; }
+.mv-search-box { background: #101019; box-shadow: none; }
+.mv-search-box:focus-within { border-color: #b39dff; outline: 1px solid #b39dff; }
+.mv-search-box input { min-width: 0; flex: 1; }
+.mv-results { box-shadow: none; background: #0b0b12; }
+@media (max-width: 800px) { .mv-wall-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (prefers-reduced-motion: reduce) { .mv-wall-grid, .mv-poster-wall.is-compatibility::after { animation: none !important; } }
+
+/* The always-present quick actions used to paint a full-width translucent
+   gradient on every card, even cards without actions. Restrict blending to
+   the actual small buttons and keep their controls/focus reachable. */
+.mv-poster-quick { background: none; padding: 6px; }
+.mv-poster-quick:empty { display: none; }
+.mv-poster-quick-btn { background: #171724; }
+.mv-poster-quick-btn.primary, .mv-poster-quick-btn.favorite { background: #7c3aed; }
+
+/* On the native software-compositing compatibility path, avoid expensive
+   transient layers on the main browsing surface. Navigation stays immediate
+   and native wheel/trackpad scrolling remains untouched. */
+.mv-app.is-graphics-compat .mv-main .mv-page-head,
+.mv-app.is-graphics-compat .mv-main .mv-detail-hero .mv-hero-copy { animation: none; }
+.mv-app.is-graphics-compat .mv-main .mv-hero-logo { filter: none; }
+.mv-app.is-graphics-compat .mv-main .mv-rail-arrow,
+.mv-app.is-graphics-compat .mv-sidebar button,
+.mv-app.is-graphics-compat .mv-main .mv-btn,
+.mv-app.is-graphics-compat .mv-main .mv-icon-btn { transition: none; }
