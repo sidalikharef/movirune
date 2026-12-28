@@ -1,6 +1,7 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { site, repo } from "../data";
+import { desktopRelease } from "../desktop-release";
 ---
 <BaseLayout
   title="Development Log"
@@ -13,7 +14,7 @@ import { site, repo } from "../data";
       <div class="page-head">
         <span class="section-label">Changelog</span>
         <h1 class="section-title">Development log</h1>
-        <p class="section-sub">Unreleased. No production release has been published.</p>
+        <p class="section-sub">{desktopRelease ? `${desktopRelease.tag} desktop preview is published. Signed stable release remains pending.` : "Unreleased. No production release has been published."}</p>
       </div>
       <ul>
         <li><strong>Initial repository:</strong> established governance, contribution rules and a security policy.</li>

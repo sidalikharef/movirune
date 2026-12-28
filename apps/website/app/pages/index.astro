@@ -1,6 +1,7 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { site, hero, discord, repo, founder, tmdb } from "../data";
+import { desktopRelease } from "../desktop-release";
 
 const postersRowA = [
   { src: "/images/cinema/real/poster-dune.webp", alt: "Dune poster artwork from TMDB" },
@@ -122,7 +123,7 @@ const screens = [
     <div class="container cine-hero-inner">
       <p class="cine-eyebrow" data-reveal>
         <span class="cine-dot" aria-hidden="true"></span>
-        Independent open-source project · In active development
+        Independent open-source project · {desktopRelease ? "Desktop preview available" : "In active development"}
       </p>
       <h1 class="cine-title" data-reveal>
         <span class="cine-title-line">Your media.</span>
@@ -132,7 +133,8 @@ const screens = [
         Movies. Series. Anime. One independent media experience built around you.
       </p>
       <div class="hero-ctas cine-ctas" data-reveal>
-        <a class="button primary" href="#vision">Discover Movirune</a>
+        <a class="button primary" href="/downloads/">{desktopRelease ? "Download desktop preview" : "Desktop downloads"}</a>
+        <a class="button" href="#vision">Explore Movirune</a>
         <a class="button" href={discord} target="_blank" rel="noopener">Join the Community</a>
       </div>
       <div class="cine-hero-meta" data-reveal>

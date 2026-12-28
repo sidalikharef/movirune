@@ -1,6 +1,7 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { repo } from "../data";
+import { desktopRelease } from "../desktop-release";
 ---
 <BaseLayout
   title="Downloads"
@@ -13,8 +14,25 @@ import { repo } from "../data";
       <div class="page-head">
         <span class="section-label">Downloads</span>
         <h1 class="section-title">Downloads</h1>
-        <p class="section-sub">v0.1.0 is in release-candidate preparation. Stable release assets will be published only after explicit owner approval.</p>
+        <p class="section-sub">{desktopRelease ? `${desktopRelease.tag} · First Windows and Linux desktop preview. Unsigned test builds, not a stable release.` : "v0.1.0 is in release-candidate preparation. Stable release assets will be published only after explicit owner approval."}</p>
       </div>
+      {desktopRelease && (
+        <div class="card" style="margin-bottom:26px;">
+          <h2 style="margin-top:0;">Download Movirune</h2>
+          <p>For x86-64 Windows and Linux. The packages are unsigned; verify SHA-256 checksums and read the known limitations first. Windows SmartScreen may warn about unsigned installers.</p>
+          <div class="grid-2">
+            {desktopRelease.assets.map((asset) => (
+              <div>
+                <strong>{asset.platform}</strong>
+                <p class="small" style="overflow-wrap:anywhere;">{asset.filename}</p>
+                <a class="button primary" href={asset.url}>{asset.label}</a>
+              </div>
+            ))}
+          </div>
+          <p style="margin:22px 0 0;"><a href={desktopRelease.checksumsUrl}>SHA256SUMS</a> · <a href={desktopRelease.releaseUrl}>Release notes and source code ↗</a></p>
+          <p class="small" style="overflow-wrap:anywhere;">Source commit: {desktopRelease.sourceSha}</p>
+        </div>
+      )}
       <div class="grid-2">
         <div class="card">
           <h3 style="margin:0 0 10px;">Release candidate artifacts</h3>
