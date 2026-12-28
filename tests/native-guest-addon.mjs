@@ -164,6 +164,7 @@ try {
   // Home shelf -> Addon details -> grouped sources + supported/unsupported indicators + resume playback.
   await page.locator(".mv-sidebar nav button", { hasText: "Home" }).click();
   const shelf = page.locator(".mv-addon-shelf");
+  await shelf.scrollIntoViewIfNeeded();
   await shelf.getByText("Reference Film", { exact: true }).waitFor();
   await shelf.locator(".mv-poster").filter({ hasText: "Reference Film" }).locator(".mv-poster-open").click();
   await page.getByRole("heading", { name: "Reference Film", exact: true }).waitFor();
@@ -217,6 +218,7 @@ try {
   });
   await emptyPage.goto("https://app.test/");
   await emptyPage.getByRole("button", { name: /Continue as guest/ }).click();
+  await emptyPage.locator(".mv-addon-shelf").scrollIntoViewIfNeeded();
   await emptyPage.locator(".mv-addon-shelf .mv-poster").filter({ hasText: "Reference Empty" }).locator(".mv-poster-open").click();
   await emptyPage.getByRole("heading", { name: "Reference Empty", exact: true }).waitFor();
   await emptyPage.getByRole("button", { name: "Watch now", exact: true }).first().click();

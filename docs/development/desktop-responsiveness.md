@@ -125,3 +125,53 @@ Normal-motion Search sample: 36 → 16 decorative images, three → one animated
 Unthrottled three-run Discover scroll regression passed with p95 animation-frame intervals of 17 ms in all candidate runs (baseline 17/17/33 ms). The browser selected 47 smaller poster requests per candidate run. In a separate 4× CPU-throttled comparison on the earlier responsive-source variant, median p95 was unchanged at 33 ms but task time rose from 1,025 to 1,204 ms; no reliable CPU/FPS gain was demonstrated. The final revision directly selects one URL per reveal to avoid responsive-source selection churn. Synthetic SVG vectors do not model JPEG decoding or WebKitGTK rasterization; no dropped-frames claim for real Fedora. Back restored the correct tab and scroll offset; movie summary appeared before simulated detail response. Startup shell medians in three browser contexts were 66 ms (base) and 69 ms (candidate); not a meaningful startup improvement. Browser assets increased by roughly 1.2 KB JS raw and 2.2 KB CSS raw, <1 KB combined gzipped, without dependencies. Root TypeScript, lint, all 43 unit tests, production desktop build, Search regression, V3 layout, transparent poster interaction, Watch UI, add-on dialog, native guest fixture and scroll/navigation browser suites passed in isolation.
 
 **Owner native acceptance remains essential:** on Fedora/NVIDIA run the same build and compare default vs existing `pnpm desktop:dev:alpha:x11` launch when playback is stopped. Check Settings → Diagnostics → Graphics compatibility. The Search test asserts the compatibility styling but does not emulate native WebKitGTK performance. Any persistent severe lag warrants native profiler capture before changing the renderer, global environment or drivers. No backend or production change is needed for this frontend-only patch.
+
+## Fourth pass: bounded browsing work and scroll continuity
+
+The desktop is the first platform the owner wants to test. On top of Search PR #112, this pass removes background work rather than adding visual effects:
+
+- The previous poster observer assigned every intersecting URL at once. Queue at most three artwork reveals per display frame, prioritize the actual visible viewport over overscan, and cancel queued work when a fast scroll or navigation abandons the image. No forced per-poster layout reads or new dependencies.
+- Fetch metadata and mount recommendation/add-on rails only when they approach the scroll viewport, keeping a one-row placeholder. Add-on catalogue requests previously fired for every enabled shelf on entry. The existing provider validation/permissions and Kids restrictions are unchanged.
+- Fetch the complete saved-library metadata only when the Library is visible, in batches of three; Continue Watching and recommendations retain their own scoped requests. This avoids background collection hydration competing with Discover/Search and navigation. Persist the bounded metadata cache during browser idle where available, with a timeout/fallback, rather than a synchronous write at a fixed early browsing interval.
+- Memoize metadata rows and add-on shelves; compare canonical query identity instead of recreating every row after unrelated root-state updates. Keep all card controls in the DOM once visible; no keyboard-hostile list virtualization.
+- Paged catalogues initialize from the existing exact-client/profile/query cache before the first paint so returning from a detail can restore the actual scroll depth. Bound the cache to 12 categories and always abort abandoned pagination. Remember logical horizontal rail positions per view and exact shelf, including RTL, in a bounded in-memory map so Back restores both axes. The local metadata cache and actual library state remain unchanged.
+
+### Isolated browser fixture
+
+`tests/desktop-browse-budget.mjs` uses a synthetic native guest bridge, ten extra provider catalogues, twelve saved titles, a two-page metadata catalogue, real navigation and external request deny-by-default. This is not real account or hardware performance. With Chrome headless, 1366×768, base of PR #112:
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Add-on catalogue requests during initial Home | 10 | 0 |
+| Unneeded saved-title metadata requests during initial Home | 12 | 0 |
+| Last provider catalogue requests once scrolled into view | 1 | 1 |
+| Saved titles hydrated when Library opened | 12 | 12 |
+| Deep catalogue scroll before detail | 2948 px | 2948 px |
+| Deep catalogue scroll after Back | 476 px | 2948 px |
+| Horizontal shelf offset before detail | 1002 px | 1002 px |
+| Horizontal shelf offset after Back | 0 px | 1002 px |
+
+```sh
+VITE_MOVIRUNE_API=https://api.test pnpm --filter @movirune/desktop build
+CHROME_PATH=/path/to/chromium node tests/desktop-browse-budget.mjs
+MOVIRUNE_BASELINE=1 MOVIRUNE_DIST=/path/to/pr112/dist CHROME_PATH=/path/to/chromium node tests/desktop-browse-budget.mjs
+CHROME_PATH=/path/to/chromium node tests/desktop-scroll-motion.mjs
+```
+
+The new queue unit test checks priority, maximum work per frame, replacement and cancellation. Root TypeScript/lint, unit tests, Vite builds, Search, addon, catalogue and rail navigation regressions passed. In the unthrottled three-run scroll fixture median RAF interval remained 17 ms; median renderer task time during scripted scroll was 314 → 252 ms, and click-to-title median was 93 → 29 ms. Initial artwork requests were 20 → 7 (later scrolling requests were correspondingly higher; total stayed roughly the same). All candidate runs completed with no long tasks. Synthetic renderer timing is noisy and does not prove native frame-rate gains. The browser startup-shell median was 63 → 59 ms; JS heap at the end of the navigation sample was 5.74 → 5.82 MB. JS raw/gzip was 397,067/116,143 → 399,751/117,221 bytes; CSS unchanged at 157,681/31,125. No framework/runtime/dependency changes. The measurable result is 22 fewer unrelated startup requests and exact navigation restoration. Actual GPU/compositor acceptance remains a Fedora test on the owner's workstation; do not set arbitrary WebKit renderer flags or remove the existing compatibility safeguard.
+
+### Owner testing
+
+Use a clean repo checkout (preserve unrelated edits):
+
+```sh
+git fetch origin
+git switch develop
+git pull --ff-only
+pnpm install --frozen-lockfile
+pnpm desktop:dev:alpha
+# Stop the development process before comparing:
+pnpm desktop:dev:alpha:x11
+```
+
+Reuse the existing trusted account origin from `apps/desktop/.env.local` or the official alpha workflow; don't expose tokens. Compare the same title sets, resolution and profile. Test fast wheel/trackpad scroll in Discover, several horizontal shelf arrow clicks, selecting a film and Back, catalogue "Load more" and Back, Search typing, and provider shelves appearing while scrolling. Note the native Diagnostics graphics compatibility value, and report which launch mode is smoother. No production API restart or main release needed for these UI-only changes.
