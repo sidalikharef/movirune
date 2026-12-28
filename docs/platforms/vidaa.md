@@ -33,6 +33,29 @@ Development: `pnpm --filter @movirune/vidaa dev --host 127.0.0.1`.
   fixtures, no real account, provider or media traffic. Optional
   `MOVIRUNE_TEST_CHROMIUM=/usr/bin/chromium` selects an installed executable.
 
+## Download a tested preview
+
+The **VIDAA TV preview** GitHub Actions workflow runs independently of the
+main service/desktop pipeline. It builds the modern and experimental Chrome 53
+legacy assets, tests the source guard, intercepted login/profile/remote/watch
+workflow and silent local MP4 diagnostics, then archives the tested static
+files. It requires no Docker containers, live API account, media provider or
+application store credentials.
+
+After a successful run, download the `movirune-vidaa-static-preview` artifact
+from that run's Artifacts section. Extract the outer artifact ZIP and verify
+the included checksum with `sha256sum -c SHA256SUMS`. Extract the static bundle
+with `mkdir dist && tar -xzf movirune-vidaa-static.tar.gz -C dist`. Serve the
+contents of `dist` at the root of your authorized HTTPS test origin. Consult
+`BUILD-INFO.txt` for the tested commit and configured API origin. The bundled
+preview disables media origin; no fixture media is included. For a different
+API or approved media origin, rebuild with the appropriate variables.
+
+An artifact proves automated fixture checks only; it does not establish VIDAA
+device compatibility, backend CORS readiness or store approval. If the workflow
+is blocked by account billing/runner availability, the local build and test
+commands above remain the verification path.
+
 ## Diagnostics and TV testing
 
 The original local codec test is still available on the login screen or
