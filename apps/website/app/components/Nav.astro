@@ -79,13 +79,14 @@ const active = (href: string) => {
     function openMenu() {
       toggle.setAttribute("aria-expanded", "true");
       panel.setAttribute("data-open", "true");
+      if (close) close.focus();
     }
     function closeMenu() {
       toggle.setAttribute("aria-expanded", "false");
       panel.removeAttribute("data-open");
     }
     toggle.addEventListener("click", openMenu);
-    close?.addEventListener("click", closeMenu);
+    close?.addEventListener("click", function () { closeMenu(); toggle.focus(); });
     [].forEach.call(desktopLinks, function (link) {
       link.addEventListener("click", closeMenu);
     });
@@ -274,5 +275,8 @@ const active = (href: string) => {
   @media (max-width: 899px) {
     .desktop-list, .nav-list { display: none !important; }
     .nav-cta { display: none; }
+    .nav-toggle { display: inline-flex; width: 44px; height: 44px; flex: 0 0 auto; }
+    .nav-inner { padding-inline: clamp(16px, 5vw, 24px); }
+    .mobile-close { width: 44px; height: 44px; }
   }
 </style>
