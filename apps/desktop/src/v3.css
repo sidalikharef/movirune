@@ -1667,44 +1667,36 @@ button.mv-person:not(:disabled):focus-visible,
 }
 .mv-wall-grid {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 10px;
-  width: calc(100% + 56px);
-  margin-inline-start: -28px;
+  width: calc(100% + 144px);
+  margin-inline-start: -72px;
   margin-top: 5vh;
-  animation: mvWallDrift 32s ease-in-out infinite alternate;
+  animation: mvWallDrift 26s linear infinite alternate;
 }
-.mv-wall-grid > * { width: 100%; aspect-ratio: 2 / 3; border-radius: 6px; object-fit: cover; display: block; }
-@keyframes mvWallDrift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-28px, 0, 0); } }
-/* WebKitGTK's NVIDIA/Wayland DMA-BUF compatibility path may fall back to
-   costly software compositing. Keep posters static there and move a tiny
-   decorative accent instead of re-rasterizing the full wall. */
+.mv-wall-strip { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px; }
+.mv-wall-strip > * { width: 100%; aspect-ratio: 2 / 3; border-radius: 6px; object-fit: cover; display: block; }
+@keyframes mvWallDrift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-72px, 0, 0); } }
+/* On software-composited WebKitGTK, animate only the lower poster strip.
+   The upper strip remains static and the moving strip is approximately
+   half the full wall's raster area. Motion is visible below the search copy. */
 .mv-poster-wall.is-compatibility .mv-wall-grid { animation: none; }
-.mv-poster-wall.is-compatibility::after {
-  content: "";
-  position: absolute;
-  top: 34%;
-  left: 8%;
-  width: 140px;
-  height: 3px;
-  background: linear-gradient(90deg, transparent, #a78bfa, transparent);
-  animation: mvWallAccent 8s ease-in-out infinite alternate;
-}
-@keyframes mvWallAccent { from { transform: translateX(0); opacity: .35; } to { transform: translateX(40px); opacity: .9; } }
-.mv-poster-wall.is-paused::after,
-.mv-search-page:has(.mv-search-box input:not(:placeholder-shown)) .mv-poster-wall::after { animation-play-state: paused; }
+.mv-poster-wall.is-compatibility .mv-wall-strip:last-child { animation: mvWallStripDrift 20s linear infinite alternate; }
+@keyframes mvWallStripDrift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-72px, 0, 0); } }
 .mv-search-page:not(.has-query)::before {
-  background: radial-gradient(ellipse at 50% 23%, #07070cdb 0%, #07070cb3 35%, #07070cd9 72%, #07070c 100%);
+  background: radial-gradient(ellipse at 50% 23%, #07070cd9 0%, #07070c9f 38%, #07070cbf 70%, #07070ce8 100%);
 }
 .mv-search-page.has-query::before { background: none; }
 .mv-poster-wall.is-paused .mv-wall-grid,
-.mv-search-page:has(.mv-search-box input:not(:placeholder-shown)) .mv-wall-grid { animation-play-state: paused; }
+.mv-poster-wall.is-paused .mv-wall-strip,
+.mv-poster-wall.is-compatibility.is-paused .mv-wall-strip:last-child,
+.mv-search-page:has(.mv-search-box input:not(:placeholder-shown)) .mv-wall-grid,
+.mv-search-page:has(.mv-search-box input:not(:placeholder-shown)) .mv-wall-strip { animation-play-state: paused; }
 .mv-search-box { background: #101019; box-shadow: none; }
 .mv-search-box:focus-within { border-color: #b39dff; outline: 1px solid #b39dff; }
 .mv-search-box input { min-width: 0; flex: 1; }
 .mv-results { box-shadow: none; background: #0b0b12; }
-@media (max-width: 800px) { .mv-wall-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-@media (prefers-reduced-motion: reduce) { .mv-wall-grid, .mv-poster-wall.is-compatibility::after { animation: none !important; } }
+@media (max-width: 800px) { .mv-wall-strip { grid-template-columns: repeat(6, minmax(0, 1fr)); } .mv-wall-strip > :nth-child(n+7) { display: none; } }
+@media (prefers-reduced-motion: reduce) { .mv-wall-grid, .mv-poster-wall.is-compatibility .mv-wall-strip { animation: none !important; } }
 
 /* The always-present quick actions used to paint a full-width translucent
    gradient on every card, even cards without actions. Restrict blending to
