@@ -24,7 +24,9 @@
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-transform-types --test tests/*.test.mjs",
-    "export:android": "expo export --platform android --output-dir dist"
+    "export:android": "expo export --platform android --output-dir dist",
+    "ios": "expo run:ios",
+    "export:ios": "expo export --platform ios --output-dir dist-ios"
   },
   "overrides": {
     "@expo/fingerprint": {

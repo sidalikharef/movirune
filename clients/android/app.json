@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Movirune",
-    "slug": "movirune-android",
+    "slug": "movirune-mobile",
     "version": "0.1.0",
     "orientation": "default",
     "userInterfaceStyle": "dark",
@@ -37,8 +37,13 @@
       ]
     ],
     "platforms": [
-      "android"
+      "android",
+      "ios"
     ],
-    "icon": "./assets/icon.png"
+    "icon": "./assets/icon.png",
+    "ios": {
+      "bundleIdentifier": "cc.sidalikharef.movirune",
+      "supportsTablet": true
+    }
   }
 }

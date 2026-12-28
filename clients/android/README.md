@@ -1,6 +1,6 @@
-# Movirune Android (Expo)
+# Movirune mobile (Expo)
 
-Development preview for Android phones/tablets, isolated from the desktop and
+Development preview for Android and iOS phones/tablets, isolated from the desktop and
 VIDAA pnpm workspace so Expo's React Native dependency versions do not alter
 the existing desktop/TV lock. The native UI uses the existing Movirune
 branding and dark cinematic palette.
@@ -9,8 +9,9 @@ branding and dark cinematic palette.
 
 - Branded startup, sign-in to an existing account, optional secure remembered
   sign-in, owned profile selection and PIN unlock.
-- Movies/series trending metadata, search, details, seasons and released
-  episode selection using the existing Go discovery endpoint. Artwork is from
+- Cinematic phone-sized login and profile tiles, simple Discover/Search/Library navigation, responsive virtualized poster grid and a single bounded search request per category (two for anime). Desktop-only provider and settings management stay off mobile.
+- Movie/series trending metadata, Japanese animation (anime) film and series browsing/search through the existing Go API, details, seasons and released
+  episode selection using the existing Go discovery endpoint. Mobile anime requests use the server's actual genre/original-language filter and the explicit Anime flag; no new backend endpoint. Artwork is from
   the fixed metadata image origin and is not bundled entertainment content.
 - Server Continue Watching with metadata hydration (first 15 distinct titles)
   and exact movie/episode IDs. A previously watched title still requires the
@@ -50,6 +51,7 @@ Review Android SDK licenses locally. Then from this repository:
     npm run typecheck
     npm test
     npm run export:android
+    npm run export:ios
     npx expo prebuild --clean --platform android --no-install
     npm run android -- --device
 
@@ -77,12 +79,29 @@ remain to be performed by the owner. JDK21 was present; native Expo prebuild
 and actual Hermes Android export were verified, rather than only a syntax
 check. The app is not published.
 
+## iPhone / iPad preview
+
+The same Expo codebase and official icon are configured for both platforms.
+`npm run export:ios` verifies the iOS Hermes bundle without an Apple account.
+A native simulator/device build requires Xcode on macOS and the normal Apple
+development setup:
+
+    cd clients/android
+    npm ci --legacy-peer-deps
+    cp .env.example .env.local
+    npx expo prebuild --platform ios --no-install
+    npm run ios
+
+No iOS IPA, Apple signing, App Store publication, physical playback or
+simulator acceptance is claimed. Existing Android application ID is preserved;
+the iOS bundle ID is cc.sidalikharef.movirune.
+
 ## Free GitHub Actions preview
 
 The Android preview workflow runs on Android-specific PR/push changes (and
 manual dispatch when the workflow is present on the default branch). It uses
 the isolated npm lock, Node 24, TypeScript, unit tests, production dependency
-audit, actual Hermes export and native prebuild with manifest assertions.
+audit, Android and iOS Hermes exports and Android native prebuild with manifest assertions.
 
 Select the optional `build_debug_apk` input on manual dispatch to attempt the
 separate native job. It uses the hosted Linux Android SDK and JDK21 to assemble
@@ -110,7 +129,7 @@ at build time; this preview intentionally does not embed a media origin.
 
 ## API and media settings
 
-Default account/discovery origin is https://movirune-server.sidalikharef.cc.
+Default account/discovery origin and the committed `.env.example` are https://movirune-server.sidalikharef.cc. Copy the example to a private ignored `.env.local` only if you need to override it; the default works without a settings screen.
 Set EXPO_PUBLIC_MOVIRUNE_API_ORIGIN at export/build time to your own trusted
 bare *HTTPS origin*; no passwords, tokens, or provider keys belong in
 EXPO_PUBLIC variables. These values are embedded in the client, not secret
@@ -146,7 +165,7 @@ arbitrary-provider transport. Trust the explicitly configured origin and
 ensure it serves directly without redirects. The API client sends bearer/
 refresh credentials only to its configured trusted account origin and checks
 reported redirects; platform redirect behavior must be reviewed on device.
-No external add-on resolution is supported. A remote operator cannot use this
+Add-on configuration and management stay on desktop. This mobile preview does not yet resolve desktop-managed external add-on streams; compatible authorized MP4 playback remains separate from catalogue metadata. A remote operator cannot use this
 client as an open relay.
 
 ## Security/QA
@@ -171,3 +190,22 @@ server conflict. No protected music/media is included. Verify dependency
 and platform security again before any installable public release.
 
 Dependency audit at validation time: the scoped @expo/fingerprint minimatch override to 11.0.10 removed the original build-time audit findings. Production npm audit reports 0 known vulnerabilities (0 low/moderate/high/critical). The override passed native prebuild, TypeScript, tests and actual Android export; native Gradle/device acceptance still pending.
+
+## Phone UI validation (2026-12-28)
+
+The default public API origin returned HTTP 200 for /healthz and /readyz.
+A public Japanese-animation TV filter request (genre 16, originalLanguage ja)
+returned 20 metadata items, all with the Anime flag, and More=true. No real
+account login, credential, media source or profile was used.
+
+On the Linux cloud test host (Node 24.24.0, npm 11.21.3), `npm ci --legacy-peer-deps`,
+`npm run typecheck`, `npm test` (8 tests), Android and iOS Hermes exports,
+Android native prebuild/manifest checks and production dependency audit
+(0 reported vulnerabilities) passed. Before/after Android Hermes bytes:
+1,594,988 → 1,602,792 (+0.49%); gzip -9 bytes: 719,657 → 724,107 (+0.62%).
+iOS Hermes: 1,598,147 bytes, gzip -9 720,675 bytes. No CSS bundle is used.
+The single 26 KB branding asset is unchanged. Preview bundles are not APKs/IPAs.
+Build/Metro timings are not cold app startup measurements, and cloud host
+results do not establish FPS, real-device startup, idle CPU, memory or
+playback performance. Those need physical phone tests. No dependencies or
+backend changes were necessary.

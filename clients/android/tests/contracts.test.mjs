@@ -37,3 +37,19 @@ test("profile discovery and checkpoint use exact Go API contracts, no media URL"
  await api.sync("profile","tmdb:movie:1",3,{position:5,duration:10,completed:false},"unique-key");
  assert.deepEqual(sent.at(-1),{path:"/v1/profiles/profile/sync",body:{changes:[{key:"unique-key",kind:"progress",item:"tmdb:movie:1",base:3,position:5,duration:10,completed:false}]}});
 });
+test("phone discovery cancels stale search and reports the configured device platform",async()=>{
+ let device,requests=0;
+ const api=new Client(origin,memory(),async(url,opts)=>{
+   if(url.endsWith("/login")){device=JSON.parse(opts.body).device;return json({access:"token",refresh:"refresh"});}
+   requests++;
+   return new Promise((_,reject)=>opts.signal.addEventListener("abort",()=>reject(new Error("cancelled")),{once:true}));
+ },false,"iOS");
+ await api.login("fixture@example.invalid","fixture-password",false);
+ assert.equal(device,"iOS");
+ const controller=new AbortController();
+ const pending=api.discovery("profile",{kind:"movie",feed:"search",query:"a",page:1},controller.signal);
+ controller.abort();
+ await assert.rejects(pending,/cancelled/);
+ await assert.rejects(api.discovery("profile",{kind:"tv",feed:"search",query:"b",page:1},controller.signal),/canceled/);
+ assert.equal(requests,1);
+});

@@ -45,11 +45,14 @@ jobs:
       - run: npm test
       - run: npm audit --omit=dev --audit-level=low
       - run: npm run export:android
-      - name: Check Android export bundle
+      - run: npm run export:ios
+      - name: Check Android and iOS export bundles
         run: |
           set -euo pipefail
           test -s dist/metadata.json
           test -n "$(find dist -name '*.hbc' -size +0c -print -quit)"
+          test -s dist-ios/metadata.json
+          test -n "$(find dist-ios -name '*.hbc' -size +0c -print -quit)"
       - run: npx --no-install expo prebuild --clean --platform android --no-install
       - name: Check native manifest and private storage policy
         run: |

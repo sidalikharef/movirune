@@ -1,8 +1,8 @@
 export type Profile={id:string;name:string;avatar:string;locked:boolean;max_age:number;system_kind?:""|"kids"};
 export type Chapter={Name:string;Overview:string;Season:number;Number:number;ID:number;Runtime:number;Still?:string;Poster?:string;Date?:string;EpisodeCount?:number};
-export type Media={id:string;Name:string;OriginalTitle?:string|null;Date:string;Language:string;Overview:string;Rating:number|null;Runtime:number;Poster:string;Backdrop:string;Genres:string[]|null;Cast?:{Name:string;Role:string}[]|null;Seasons:Chapter[]|null;Episodes:Chapter[]|null};
+export type Media={id:string;Name:string;OriginalTitle?:string|null;Anime?:boolean;Date:string;Language:string;Overview:string;Rating:number|null;Runtime:number;Poster:string;Backdrop:string;Genres:string[]|null;Cast?:{Name:string;Role:string}[]|null;Seasons:Chapter[]|null;Episodes:Chapter[]|null};
 export type Results={Items:Media[];More:boolean};
-export type Browse={kind:"movie"|"tv";feed:"popular"|"trending"|"recent"|"upcoming"|"search"|"details";page:number;query?:string;id?:number;season?:number;language?:string};
+export type Browse={kind:"movie"|"tv";feed:"popular"|"trending"|"recent"|"upcoming"|"search"|"details"|"filter";page:number;query?:string;id?:number;season?:number;language?:string;genre?:number;originalLanguage?:string};
 export type Progress={position:number;duration:number;completed:boolean;series?:string};
 export type Entry={item:string;kind:string;value:Progress|null|boolean|object;revision:number;updated:string};
 export type Page={cursor:number;more:boolean;entries:Entry[]};
