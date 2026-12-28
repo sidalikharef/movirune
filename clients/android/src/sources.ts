@@ -48,3 +48,18 @@ export function enabledStreamProviderNames(raw:unknown):string[]{
   }
   return [...names];
 }
+
+export type ProviderInfo={name:string;desktopConfigRequired:boolean;desktopOnlyPlatform:boolean};
+export function enabledProviderInfo(raw:unknown,platform:"ios"|"android"):ProviderInfo[]{
+ if(!Array.isArray(raw))throw new Error("Invalid profile provider response.");
+ const names=new Map<string,ProviderInfo>();
+ for(const item of raw.slice(0,128)){
+   if(!item||typeof item!=="object")continue;
+   const row=item as {enabled?:unknown;manifest?:{name?:unknown;resources?:unknown;needsConfig?:unknown;platforms?:unknown}};
+   const m=row.manifest;
+   if(row.enabled!==true||!Array.isArray(m?.resources)||!m.resources.includes("stream")||typeof m.name!=="string"||!m.name.trim())continue;
+   const name=m.name.slice(0,120);
+   names.set(name,{name,desktopConfigRequired:m.needsConfig===true,desktopOnlyPlatform:Array.isArray(m.platforms)&&m.platforms.length>0&&!m.platforms.includes(platform)});
+ }
+ return [...names.values()];
+}

@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import React,{useEffect,useRef,useState} from "react";
-import {AccessibilityInfo,ActivityIndicator,Animated,AppState,Easing,Image,KeyboardAvoidingView,Platform,Pressable,ScrollView,StyleSheet,Switch,Text,TextInput,View} from "react-native";
+import {AccessibilityInfo,ActivityIndicator,Animated,AppState,Easing,Image,KeyboardAvoidingView,Platform,Pressable,ScrollView,StyleSheet,Switch,Text,TextInput,View,useWindowDimensions} from "react-native";
 
 const c={bg:"#07070c",surface:"#12131a",ink:"#f5f3ff",muted:"#a8a6b8",brand:"#8b5cf6",soft:"#c4b5fd",line:"#ffffff20",error:"#fda4af"};
-const brand=require("../assets/brand.png");
+
 const mark=require("../assets/icon.png");
 
 /** One compositor-driven ambient animation; no timer-driven React renders,
@@ -44,13 +44,33 @@ export function SplashScreen(){
     <CinemaBackground/>
     <View style={s.splashCenter}>
       <View style={s.markHalo}><Image source={mark} accessibilityLabel="Movirune" style={s.mark}/></View>
-      <Image source={brand} accessibilityLabel="Movirune" resizeMode="contain" style={s.splashBrand}/>
+      <Text style={s.wordmark}>movirune</Text>
       <Text style={s.eyebrow}>YOUR MEDIA. EVERY SCREEN.</Text>
     </View>
     <View style={s.splashFooter}><ActivityIndicator color={c.soft} size="small"/><Text accessibilityLiveRegion="polite" style={s.muted}>Preparing your cinema…</Text></View>
   </View>;
 }
-type LoginProps={email:string;password:string;remember:boolean;busy:boolean;error:string;setEmail:(s:string)=>void;setPassword:(s:string)=>void;setRemember:(v:boolean)=>void;signIn:()=>void};
+const intro=[
+ {tag:"01 · DISCOVER",title:"Cinema without boundaries.",copy:"Browse movies, series and anime in one beautiful, lightweight catalogue.",icons:[require("../assets/nav/movies.png"),require("../assets/nav/series.png"),require("../assets/nav/anime.png")]},
+ {tag:"02 · YOUR LIBRARY",title:"Your stories, everywhere.",copy:"Choose your profile, find titles and continue watching across devices.",icons:[require("../assets/nav/discover.png"),require("../assets/nav/search.png"),require("../assets/nav/library.png")]},
+ {tag:"03 · OPEN SOURCE",title:"Built for the love of cinema.",copy:"Movirune is an independent open-source player by Sid-Ali Kharef. Bring your authorized media and enjoy your own cinema.",icons:[require("../assets/nav/play.png"),require("../assets/nav/tv.png"),require("../assets/nav/library.png")]}
+] as const;
+export function IntroScreens({done}:{done:()=>void}){
+ const [index,setIndex]=useState(0);const scroll=useRef<React.ComponentRef<typeof ScrollView>>(null);
+ const {width}=useWindowDimensions();
+ function advance(){if(index===2){done();return;}const n=index+1;setIndex(n);scroll.current?.scrollTo({x:n*width,animated:true});}
+ return <View style={s.scene}><CinemaBackground/>
+  <View style={s.introTop}><View style={s.introBrand}><Image source={mark} style={s.smallMark}/><Text style={s.wordmark}>movirune</Text></View><Pressable accessibilityRole="button" onPress={done} style={s.reveal}><Text style={s.revealText}>Skip</Text></Pressable></View>
+  <ScrollView ref={scroll} horizontal pagingEnabled showsHorizontalScrollIndicator={false} onMomentumScrollEnd={event=>setIndex(Math.max(0,Math.min(2,Math.round(event.nativeEvent.contentOffset.x/width))))} style={s.fill}>
+   {intro.map((page,i)=><View key={page.tag} style={[s.introPage,{width}]} accessibilityElementsHidden={i!==index} importantForAccessibility={i!==index?"no-hide-descendants":"auto"}><View style={s.introArt}>{page.icons.map((icon,j)=><View key={j} style={[s.introTile,j===1&&s.introTileCenter]}><Image source={icon} style={s.introIcon}/></View>)}</View><Text style={s.eyebrow}>{page.tag}</Text><Text style={s.introTitle}>{page.title}</Text><Text style={s.introCopy}>{page.copy}</Text></View>)}
+  </ScrollView>
+  <View style={s.introFooter}><View style={s.dots}>{intro.map((p,i)=><View key={p.tag} style={[s.dot,i===index&&s.activeDot]}/>)}</View><Pressable accessibilityRole="button" onPress={advance} style={s.primary}><Text style={s.primaryText}>{index===2?"Get started":"Continue"}</Text></Pressable><Text style={s.footer}>Free & open source • Your account, your profiles</Text></View>
+ </View>;
+}
+export function LoadingState({message}:{message:string}){
+ return <View accessibilityLiveRegion="polite" style={s.loading}><View style={s.loadingMark}><Image source={mark} style={s.loadingIcon}/><ActivityIndicator color={c.soft}/></View><Text style={s.muted}>{message}</Text></View>;
+}
+type LoginProps={email:string;password:string;remember:boolean;busy:boolean;error:string;setEmail:(s:string)=>void;setPassword:(s:string)=>void;setRemember:(v:boolean)=>void;signIn:()=>void;showIntro:()=>void};
 export function LoginScreen(p:LoginProps){
   const [visible,setVisible]=useState(false),[focused,setFocused]=useState<"email"|"password"|null>(null);
   const passwordRef=useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -59,10 +79,10 @@ export function LoginScreen(p:LoginProps){
     <CinemaBackground/>
     <KeyboardAvoidingView style={s.fill} behavior={Platform.OS==="ios"?"padding":undefined}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.loginContent} showsVerticalScrollIndicator={false}>
-        <View style={s.loginHeader}><View style={s.smallHalo}><Image source={mark} style={s.smallMark} accessibilityLabel="Movirune"/></View><Image source={brand} resizeMode="contain" style={s.loginBrand} accessibilityLabel="Movirune"/></View>
-        <Text style={s.eyebrow}>WELCOME TO YOUR CINEMA</Text>
-        <Text style={s.title}>Every story.{"\n"}Every screen.</Text>
-        <Text style={s.muted}>Sign in once. Pick a profile and continue your journey.</Text>
+        <View style={s.loginHeader}><Image source={mark} style={s.smallMark} accessibilityLabel="Movirune"/><Text style={s.wordmark}>movirune</Text></View>
+        <Text style={s.eyebrow}>YOUR PERSONAL CINEMA</Text>
+        <Text style={s.title}>Welcome back.</Text>
+        <Text style={s.muted}>Sign in to continue watching.</Text>
         <View style={s.form}>
           <Text style={s.fieldLabel}>Email address</Text>
           <View style={[s.field,focused==="email"&&s.focused]}><TextInput accessibilityLabel="Email address" value={p.email} onChangeText={p.setEmail} onFocus={()=>setFocused("email")} onBlur={()=>setFocused(null)} placeholder="you@example.com" placeholderTextColor={c.muted} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} textContentType="emailAddress" autoComplete="email" returnKeyType="next" onSubmitEditing={()=>passwordRef.current?.focus()} style={s.input}/></View>
@@ -74,7 +94,7 @@ export function LoginScreen(p:LoginProps){
             {p.busy?<ActivityIndicator color={c.ink}/>:<Text style={s.primaryText}>Sign in</Text>}
           </Pressable>
         </View>
-        <Text style={s.footer}>Your account and profiles stay in sync with Movirune.</Text>
+        <Text style={s.footer}>Your account and profiles stay in sync with Movirune.</Text><Pressable accessibilityRole="button" onPress={p.showIntro} style={s.reveal}><Text style={s.revealText}>App tour</Text></Pressable>
       </ScrollView>
     </KeyboardAvoidingView>
   </View>;
@@ -90,14 +110,20 @@ const s=StyleSheet.create({
   veil:{position:"absolute",top:0,bottom:0,left:0,right:0,backgroundColor:"#07070c50"},
   splashCenter:{flex:1,justifyContent:"center",alignItems:"center",gap:20},markHalo:{width:144,height:144,borderRadius:44,borderWidth:1,borderColor:"#c4b5fd55",backgroundColor:"#8b5cf614",alignItems:"center",justifyContent:"center"},mark:{width:108,height:108,borderRadius:28},
   splashBrand:{width:228,height:65},splashFooter:{alignItems:"center",gap:12,paddingBottom:36},
-  loginContent:{flexGrow:1,justifyContent:"center",padding:24,gap:12,paddingBottom:34},
-  loginHeader:{flexDirection:"row",alignItems:"center",gap:10,marginBottom:14},smallHalo:{height:54,width:54,borderRadius:18,borderWidth:1,borderColor:c.line,backgroundColor:"#8b5cf616",alignItems:"center",justifyContent:"center"},smallMark:{width:42,height:42,borderRadius:13},loginBrand:{width:166,height:48},
+  loginContent:{flexGrow:1,justifyContent:"center",padding:26,gap:9,paddingBottom:32},
+  loginHeader:{flexDirection:"row",alignItems:"center",justifyContent:"center",gap:6,marginBottom:20},smallHalo:{height:54,width:54,borderRadius:18,borderWidth:1,borderColor:c.line,backgroundColor:"#8b5cf616",alignItems:"center",justifyContent:"center"},smallMark:{width:42,height:42,borderRadius:13},wordmark:{fontSize:28,fontWeight:"800",letterSpacing:-.85,color:c.ink},loginBrand:{width:166,height:48},
   eyebrow:{color:c.soft,fontSize:11,letterSpacing:1.7,fontWeight:"800"},
-  title:{fontSize:36,lineHeight:41,fontWeight:"900",letterSpacing:-1.25,color:c.ink},muted:{color:c.muted,fontSize:14,lineHeight:21},
-  form:{backgroundColor:"#12131ae8",borderWidth:1,borderColor:c.line,borderRadius:24,padding:18,gap:9,marginTop:10},
+  title:{fontSize:32,lineHeight:38,fontWeight:"900",letterSpacing:-1.25,color:c.ink},muted:{color:c.muted,fontSize:14,lineHeight:21},
+  form:{gap:12,marginTop:15},
   fieldLabel:{fontSize:13,fontWeight:"700",color:c.ink},field:{flexDirection:"row",minHeight:52,alignItems:"center",backgroundColor:"#0b0c13",borderWidth:1,borderColor:c.line,borderRadius:14,paddingHorizontal:13},focused:{borderColor:c.brand},
   input:{minHeight:50,flex:1,fontSize:16,color:c.ink},reveal:{minHeight:44,minWidth:54,alignItems:"center",justifyContent:"center"},revealText:{fontSize:13,fontWeight:"800",color:c.soft},
   remember:{flexDirection:"row",alignItems:"center",gap:12,paddingVertical:10},small:{color:c.muted,fontSize:12,lineHeight:18},
   primary:{minHeight:52,borderRadius:15,alignItems:"center",justifyContent:"center",backgroundColor:c.brand},primaryText:{color:c.ink,fontWeight:"800",fontSize:16},disabled:{opacity:.45},
-  error:{color:c.error,fontSize:13,lineHeight:18},footer:{textAlign:"center",color:c.muted,fontSize:12,lineHeight:18,paddingTop:8}
+  error:{color:c.error,fontSize:13,lineHeight:18},footer:{textAlign:"center",color:c.muted,fontSize:12,lineHeight:18,paddingTop:8},
+  introTop:{paddingHorizontal:22,paddingTop:12,flexDirection:"row",justifyContent:"space-between",alignItems:"center"},introBrand:{flexDirection:"row",alignItems:"center",gap:5},
+  introPage:{paddingHorizontal:26,justifyContent:"center",gap:13,paddingVertical:18},introArt:{height:194,flexDirection:"row",alignItems:"center",justifyContent:"center",marginBottom:18,gap:9},
+  introTile:{width:78,height:114,backgroundColor:"#18152e",borderWidth:1,borderColor:"#8b5cf644",borderRadius:20,alignItems:"center",justifyContent:"center"},introTileCenter:{height:146,width:102,backgroundColor:"#241b49",borderColor:"#8b5cf6"},
+  introIcon:{width:42,height:42,tintColor:c.soft},introTitle:{fontSize:36,lineHeight:41,fontWeight:"900",letterSpacing:-1,color:c.ink},introCopy:{color:c.muted,fontSize:16,lineHeight:24},
+  introFooter:{paddingHorizontal:26,paddingBottom:20,gap:15},dots:{flexDirection:"row",gap:6,justifyContent:"center"},dot:{width:7,height:7,borderRadius:6,backgroundColor:"#545064"},activeDot:{width:24,backgroundColor:c.brand},loading:{minHeight:92,alignItems:"center",justifyContent:"center",gap:10},loadingMark:{flexDirection:"row",alignItems:"center",gap:10},loadingIcon:{width:34,height:34,borderRadius:10}
+
 });

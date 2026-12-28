@@ -234,3 +234,35 @@ FPS or memory; use hardware acceptance for those. TypeScript, 14 unit/contract
 and JSX text safety tests, and Android/iOS Hermes exports were rerun. Actual
 profile source resolution and playback require owner testing with compatible
 authorized sources; no production account was used in validation.
+
+### Mobile device feedback pass (19:22 Algeria)
+
+- First unauthenticated launch has a three-page swipeable tour (Discover,
+  Library, app credits), Skip/Continue, and a minimal branded loading screen.
+  Seen-state is a nonsecret locally persisted flag. Login has a single logo,
+  show/hide password, and an App tour action to replay the intro. Startup
+  still never waits for an artificially timed splash.
+- Both header logo and selected avatar open a compact account page with
+  profile change, explicit sign-out and About Movirune/Sid-Ali credits.
+  The 25 desktop avatar assets retain their identifiers and artwork; mobile
+  uses 128 px JPEG copies (~76 KB file bytes). Unknown/legacy IDs use the
+  initial fallback. Kids profile change continues to require reauthentication.
+- Immersive title hero, concise expandable overview, primary Watch action,
+  automatic first suitable season, actual released episode cards and one
+  next upcoming episode (not playable), cast portrait rail. Rapid navigation
+  cancels metadata requests rather than letting stale episodes appear.
+- Source chooser shows existing synced provider state and compatible/direct
+  versus desktop-only results, with retry; it does not add arbitrary URL
+  entry, P2P, local-vault credential export, or an unsecured proxy. The
+  mobile native player has a dedicated buffering state and change-source
+  recovery without discarding server checkpoints. Device playback must be
+  tested with authorized compatible media; a provider being enabled does not
+  guarantee it produces an Expo Go playable stream.
+
+Local final pass: TypeScript, 17 tests (including season availability, raw
+JSX safety and provider diagnostics), Android/iOS Hermes exports passed.
+Android Hermes 1,663,685 bytes vs baseline 1,594,988 (+4.31% raw), gzip
+754,612 vs 719,657 (+4.86%). iOS 1,659,011 bytes, gzip 751,216. Desktop
+avatar/brand assets are local. Device startup/idle CPU/process-tree RAM/FPS
+and actual account playback remain unmeasured. Expo Go's own developer
+overlay is not a Movirune screen. No backend or dependency change.

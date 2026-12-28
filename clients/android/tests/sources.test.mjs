@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {streamQuery,mobileSources,enabledStreamProviderNames} from "../src/sources.ts";
+import {streamQuery,mobileSources,enabledStreamProviderNames,enabledProviderInfo} from "../src/sources.ts";
 test("synced provider requests distinguish movie and released episode identifiers",()=>{
  assert.deepEqual(streamQuery("tmdb:movie:42","tt1234567"),{type:"movie",ids:["tt1234567","tmdb:movie:42"]});
  assert.deepEqual(streamQuery("tmdb:tv:42:s2:e5","tt1234567"),{type:"series",ids:["tt1234567:2:5","tmdb:tv:42:2:5"]});
@@ -20,4 +20,8 @@ test("mobile source list only grants direct authorized same-origin MP4; Kids nev
 test("profile provider view lists only enabled streaming providers and discards sensitive origins",()=>{
  assert.deepEqual(enabledStreamProviderNames([{enabled:true,manifest:{name:"Fixture",resources:["stream"]},origin:"https://example.invalid/private"},{enabled:false,manifest:{name:"Disabled",resources:["stream"]}},{enabled:true,manifest:{name:"Metadata only",resources:["meta"]}}]),["Fixture"]);
  assert.throws(()=>enabledStreamProviderNames({}));
+});
+
+test("provider diagnostics disclose neither the profile URL nor local credentials",()=>{
+ assert.deepEqual(enabledProviderInfo([{enabled:true,origin:"https://private.example.invalid/secret",manifest:{name:"Fixture",resources:["stream"],platforms:["linux"],needsConfig:true}},{enabled:true,manifest:{name:"Another",resources:["stream"],platforms:["ios"]}}],"ios"),[{name:"Fixture",desktopConfigRequired:true,desktopOnlyPlatform:true},{name:"Another",desktopConfigRequired:false,desktopOnlyPlatform:false}]);
 });
