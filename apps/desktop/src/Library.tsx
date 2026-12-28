@@ -1122,7 +1122,6 @@ export function Library({
         stream?.close();
       })();
     };
-    void listen("movirune-hidden", () => { if (!disposed) stop(); }).then((d) => { if (disposed) d(); else unlisten.push(d); }).catch(() => undefined);
     void listen("movirune-quit-requested", () => { if (!disposed) stop(); }).then((d) => { if (disposed) d(); else unlisten.push(d); }).catch(() => undefined);
     return () => { disposed = true; for (const d of unlisten) d(); };
   }, [current]);

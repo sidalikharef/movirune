@@ -70,7 +70,7 @@ mod player_ui {
         Err("Nuvio player UI is currently available in the Linux desktop build.".into())
     }
 }
-mod tray;
+mod desktop_lifecycle;
 mod window_state;
 #[cfg(not(target_os = "linux"))]
 mod p2p {
@@ -739,9 +739,7 @@ fn main() {
                 .build(),
         )
         .setup(move |app| {
-            let desktop_config = tray::init(app).unwrap_or_default();
-            let start_minimized =
-                desktop_config.start_minimized || std::env::args().any(|arg| arg == "--minimized");
+            desktop_lifecycle::init(app);
             #[cfg(dev)]
             let url = {
                 let origin: tauri::Url = "http://localhost:5173".parse()?;
@@ -787,11 +785,8 @@ fn main() {
                     }
                 }
             }
-            tray::install_close_handler(&window);
-            let keep_hidden = start_minimized && desktop_config.tray_enabled;
-            if !keep_hidden {
-                window.show()?;
-            }
+            desktop_lifecycle::install_close_handler(&window);
+            window.show()?;
             #[cfg(target_os = "linux")]
             {
                 let probe_window = window.clone();
@@ -825,8 +820,8 @@ fn main() {
             guest::local_folder_remove,
             playback,
             player::player_ui_info,
-            tray::desktop_config_get,
-            tray::desktop_config_set,
+            desktop_lifecycle::desktop_config_get,
+            desktop_lifecycle::desktop_config_set,
             local_mp4,
             choose_local_file,
             play_local,
