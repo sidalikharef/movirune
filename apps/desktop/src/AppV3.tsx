@@ -28,6 +28,8 @@ import { Library } from "./Library";
 import { WatchPage, type WatchEpisode, type WatchTarget } from "./WatchPage";
 import { canonicalMediaIdentity } from "./mediaIdentity";
 import { LoadingScreen } from "./LoadingScreen";
+import { cachedDiscovery, discoveryKey, requestDiscovery, type DiscoveryData } from "./discoveryBroker";
+import { railEdges, railStep, railTarget, reducedMotion } from "./railMotion";
 import { LiveTvPage } from "./LiveTvPage";
 import { matchEpgChannel, nowNext, type EpgData, type LiveChannel } from "./liveTv";
 import { FloatingTrailer } from "./Trailer";
@@ -52,6 +54,9 @@ const avatarEntries = Object.entries(avatarModules).map(([path, url]) => {
 }).sort((a, b) => a.id.localeCompare(b.id));
 function avatarSrc(id?: string) { return avatarEntries.find((entry) => entry.id === id)?.url; }
 function avatarLabel(id: string) { return id.split("-").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" "); }
+type DiscoverTab = "for-you" | "movies" | "series" | "anime" | "upcoming";
+type DiscoverFilters = { tab: DiscoverTab; genre: number; originalLanguage: string; decade: number };
+const defaultDiscoverFilters: DiscoverFilters = { tab: "for-you", genre: 0, originalLanguage: "", decade: 0 };
 type Page = "Home" | "Discover" | "Search" | "Movies" | "Series" | "Anime" | "Live TV" | "My Library" | "Add-ons" | "Settings";
 type LivePlayback = { channel: LiveChannel; channels: LiveChannel[]; sourceName: string; epg: EpgData | null; epgId: string | null };
 const iconPaths: Record<string, string> = {
@@ -330,6 +335,39 @@ function Modal({ title, children, footer, onClose, size = "standard", wide = fal
   );
 }
 
+// A shared viewport observer gates artwork requests. Native browser lazy
+// loading can fetch several screens of nested shelves at once. Keep the card
+// and its accessible controls laid out, but don't decode offscreen artwork.
+let posterObserver: IntersectionObserver | undefined;
+const observedPosters = new WeakMap<Element, () => void>();
+function observePoster(node: HTMLImageElement, load: () => void) {
+  if (typeof IntersectionObserver !== "function") { load(); return () => {}; }
+  posterObserver ??= new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const reveal = observedPosters.get(entry.target);
+      posterObserver?.unobserve(entry.target);
+      observedPosters.delete(entry.target);
+      reveal?.();
+    }
+  }, { rootMargin: "160px 80px" });
+  observedPosters.set(node, load);
+  posterObserver.observe(node);
+  return () => { posterObserver?.unobserve(node); observedPosters.delete(node); };
+}
+function ViewportPosterImage({ src }: { src: string }) {
+  const image = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const node = image.current;
+    if (!node) return;
+    // Imperative assignment avoids a React/Preact render for every arriving
+    // poster, and the stable aspect ratio prevents image-driven layout shifts.
+    node.removeAttribute("src");
+    return observePoster(node, () => { node.src = src; });
+  }, [src]);
+  return <img ref={image} decoding="async" referrerPolicy="no-referrer" alt="" />;
+}
+
 const Poster = React.memo(function Poster({ media, onOpen, progress, saved = false, onToggleSaved, favorite = false, onToggleFavorite, onPlay, reason, onNotInterested }: {
   media: MediaRecord; onOpen: (m: MediaRecord) => void; progress?: number; saved?: boolean; onToggleSaved?: (id: string, media?: MediaRecord) => void; favorite?: boolean; onToggleFavorite?: (id: string, media?: MediaRecord) => void; onPlay?: (m: MediaRecord) => void; reason?: string; onNotInterested?: (id: string) => void;
 }) {
@@ -338,7 +376,7 @@ const Poster = React.memo(function Poster({ media, onOpen, progress, saved = fal
     <article className="mv-poster">
       <div className="mv-poster-art">
         <button type="button" className="mv-poster-open" onClick={() => onOpen(media)} aria-label={"Open " + media.Name}>
-          {src ? <img loading="lazy" decoding="async" fetchPriority="low" referrerPolicy="no-referrer" src={src} alt="" /> : <span className="mv-art-fallback"><Icon name="Movies" size={30} /></span>}
+          {src ? <ViewportPosterImage src={src} /> : <span className="mv-art-fallback"><Icon name="Movies" size={30} /></span>}
         </button>
         <div className="mv-poster-quick">
           {onPlay && <IconButton label={"Watch now " + media.Name} title="Watch now" className="mv-poster-quick-btn primary" onClick={() => onPlay(media)}><Icon name="Play" size={18} /></IconButton>}
@@ -358,40 +396,73 @@ const Poster = React.memo(function Poster({ media, onOpen, progress, saved = fal
 
 function ContentShelf({ children, header, className = "", label = "shelf" }: { children: React.ReactNode; header?: React.ReactNode; className?: string; label?: string }) {
   const track = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState({ start: true, end: false });
-  const measure = useCallback(() => {
-    const node = track.current;
-    if (!node) return;
-    const offset = Math.abs(node.scrollLeft);
-    const max = Math.max(0, node.scrollWidth - node.clientWidth);
-    const start = offset <= 2;
-    const end = offset >= max - 2;
-    setEdges((current) => current.start === start && current.end === end ? current : { start, end });
+  const pendingScroll = useRef<number>();
+  const pendingTimer = useRef<ReturnType<typeof setTimeout>>();
+  const clearPending = useCallback(() => {
+    pendingScroll.current = undefined;
+    clearTimeout(pendingTimer.current);
   }, []);
-  useEffect(() => {
-    measure();
+  const [edges, setEdges] = useState({ start: true, end: false });
+  const measuredEdges = useRef(edges);
+  useLayoutEffect(() => {
     const node = track.current;
     if (!node) return;
-    node.addEventListener("scroll", measure, { passive: true });
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : undefined;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const next = railEdges(node.scrollLeft, node.clientWidth, node.scrollWidth);
+      if (measuredEdges.current.start !== next.start || measuredEdges.current.end !== next.end) { measuredEdges.current = next; setEdges(next); }
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
+    measure();
+    node.addEventListener("scroll", schedule, { passive: true });
+    const settled = () => {
+      if (pendingScroll.current !== undefined && Math.abs(node.scrollLeft - pendingScroll.current) < 2) clearPending();
+    };
+    node.addEventListener("scrollend", settled, { passive: true });
+    node.addEventListener("wheel", clearPending, { passive: true });
+    node.addEventListener("pointerdown", clearPending, { passive: true });
+    node.addEventListener("keydown", clearPending);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : undefined;
     observer?.observe(node);
     if (node.firstElementChild instanceof Element) observer?.observe(node.firstElementChild);
-    window.addEventListener("resize", measure);
-    return () => { node.removeEventListener("scroll", measure); observer?.disconnect(); window.removeEventListener("resize", measure); };
-  }, [measure]);
+    const childrenObserver = typeof MutationObserver === "function" ? new MutationObserver(records => { if (records.some(record => record.attributeName === "dir")) clearPending(); schedule(); }) : undefined;
+    childrenObserver?.observe(node, { childList: true });
+    childrenObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ["dir"] });
+    window.addEventListener("resize", schedule, { passive: true });
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      node.removeEventListener("scroll", schedule);
+      node.removeEventListener("scrollend", settled);
+      node.removeEventListener("wheel", clearPending);
+      node.removeEventListener("pointerdown", clearPending);
+      node.removeEventListener("keydown", clearPending);
+      clearPending();
+      observer?.disconnect();
+      childrenObserver?.disconnect();
+      window.removeEventListener("resize", schedule);
+    };
+  }, [clearPending]);
   const scroll = (direction: number) => {
     const node = track.current;
     if (!node) return;
     const first = node.firstElementChild as HTMLElement | null;
     const gap = parseFloat(getComputedStyle(node).columnGap || "16") || 16;
     const card = first?.getBoundingClientRect().width ?? 160;
-    const perView = Math.max(1, Math.round(node.clientWidth / (card + gap)));
-    const amount = Math.max(card + gap, perView * (card + gap) - gap);
-    const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    node.scrollBy({ left: direction * amount * (document.dir === "rtl" ? -1 : 1), behavior: reduce ? "auto" : "smooth" });
+    const amount = railStep(card, gap, node.clientWidth);
+    const rtl = getComputedStyle(node).direction === "rtl";
+    const max = Math.max(0, node.scrollWidth - node.clientWidth);
+    // Queue against the requested endpoint, not a half-finished animation.
+    // Native scrolling remains compositor-controlled; wheel/touch cancels the queue.
+    const target = railTarget(node.scrollLeft, pendingScroll.current, direction, amount, max, rtl);
+    clearTimeout(pendingTimer.current);
+    pendingScroll.current = target;
+    pendingTimer.current = setTimeout(clearPending, 1200);
+    node.scrollTo({ left: target, behavior: reducedMotion() ? "auto" : "smooth" });
   };
-  const previousDisabled = document.dir === "rtl" ? edges.end : edges.start;
-  const nextDisabled = document.dir === "rtl" ? edges.start : edges.end;
+  // Edges are logical, including negative scrollLeft in RTL.
+  const previousDisabled = edges.start;
+  const nextDisabled = edges.end;
   const controls = <div className="mv-shelf-nav">
     <IconButton label={"Scroll " + label + " backward"} className="mv-rail-arrow previous" disabled={previousDisabled} onClick={() => scroll(-1)}><Icon name="Chevron" size={18} /></IconButton>
     <IconButton label={"Scroll " + label + " forward"} className="mv-rail-arrow next" disabled={nextDisabled} onClick={() => scroll(1)}><Icon name="Chevron" size={18} /></IconButton>
@@ -404,46 +475,30 @@ function ContentShelf({ children, header, className = "", label = "shelf" }: { c
   );
 }
 
-function SkeletonCards({ count = 8 }: { count?: number }) {
-  return <div className="mv-grid">{Array.from({ length: count }, (_, i) => <div key={i} className="mv-skeleton-card"><span /><span /><span /></div>)}</div>;
+function SkeletonCards({ count = 8, shelf = false }: { count?: number; shelf?: boolean }) {
+  return <div className={shelf ? "mv-rail-track mv-shelf-skeleton" : "mv-grid"} aria-hidden="true">{Array.from({ length: count }, (_, i) => <div key={i} className="mv-skeleton-card"><span /><span /><span /></div>)}</div>;
 }
 
-type DiscoveryData = { Items: MediaRecord[]; More: boolean };
-const discoveryCache = new WeakMap<Accounts, Map<string, { expires: number; data: DiscoveryData }>>();
 function useDiscovery(api: Accounts | undefined, profile: string | undefined, query: Browse | undefined) {
-  const [state, set] = useState<{ key: string; data?: DiscoveryData; loading: boolean; error: string }>({ key: "", loading: !!query, error: "" });
-  const key = query ? (profile ?? "public") + ":" + JSON.stringify(query) : "";
+  const key = query ? discoveryKey(profile, query) : "";
+  type Result = { client?: Accounts; key: string; data?: DiscoveryData; loading: boolean; error: string };
+  const snapshot = (): Result => {
+    const data = api && query ? cachedDiscovery(api, profile, query) : undefined;
+    return { client: api, key, data, loading: Boolean(api && query && !data), error: "" };
+  };
+  const [state, set] = useState<Result>(snapshot);
   useEffect(() => {
-    if (!api || !query) {
-      set({ key, loading: false, error: "", data: undefined });
-      return;
-    }
-    let cache = discoveryCache.get(api);
-    const hit = cache?.get(key);
-    if (hit && hit.expires > Date.now()) {
-      set({ key, loading: false, error: "", data: hit.data });
-      return;
-    }
+    const next = snapshot();
+    set(current => current.client === next.client && current.key === next.key && current.data === next.data && current.loading === next.loading && !current.error ? current : next);
+    if (!api || !query || next.data) return;
     const control = new AbortController();
-    set((current) => ({ key, loading: !current.data || current.key !== key, error: "", data: current.key === key ? current.data : undefined }));
-    (profile ? api.discovery(profile, query, control.signal) : api.publicDiscovery(query, control.signal)).then(
-      (data) => {
-        if (control.signal.aborted) return;
-        if (!cache) { cache = new Map(); discoveryCache.set(api, cache); }
-        if (cache.size >= 64) cache.clear();
-        cache.set(key, { expires: Date.now() + 10 * 60_000, data });
-        set({ key, loading: false, error: "", data });
-      },
-      (error) => { if (!control.signal.aborted) set({ key, loading: false, error: errorMessage(error) }); },
+    requestDiscovery(api, profile, query, control.signal).then(
+      (data) => { if (!control.signal.aborted) set({ client: api, key, loading: false, error: "", data }); },
+      (error) => { if (!control.signal.aborted) set({ client: api, key, loading: false, error: errorMessage(error) }); },
     );
     return () => control.abort();
   }, [api, profile, key]);
-  if (state.key !== key) {
-    const cached = api && query ? discoveryCache.get(api)?.get(key) : undefined;
-    const usable = cached && cached.expires > Date.now() ? cached.data : undefined;
-    return { key, loading: !!query && !usable, error: "", data: usable };
-  }
-  return state;
+  return state.client === api && state.key === key ? state : snapshot();
 }
 
 function AuthRequired({ title, description, onSignIn, local }: { title: string; description: string; onSignIn: () => void; local?: boolean }) {
@@ -460,25 +515,48 @@ function AuthRequired({ title, description, onSignIn, local }: { title: string; 
   );
 }
 
+// One newly visible rail per display frame keeps several intersection callbacks
+// from mounting hundreds of poster controls in a single Preact update.
+const shelfReveals = new Set<() => void>();
+let shelfRevealFrame = 0;
+function flushShelfReveal() {
+  shelfRevealFrame = 0;
+  const next = shelfReveals.values().next().value;
+  if (next) { shelfReveals.delete(next); next(); }
+  if (shelfReveals.size) shelfRevealFrame = requestAnimationFrame(flushShelfReveal);
+}
+function scheduleShelfReveal(reveal: () => void) {
+  shelfReveals.add(reveal);
+  if (!shelfRevealFrame) shelfRevealFrame = requestAnimationFrame(flushShelfReveal);
+  return () => {
+    shelfReveals.delete(reveal);
+    if (!shelfReveals.size && shelfRevealFrame) { cancelAnimationFrame(shelfRevealFrame); shelfRevealFrame = 0; }
+  };
+}
+
 function MediaRow({ title, query, api, profile, onOpen, onViewAll, saved = [], onToggleSaved, items: fixedItems, reason, onNotInterested }: {
   title: string; query?: Browse; api?: Accounts; profile?: string; onOpen: (m: MediaRecord) => void; onViewAll?: (title: string, query: Browse) => void; saved?: string[]; onToggleSaved?: (id: string, media?: MediaRecord) => void; items?: MediaRecord[]; reason?: string; onNotInterested?: (id: string) => void;
 }) {
   const row = useRef<HTMLElement>(null);
   const [near, setNear] = useState(Boolean(fixedItems));
   useEffect(() => {
-    if (fixedItems) { setNear(true); return; }
+    if (fixedItems || near) { if (!near) setNear(true); return; }
     if (typeof IntersectionObserver !== "function") { setNear(true); return; }
+    let cancelReveal: (() => void) | undefined;
     const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) { setNear(true); observer.disconnect(); }
-    }, { root: document.getElementById("movirune-main"), rootMargin: "480px 0px" });
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer.disconnect();
+        cancelReveal = scheduleShelfReveal(() => setNear(true));
+      }
+    }, { root: document.getElementById("movirune-main"), rootMargin: "360px 0px" });
     if (row.current) observer.observe(row.current);
-    return () => observer.disconnect();
-  }, [Boolean(fixedItems)]);
+    return () => { observer.disconnect(); cancelReveal?.(); };
+  }, [Boolean(fixedItems), near]);
   const { data, loading, error } = useDiscovery(api, profile, !fixedItems && near ? query : undefined);
   const items = fixedItems ?? data?.Items ?? [];
   return (
     <section ref={row} className="mv-row">
-      {!near || (loading && !fixedItems) ? <><div className="mv-shelf-head standalone"><h2>{title}</h2>{reason && <p className="mv-muted mv-shelf-reason">{reason}</p>}</div><SkeletonCards count={6} /></> : error && !fixedItems ? <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><div className="mv-inline-error">{error}</div></> : items.length ? (
+      {!near || (loading && !fixedItems) ? <><div className="mv-shelf-head standalone"><h2>{title}</h2>{reason && <p className="mv-muted mv-shelf-reason">{reason}</p>}</div><SkeletonCards count={6} shelf /></> : error && !fixedItems ? <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><div className="mv-inline-error">{error}</div></> : items.length ? (
         <ContentShelf label={title} header={<div className="mv-shelf-title"><h2>{title}</h2>{reason && <p className="mv-muted mv-shelf-reason">{reason}</p>}{onViewAll && query && <button type="button" className="mv-view-all" onClick={() => onViewAll(title, query)}>View all</button>}</div>}>{items.map((m) => <Poster key={m.id} media={m} onOpen={onOpen} saved={saved.includes(m.id)} onToggleSaved={onToggleSaved} reason={(m as MediaRecord & { _reason?: string })._reason} onNotInterested={onNotInterested} />)}</ContentShelf>
       ) : <><div className="mv-shelf-head standalone"><h2>{title}</h2></div><p className="mv-empty">No titles available right now.</p></>}
     </section>
@@ -1035,18 +1113,19 @@ function CatalogueView({ api, profile, title, query, saved, onOpen, onToggleSave
   );
 }
 
-function DiscoverView({ api, profile, saved, onOpen, onToggleSaved, onViewAll, language, addonShelves, recommended, onNotInterested }: {
+function DiscoverView({ api, profile, saved, onOpen, onToggleSaved, onViewAll, language, addonShelves, recommended, onNotInterested, filters, onFilters }: {
   api: Accounts; profile?: string; saved: string[];
-  onOpen: (media: MediaRecord) => void; onToggleSaved?: (id: string, media?: MediaRecord) => void; onViewAll: (title: string, query: Browse) => void; language: string; addonShelves?: React.ReactNode; recommended?: RecommendationShelves; onNotInterested?: (id: string) => void;
+  onOpen: (media: MediaRecord) => void; onToggleSaved?: (id: string, media?: MediaRecord) => void; onViewAll: (title: string, query: Browse) => void; language: string; addonShelves?: React.ReactNode; recommended?: RecommendationShelves; onNotInterested?: (id: string) => void; filters: DiscoverFilters; onFilters: (filters: DiscoverFilters) => void;
 }) {
-  const [tab, setTab] = useState<"for-you" | "movies" | "series" | "anime" | "upcoming">("for-you");
-  const [genre, setGenre] = useState(0);
-  const [originalLanguage, setOriginalLanguage] = useState("");
-  const [decade, setDecade] = useState(0);
+  const { tab, genre, originalLanguage, decade } = filters;
+  const setTab = (tab: DiscoverTab) => onFilters({ ...filters, tab });
+  const setGenre = (genre: number) => onFilters({ ...filters, genre });
+  const setOriginalLanguage = (originalLanguage: string) => onFilters({ ...filters, originalLanguage });
+  const setDecade = (decade: number) => onFilters({ ...filters, decade });
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const featuredQuery: Browse = { kind: "movie", feed: "recent", page: 1, language };
   const featured = useDiscovery(api, profile, tab === "for-you" ? featuredQuery : undefined);
-  const row = (title: string, query: Browse) => <MediaRow title={title} query={{ ...query, language }} api={api} profile={profile} onOpen={onOpen} onViewAll={onViewAll} saved={saved} onToggleSaved={onToggleSaved} />;
+  const row = (title: string, query: Browse) => <MediaRow key={title} title={title} query={{ ...query, language }} api={api} profile={profile} onOpen={onOpen} onViewAll={onViewAll} saved={saved} onToggleSaved={onToggleSaved} />;
   const filterKind: "movie" | "tv" = tab === "series" || tab === "anime" ? "tv" : "movie";
   const exploreQuery: Browse = { kind: filterKind, feed: "filter", page: 1, sort: "popularity.desc", ...(genre ? { genre } : {}), ...(originalLanguage ? { originalLanguage } : {}), ...(decade ? { from: decade + "-01-01", to: (decade + 9) + "-12-31" } : {}) };
   return (
@@ -1085,15 +1164,14 @@ function DiscoverView({ api, profile, saved, onOpen, onToggleSaved, onViewAll, l
   );
 }
 
-function ContinueWatching({ store, guest, api, profile, mediaCache, onCache, onResume, onViewDetails, onMarkWatched, onRemove, onReady }: {
-  store: ProfileStore | null; guest: Guest; api?: Accounts; profile?: string;
+function ContinueWatching({ store, guest, api, profile, mediaCache, language, onCache, onResume, onViewDetails, onMarkWatched, onRemove }: {
+  store: ProfileStore | null; guest: Guest; api?: Accounts; profile?: string; language: string;
   mediaCache: Record<string, MediaRecord>;
   onCache: (id: string, media: MediaRecord) => void;
   onResume: (entryId: string, media: MediaRecord, episode?: Chapter, episodes?: Chapter[]) => void;
   onViewDetails: (parentId: string) => void;
   onMarkWatched: (entryId: string, name: string, duration: number) => void;
   onRemove: (entryId: string) => void;
-  onReady?: (ready: boolean) => void;
 }) {
   const entries = useMemo(() => {
     const raw = store
@@ -1105,46 +1183,84 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, onCache, onR
   const [episodes, setEpisodes] = useState<Record<string, Chapter>>({});
   const [episodeLists, setEpisodeLists] = useState<Record<string, Chapter[]>>({});
   const [unavailable, setUnavailable] = useState<Record<string, boolean>>({});
+  const cacheRef = useRef(mediaCache);
+  cacheRef.current = mediaCache;
+  const entryKey = entries.map(entry => entry.id).join(",");
   useEffect(() => {
     if (!api) return;
-    const request = (parentId: string, kind: "movie" | "tv", number: number, season?: number) => (profile ? api.discovery(profile, { kind, feed: "details", id: number, season, page: 1, language: "en" }, new AbortController().signal) : api.publicDiscovery({ kind, feed: "details", id: number, season, page: 1, language: "en" }));
-    const cancels = new Set<() => void>();
+    const control = new AbortController();
+    setEpisodes({});
+    setEpisodeLists({});
+    setUnavailable({});
+    const parents = new Set<string>();
+    const seasons = new Map<string, Array<{ id: string; number: number; season: number; episode: number }>>();
+    const jobs: Array<() => Promise<void>> = [];
     for (const entry of entries) {
       const identity = canonicalMediaIdentity(entry.id);
       if (identity.provider !== "tmdb") continue;
-      if (!mediaCache[identity.parentId]) {
-        let active = true; cancels.add(() => { active = false; });
-        request(identity.parentId, identity.kind, identity.number).then((result) => {
-          if (!active) return;
-          if (result.Items[0]) onCache(identity.parentId, result.Items[0]);
-          else setUnavailable((current) => ({ ...current, [identity.parentId]: true }));
-        }).catch(() => { if (active) setUnavailable((current) => ({ ...current, [identity.parentId]: true })); });
+      if (!cacheRef.current[identity.parentId] && !parents.has(identity.parentId)) {
+        parents.add(identity.parentId);
+        jobs.push(async () => {
+          try {
+            const result = await requestDiscovery(api, profile, { kind: identity.kind, feed: "details", id: identity.number, page: 1, language }, control.signal);
+            if (!control.signal.aborted && result.Items[0]) onCache(identity.parentId, result.Items[0]);
+            else if (!control.signal.aborted) setUnavailable(current => ({ ...current, [identity.parentId]: true }));
+          } catch { if (!control.signal.aborted) setUnavailable(current => ({ ...current, [identity.parentId]: true })); }
+        });
       }
       if (identity.kind === "tv" && identity.season !== undefined && identity.episode !== undefined) {
-        const listKey = identity.parentId + ":s" + identity.season;
-        let active = true; cancels.add(() => { active = false; });
-        request(identity.parentId, "tv", identity.number, identity.season).then((result) => {
-          if (!active) return;
-          const list = result.Items[0]?.Episodes ?? [];
-          if (list.length) setEpisodeLists((current) => ({ ...current, [listKey]: list }));
-          const found = list.find((item) => item.Season === identity.season && item.Number === identity.episode);
-          if (found) setEpisodes((current) => ({ ...current, [entry.id]: found }));
-        }).catch(() => undefined);
+        const key = identity.parentId + ":s" + identity.season;
+        const list = seasons.get(key) ?? [];
+        list.push({ id: entry.id, number: identity.number, season: identity.season, episode: identity.episode });
+        seasons.set(key, list);
       }
     }
-    return () => { for (const cancel of cancels) cancel(); };
-  }, [entries.map((entry) => entry.id).join(","), api, profile, mediaCache]);
+    for (const [key, group] of seasons) {
+      jobs.push(async () => {
+        try {
+          const { number, season } = group[0];
+          const result = await requestDiscovery(api, profile, { kind: "tv", feed: "details", id: number, season, page: 1, language }, control.signal);
+          if (control.signal.aborted) return;
+          const list = result.Items[0]?.Episodes ?? [];
+          if (list.length) setEpisodeLists(current => ({ ...current, [key]: list }));
+          const found: Record<string, Chapter> = {}, missing: Record<string, boolean> = {};
+          for (const entry of group) {
+            const episode = list.find(item => item.Season === entry.season && item.Number === entry.episode);
+            if (episode) found[entry.id] = episode;
+            else missing[entry.id] = true;
+          }
+          if (Object.keys(found).length) setEpisodes(current => ({ ...current, ...found }));
+          if (Object.keys(missing).length) setUnavailable(current => ({ ...current, ...missing }));
+        } catch { if (!control.signal.aborted) {
+          const missing: Record<string, boolean> = {};
+          for (const entry of group) missing[entry.id] = true;
+          setUnavailable(current => ({ ...current, ...missing }));
+        } }
+      });
+    }
+    let next = 0;
+    void Promise.all(Array.from({ length: Math.min(3, jobs.length) }, async () => {
+      while (!control.signal.aborted && next < jobs.length) await jobs[next++]();
+    }));
+    return () => control.abort();
+  }, [entryKey, api, profile, language, onCache]);
   const pending = entries.some((entry) => {
     const identity = canonicalMediaIdentity(entry.id);
     if (identity.provider !== "tmdb") return false;
-    if (unavailable[identity.parentId]) return false;
+    if (unavailable[entry.id] || (unavailable[identity.parentId] && !mediaCache[identity.parentId])) return false;
     if (!api) return false;
     if (!mediaCache[identity.parentId]) return true;
     if (identity.kind === "tv" && identity.season !== undefined && identity.episode !== undefined && !episodes[entry.id]) return true;
     return false;
   });
-  useEffect(() => { onReady?.(!pending); }, [pending, onReady]);
-  if (pending) {
+  const visibleEntries = entries.filter((entry) => {
+    const identity = canonicalMediaIdentity(entry.id);
+    const media = mediaCache[identity.parentId];
+    if (!media || unavailable[entry.id]) return false;
+    if (identity.kind === "tv" && identity.season !== undefined && identity.episode !== undefined && !episodes[entry.id]) return false;
+    return true;
+  });
+  if (pending && !visibleEntries.length) {
     return (
       <section className="mv-row">
         <ContentShelf label="Continue Watching" header={<h2>Continue Watching</h2>}>
@@ -1162,13 +1278,6 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, onCache, onR
       </section>
     );
   }
-  const visibleEntries = entries.filter((entry) => {
-    const identity = canonicalMediaIdentity(entry.id);
-    const media = mediaCache[identity.parentId];
-    if (!media || unavailable[identity.parentId]) return false;
-    if (identity.kind === "tv" && identity.season !== undefined && identity.episode !== undefined && !episodes[entry.id]) return false;
-    return true;
-  });
   if (!visibleEntries.length) return null;
   return (
     <section className="mv-row">
@@ -2378,6 +2487,7 @@ export default function AppV3() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [page, setPage] = useState<Page>("Home");
+  const [discoverState, setDiscoverState] = useState<{ scope: string; filters: DiscoverFilters }>();
   const [catalogueView, setCatalogueView] = useState<{ title: string; query: Browse }>();
   const [detailId, setDetailId] = useState<string>();
   const [detailSummary, setDetailSummary] = useState<MediaRecord>();
@@ -2429,7 +2539,6 @@ export default function AppV3() {
   const [settingsStartSection, setSettingsStartSection] = useState("General");
   const [appLoading, setAppLoading] = useState(true);
   const [preparingProfile, setPreparingProfile] = useState<{ name: string; avatar: string } | null>(null);
-  const readinessDeadline = useRef(Date.now() + 8000);
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   const [searchType, setSearchType] = useState<"all" | "movie" | "tv" | "anime" | "people">("all");
@@ -2445,7 +2554,10 @@ export default function AppV3() {
   const scrollMemory = useRef(new Map<string, number>());
   const lastScroll = useRef(0);
   const previousView = useRef<string>();
-  const mainViewKey = addonDetail ? "addon-detail:" + addonDetail.addon.manifest.id + ":" + addonDetail.initial.id : addonCatalogueView ? "addon-catalogue:" + addonCatalogueView.addon.manifest.id + ":" + addonCatalogueView.catalog.id : personId ? "person:" + personId : detailId ? "detail:" + detailId : catalogueView ? "catalogue:" + JSON.stringify(catalogueView.query) : page;
+  const discoverScope = (session?.account ?? "guest") + ":" + (profile?.id ?? "local");
+  const discoverFilters = discoverState?.scope === discoverScope ? discoverState.filters : defaultDiscoverFilters;
+  const changeDiscoverFilters = useCallback((filters: DiscoverFilters) => setDiscoverState({ scope: discoverScope, filters }), [discoverScope]);
+  const mainViewKey = (session?.account ?? "guest") + ":" + (profile?.id ?? "local") + ":" + (addonDetail ? "addon-detail:" + addonDetail.addon.manifest.id + ":" + addonDetail.initial.id : addonCatalogueView ? "addon-catalogue:" + addonCatalogueView.addon.manifest.id + ":" + addonCatalogueView.catalog.id : personId ? "person:" + personId : detailId ? "detail:" + detailId : catalogueView ? "catalogue:" + JSON.stringify(catalogueView.query) : page === "My Library" ? page + ":" + libraryTab : page === "Discover" ? page + ":" + discoverFilters.tab : page);
   useEffect(() => {
     if (stage !== "main") return;
     const main = document.getElementById("movirune-main");
@@ -2453,18 +2565,22 @@ export default function AppV3() {
     const remember = () => { lastScroll.current = main.scrollTop; };
     main.addEventListener("scroll", remember, { passive: true });
     return () => main.removeEventListener("scroll", remember);
-  }, [stage]);
+  }, [stage, profile?.id, store?.profile]);
   useLayoutEffect(() => {
     if (stage !== "main") return;
     const main = document.getElementById("movirune-main");
     if (!main) return;
     const previous = previousView.current;
-    if (previous !== undefined) scrollMemory.current.set(previous, lastScroll.current);
+    if (previous !== undefined) {
+      scrollMemory.current.delete(previous);
+      scrollMemory.current.set(previous, lastScroll.current);
+      while (scrollMemory.current.size > 80) scrollMemory.current.delete(scrollMemory.current.keys().next().value!);
+    }
     const target = scrollMemory.current.get(mainViewKey) ?? 0;
     main.scrollTop = target;
     lastScroll.current = target;
     previousView.current = mainViewKey;
-  }, [stage, mainViewKey]);
+  }, [stage, mainViewKey, store?.profile]);
   const compactViewport = useMediaQuery("(max-width: 999px)");
   const [documentHidden, setDocumentHidden] = useState(false);
   useEffect(() => {
@@ -2552,11 +2668,7 @@ export default function AppV3() {
       if (active) { setBootState("ready"); setStage((current) => current === "profiles" ? current : "auth"); }
     }
     void init();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); setPage("Search"); requestAnimationFrame(() => searchRef.current?.focus()); }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => { active = false; window.removeEventListener("keydown", onKey); };
+    return () => { active = false; };
   }, [bootRetry]);
 
   const saveGuest = useCallback((next: Guest) => { setGuest(next); void persistGuest(next); }, []);
@@ -2568,7 +2680,8 @@ export default function AppV3() {
     if (!endpoint) return undefined;
     return isTauri() ? nativeAccount(endpoint, false).api : new Accounts(endpoint);
   }, [endpoint]);
-  const discoveryApi = api ?? publicApi;
+  const profileReady = stage === "main" && (!profileId || store?.profile === profileId);
+  const discoveryApi = bootState === "ready" && profileReady ? api ?? publicApi : undefined;
   const favorites = store ? store.view.favorites : (guest.favorites ?? []);
   const collections = store ? store.view.collections : (guest.collections ?? []);
   const historyEntries = useMemo(() => store
@@ -2595,36 +2708,44 @@ export default function AppV3() {
   }, [mediaCacheKey]);
   useEffect(() => {
     if (mediaCacheLoaded !== mediaCacheKey) return;
-    try {
-      const bounded: Record<string, MediaRecord> = {};
-      for (const [id, item] of Object.entries(mediaCache).slice(-200)) bounded[id] = item;
-      localStorage.setItem(mediaCacheKey, JSON.stringify(bounded));
-    } catch { /* storage full */ }
+    // Persist a metadata cache, never user progress or credentials, off the
+    // navigation/render path. Closing the app may discard only fresh cache rows.
+    const timer = window.setTimeout(() => {
+      try {
+        const bounded: Record<string, MediaRecord> = {};
+        for (const [id, item] of Object.entries(mediaCache).slice(-200)) bounded[id] = item;
+        localStorage.setItem(mediaCacheKey, JSON.stringify(bounded));
+      } catch { /* storage full */ }
+    }, 300);
+    return () => clearTimeout(timer);
   }, [mediaCache, mediaCacheLoaded, mediaCacheKey]);
   useEffect(() => {
     if (!discoveryApi || mediaCacheLoaded !== mediaCacheKey) return;
     const missing = libraryIds.filter((id) => !mediaCache[id] && !savedFailures[id]);
     if (!missing.length) return;
-    let active = true;
+    const control = new AbortController();
     const queue = [...missing];
     const requestOne = async (id: string) => {
       try {
         const query: Browse = { kind: mediaKind(id), feed: "details", id: mediaNumber(id), page: 1, language: preferredLanguage };
-        const result = profileId ? await discoveryApi.discovery(profileId, query, new AbortController().signal) : await discoveryApi.publicDiscovery(query);
-        if (!active) return;
+        const result = await requestDiscovery(discoveryApi, profileId, query, control.signal);
+        if (control.signal.aborted) return;
         const item = result.Items[0];
         if (item) setMediaCache((previous) => previous[id] ? previous : { ...previous, [id]: item });
         else setSavedFailures((previous) => ({ ...previous, [id]: "Metadata unavailable" }));
       } catch (failure) {
-        if (active) setSavedFailures((previous) => ({ ...previous, [id]: errorMessage(failure) }));
+        if (!control.signal.aborted) setSavedFailures((previous) => ({ ...previous, [id]: errorMessage(failure) }));
       }
     };
     void (async () => {
-      const workers = Array.from({ length: 3 }, async () => { while (active && queue.length) await requestOne(queue.shift()!); });
+      const workers = Array.from({ length: 3 }, async () => { while (!control.signal.aborted && queue.length) await requestOne(queue.shift()!); });
       await Promise.all(workers);
     })();
-    return () => { active = false; };
+    return () => control.abort();
   }, [discoveryApi, mediaCacheLoaded, mediaCacheKey, profileId, preferredLanguage, libraryIds.join(","), savedRetryTick]);
+  const rememberMedia = useCallback((id: string, item: MediaRecord) => {
+    setMediaCache((previous) => previous[id] ? previous : { ...previous, [id]: item });
+  }, []);
   const watchlistItems = useMemo(() => {
     const needle = watchlistQuery.trim().toLowerCase();
     const rows = saved.map((id) => ({ id, media: mediaCache[id], failure: savedFailures[id] })).filter(({ media }) => {
@@ -2654,8 +2775,7 @@ export default function AppV3() {
   }
   async function continueGuest() {
     setPreparingProfile({ name: "Guest", avatar: avatars[0] });
-    readinessDeadline.current = Date.now() + 8000;
-    setAppLoading(true); setGuestMode(true); setSession(undefined); setStore(null); setProfile(undefined); setPage("Home"); setStage("main");
+    store?.stop(); viewStack.current = []; scrollMemory.current.clear(); previousView.current=undefined; lastScroll.current=0; setAppLoading(true); setGuestMode(true); setSession(undefined); setStore(null); setProfile(undefined); setPage("Home"); setStage("main");
     setDetailId(undefined); setPersonId(undefined); setCatalogueView(undefined); setAddonDetail(undefined); setAddonCatalogueView(undefined);
   }
   async function chooseProfile(p: Profile) {
@@ -2670,9 +2790,9 @@ export default function AppV3() {
     try {
       if (p.locked) await session.api.unlock(p.id, enteredPin);
       const next = new ProfileStore(session.api, session.account, p.id);
+      store?.stop(); setStore(null); viewStack.current = []; scrollMemory.current.clear(); previousView.current=undefined; lastScroll.current=0;
       setPreparingProfile({ name: p.name, avatar: p.avatar });
-      readinessDeadline.current = Date.now() + 8000;
-      setAppLoading(true); setProfile(p); setGuestMode(false); setSelectedProfile(undefined); setPin(""); setParentalPassword("");
+        setAppLoading(true); setProfile(p); setGuestMode(false); setSelectedProfile(undefined); setPin(""); setParentalPassword("");
       setPage("Home"); setStage("main"); setDetailId(undefined); setPersonId(undefined);
       setCatalogueView(undefined); setAddonDetail(undefined); setAddonCatalogueView(undefined);
       await next.start();
@@ -2748,7 +2868,7 @@ export default function AppV3() {
     store?.stop();
     setSession(undefined); setProfile(undefined); setStore(null); setSelectedProfile(undefined); setGuestMode(false); setStage("auth"); setEmail(""); setPassword("");
   }
-  async function toggleFavorite(id: string, known?: MediaRecord) {
+  const toggleFavorite = useCallback(async (id: string, known?: MediaRecord) => {
     if (known) setMediaCache((previous) => previous[id] ? previous : { ...previous, [id]: known });
     if (store) {
       const remove = store.view.favorites.includes(id);
@@ -2759,7 +2879,7 @@ export default function AppV3() {
       saveGuest({ ...guest, favorites: has ? (guest.favorites ?? []).filter((item) => item !== id) : [...(guest.favorites ?? []), id] });
       setToast(has ? "Removed from favorites." : "Added to favorites.");
     }
-  }
+  }, [store, guest, saveGuest, refreshView]);
   async function saveCollection(collection: LocalCollection | null, deleteId?: string) {
     if (store) {
       try {
@@ -2790,7 +2910,7 @@ export default function AppV3() {
       setSession(undefined); setProfile(undefined); setStore(null); setSelectedProfile(undefined); setGuestMode(false); setStage("auth"); setBusy(false);
     }
   }
-  async function toggleSaved(id: string, known?: MediaRecord) {
+  const toggleSaved = useCallback(async (id: string, known?: MediaRecord) => {
     if (known) setMediaCache((previous) => previous[id] ? previous : { ...previous, [id]: known });
     if (store) {
       const remove = store.view.saved.includes(id);
@@ -2801,7 +2921,7 @@ export default function AppV3() {
       saveGuest({ ...guest, saved: has ? guest.saved.filter((x) => x !== id) : [...guest.saved, id] });
       setToast(has ? "Removed from watchlist." : "Added to watchlist.");
     }
-  }
+  }, [store, guest, saveGuest, refreshView]);
   async function updatePrefs(next: Partial<typeof defaults>) {
     if (store) {
       const current = store.view.prefs;
@@ -2826,7 +2946,7 @@ export default function AppV3() {
     return () => clearTimeout(timer);
   }, [search]);
   useEffect(() => {
-    if (page !== "Search" || !debounced || !discoveryApi || searchType === "people") {
+    if (stage !== "main" || detailId || personId || catalogueView || addonDetail || addonCatalogueView || page !== "Search" || !debounced || !discoveryApi || searchType === "people") {
       if (page !== "Search" || !debounced || searchType === "people") { setSearchResults([]); setSearchLoading(false); setSearchError(""); }
       return;
     }
@@ -2834,7 +2954,7 @@ export default function AppV3() {
     setSearchLoading(true); setSearchError("");
     const kinds: Array<"movie" | "tv"> = searchType === "tv" ? ["tv"] : searchType === "movie" ? ["movie"] : ["movie", "tv"];
     const queries: Browse[] = kinds.map((kind) => ({ kind, feed: "search", query: debounced, page: 1, language: preferredLanguage }));
-    Promise.all(queries.map((q) => (profileId ? discoveryApi.discovery(profileId, q, control.signal) : discoveryApi.publicDiscovery(q, control.signal)).then(
+    Promise.all(queries.map((q) => requestDiscovery(discoveryApi, profileId, q, control.signal).then(
       (value) => ({ ok: true as const, value }),
       (reason: unknown) => ({ ok: false as const, reason }),
     ))).then((results) => {
@@ -2864,9 +2984,9 @@ export default function AppV3() {
       setSearchResults(items.slice(0, 60)); setSearchLoading(false);
     });
     return () => { control.abort(); setSearchLoading(false); };
-  }, [debounced, searchType, page, discoveryApi, profileId, preferredLanguage]);
+  }, [stage, detailId, personId, catalogueView, addonDetail, addonCatalogueView, debounced, searchType, page, discoveryApi, profileId, preferredLanguage]);
   useEffect(() => {
-    if (page !== "Search" || !debounced || !discoveryApi || (searchType !== "all" && searchType !== "people")) {
+    if (stage !== "main" || detailId || personId || catalogueView || addonDetail || addonCatalogueView || page !== "Search" || !debounced || !discoveryApi || (searchType !== "all" && searchType !== "people")) {
       setSearchPeople([]); setSearchPeopleLoading(false);
       return;
     }
@@ -2877,40 +2997,28 @@ export default function AppV3() {
       () => { if (!control.signal.aborted) { setSearchPeople([]); setSearchPeopleLoading(false); } },
     );
     return () => { control.abort(); setSearchPeopleLoading(false); };
-  }, [debounced, searchType, page, discoveryApi, preferredLanguage]);
-  const trending = useDiscovery(discoveryApi, profileId, page === "Home" && discoveryApi ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
-  const movies = useDiscovery(discoveryApi, profileId, (page === "Movies" || appLoading) && discoveryApi ? { kind: "movie", feed: "popular", page: 1, language: preferredLanguage } : undefined);
-  const series = useDiscovery(discoveryApi, profileId, (page === "Series" || appLoading) && discoveryApi ? { kind: "tv", feed: "trending", page: 1, language: preferredLanguage } : undefined);
-  const posterWall = useDiscovery(discoveryApi, profileId, page === "Search" && !debounced && discoveryApi ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
-  const animeFeature = useDiscovery(discoveryApi, profileId, (page === "Anime" || appLoading) && discoveryApi ? { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", language: preferredLanguage, sort: "popularity.desc", voteMin: 20, page: 1 } : undefined);
-  const animeBrowse = useDiscovery(discoveryApi, profileId, (page === "Anime" || appLoading) && discoveryApi ? { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", language: preferredLanguage, sort: "popularity.desc", page: 1 } : undefined);
-  const [continueReady, setContinueReady] = useState(true);
+  }, [stage, detailId, personId, catalogueView, addonDetail, addonCatalogueView, debounced, searchType, page, discoveryApi, preferredLanguage]);
+  const mainPageVisible = !detailId && !personId && !catalogueView && !addonCatalogueView && !addonDetail;
+  const trending = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Home" && discoveryApi ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
+  const movies = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Movies" && discoveryApi ? { kind: "movie", feed: "popular", page: 1, language: preferredLanguage } : undefined);
+  const series = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Series" && discoveryApi ? { kind: "tv", feed: "trending", page: 1, language: preferredLanguage } : undefined);
+  const posterWall = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Search" && !search.trim() && discoveryApi ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
   useEffect(() => {
-    if (stage !== "main" || !appLoading) return;
-    const check = () => {
-      const usable = (state: { key: string; loading: boolean; data?: unknown }) =>
-        !state.loading && Boolean(state.data);
-      const profileReady = profileId ? Boolean(store) : true;
-      const cacheReady = !discoveryApi || (usable(trending) && usable(movies) && usable(series) && usable(animeFeature) && usable(animeBrowse));
-      const ready = profileReady && cacheReady && continueReady && page === "Home";
-      if (ready || Date.now() >= readinessDeadline.current) {
-        setAppLoading(false);
-        setPreparingProfile(null);
-      }
-    };
-    check();
-    const timer = window.setInterval(check, 120);
-    return () => window.clearInterval(timer);
-  }, [stage, appLoading, page, discoveryApi, profileId, store, trending, movies, series, animeFeature, animeBrowse, continueReady]);
+    // Authentication/sync is mandatory; metadata is not. Reveal the shell once
+    // the authorized profile is available, and let visible shelves load in place.
+    if (!profileReady || !appLoading || bootState !== "ready") return;
+    const frame = requestAnimationFrame(() => { setAppLoading(false); setPreparingProfile(null); });
+    return () => cancelAnimationFrame(frame);
+  }, [profileReady, appLoading, bootState]);
   useEffect(() => {
-    if (!api || !profileId || profile?.system_kind === "kids") { setAccountAddons([]); return; }
+    if (!profileReady || !api || !profileId || profile?.system_kind === "kids") { setAccountAddons((current) => current.length ? [] : current); return; }
     let active = true;
     api.community<CommunityEntry[]>(profileId, { action: "list" }).then(
       (list) => { if (active) setAccountAddons(Array.isArray(list) ? list : []); },
       () => { if (active) setAccountAddons([]); },
     );
     return () => { active = false; };
-  }, [api, profileId, profile?.system_kind, addonsTick]);
+  }, [profileReady, api, profileId, profile?.system_kind, addonsTick]);
   const localAddons = useMemo<LocalAddon[]>(() => (
     profileId ? accountAddons.map((entry) => ({ origin: entry.origin, manifest: entry.manifest, enabled: entry.enabled })) : (guest.addons ?? [])
   ), [profileId, accountAddons, guest.addons]);
@@ -2928,7 +3036,7 @@ export default function AppV3() {
     return shelves;
   }, [localAddons, profile?.system_kind]);
   useEffect(() => {
-    if (page !== "Search" || !debounced || !localAddons.length || profile?.system_kind === "kids") { setAddonSearchResults([]); setAddonSearchLoading(false); return; }
+    if (stage !== "main" || !mainPageVisible || page !== "Search" || !debounced || !localAddons.length || profile?.system_kind === "kids") { setAddonSearchResults([]); setAddonSearchLoading(false); return; }
     let active = true;
     setAddonSearchLoading(true);
     const targets: Array<{ addon: LocalAddon; catalog: ManifestCatalog; type: "movie" | "series" }> = [];
@@ -2951,7 +3059,203 @@ export default function AppV3() {
       setAddonSearchResults(merged.slice(0, 40)); setAddonSearchLoading(false);
     });
     return () => { active = false; };
-  }, [page, debounced, searchType, localAddons, session?.account, profile?.system_kind]);
+  }, [stage, mainPageVisible, page, debounced, searchType, localAddons, session?.account, profile?.system_kind]);
+
+  const viewStack = useRef<Array<{ page: Page; catalogueView?: { title: string; query: Browse }; addonCatalogueView?: { addon: LocalAddon; catalog: ManifestCatalog }; addonDetail?: { addon: LocalAddon; initial: AddonMeta }; detailId?: string; detailSummary?: MediaRecord; personId?: string; personInitial?: { name: string; profile?: string } }>>([]);
+  const recScope = (session?.account ?? "guest") + ":" + (profileId ?? (guestMode ? "guest" : "anon"));
+  const [recControls, setRecControls] = useState<RecommendationControls>(() => loadControls("guest:guest"));
+  const [recScopeLoaded, setRecScopeLoaded] = useState("guest:guest");
+  const [recShelves, setRecShelves] = useState<RecommendationShelves>({ shelves: [], signature: "" });
+  const [recLoading, setRecLoading] = useState(false);
+  const [recError, setRecError] = useState("");
+  const recRefreshRef = useRef(0);
+  const [recNonce, setRecNonce] = useState(0);
+  useEffect(() => { setRecControls(loadControls(recScope)); setRecShelves({ shelves: [], signature: "" }); setRecScopeLoaded(recScope); }, [recScope]);
+  const recHistory = useMemo(() => historyEntries.map((entry) => {
+    const value = entry as { id: string; name?: string; position?: number; duration?: number; completed?: boolean };
+    return { id: value.id, name: value.name ?? value.id, position: value.position ?? 0, duration: value.duration ?? 0, completed: Boolean(value.completed) };
+  }), [historyEntries]);
+  const recSignature = useMemo(() => historySignature(recHistory, recControls, saved, favorites), [recHistory, recControls, saved.join(","), favorites.join(",")]);
+  useEffect(() => {
+    if (recScopeLoaded !== recScope || !profileReady || !mainPageVisible || page !== "Home") return;
+    if (!discoveryApi || !recControls.enabled) { setRecShelves({ shelves: [], signature: recSignature }); setRecLoading(false); return; }
+    let active = true;
+    setRecLoading(true);
+    setRecError("");
+    const control = new AbortController();
+    const run = async () => {
+      try {
+        const shelves = await getRecommendations({
+          scope: recScope,
+          api: discoveryApi,
+          profile: profileId,
+          history: recHistory,
+          known: mediaCache,
+          savedIds: saved,
+          favoriteIds: favorites,
+          controls: recControls,
+          language: preferredLanguage,
+          kids: Boolean(profile?.system_kind === "kids" || ((profile?.max_age ?? 21) > 0 && (profile?.max_age ?? 21) <= 12)),
+          force: recRefreshRef.current > 0,
+          signal: control.signal,
+        });
+        if (!active) return;
+        recRefreshRef.current = 0;
+        setRecShelves(shelves);
+        const additions: MediaRecord[] = shelves.hero ? [shelves.hero] : [];
+        for (const shelf of shelves.shelves) additions.push(...shelf.items);
+        setMediaCache((previous) => {
+          const missing = additions.filter(item => !previous[item.id]);
+          if (!missing.length) return previous;
+          const next = { ...previous };
+          for (const item of missing) next[item.id] = item;
+          return next;
+        });
+      } catch (e) {
+        if (!active || control.signal.aborted) return;
+        setRecError(errorMessage(e));
+      } finally {
+        if (active) setRecLoading(false);
+      }
+    };
+    void run();
+    return () => { active = false; control.abort(); };
+  }, [profileReady, mainPageVisible, page, discoveryApi, recScope, recScopeLoaded, profileId, preferredLanguage, recSignature, recNonce, profile?.system_kind, profile?.max_age, saved.join(","), favorites.join(",")]);
+  function markNotInterested(id: string) {
+    const parent = canonicalMediaIdentity(id).parentId;
+    const next = { ...recControls, hidden: recControls.hidden.includes(parent) ? recControls.hidden : [...recControls.hidden, parent].slice(-1000), reasons: { ...recControls.reasons, [parent]: "Hidden by you" } };
+    setRecControls(next); saveControls(recScope, next); clearRecommendationCache(recScope);
+    setRecShelves((current) => ({ ...current, shelves: current.shelves.map((shelf) => ({ ...shelf, items: shelf.items.filter((item) => canonicalMediaIdentity(item.id).parentId !== parent) })).filter((shelf) => shelf.items.length > 0), hero: current.hero && canonicalMediaIdentity(current.hero.id).parentId === parent ? undefined : current.hero }));
+    setToast("This title will be hidden from recommendations.");
+  }
+  function resetRecommendations() {
+    const next = defaultControls();
+    recRefreshRef.current = Date.now();
+    setRecControls(next); saveControls(recScope, next); clearRecommendationCache(recScope); setRecShelves({ shelves: [], signature: "" }); setRecNonce((v) => v + 1); setToast("Recommendations reset for this profile.");
+  }
+  function toggleRecommendations(enabled: boolean) {
+    const next = { ...recControls, enabled };
+    recRefreshRef.current = Date.now();
+    setRecControls(next); saveControls(recScope, next); clearRecommendationCache(recScope); setRecShelves({ shelves: [], signature: "" }); setRecNonce((v) => v + 1); setToast(enabled ? "Personalized recommendations enabled." : "Personalized recommendations disabled.");
+  }
+  const currentView = useRef({ page, catalogueView, addonCatalogueView, addonDetail, detailId, detailSummary, personId, personInitial });
+  currentView.current = { page, catalogueView, addonCatalogueView, addonDetail, detailId, detailSummary, personId, personInitial };
+  const pushView = useCallback(() => { viewStack.current = [...viewStack.current.slice(-40), currentView.current]; }, []);
+  const resetNestedViews = useCallback(() => {
+    setCatalogueView(undefined); setAddonCatalogueView(undefined); setAddonDetail(undefined);
+    setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined);
+  }, []);
+  const goBack = useCallback(() => {
+    const previous = viewStack.current.pop();
+    if (!previous) { setPage("Home"); resetNestedViews(); return; }
+    setPage(previous.page); setCatalogueView(previous.catalogueView); setAddonCatalogueView(previous.addonCatalogueView); setAddonDetail(previous.addonDetail); setDetailId(previous.detailId); setDetailSummary(previous.detailSummary); setPersonId(previous.personId); setPersonInitial(previous.personInitial);
+  }, [resetNestedViews]);
+  const navigatePage = useCallback((item: Page) => {
+    const view = currentView.current;
+    if (item === view.page && !view.detailId && !view.personId && !view.catalogueView && !view.addonCatalogueView && !view.addonDetail) return;
+    pushView(); setPage(item); resetNestedViews();
+  }, [pushView, resetNestedViews]);
+  useEffect(() => {
+    if (!profileReady || profile?.system_kind === "kids" || playing || watchTarget) return;
+    let frame = 0;
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "k" || (!event.ctrlKey && !event.metaKey)) return;
+      event.preventDefault();
+      navigatePage("Search");
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => searchRef.current?.focus());
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => { if (frame) cancelAnimationFrame(frame); window.removeEventListener("keydown", shortcut); };
+  }, [profileReady, profile?.system_kind, playing, watchTarget, navigatePage]);
+  useEffect(() => {
+    if (!isTauri() || !profileReady) return;
+    let disposed = false;
+    let cleanups: Array<() => void> = [];
+    const goTo = (target: Page) => {
+      setPage(target); setCatalogueView(undefined); setAddonCatalogueView(undefined); setAddonDetail(undefined);
+      setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); setWatchTarget(undefined);
+    };
+    void Promise.all([
+      listen("movirune-tray-resume", () => { if (disposed) return; goTo("My Library"); setLibraryTab("continue"); }),
+      listen("movirune-tray-settings", () => { if (disposed) return; goTo("Settings"); }),
+    ]).then((unlisteners) => { if (disposed) unlisteners.forEach((unlisten) => unlisten()); else cleanups = unlisteners; }).catch(() => undefined);
+    return () => { disposed = true; cleanups.forEach((unlisten) => unlisten()); };
+  }, [profileReady]);
+  useEffect(() => {
+    const onBack = (event: KeyboardEvent) => { if (event.altKey && event.key === "ArrowLeft" && stage === "main") { event.preventDefault(); if (watchTarget) setWatchTarget(undefined); else goBack(); } };
+    window.addEventListener("keydown", onBack);
+    return () => window.removeEventListener("keydown", onBack);
+  }, [stage, watchTarget, goBack]);
+  const openCatalogue = useCallback((title: string, query: Browse) => { pushView(); setCatalogueView({ title, query: { ...query, page: 1 } }); setAddonCatalogueView(undefined); setAddonDetail(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); }, [pushView]);
+  const openAddonCatalogue = useCallback((addon: LocalAddon, catalog: ManifestCatalog) => { pushView(); setAddonCatalogueView({ addon, catalog }); setAddonDetail(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); setCatalogueView(undefined); }, [pushView]);
+  const openAddonMeta = useCallback((addon: LocalAddon, meta: AddonMeta) => { pushView(); setAddonDetail({ addon, initial: meta }); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); setCatalogueView(undefined); }, [pushView]);
+  const openDetails = useCallback((media: MediaRecord) => { pushView(); setAddonDetail(undefined); setAddonCatalogueView(undefined); setDetailSummary(media); setDetailId(media.id); setPersonId(undefined); }, [pushView]);
+  const openById = useCallback((id: string) => { pushView(); setAddonDetail(undefined); setAddonCatalogueView(undefined); setDetailSummary(undefined); setDetailId(id); setPersonId(undefined); }, [pushView]);
+  const featured = trending.data?.Items?.[0];
+  const kidsMode = profile?.system_kind === "kids";
+  const navItems: Page[] = kidsMode ? ["Home", "Discover", "Movies", "Series", "Anime"] : ["Home", "Discover", "Search", "Movies", "Series", "Anime", "Live TV", "My Library", "Add-ons"];
+  const episodeIndex = watchTarget?.episodes && watchTarget.episode
+    ? watchTarget.episodes.findIndex((item) => item.season === watchTarget.episode?.season && item.number === watchTarget.episode?.number)
+    : -1;
+  const nextEpisodeCandidate = episodeIndex >= 0 ? (watchTarget?.episodes ?? []).slice(episodeIndex + 1).find((item) => {
+    if (!item.date) return true;
+    const ts = Date.parse(item.date);
+    return !Number.isFinite(ts) || ts <= Date.now();
+  }) : undefined;
+  const hasNextEpisode = Boolean(nextEpisodeCandidate);
+  const hasPreviousEpisode = episodeIndex > 0;
+    function targetForEpisode(seasonNumber: number, number: number): WatchTarget | undefined {
+    const target = watchTarget;
+    const episode = target?.episodes?.find((item) => item.season === seasonNumber && item.number === number);
+    if (!target || !episode) return undefined;
+    if (target.sourceKind === "addon" && !episode.id) return undefined;
+    const key = target.sourceKind === "addon" && target.addon && episode.id
+      ? addonSourceId(target.addon.manifest.id, target.mediaType, episode.id)
+      : target.mediaId + ":s" + episode.season + ":e" + episode.number;
+    return { ...target, key, episode, ...(target.sourceKind === "addon" && episode.id ? { sourceBaseId: episode.id } : {}) };
+  }
+  function resumeContinue(entryId: string, media: MediaRecord, episode?: Chapter, list?: Chapter[]) {
+    const identity = canonicalMediaIdentity(entryId);
+    if (identity.provider !== "tmdb") { openById(identity.parentId); return; }
+    const episodesForTarget: WatchEpisode[] = (list ?? (episode ? [episode] : [])).map((item) => ({
+      season: item.Season, number: item.Number, title: item.Name || "Episode " + item.Number,
+      id: item.ID !== undefined ? String(item.ID) : undefined, overview: item.Overview || undefined,
+      still: artwork(item.Still, "still") || undefined, runtime: item.Runtime > 0 ? item.Runtime : undefined,
+      date: item.Date || undefined, rating: item.Rating ?? null,
+    }));
+    const selected: WatchEpisode | undefined = episode ? {
+      season: episode.Season, number: episode.Number, title: episode.Name || "Episode " + episode.Number,
+      id: episode.ID !== undefined ? String(episode.ID) : undefined, overview: episode.Overview || undefined,
+      still: artwork(episode.Still, "still") || undefined, runtime: episode.Runtime > 0 ? episode.Runtime : undefined,
+      date: episode.Date || undefined, rating: episode.Rating ?? null,
+    } : undefined;
+    setWatchTarget({
+      key: entryId, sourceKind: "tmdb", mediaId: identity.parentId, mediaType: identity.kind === "tv" ? "series" : "movie",
+      title: media.Name, overview: media.Overview, logo: artwork(media.Logo, "logo") || undefined,
+      backdrop: artwork(media.Backdrop, "backdrop") || undefined, originalLanguage: media.Language || undefined,
+      anime: Boolean(media.Anime), imdbId: media.IMDB || undefined, episode: selected,
+      ...(episodesForTarget.length ? { episodes: episodesForTarget } : {}), ...(selected ? { season: selected.season } : {}),
+    });
+  }
+  function moveEpisode(delta: number) {
+    const target = watchTarget;
+    if (!target) return;
+    if (delta > 0) {
+      if (!nextEpisodeCandidate) return;
+      const next = targetForEpisode(nextEpisodeCandidate.season, nextEpisodeCandidate.number);
+      if (!next) return;
+      setWatchTarget(next);
+      setPlaying(undefined);
+      return;
+    }
+    const episode = target?.episodes?.[episodeIndex + delta];
+    if (!episode) return;
+    const next = targetForEpisode(episode.season, episode.number);
+    if (!next) return;
+    setWatchTarget(next);
+    setPlaying(undefined);
+  }
 
   if (bootState !== "ready") {
     if (bootState === "recoverable") return (
@@ -3095,174 +3399,7 @@ export default function AppV3() {
     </div>
   );
 
-  const [viewStack, setViewStack] = useState<Array<{ page: Page; catalogueView?: { title: string; query: Browse }; addonCatalogueView?: { addon: LocalAddon; catalog: ManifestCatalog }; addonDetail?: { addon: LocalAddon; initial: AddonMeta }; detailId?: string; detailSummary?: MediaRecord; personId?: string; personInitial?: { name: string; profile?: string } }>>([]);
-  const recScope = (session?.account ?? "guest") + ":" + (profileId ?? (guestMode ? "guest" : "anon"));
-  const [recControls, setRecControls] = useState<RecommendationControls>(() => loadControls("guest:guest"));
-  const [recShelves, setRecShelves] = useState<RecommendationShelves>({ shelves: [], signature: "" });
-  const [recLoading, setRecLoading] = useState(false);
-  const [recError, setRecError] = useState("");
-  const recRefreshRef = useRef(0);
-  const [recNonce, setRecNonce] = useState(0);
-  useEffect(() => { setRecControls(loadControls(recScope)); setRecShelves({ shelves: [], signature: "" }); }, [recScope]);
-  const recHistory = useMemo(() => historyEntries.map((entry) => {
-    const value = entry as { id: string; name?: string; position?: number; duration?: number; completed?: boolean };
-    return { id: value.id, name: value.name ?? value.id, position: value.position ?? 0, duration: value.duration ?? 0, completed: Boolean(value.completed) };
-  }), [historyEntries]);
-  const recSignature = useMemo(() => historySignature(recHistory, recControls, saved, favorites), [recHistory, recControls, saved.join(","), favorites.join(",")]);
-  useEffect(() => {
-    if (!discoveryApi || !recControls.enabled) { setRecShelves({ shelves: [], signature: recSignature }); setRecLoading(false); return; }
-    let active = true;
-    setRecLoading(true);
-    setRecError("");
-    const control = new AbortController();
-    const run = async () => {
-      try {
-        const shelves = await getRecommendations({
-          scope: recScope,
-          api: discoveryApi,
-          profile: profileId,
-          history: recHistory,
-          known: mediaCache,
-          savedIds: saved,
-          favoriteIds: favorites,
-          controls: recControls,
-          language: preferredLanguage,
-          kids: Boolean(profile?.system_kind === "kids" || ((profile?.max_age ?? 21) > 0 && (profile?.max_age ?? 21) <= 12)),
-          force: recRefreshRef.current > 0,
-          signal: control.signal,
-        });
-        if (!active) return;
-        recRefreshRef.current = 0;
-        setRecShelves(shelves);
-        if (shelves.hero) setMediaCache((previous) => previous[shelves.hero!.id] ? previous : { ...previous, [shelves.hero!.id]: shelves.hero! });
-        for (const shelf of shelves.shelves) for (const item of shelf.items) setMediaCache((previous) => previous[item.id] ? previous : { ...previous, [item.id]: item });
-      } catch (e) {
-        if (!active || control.signal.aborted) return;
-        setRecError(errorMessage(e));
-      } finally {
-        if (active) setRecLoading(false);
-      }
-    };
-    void run();
-    return () => { active = false; control.abort(); };
-  }, [discoveryApi, recScope, profileId, preferredLanguage, recSignature, recNonce, profile?.system_kind, profile?.max_age, saved.join(","), favorites.join(",")]);
-  function markNotInterested(id: string) {
-    const parent = canonicalMediaIdentity(id).parentId;
-    const next = { ...recControls, hidden: recControls.hidden.includes(parent) ? recControls.hidden : [...recControls.hidden, parent].slice(-1000), reasons: { ...recControls.reasons, [parent]: "Hidden by you" } };
-    setRecControls(next); saveControls(recScope, next); clearRecommendationCache(recScope);
-    setRecShelves((current) => ({ ...current, shelves: current.shelves.map((shelf) => ({ ...shelf, items: shelf.items.filter((item) => canonicalMediaIdentity(item.id).parentId !== parent) })).filter((shelf) => shelf.items.length > 0), hero: current.hero && canonicalMediaIdentity(current.hero.id).parentId === parent ? undefined : current.hero }));
-    setToast("This title will be hidden from recommendations.");
-  }
-  function resetRecommendations() {
-    const next = defaultControls();
-    recRefreshRef.current = Date.now();
-    setRecControls(next); saveControls(recScope, next); clearRecommendationCache(recScope); setRecShelves({ shelves: [], signature: "" }); setRecNonce((v) => v + 1); setToast("Recommendations reset for this profile.");
-  }
-  function toggleRecommendations(enabled: boolean) {
-    const next = { ...recControls, enabled };
-    recRefreshRef.current = Date.now();
-    setRecControls(next); saveControls(recScope, next); clearRecommendationCache(recScope); setRecShelves({ shelves: [], signature: "" }); setRecNonce((v) => v + 1); setToast(enabled ? "Personalized recommendations enabled." : "Personalized recommendations disabled.");
-  }
-  const snapshot = () => ({ page, catalogueView, addonCatalogueView, addonDetail, detailId, detailSummary, personId, personInitial });
-  function pushView() { setViewStack((stack) => [...stack.slice(-40), snapshot()]); }
-  function goBack() {
-    if (!viewStack.length) { setPage("Home"); setCatalogueView(undefined); setAddonCatalogueView(undefined); setAddonDetail(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); return; }
-    const previous = viewStack[viewStack.length - 1];
-    setViewStack(viewStack.slice(0, -1));
-    setPage(previous.page); setCatalogueView(previous.catalogueView); setAddonCatalogueView(previous.addonCatalogueView); setAddonDetail(previous.addonDetail); setDetailId(previous.detailId); setDetailSummary(previous.detailSummary); setPersonId(previous.personId); setPersonInitial(previous.personInitial);
-  }
-  function navigatePage(item: Page) {
-    if (item === page && !detailId && !personId) return;
-    pushView(); setPage(item); setCatalogueView(undefined); setAddonCatalogueView(undefined); setAddonDetail(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined);
-  }
-  useEffect(() => {
-    if (!isTauri()) return;
-    let disposed = false;
-    let cleanups: Array<() => void> = [];
-    const goTo = (target: Page) => {
-      setPage(target); setCatalogueView(undefined); setAddonCatalogueView(undefined); setAddonDetail(undefined);
-      setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); setWatchTarget(undefined);
-    };
-    void Promise.all([
-      listen("movirune-tray-resume", () => { if (disposed) return; goTo("My Library"); setLibraryTab("continue"); }),
-      listen("movirune-tray-settings", () => { if (disposed) return; goTo("Settings"); }),
-    ]).then((unlisteners) => { if (disposed) unlisteners.forEach((unlisten) => unlisten()); else cleanups = unlisteners; }).catch(() => undefined);
-    return () => { disposed = true; cleanups.forEach((unlisten) => unlisten()); };
-  }, []);
-  useEffect(() => {
-    const onBack = (event: KeyboardEvent) => { if (event.altKey && event.key === "ArrowLeft" && stage === "main") { event.preventDefault(); if (watchTarget) setWatchTarget(undefined); else goBack(); } };
-    window.addEventListener("keydown", onBack);
-    return () => window.removeEventListener("keydown", onBack);
-  });
-  const openCatalogue = (title: string, query: Browse) => { pushView(); setCatalogueView({ title, query: { ...query, page: 1 } }); setAddonCatalogueView(undefined); setAddonDetail(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); };
-  const openAddonCatalogue = (addon: LocalAddon, catalog: ManifestCatalog) => { pushView(); setAddonCatalogueView({ addon, catalog }); setAddonDetail(undefined); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); setCatalogueView(undefined); };
-  const openAddonMeta = (addon: LocalAddon, meta: AddonMeta) => { pushView(); setAddonDetail({ addon, initial: meta }); setDetailId(undefined); setDetailSummary(undefined); setPersonId(undefined); setPersonInitial(undefined); setCatalogueView(undefined); };
-  const openDetails = (media: MediaRecord) => { pushView(); setAddonDetail(undefined); setAddonCatalogueView(undefined); setDetailSummary(media); setDetailId(media.id); setPersonId(undefined); };
-  const openById = (id: string) => { pushView(); setAddonDetail(undefined); setAddonCatalogueView(undefined); setDetailSummary(undefined); setDetailId(id); setPersonId(undefined); };
-  const featured = trending.data?.Items?.[0];
-  const kidsMode = profile?.system_kind === "kids";
-  const navItems: Page[] = kidsMode ? ["Home", "Discover", "Movies", "Series", "Anime"] : ["Home", "Discover", "Search", "Movies", "Series", "Anime", "Live TV", "My Library", "Add-ons"];
-  const episodeIndex = watchTarget?.episodes && watchTarget.episode
-    ? watchTarget.episodes.findIndex((item) => item.season === watchTarget.episode?.season && item.number === watchTarget.episode?.number)
-    : -1;
-  const nextEpisodeCandidate = episodeIndex >= 0 ? (watchTarget?.episodes ?? []).slice(episodeIndex + 1).find((item) => {
-    if (!item.date) return true;
-    const ts = Date.parse(item.date);
-    return !Number.isFinite(ts) || ts <= Date.now();
-  }) : undefined;
-  const hasNextEpisode = Boolean(nextEpisodeCandidate);
-  const hasPreviousEpisode = episodeIndex > 0;
-    function targetForEpisode(seasonNumber: number, number: number): WatchTarget | undefined {
-    const target = watchTarget;
-    const episode = target?.episodes?.find((item) => item.season === seasonNumber && item.number === number);
-    if (!target || !episode) return undefined;
-    if (target.sourceKind === "addon" && !episode.id) return undefined;
-    const key = target.sourceKind === "addon" && target.addon && episode.id
-      ? addonSourceId(target.addon.manifest.id, target.mediaType, episode.id)
-      : target.mediaId + ":s" + episode.season + ":e" + episode.number;
-    return { ...target, key, episode, ...(target.sourceKind === "addon" && episode.id ? { sourceBaseId: episode.id } : {}) };
-  }
-  function resumeContinue(entryId: string, media: MediaRecord, episode?: Chapter, list?: Chapter[]) {
-    const identity = canonicalMediaIdentity(entryId);
-    if (identity.provider !== "tmdb") { openById(identity.parentId); return; }
-    const episodesForTarget: WatchEpisode[] = (list ?? (episode ? [episode] : [])).map((item) => ({
-      season: item.Season, number: item.Number, title: item.Name || "Episode " + item.Number,
-      id: item.ID !== undefined ? String(item.ID) : undefined, overview: item.Overview || undefined,
-      still: artwork(item.Still, "still") || undefined, runtime: item.Runtime > 0 ? item.Runtime : undefined,
-      date: item.Date || undefined, rating: item.Rating ?? null,
-    }));
-    const selected: WatchEpisode | undefined = episode ? {
-      season: episode.Season, number: episode.Number, title: episode.Name || "Episode " + episode.Number,
-      id: episode.ID !== undefined ? String(episode.ID) : undefined, overview: episode.Overview || undefined,
-      still: artwork(episode.Still, "still") || undefined, runtime: episode.Runtime > 0 ? episode.Runtime : undefined,
-      date: episode.Date || undefined, rating: episode.Rating ?? null,
-    } : undefined;
-    setWatchTarget({
-      key: entryId, sourceKind: "tmdb", mediaId: identity.parentId, mediaType: identity.kind === "tv" ? "series" : "movie",
-      title: media.Name, overview: media.Overview, logo: artwork(media.Logo, "logo") || undefined,
-      backdrop: artwork(media.Backdrop, "backdrop") || undefined, originalLanguage: media.Language || undefined,
-      anime: Boolean(media.Anime), imdbId: media.IMDB || undefined, episode: selected,
-      ...(episodesForTarget.length ? { episodes: episodesForTarget } : {}), ...(selected ? { season: selected.season } : {}),
-    });
-  }
-  function moveEpisode(delta: number) {
-    const target = watchTarget;
-    if (!target) return;
-    if (delta > 0) {
-      if (!nextEpisodeCandidate) return;
-      const next = targetForEpisode(nextEpisodeCandidate.season, nextEpisodeCandidate.number);
-      if (!next) return;
-      setWatchTarget(next);
-      setPlaying(undefined);
-      return;
-    }
-    const episode = target?.episodes?.[episodeIndex + delta];
-    if (!episode) return;
-    const next = targetForEpisode(episode.season, episode.number);
-    if (!next) return;
-    setWatchTarget(next);
-    setPlaying(undefined);
-  }
+  if (!profileReady) return <LoadingScreen message="Preparing your library…" avatar={<ProfileAvatar id={preparingProfile?.avatar ?? profile?.avatar ?? avatars[0]} name={preparingProfile?.name ?? profile?.name ?? "Profile"} />} profileName={preparingProfile?.name ?? profile?.name} />;
 
   return (
     <div className={"mv-app " + (sidebarOpen ? "sidebar-expanded" : "sidebar-collapsed") + (watchTarget ? " watch-open" : "") + (playing ? " player-open" : "")}>
@@ -3279,10 +3416,10 @@ export default function AppV3() {
           <IconButton label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"} title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"} className="mv-sidebar-toggle" expanded={sidebarOpen} onClick={toggleSidebar}><Icon name="Panel" size={18} /></IconButton>
         </div>
         <nav>
-          {navItems.map((item) => <button key={item} aria-label={item} title={sidebarOpen ? undefined : item} className={page === item && !detailId && !personId ? "active" : ""} onClick={() => navigatePage(item)}><Icon name={item} /><span>{item}</span></button>)}
+          {navItems.map((item) => <button key={item} aria-label={item} aria-current={page === item && mainPageVisible ? "page" : undefined} title={sidebarOpen ? undefined : item} className={page === item && !detailId && !personId ? "active" : ""} onClick={() => navigatePage(item)}><Icon name={item} /><span>{item}</span></button>)}
         </nav>
         <div className="mv-sidebar-bottom">
-          {!kidsMode && <button aria-label="Settings" title={sidebarOpen ? undefined : "Settings"} className={page === "Settings" && !detailId && !personId ? "active" : ""} onClick={() => { setSettingsStartSection("General"); navigatePage("Settings"); }}><Icon name="Settings" /><span>Settings</span></button>}
+          {!kidsMode && <button aria-label="Settings" aria-current={page === "Settings" && mainPageVisible ? "page" : undefined} title={sidebarOpen ? undefined : "Settings"} className={page === "Settings" && !detailId && !personId ? "active" : ""} onClick={() => { setSettingsStartSection("General"); navigatePage("Settings"); }}><Icon name="Settings" /><span>Settings</span></button>}
           {kidsMode ? (
             <button className="mv-avatar-menu" aria-label="Exit Kids mode" title={sidebarOpen ? undefined : "Exit Kids mode"} onClick={() => { setParentalOpen(true); setParentalPassword(""); setParentalError(""); }}><span className={"mv-avatar avatar-" + (profile?.avatar ?? avatars[0])}>{(profile?.name ?? "K").slice(0, 1).toUpperCase()}</span><span>Exit Kids</span></button>
           ) : profile ? (
@@ -3303,9 +3440,9 @@ export default function AppV3() {
         ) : personId && discoveryApi ? (
           <PersonDetailsPage api={discoveryApi} profile={profileId} personId={personId} initial={personInitial} onBack={goBack} onOpenMedia={(id) => { pushView(); setPersonId(undefined); setPersonInitial(undefined); setDetailSummary(undefined); setDetailId(id); }} />
         ) : detailId && discoveryApi ? (
-          <DetailsView api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={(id, media) => void toggleSaved(id, media)} onToggleFavorite={(id, media) => void toggleFavorite(id, media)} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onWatch={setWatchTarget} onClose={goBack} language={preferredLanguage} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
+          <DetailsView key={detailId} api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={toggleSaved} onToggleFavorite={toggleFavorite} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onWatch={setWatchTarget} onClose={goBack} language={preferredLanguage} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
         ) : catalogueView && discoveryApi ? (
-          <CatalogueView api={discoveryApi} profile={profileId} title={catalogueView.title} query={catalogueView.query} saved={saved} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} onBack={goBack} />
+          <CatalogueView api={discoveryApi} profile={profileId} title={catalogueView.title} query={catalogueView.query} saved={saved} onOpen={openDetails} onToggleSaved={toggleSaved} onBack={goBack} />
         ) : page === "Home" ? (
           <>
             {!profileId && <div className="mv-inline-signin"><span>Browsing live metadata as a guest. Sign in to sync watchlists, profiles and progress across devices.</span><button className="mv-btn" onClick={() => { setStage("auth"); setGuestMode(false); }}>Sign in</button></div>}
@@ -3314,23 +3451,23 @@ export default function AppV3() {
               return <Hero media={hero} saved={hero ? saved.includes(hero.id) : false} onDetails={() => hero && openDetails(hero)} onPlay={() => hero && openDetails(hero)} onWatchlist={() => hero && void toggleSaved(hero.id, hero)} />;
             })()}
             {trending.error && !recShelves.shelves.length && <div className="mv-inline-error">{trending.error}</div>}
-            <ContinueWatching store={store} guest={guest} api={discoveryApi} profile={profileId} mediaCache={mediaCache} onCache={(id, item) => setMediaCache((previous) => previous[id] ? previous : { ...previous, [id]: item })} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onRemove={(id) => handleProgress(id, null)} onReady={setContinueReady} />
-            {recControls.enabled && recLoading && !recShelves.shelves.length && <section className="mv-row"><div className="mv-shelf-head standalone"><h2>Recommended for You</h2><p className="mv-muted mv-shelf-reason">Personalizing this profile…</p></div><SkeletonCards count={6} /></section>}
+            <ContinueWatching store={store} guest={guest} api={discoveryApi} profile={profileId} mediaCache={mediaCache} language={preferredLanguage} onCache={rememberMedia} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onRemove={(id) => handleProgress(id, null)} />
+            {recControls.enabled && recLoading && !recShelves.shelves.length && <section className="mv-row"><div className="mv-shelf-head standalone"><h2>Recommended for You</h2><p className="mv-muted mv-shelf-reason">Personalizing this profile…</p></div><SkeletonCards count={6} shelf /></section>}
             {recControls.enabled && recError && !recShelves.shelves.length && <div className="mv-inline-error">{recError}</div>}
             {recControls.enabled ? recShelves.shelves.map((shelf) => (
-              <MediaRow key={shelf.key} title={shelf.title} items={shelf.items} reason={shelf.reason} onOpen={openDetails} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} onNotInterested={markNotInterested} />
+              <MediaRow key={shelf.key} title={shelf.title} items={shelf.items} reason={shelf.reason} onOpen={openDetails} saved={saved} onToggleSaved={toggleSaved} onNotInterested={markNotInterested} />
             )) : null}
-            {(!recControls.enabled || (!recLoading && recShelves.shelves.length === 0)) && discoveryApi && <><MediaRow title="Trending movies" query={{ kind: "movie", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
-            <MediaRow title="Popular movies" query={{ kind: "movie", feed: "popular", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} />
-            <MediaRow title="Trending series" query={{ kind: "tv", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} /></>}
+            {(!recControls.enabled || (!recLoading && recShelves.shelves.length === 0)) && discoveryApi && <><MediaRow title="Trending movies" query={{ kind: "movie", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={toggleSaved} />
+            <MediaRow title="Popular movies" query={{ kind: "movie", feed: "popular", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={toggleSaved} />
+            <MediaRow title="Trending series" query={{ kind: "tv", feed: "trending", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={toggleSaved} /></>}
             {addonCatalogShelves.map(({ addon, catalog }) => <AddonCatalogShelf key={addon.manifest.id + ":" + catalog.type + ":" + catalog.id} addon={addon} catalog={catalog} account={session?.account} onOpen={openAddonMeta} onViewAll={openAddonCatalogue} />)}
           </>
         ) : page === "Discover" ? (
-          !discoveryApi ? <AuthRequired title="Discover films and series" description="Connect to the Movirune service to browse live metadata." onSignIn={() => setStage("auth")} /> : <DiscoverView api={discoveryApi} profile={profileId} saved={saved} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} onViewAll={openCatalogue} language={preferredLanguage} recommended={recControls.enabled ? recShelves : undefined} onNotInterested={markNotInterested} addonShelves={addonCatalogShelves.map(({ addon, catalog }) => <AddonCatalogShelf key={addon.manifest.id + ":" + catalog.type + ":" + catalog.id} addon={addon} catalog={catalog} account={session?.account} onOpen={openAddonMeta} onViewAll={openAddonCatalogue} />)} />
+          !discoveryApi ? <AuthRequired title="Discover films and series" description="Connect to the Movirune service to browse live metadata." onSignIn={() => setStage("auth")} /> : <DiscoverView filters={discoverFilters} onFilters={changeDiscoverFilters} api={discoveryApi} profile={profileId} saved={saved} onOpen={openDetails} onToggleSaved={toggleSaved} onViewAll={openCatalogue} language={preferredLanguage} recommended={recControls.enabled ? recShelves : undefined} onNotInterested={markNotInterested} addonShelves={addonCatalogShelves.map(({ addon, catalog }) => <AddonCatalogShelf key={addon.manifest.id + ":" + catalog.type + ":" + catalog.id} addon={addon} catalog={catalog} account={session?.account} onOpen={openAddonMeta} onViewAll={openAddonCatalogue} />)} />
         ) : page === "Search" ? (
-          <div className={"mv-search-page" + (debounced ? " has-query" : "") + (documentHidden ? " is-paused" : "")}>
+          <div className={"mv-search-page" + (search.trim() ? " has-query" : "") + (documentHidden ? " is-paused" : "")}>
             {!discoveryApi && <div className="mv-search-inner"><AuthRequired title="Search movies and series" description="Connect to the Movirune service to search live metadata." onSignIn={() => setStage("auth")} /></div>}
-            {discoveryApi && !debounced && <div className="mv-poster-wall" aria-hidden="true">{[0, 1, 2].map((row) => <div className={"mv-wall-row row-" + row} key={row}>{Array.from({ length: 12 }, (_, i) => { const item = posterWall.data?.Items[(i + row * 3) % Math.max(posterWall.data.Items.length, 1)]; const src = artwork(item?.Poster); return src ? <img key={i} src={src} alt="" loading="lazy" /> : <span key={i} className="mv-art-fallback" />; })}</div>)}</div>}
+            {discoveryApi && !search.trim() && <div className="mv-poster-wall" aria-hidden="true">{[0, 1, 2].map((row) => <div className={"mv-wall-row row-" + row} key={row}>{Array.from({ length: 12 }, (_, i) => { const item = posterWall.data?.Items[(i + row * 3) % Math.max(posterWall.data.Items.length, 1)]; const src = artwork(item?.Poster); return src ? <img key={i} src={src} alt="" loading="lazy" /> : <span key={i} className="mv-art-fallback" />; })}</div>)}</div>}
             {discoveryApi && <div className="mv-search-inner">
               <div className="mv-search-box"><Icon name="Search" size={22} /><input ref={searchRef} type="text" inputMode="search" autoFocus={false} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search movies, series or people…" aria-label="Search movies, series and people" /><kbd>Ctrl K</kbd>{search && <IconButton label="Clear search" title="Clear search" onClick={() => setSearch("")}><Icon name="Close" size={18} /></IconButton>}</div>
               {!debounced ? <div className="mv-search-empty"><h2>Search movies, series, anime and people</h2><p>Type a title or a person's name to search live metadata.</p>{localStorage.getItem("movirune:recent-searches") ? <div className="mv-chip-row">{JSON.parse(localStorage.getItem("movirune:recent-searches") || "[]").slice(0, 5).map((q: string) => <button key={q} className="mv-chip" onClick={() => setSearch(q)}>{q}</button>)}</div> : null}</div> : (
@@ -3355,18 +3492,18 @@ export default function AppV3() {
             </div>}
           </div>
         ) : page === "Movies" ? (
-          !discoveryApi ? <AuthRequired title="Browse movies" description="Connect to the Movirune service to browse live movie metadata." onSignIn={() => setStage("auth")} /> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Movies</span><h1>Films</h1><p>Popular and trending movies from enabled metadata providers.</p></div></div>{movies.loading ? <SkeletonCards count={12} /> : movies.error ? <div className="mv-inline-error">{movies.error}</div> : <div className="mv-grid">{movies.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Upcoming" query={{ kind: "movie", feed: "upcoming", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} /></div>
+          !discoveryApi ? <AuthRequired title="Browse movies" description="Connect to the Movirune service to browse live movie metadata." onSignIn={() => setStage("auth")} /> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Movies</span><h1>Films</h1><p>Popular and trending movies from enabled metadata providers.</p></div></div>{movies.loading ? <SkeletonCards count={12} /> : movies.error ? <div className="mv-inline-error">{movies.error}</div> : <div className="mv-grid">{movies.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Upcoming" query={{ kind: "movie", feed: "upcoming", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={toggleSaved} /></div>
         ) : page === "Series" ? (
-          !discoveryApi ? <AuthRequired title="Browse series" description="Connect to the Movirune service to browse live series metadata." onSignIn={() => setStage("auth")} /> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Series</span><h1>Television</h1><p>Trending and popular series from enabled metadata providers.</p></div></div>{series.loading ? <SkeletonCards count={12} /> : series.error ? <div className="mv-inline-error">{series.error}</div> : <div className="mv-grid">{series.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Popular series" query={{ kind: "tv", feed: "popular", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={(id, media) => void toggleSaved(id, media)} /></div>
+          !discoveryApi ? <AuthRequired title="Browse series" description="Connect to the Movirune service to browse live series metadata." onSignIn={() => setStage("auth")} /> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Series</span><h1>Television</h1><p>Trending and popular series from enabled metadata providers.</p></div></div>{series.loading ? <SkeletonCards count={12} /> : series.error ? <div className="mv-inline-error">{series.error}</div> : <div className="mv-grid">{series.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Popular series" query={{ kind: "tv", feed: "popular", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={toggleSaved} /></div>
         ) : page === "Anime" ? (
-          discoveryApi ? <AnimeView api={discoveryApi} profile={profileId} saved={saved} language={preferredLanguage} onOpen={openDetails} onToggleSaved={(id, media) => void toggleSaved(id, media)} onViewAll={openCatalogue} /> : <AuthRequired title="Explore anime" description="Connect to the Movirune service to browse live anime metadata." onSignIn={() => setStage("auth")} />
+          discoveryApi ? <AnimeView api={discoveryApi} profile={profileId} saved={saved} language={preferredLanguage} onOpen={openDetails} onToggleSaved={toggleSaved} onViewAll={openCatalogue} /> : <AuthRequired title="Explore anime" description="Connect to the Movirune service to browse live anime metadata." onSignIn={() => setStage("auth")} />
         ) : page === "My Library" ? (
           <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">My Library</span><h1>Your library</h1><p>Continue Watching, Watchlist and local media on this device.</p></div></div>
             <div className="mv-tabs mv-library-tabs" role="tablist" aria-label="Library sections">
               {([["continue", "Continue Watching"], ["watchlist", "Watchlist"], ["favorites", "Favorites"], ["history", "History"], ["collections", "Collections"], ["local", "Local Media"]] as const).map(([key, label]) => <button type="button" role="tab" aria-selected={libraryTab === key} key={key} className={libraryTab === key ? "active" : ""} onClick={() => setLibraryTab(key)}>{key === "watchlist" ? label + " (" + saved.length + ")" : key === "favorites" ? label + " (" + favorites.length + ")" : key === "collections" ? label + " (" + collections.length + ")" : label}</button>)}
             </div>
             {!profileId && <div className="mv-inline-signin"><span>Local media works without an account. Sign in to sync your watchlist and profiles.</span><button className="mv-btn" onClick={() => setStage("auth")}>Sign in</button></div>}
-            {libraryTab === "continue" && <div role="tabpanel"><ContinueWatching store={store} guest={guest} api={api} profile={profileId} mediaCache={mediaCache} onCache={(id, item) => setMediaCache((previous) => previous[id] ? previous : { ...previous, [id]: item })} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onRemove={(id) => handleProgress(id, null)} onReady={setContinueReady} /></div>}
+            {libraryTab === "continue" && <div role="tabpanel"><ContinueWatching store={store} guest={guest} api={api} profile={profileId} mediaCache={mediaCache} language={preferredLanguage} onCache={rememberMedia} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onRemove={(id) => handleProgress(id, null)} /></div>}
             {libraryTab === "watchlist" && <div role="tabpanel"><section className="mv-section">
               <div className="mv-section-head"><h2>Watchlist</h2></div>
               <div className="mv-watchlist-toolbar">
@@ -3375,7 +3512,7 @@ export default function AppV3() {
                 <label className="mv-field inline">Sort<select value={watchlistSort} onChange={(e) => setWatchlistSort(e.currentTarget.value as typeof watchlistSort)}><option value="recent">Recently added</option><option value="title">Title</option><option value="year">Release year</option></select></label>
               </div>
               {saved.length === 0 ? <div className="mv-empty-compact"><div><h3>No saved titles yet</h3><p>Add movies and series to watch later.</p><button className="mv-btn primary" onClick={() => navigatePage("Movies")}>Browse movies</button></div></div> : watchlistItems.length === 0 ? <div className="mv-empty-compact"><div><h3>No matching saved titles</h3><p>Try another search or filter.</p><button className="mv-btn" onClick={() => { setWatchlistQuery(""); setWatchlistType("all"); }}>Clear filters</button></div></div> : <div className="mv-grid">{watchlistItems.map(({ id, media, failure }) => media ? (
-                <Poster key={id} media={media} onOpen={openDetails} saved onToggleSaved={(itemId, known) => void toggleSaved(itemId, known)} favorite={favorites.includes(id)} onToggleFavorite={(itemId, known) => void toggleFavorite(itemId, known)} onPlay={(item) => openDetails(item)} />
+                <Poster key={id} media={media} onOpen={openDetails} saved onToggleSaved={toggleSaved} favorite={favorites.includes(id)} onToggleFavorite={toggleFavorite} onPlay={(item) => openDetails(item)} />
               ) : (
                 <article className="mv-poster mv-poster-unavailable" key={id}>
                   <div className="mv-poster-art mv-art-fallback"><Icon name="Movies" size={28} /></div>
@@ -3389,7 +3526,7 @@ export default function AppV3() {
               <div className="mv-section-head"><h2>Favorites</h2></div>
               {favorites.length === 0 ? <div className="mv-empty-compact"><div><h3>No favorite titles yet</h3><p>Mark movies and series you love from their details page or quick actions.</p><button className="mv-btn primary" onClick={() => navigatePage("Movies")}>Browse movies</button></div></div> : <div className="mv-grid">{favorites.map((id) => {
                 const media = mediaCache[id];
-                return media ? <Poster key={id} media={media} onOpen={openDetails} favorite onToggleFavorite={(itemId, known) => void toggleFavorite(itemId, known)} onPlay={(item) => openDetails(item)} /> : (
+                return media ? <Poster key={id} media={media} onOpen={openDetails} favorite onToggleFavorite={toggleFavorite} onPlay={(item) => openDetails(item)} /> : (
                   <article className="mv-poster mv-poster-unavailable" key={id}>
                     <div className="mv-poster-art mv-art-fallback"><Icon name="Heart" size={28} /></div><b>{savedFailures[id] ? "Title unavailable" : "Loading title…"}</b><small>{savedFailures[id] ? "Metadata could not be loaded." : "Resolving favorite…"}</small>
                     <div className="mv-actions"><button type="button" className="mv-btn compact" onClick={() => setSavedRetryTick((tick) => tick + 1)}>Retry</button><button type="button" className="mv-btn compact ghost" onClick={() => void toggleFavorite(id)}>Remove</button></div>

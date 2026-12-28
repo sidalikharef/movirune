@@ -1607,3 +1607,45 @@ button.mv-person:not(:disabled):focus-visible,
 }
 .mv-poster .mv-poster-quick { opacity: 1; pointer-events: auto; transform: none !important; }
 .poster img, .poster:hover img, .mv-poster img, .mv-poster:hover img, .mv-poster-open img { transform: none !important; scale: 1 !important; }
+
+/* Keep lazy rails one card-row tall even on narrow windows: loading a shelf
+   should not turn a two-row grid into a short rail and jump the viewport. */
+.mv-shelf-skeleton { overflow: hidden; pointer-events: none; }
+.mv-shelf-skeleton > .mv-skeleton-card { flex: 0 0 var(--mv-poster-width); min-width: var(--mv-poster-width); }
+/* Shelf controls describe logical start/end, including right-to-left rails. */
+[dir="rtl"] .mv-rail-arrow.previous svg,
+[dir="rtl"] .mv-shelf-nav .mv-rail-arrow.previous > svg { transform: none; }
+[dir="rtl"] .mv-rail-arrow.next svg,
+[dir="rtl"] .mv-shelf-nav .mv-rail-arrow.next > svg { transform: rotate(180deg); }
+
+/* Desktop motion budget: never animate a whole scrolling catalogue surface.
+   Keep the first paint readable and animate only small header/copy layers.
+   Poster artwork has a fixed aspect ratio and static placeholders; keep
+   the geometry predictable during keyboard navigation and scroll restoration. */
+.mv-main > :not(.mv-toast),
+.mv-catalogue-page, .mv-discover-page, .mv-person-details-page,
+.mv-person-sections, .mv-settings-section, .mv-library-tabs + div,
+.mv-addons-view { animation: none; }
+@keyframes mvPanelReveal { from { opacity: .82; } to { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  .mv-main .mv-page-head, .mv-main .mv-detail-hero .mv-hero-copy {
+    animation: mvPanelReveal 100ms ease-out;
+  }
+}
+.mv-main .mv-skeleton-art, .mv-main .mv-skeleton-line,
+.mv-main .mv-skeleton-card span, .mv-main .mv-hero-skeleton,
+.mv-main .mv-episode-skeleton { animation: none; background: #1b1829; }
+.mv-hero-skeleton { background: linear-gradient(120deg, #0c0a16, #1b1530); }
+.mv-shelf-skeleton > .mv-skeleton-card { min-height: calc(var(--mv-poster-width) * 1.5 + 62px); }
+.mv-shelf-nav .mv-rail-arrow:disabled { display: grid !important; visibility: hidden; }
+.mv-poster-art { box-shadow: none; border: 1px solid #ffffff0d; }
+.mv-poster:focus-within .mv-poster-art { box-shadow: none; }
+.mv-backdrop-image { -webkit-mask-image: none; mask-image: none; }
+[dir="rtl"] .mv-backdrop-image { -webkit-mask-image: none; mask-image: none; }
+.mv-backdrop-shade { background: linear-gradient(90deg, var(--mvs-bg) 0%, #07070cf2 20%, #07070cd6 36%, #07070c88 53%, #07070c2e 70%, transparent 86%), linear-gradient(180deg, transparent 52%, #07070cbd 85%, var(--mvs-bg) 100%); }
+[dir="rtl"] .mv-backdrop-shade { background: linear-gradient(270deg, var(--mvs-bg) 0%, #07070cf2 20%, #07070cd6 36%, #07070c88 53%, #07070c2e 70%, transparent 86%), linear-gradient(180deg, transparent 52%, #07070cbd 85%, var(--mvs-bg) 100%); }
+.mv-wall-row img, .mv-wall-row .mv-art-fallback { filter: none; box-shadow: none; }
+.mv-search-page:not(.has-query) .mv-poster-wall { opacity: .42; }
+/* Resizing an entire grid for every sidebar-animation frame is expensive on
+   WebKitGTK; apply the new width once, keeping the small toggle icon transition. */
+.mv-app, .mv-sidebar, .mv-sidebar.expanded { transition: none; }
