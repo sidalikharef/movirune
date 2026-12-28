@@ -11,6 +11,11 @@ on:
       - 'clients/android/**'
       - '.github/workflows/android-preview.yml'
   workflow_dispatch:
+    inputs:
+      build_debug_apk:
+        description: 'Attempt native debug APK (requires pinned SDK packages)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -66,6 +71,7 @@ jobs:
                   "android.permission.READ_MEDIA_AUDIO"}.issubset(removed)
           PY
   debug-apk:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_debug_apk
     needs: expo-validation
     # Independent native job: a missing SDK/license must not mask Expo results.
     runs-on: ubuntu-latest

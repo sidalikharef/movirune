@@ -84,12 +84,18 @@ manual dispatch when the workflow is present on the default branch). It uses
 the isolated npm lock, Node 24, TypeScript, unit tests, production dependency
 audit, actual Hermes export and native prebuild with manifest assertions.
 
-A separate native job uses the hosted Linux Android SDK and JDK21 to assemble
+Select the optional `build_debug_apk` input on manual dispatch to attempt the
+separate native job. It uses the hosted Linux Android SDK and JDK21 to assemble
 a debug APK for arm64 and x86_64, explicitly bundling JavaScript. A physical-device startup check is still required;
 the debug runtime may request Metro.
 It requires the SDK runner's already accepted licenses; it never accepts
 licenses on your behalf. A missing SDK package/license can fail this native
-job independently of the Expo validation. No EAS, paid runner, store release,
+job independently of the Expo validation. The hosted runner's SDK manager was tested and reported that `platforms;android-37`
+was not available; this is the pinned native toolchain's required compile SDK.
+No APK was produced, and the native job remains opt-in until that SDK is
+available. Do not downgrade the compile SDK or bypass license checks merely to
+produce an APK. Normal Expo CI still verifies the native project generation.
+No EAS, paid runner, store release,
 release signing key, production credential or live backend test is used.
 
 If the native job passes, download the short-retention
