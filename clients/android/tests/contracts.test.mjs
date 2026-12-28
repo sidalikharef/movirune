@@ -53,3 +53,15 @@ test("phone discovery cancels stale search and reports the configured device pla
  await assert.rejects(api.discovery("profile",{kind:"tv",feed:"search",query:"b",page:1},controller.signal),/canceled/);
  assert.equal(requests,1);
 });
+test("watch sources are resolved from the signed-in profile's existing account configuration without changing add-ons",async()=>{
+ let requests=[];
+ const api=new Client(origin,memory(),async(url,opts)=>{
+  if(url.endsWith("/login"))return json({access:"token",refresh:"refresh"});
+  requests.push({path:new URL(url).pathname,body:JSON.parse(opts.body),auth:opts.headers.Authorization});
+  return json([{provider:"Test provider",name:"Authorized media",kind:"https",url:"https://owned.example.invalid/fixture.mp4"}]);
+ });
+ await api.login("fixture@example.invalid","fixture-password",false);
+ const result=await api.streams("profile","series","tt1234567:1:2");
+ assert.equal(result.length,1);
+ assert.deepEqual(requests,[{path:"/v1/profiles/profile/community",body:{action:"streams",type:"series",id:"tt1234567:1:2"},auth:"Bearer token"}]);
+});

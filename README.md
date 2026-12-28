@@ -29,7 +29,7 @@ The existing [Expo mobile client](clients/android/) is a simple cinematic
 companion for Android/iOS phones and tablets: sign in, choose a profile,
 browse/search movies, series and anime, and view Continue Watching. Advanced
 add-on settings remain on desktop. The trusted account API origin is
-configured at build time; compatible authorized media playback is separate.
+configured at build time; Watch Now reads enabled profile providers and plays only compatible authorized media on a trusted origin.
 Android/iOS bundle previews are not published installers or store releases.
 
 ## Table of contents

@@ -7,23 +7,20 @@ branding and dark cinematic palette.
 
 ## What is implemented
 
-- Branded startup, sign-in to an existing account, optional secure remembered
-  sign-in, owned profile selection and PIN unlock.
-- Cinematic phone-sized login and profile tiles, simple Discover/Search/Library navigation, responsive virtualized poster grid and a single bounded search request per category (two for anime). Desktop-only provider and settings management stay off mobile.
+- Cinematic animated startup and sign-in (native-driver ambient motion, OS reduced-motion respect, no artificial wait), show/hide password, keyboard focus, optional secure remembered
+  sign-in, owned profile selection and explicit PIN unlock for locked profiles.
+- Cinematic phone-sized login and profile tiles, dedicated Discover, Movies, Series, Anime, TV, Search and Library navigation using the original desktop icon paths, responsive virtualized poster grid and a single bounded search request per category (two for anime). Desktop-only provider and settings management stay off mobile.
 - Movie/series trending metadata, Japanese animation (anime) film and series browsing/search through the existing Go API, details, seasons and released
   episode selection using the existing Go discovery endpoint. Mobile anime requests use the server's actual genre/original-language filter and the explicit Anime flag; no new backend endpoint. Artwork is from
   the fixed metadata image origin and is not bundled entertainment content.
 - Server Continue Watching with metadata hydration (first 15 distinct titles)
-  and exact movie/episode IDs. A previously watched title still requires the
-  authorized file to be supplied again; its URL is never persisted.
+  and exact movie/episode IDs. Watch Now reloads existing profile-enabled compatible sources. Source URLs are never persisted.
 - Native Expo VideoView progressive HTTPS MP4 playback, fullscreen native
   controls, background pause, resume from compatible checkpoint, explicit
   save-and-close with the observed server entry revision and unique
   idempotency key. A conflicting write requires reloading rather than
   automatically overwriting another device. Offline sync is not implemented.
-- Metadata and source availability are separate. The app contains no provider
-  stream finder, manifests, torrenting, DRM circumvention, TV playlist or
-  user-supplied arbitrary URL fetching. Kids uses server-filtered discovery,
+- Metadata and source availability are separate. Watch Now checks the account’s existing enabled streaming providers via read-only community list/streams actions and exposes compatible authorized progressive HTTPS MP4 sources only. No add-on management, arbitrary URL input, provider credential entry, manifest installs, torrenting, DRM bypass or TV playlist fetching. Kids uses server-filtered discovery,
   clears remembered credentials on entry, disables external playback/history,
   and requires reauthentication to leave Kids mode. No guest route or
   registration bypass is shipped in this preview.
@@ -124,8 +121,7 @@ This is an ephemeral runner debug-signed development build, **not** a release;
 a subsequent runner may use a different debug signing key. Use a disposable
 device/account and do not uninstall an existing app with important data just
 to replace its signing key. Never treat a failed/skipped job as an APK.
-The app requires an authorized test account and compatible media configured
-at build time; this preview intentionally does not embed a media origin.
+The app requires an authorized test account and a compatible trusted media origin, configured by the operator at build time. No media credentials are embedded.
 
 ## API and media settings
 
@@ -145,28 +141,36 @@ HTTPS endpoint for phones, release builds and all normal use; never disable
 TLS certificate verification. Environment changes require restarting Metro
 and re-exporting/rebuilding a bundled app.
 
-The Go discovery service returns metadata, not usable stream URLs. To watch:
+The Go discovery service returns metadata, not playable URLs. Watch Now now
+uses the signed-in profile’s existing account add-ons (the same community
+list and streams actions used by the desktop account experience). It lists
+only enabled stream providers, resolves IMDb/episode ID or canonical TMDB
+identity, and presents a source chooser without a manual URL input. If a
+provider requires a secret stored only in the desktop native vault, it may
+not resolve on the account service. Neither mobile nor the Go API copies
+local desktop provider credentials.
 
-1. Configure EXPO_PUBLIC_MOVIRUNE_MEDIA_ORIGIN as a trusted **operator-owned
-   bare HTTPS origin**, e.g. your own authorized test media server.
-2. Serve an authorized direct MP4 with supported Android codecs (H.264/AAC is
-   a sensible baseline) through that origin. Ensure it does not redirect,
-   route through an arbitrary proxy, use HTML or require external credentials.
-3. Select a movie or released episode, choose Open authorized media, enter
-   the corresponding MP4 URL and confirm permission. Native playback allows
-   only exact configured origin, HTTPS and .mp4 path. No cross-origin
-   playback resolver or arbitrary provider is accepted by the UI.
-4. Save checkpoint & close to update account history. The app does not store
-   the media URL. For a new session use Continue Watching and re-enter the
-   same authorized file; mismatched content will not give meaningful progress.
+On Expo Go, the native player cannot replicate the desktop's restricted
+DNS, redirects and adaptive-stream transport. It therefore plays only
+authorized HTTPS MP4 returned by the account resolver at the operator's
+explicit trusted origin (EXPO_PUBLIC_MOVIRUNE_MEDIA_ORIGIN, default the
+trusted account origin). Configure an authorized owned media origin at build
+time, require direct non-redirecting media, no provider secrets in the env.
+Unrecognized origins, HLS/DASH, torrent sources, external links and local
+credentials are visibly desktop-only. The phone has no manual URL field and
+never logs or persists stream URLs. This is limited compatibility, not full
+desktop stream parity or a claim about any particular provider.
 
-Native networking/player redirect and DNS behavior are not a hardened
-arbitrary-provider transport. Trust the explicitly configured origin and
-ensure it serves directly without redirects. The API client sends bearer/
-refresh credentials only to its configured trusted account origin and checks
-reported redirects; platform redirect behavior must be reviewed on device.
-Add-on configuration and management stay on desktop. This mobile preview does not yet resolve desktop-managed external add-on streams; compatible authorized MP4 playback remains separate from catalogue metadata. A remote operator cannot use this
-client as an open relay.
+Live TV is a dedicated view but currently has no channel sync: desktop live
+sources and sensitive playlist configuration are local. The phone tells
+the user when live channels cannot be loaded rather than inventing data.
+
+Choose Watch Now and a compatible authorized source. Save checkpoint and
+close to update your account history. Use the same authorized media on the
+next device. Native networking/player redirect and DNS behavior are not a
+hardened arbitrary-provider transport. Trust the explicitly configured media
+origin and ensure it serves directly without redirects; no external video
+relay, arbitrary provider fetch or media credentials are introduced.
 
 ## Security/QA
 
@@ -209,3 +213,24 @@ Build/Metro timings are not cold app startup measurements, and cloud host
 results do not establish FPS, real-device startup, idle CPU, memory or
 playback performance. Those need physical phone tests. No dependencies or
 backend changes were necessary.
+
+### Owner-feedback polish pass
+
+Motion uses the native animation driver only during the authentication flow,
+stops when backgrounded and respects reduced motion. The navigation glyphs
+are generated from the desktop SVG paths and locally tinted; no icon-font
+dependency was added. Discover defaults to interleaved movie/TV metadata and
+anime retains its own category. The library now loads one server page at a
+time and hydrates at most 12 titles per page with two workers. The recurring
+React Native raw-text error is covered by a JSX type/whitespace regression
+test. Locked profiles continue to require their existing PIN.
+
+Polish-pass Android Hermes bundle: 1,627,438 bytes (736,378 bytes gzip -9);
+iOS: 1,622,776 bytes (733,083 gzip -9). The original app mark and eight tiny
+icon assets add no external font or network requests. Compared with the
+pre-feature Android baseline, the bundle is +2.03% raw and +2.32% gzip,
+while lists now virtualize and page their data. This is not measured device
+FPS or memory; use hardware acceptance for those. TypeScript, 14 unit/contract
+and JSX text safety tests, and Android/iOS Hermes exports were rerun. Actual
+profile source resolution and playback require owner testing with compatible
+authorized sources; no production account was used in validation.

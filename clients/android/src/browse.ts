@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import type { Browse, Media, Results } from "./contracts.ts";
 
-export type Category = "movies" | "series" | "anime";
+export type Category = "all" | "movies" | "series" | "anime";
 export const categories: readonly { id: Category; label: string }[] = [
+  { id: "all", label: "All" },
   { id: "movies", label: "Movies" },
   { id: "series", label: "Series" },
   { id: "anime", label: "Anime" },
@@ -14,7 +15,7 @@ export function catalogueRequests(category: Category, search: boolean, query: st
   if (!Number.isInteger(page) || page < 1 || page > 500) throw new Error("Invalid catalogue page.");
   const q = query.trim().slice(0, 100);
   if (search && !q) return [];
-  const kinds: ("movie" | "tv")[] = category === "anime" ? ["tv", "movie"] : [category === "movies" ? "movie" : "tv"];
+  const kinds: ("movie" | "tv")[] = category === "anime" ? ["tv", "movie"] : category === "all" ? ["movie", "tv"] : [category === "movies" ? "movie" : "tv"];
   return kinds.map(kind => search
     ? { kind, feed: "search", query: q, page, language: "en" }
     : category === "anime"

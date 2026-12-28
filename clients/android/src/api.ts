@@ -41,7 +41,9 @@ export class Client {
  profiles(){return this.request<Profile[]>("/v1/profiles");}
  unlock(id:string,pin:string){return this.request("/v1/profiles/"+encodeURIComponent(id)+"/unlock","POST",{pin},true,false);}
  discovery(profile:string|null,query:Browse,signal?:AbortSignal){return this.request<Results>(profile?"/v1/profiles/"+encodeURIComponent(profile)+"/discovery":"/v1/public/discovery","POST",query,!!profile,true,signal);}
- collection(profile:string,kind:"continue"|"history",after=0){return this.request<Page>("/v1/profiles/"+encodeURIComponent(profile)+"/"+kind+"?after="+after);}
+ addons(profile:string,signal?:AbortSignal){return this.request<unknown>("/v1/profiles/"+encodeURIComponent(profile)+"/community","POST",{action:"list"},true,true,signal);}
+ streams(profile:string,type:"movie"|"series",id:string,signal?:AbortSignal){return this.request<unknown>("/v1/profiles/"+encodeURIComponent(profile)+"/community","POST",{action:"streams",type,id},true,true,signal);}
+ collection(profile:string,kind:"continue"|"history",after=0,signal?:AbortSignal){return this.request<Page>("/v1/profiles/"+encodeURIComponent(profile)+"/"+kind+"?after="+after,"GET",undefined,true,true,signal);}
  async entries(profile:string,kind:"continue"|"history"){let cursor=0;const items:Page["entries"]=[];for(let i=0;i<20;i++){const page=await this.collection(profile,kind,cursor);if(!Array.isArray(page.entries)||page.entries.length>50||!Number.isSafeInteger(page.cursor)||page.cursor<cursor)throw new Error("Invalid library response");items.push(...page.entries);if(!page.more)return items;if(page.cursor===cursor)throw new Error("Library cursor stalled");cursor=page.cursor;}throw new Error("Library exceeds this preview's 1,000 entry limit.");}
  sync(profile:string,item:string,base:number,progress:Progress,key:string){return this.request<{revisions:number[]}>("/v1/profiles/"+encodeURIComponent(profile)+"/sync","POST",{changes:[{key,kind:"progress",item,base,...progress}]});}
 }

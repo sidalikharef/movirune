@@ -21,3 +21,9 @@ test("anime search keeps only explicit API anime flags; combines feeds and dedup
   assert.deepEqual(appendUnique([a], [a,b,b]), [a,b]);
   assert.deepEqual(combinePages("series", [{Items:[c], More:false}]).Items, [c]);
 });
+
+test("Discover and all-title search combine movies and series without forcing a category",()=>{
+ const queries=catalogueRequests("all",false,"",1);
+ assert.deepEqual(queries.map(q=>[q.kind,q.feed]),[["movie","trending"],["tv","trending"]]);
+ assert.ok(catalogueRequests("all",true,"Galaxy",1).every(q=>q.query==="Galaxy"));
+});
