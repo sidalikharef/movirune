@@ -1,0 +1,139 @@
+name: Android preview
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - 'clients/android/**'
+      - '.github/workflows/android-preview.yml'
+  push:
+    branches: [develop, main]
+    paths:
+      - 'clients/android/**'
+      - '.github/workflows/android-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-preview-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+env:
+  CI: 'true'
+  EXPO_NO_TELEMETRY: '1'
+jobs:
+  expo-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: clients/android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+          cache: npm
+          cache-dependency-path: clients/android/package-lock.json
+      - run: npm ci --legacy-peer-deps
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm audit --omit=dev --audit-level=low
+      - run: npm run export:android
+      - name: Check Android export bundle
+        run: |
+          set -euo pipefail
+          test -s dist/metadata.json
+          test -n "$(find dist -name '*.hbc' -size +0c -print -quit)"
+      - run: npx --no-install expo prebuild --clean --platform android --no-install
+      - name: Check native manifest and private storage policy
+        run: |
+          set -euo pipefail
+          test -f android/gradlew
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          manifest = ET.parse("android/app/src/main/AndroidManifest.xml").getroot()
+          a = "{http://schemas.android.com/apk/res/android}"
+          assert manifest.find("application").get(a + "allowBackup") == "false"
+          removed = {p.get(a + "name") for p in manifest.findall("uses-permission")
+                     if p.get("{http://schemas.android.com/tools}node") == "remove"}
+          assert {"android.permission.CAMERA", "android.permission.RECORD_AUDIO",
+                  "android.permission.READ_EXTERNAL_STORAGE",
+                  "android.permission.WRITE_EXTERNAL_STORAGE",
+                  "android.permission.SYSTEM_ALERT_WINDOW",
+                  "android.permission.READ_MEDIA_IMAGES",
+                  "android.permission.READ_MEDIA_VIDEO",
+                  "android.permission.READ_MEDIA_AUDIO"}.issubset(removed)
+          PY
+  debug-apk:
+    needs: expo-validation
+    # Independent native job: a missing SDK/license must not mask Expo results.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: clients/android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+          cache: npm
+          cache-dependency-path: clients/android/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install SDK packages using runner's existing accepted licenses
+        run: |
+          set -euo pipefail
+          test -n "${ANDROID_HOME:-}"
+          test -s "$ANDROID_HOME/licenses/android-sdk-license"
+          # Never invoke sdkmanager --licenses or pipe yes; fail if acceptance is required.
+          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006" </dev/null
+          test -d "$ANDROID_HOME/platforms/android-37"
+          test -d "$ANDROID_HOME/build-tools/37.0.0"
+          test -d "$ANDROID_HOME/ndk/27.1.12297006"
+      - run: npm ci --legacy-peer-deps
+      - run: npx --no-install expo prebuild --clean --platform android --no-install
+      - name: Assemble local debug APK with bundled JavaScript
+        run: |
+          set -euo pipefail
+          # Expo creates a standard RN Gradle plugin react block. Bundle JS for
+          # this development artifact so a connected Metro server is unnecessary.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle")
+          s = p.read_text()
+          if s.count("react {") != 1:
+              raise SystemExit("Unexpected generated React Gradle block")
+          import re
+          if re.search(r"(?m)^\s*debuggableVariants\s*=", s):
+              raise SystemExit("Unexpected active debuggableVariants; inspect generated configuration")
+          p.write_text(s.replace("react {", "react {\n    debuggableVariants = []", 1))
+          PY
+          cd android
+          ./gradlew --no-daemon --stacktrace :app:assembleDebug -PreactNativeArchitectures=arm64-v8a,x86_64
+      - name: Verify APK contains a JavaScript bundle and record checksum
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          python3 - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              assert apk.getinfo("assets/index.android.bundle").file_size > 0
+          PY
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
+          mkdir -p "$RUNNER_TEMP/movirune-android-preview"
+          cp "$apk" "$RUNNER_TEMP/movirune-android-preview/movirune-debug.apk"
+          cd "$RUNNER_TEMP/movirune-android-preview"
+          sha256sum movirune-debug.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: movirune-android-debug-${{ github.sha }}
+          path: ${{ runner.temp }}/movirune-android-preview/
+          if-no-files-found: error
+          retention-days: 3

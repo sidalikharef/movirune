@@ -77,6 +77,31 @@ remain to be performed by the owner. JDK21 was present; native Expo prebuild
 and actual Hermes Android export were verified, rather than only a syntax
 check. The app is not published.
 
+## Free GitHub Actions preview
+
+The Android preview workflow runs on Android-specific PR/push changes (and
+manual dispatch when the workflow is present on the default branch). It uses
+the isolated npm lock, Node 24, TypeScript, unit tests, production dependency
+audit, actual Hermes export and native prebuild with manifest assertions.
+
+A separate native job uses the hosted Linux Android SDK and JDK21 to assemble
+a debug APK for arm64 and x86_64, explicitly bundling JavaScript. A physical-device startup check is still required;
+the debug runtime may request Metro.
+It requires the SDK runner's already accepted licenses; it never accepts
+licenses on your behalf. A missing SDK package/license can fail this native
+job independently of the Expo validation. No EAS, paid runner, store release,
+release signing key, production credential or live backend test is used.
+
+If the native job passes, download the short-retention
+`movirune-android-debug-<commit>` artifact from that exact workflow run,
+verify `sha256sum -c SHA256SUMS` and use `adb install -r movirune-debug.apk`.
+This is an ephemeral runner debug-signed development build, **not** a release;
+a subsequent runner may use a different debug signing key. Use a disposable
+device/account and do not uninstall an existing app with important data just
+to replace its signing key. Never treat a failed/skipped job as an APK.
+The app requires an authorized test account and compatible media configured
+at build time; this preview intentionally does not embed a media origin.
+
 ## API and media settings
 
 Default account/discovery origin is https://movirune-server.sidalikharef.cc.
