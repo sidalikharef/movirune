@@ -82,7 +82,7 @@ jobs:
           node-version: '24.24.0'
           cache: npm
           cache-dependency-path: clients/android/package-lock.json
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -92,7 +92,15 @@ jobs:
           test -n "${ANDROID_HOME:-}"
           test -s "$ANDROID_HOME/licenses/android-sdk-license"
           # Never invoke sdkmanager --licenses or pipe yes; fail if acceptance is required.
-          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006" </dev/null
+          sdkmanager_bin="$(command -v sdkmanager || true)"
+          if [[ -z "$sdkmanager_bin" ]]; then
+            sdkmanager_bin="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f -print 2>/dev/null | sort -V | tail -1)"
+          fi
+          if [[ ! -x "$sdkmanager_bin" ]]; then
+            echo "::error::Hosted Android SDK command-line tools are unavailable"
+            exit 1
+          fi
+          "$sdkmanager_bin" --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006" </dev/null
           test -d "$ANDROID_HOME/platforms/android-37"
           test -d "$ANDROID_HOME/build-tools/37.0.0"
           test -d "$ANDROID_HOME/ndk/27.1.12297006"
