@@ -15,7 +15,7 @@ function mockTitle(i) {
 function artwork(path) {
   const id = Number(path.match(/-(\d+)\./)?.[1] || 1);
   const backdrop = path.includes("backdrop");
-  const [w,h] = backdrop ? [1280,720] : [342,513];
+  const [w,h] = backdrop ? [1280,720] : path.includes("/w185/") ? [185,278] : [342,513];
   return '<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'"><rect width="100%" height="100%" fill="hsl('+id%360+' 45% 21%)"/>'+Array.from({length:48},(_,n)=>'<circle cx="'+((id*13+n*89)%w)+'" cy="'+((id*7+n*43)%h)+'" r="'+(30+n%70)+'" fill="hsl('+((id+n*21)%360)+' 56% 48%)" opacity=".28"/>').join("")+'</svg>';
 }
 const samples=[];
@@ -25,7 +25,7 @@ try {
     const page=await context.newPage();
     const session=await context.newCDPSession(page);
     if(process.env.MOVIRUNE_CPU_THROTTLE)await session.send("Emulation.setCPUThrottlingRate",{rate:Number(process.env.MOVIRUNE_CPU_THROTTLE)});
-    const errors=[]; let imageRequests=0; page.on("pageerror",e=>errors.push(e.message));
+    const errors=[]; let imageRequests=0, smallPosterRequests=0; page.on("pageerror",e=>errors.push(e.message));
     await page.route("**/*",async route=>{
       const url=new URL(route.request().url());
       if(url.hostname==="app.test"){
@@ -33,7 +33,7 @@ try {
         if(!path.startsWith(dist+"/")||!existsSync(path))return route.fulfill({status:404,body:""});
         return route.fulfill({path});
       }
-      if(url.hostname==="image.tmdb.org"){ imageRequests++; return route.fulfill({status:200,contentType:"image/svg+xml",body:artwork(url.pathname)}); }
+      if(url.hostname==="image.tmdb.org"){ imageRequests++; if(url.pathname.includes("/w185/"))smallPosterRequests++; return route.fulfill({status:200,contentType:"image/svg+xml",body:artwork(url.pathname)}); }
       if(url.hostname==="api.test"){
         if(url.pathname.endsWith("/discovery")){
           const q=route.request().postDataJSON();
@@ -110,7 +110,7 @@ try {
     await page.waitForTimeout(250);
     const restored=await main.evaluate(el=>el.scrollTop);
     const surfaceAnimation=await page.locator(".mv-discover-page").evaluate(el=>getComputedStyle(el).animationName);
-    samples.push({frames:sorted.length,p95:Math.round(sorted[Math.floor(sorted.length*.95)]),over33:sorted.filter(x=>x>33.5).length,max:Math.round(sorted.at(-1)),longTasks:frames.long.length,initialImages,scrollImages,taskMs:tasks,layoutMs:layout,detailMs:Math.round(detailMs),selected,railReturned,scroll:Math.round(scroll),restored:Math.round(restored),surfaceAnimation});
+    samples.push({frames:sorted.length,p95:Math.round(sorted[Math.floor(sorted.length*.95)]),over33:sorted.filter(x=>x>33.5).length,max:Math.round(sorted.at(-1)),longTasks:frames.long.length,initialImages,scrollImages,smallPosterRequests,taskMs:tasks,layoutMs:layout,detailMs:Math.round(detailMs),selected,railReturned,scroll:Math.round(scroll),restored:Math.round(restored),surfaceAnimation});
     assert.deepEqual(errors,[]);
     if(!baseline){
       assert.equal(selected,"Movies","return to selected Discover tab");

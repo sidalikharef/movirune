@@ -39,6 +39,7 @@ jobs:
           node tests/production-build.mjs
           VITE_MOVIRUNE_API=https://api.test pnpm --filter @movirune/desktop build
           node tests/v3-layout.mjs
+          node tests/desktop-search-motion.mjs
           node tests/addon-dialog.mjs
           node tests/native-guest-addon.mjs
           node tests/watch-ui.mjs
