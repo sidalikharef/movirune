@@ -1,3 +1,5 @@
+import { desktopRelease } from "./desktop-release";
+
 export const repo = "https://github.com/sidalikharef/movirune";
 export const site = new URL(
   process.env.SITE_URL || "https://movirune.sidalikharef.cc",
@@ -27,6 +29,7 @@ export const founder = {
 
 export const nav = [
   { href: "/", label: "Home" },
+  { href: "/downloads/", label: "Downloads" },
   { href: "/features/", label: "Features" },
   { href: "/platforms/", label: "Platforms" },
   { href: "/roadmap/", label: "Roadmap" },
@@ -73,7 +76,7 @@ export const hero = {
   secondary: { label: "View on GitHub", href: repo },
   tertiary: { label: "Join the Community", href: discord },
   statusLabel: "In active development",
-  statusNote: "Public testing builds are coming later. No binaries are published yet.",
+  statusNote: desktopRelease ? "Unsigned desktop preview builds are available for testing." : "Public testing builds are coming later. No binaries are published yet.",
 };
 
 export type Status = "implemented" | "experimental" | "in-development" | "planned";
@@ -448,7 +451,7 @@ export const community = {
 export const faq = [
   {
     q: "Can I install Movirune today?",
-    a: "No public binaries are published yet. Developers can build the desktop shell from source; public testing builds are coming later.",
+    a: desktopRelease ? "Yes. The first unsigned desktop preview is available for Windows and Linux on the Downloads page. Stable signing and wider runtime validation remain pending." : "No public binaries are published yet. Developers can build the desktop shell from source; public testing builds are coming later.",
   },
   {
     q: "Is Movirune a Stremio alternative?",

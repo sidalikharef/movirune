@@ -8,7 +8,7 @@ on:
         required: false
         default: develop
   push:
-    branches: [develop]
+    branches: [develop, main]
     paths:
       - '.github/workflows/release-candidates.yml'
       - 'apps/desktop/**'

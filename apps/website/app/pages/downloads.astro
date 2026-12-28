@@ -1,45 +1,180 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { repo } from "../data";
+import { desktopRelease } from "../desktop-release";
+
+const assets = desktopRelease?.assets ?? [];
+const windows = assets.filter((asset) => asset.platform === "Windows");
+const fedora = assets.filter((asset) => asset.platform === "Fedora");
+const otherLinux = assets.filter((asset) => ["Debian / Ubuntu", "Linux", "Arch"].includes(asset.platform));
+const exe = windows.find((asset) => asset.filename.endsWith(".exe"));
+const msi = windows.find((asset) => asset.filename.endsWith(".msi"));
+const rpm = fedora.find((asset) => asset.filename.endsWith(".rpm"));
+const deb = otherLinux.find((asset) => asset.filename.endsWith(".deb"));
+const appimage = otherLinux.find((asset) => asset.filename.endsWith(".AppImage"));
+const arch = otherLinux.find((asset) => asset.filename.includes(".pkg.tar."));
+const quote = (filename: string) => '"' + filename + '"';
 ---
-<BaseLayout
-  title="Downloads"
-  description="Movirune v0.1.0 release-candidate download and verification instructions. Stable downloads publish only after owner approval."
-  pathname="/downloads/"
-  image="/og.png"
->
-  <section class="section">
+<BaseLayout title="Download Movirune" description="Get the Movirune Windows and Linux desktop preview, with exact package links, checksums and installation guides." pathname="/downloads/" image="/og.png">
+  <section class="download-hero">
+    <div class="download-atmosphere" aria-hidden="true"><span></span><span></span></div>
+    <div class="container download-intro">
+      <div class="download-brand"><img src="/monogram.svg" alt="" width="72" height="72" /><span>Movirune desktop</span></div>
+      <div class="download-kicker"><i aria-hidden="true"></i>{desktopRelease ? desktopRelease.tag + " · Public preview" : "Desktop release candidate"}</div>
+      <h1>Make it <em>yours.</em></h1>
+      <p class="download-lead">One cinematic media experience. Install on Windows or Linux, bring your own authorized media, and start exploring.</p>
+      <div class="download-hero-actions">
+        <a class="button primary" href="#windows">Windows</a>
+        <a class="button" href="#fedora">Fedora / Linux</a>
+        <a class="quiet-link" href="#verify">How to verify ↓</a>
+      </div>
+      <p class="download-caption">x86-64 desktop · GPL-3.0-or-later · no mandatory subscription</p>
+    </div>
+  </section>
+
+  <section class="download-packages" aria-label="Desktop installers">
     <div class="container">
-      <div class="page-head">
-        <span class="section-label">Downloads</span>
-        <h1 class="section-title">Downloads</h1>
-        <p class="section-sub">v0.1.0 is in release-candidate preparation. Stable release assets will be published only after explicit owner approval.</p>
+      <div class="release-notice" role="note">
+        <span class="release-notice-icon" aria-hidden="true">!</span>
+        <div><strong>{desktopRelease ? "Unsigned public preview" : "Release packaging in progress"}</strong>
+          <p>{desktopRelease ? "These are unsigned validation builds, not a signed stable release. Verify file hashes and provenance before installing. Windows SmartScreen may warn; do not bypass protection for an unverified installer." : "Official direct download buttons will appear after the owner-approved GitHub release files are published and verified. Until then, builds are available for developer validation through GitHub Actions."}</p></div>
+        <a href={desktopRelease?.releaseUrl ?? repo + "/actions/workflows/release-candidates.yml"} class="quiet-link" target="_blank" rel="noopener">{desktopRelease ? "Release notes ↗" : "Build workflow ↗"}</a>
       </div>
-      <div class="grid-2">
-        <div class="card">
-          <h3 style="margin:0 0 10px;">Release candidate artifacts</h3>
-          <p style="margin:0 0 12px;">Unsigned validation builds are produced by GitHub Actions for Windows (EXE/MSI), Fedora RPM, Debian/Ubuntu DEB, AppImage, and Arch package targets.</p>
-          <a class="button" href={repo + "/actions/workflows/release-candidates.yml"} target="_blank" rel="noopener">Release candidate workflow ↗</a>
+
+      <div class="download-grid">
+        <article class="platform-card" id="windows" style="--card-delay:80ms">
+          <div class="platform-top">
+            <div class="platform-symbol windows-symbol" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 36 36" fill="currentColor"><path d="M3 6h14v14H3zm16 0h14v14H19zM3 22h14v12H3zm16 0h14v12H19z"/></svg></div>
+            <span class="platform-tag">64-bit desktop</span>
+          </div>
+          <h2>Windows</h2>
+          <p>Windows 10 / 11, x86-64. Use the EXE setup for a simple install, or MSI for a package-managed installation.</p>
+          {windows.length ? <div class="asset-list">{windows.map((asset) => <a class={asset.filename.endsWith(".exe") ? "button primary" : "button"} href={asset.url}><span>{asset.label}</span><span aria-hidden="true">↓</span></a>)}</div> : <span class="asset-pending">Installer coming with the verified release</span>}
+          <details class="install-guide" open>
+            <summary>How to install on Windows</summary>
+            <ol>
+              <li>Download the EXE or MSI and SHA256SUMS from the release.</li>
+              <li>Open PowerShell in the download folder and compare this hash with the matching line of SHA256SUMS:</li>
+            </ol>
+            <pre><code>Get-FileHash -Algorithm SHA256 {quote(exe?.filename ?? "Movirune_0.1.0_x64-setup.exe")}</code></pre>
+            <ol start="3">
+              <li>Once verified, run the EXE setup and follow its instructions, or install the MSI:</li>
+            </ol>
+            <pre><code>msiexec /i {quote(msi?.filename ?? "Movirune_0.1.0_x64_en-US.msi")}</code></pre>
+            <p>Launch Movirune from Start. Signing is pending; check the official release notes before installing.</p>
+          </details>
+        </article>
+
+        <article class="platform-card" id="fedora" style="--card-delay:160ms">
+          <div class="platform-top">
+            <div class="platform-symbol linux-symbol" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="28" height="24" rx="5"/><path d="m11 13 5 5-5 5m9 0h6"/></svg></div>
+            <span class="platform-tag">RPM · x86-64</span>
+          </div>
+          <h2>Fedora</h2>
+          <p>Native RPM package for Fedora x86-64. Install through DNF so required platform packages are resolved by your system.</p>
+          {fedora.length ? <div class="asset-list">{fedora.map((asset) => <a class="button primary" href={asset.url}><span>{asset.label}</span><span aria-hidden="true">↓</span></a>)}</div> : <span class="asset-pending">RPM coming with the verified release</span>}
+          <details class="install-guide" open>
+            <summary>How to install on Fedora</summary>
+            <ol>
+              <li>Download the RPM and SHA256SUMS into your Downloads folder.</li>
+              <li>Open Terminal, then compare the hash with the matching line of SHA256SUMS:</li>
+            </ol>
+            <pre><code>{`cd ~/Downloads\nsha256sum ${quote(rpm?.filename ?? "Movirune-0.1.0-1.x86_64.rpm")}`}</code></pre>
+            <ol start="3"><li>Install the verified RPM:</li></ol>
+            <pre><code>sudo dnf install {quote("./" + (rpm?.filename ?? "Movirune-0.1.0-1.x86_64.rpm"))}</code></pre>
+            <p>Open Movirune from your applications menu or run <code>movirune-desktop</code>. If upgrading from an older alpha, review any DNF conflict resolution before approving it.</p>
+          </details>
+        </article>
+      </div>
+
+      <article class="other-linux" id="linux">
+        <div class="other-linux-head">
+          <div><span class="section-label">More Linux distributions</span><h2>Choose your package.</h2></div>
+          <p>Check the release notes for required libraries and unsupported configurations. All packages are x86-64 validation builds.</p>
         </div>
-        <div class="card">
-          <h3 style="margin:0 0 10px;">Verify before install</h3>
-          <pre style="margin:0;background:#0a0914;border:1px solid #2d2948;border-radius:10px;padding:14px;font-size:12.5px;overflow-x:auto;">sha256sum -c SHA256SUMS
-# when published:
-gpg --verify SHA256SUMS.asc SHA256SUMS
-gh attestation verify &lt;artifact&gt; --repo sidalikharef/movirune</pre>
+        <div class="linux-options">
+          <div><h3>Debian / Ubuntu</h3><p>Native DEB package.</p>
+            {deb ? <a class="button" href={deb.url}>{deb.label} ↓</a> : <span class="asset-pending">DEB pending</span>}
+            <pre><code>sudo apt install {quote("./" + (deb?.filename ?? "Movirune_0.1.0_amd64.deb"))}</code></pre>
+          </div>
+          <div><h3>AppImage</h3><p>Portable Linux preview.</p>
+            {appimage ? <a class="button" href={appimage.url}>{appimage.label} ↓</a> : <span class="asset-pending">AppImage pending</span>}
+            <pre><code>{`chmod +x ${quote(appimage?.filename ?? "Movirune_0.1.0_amd64.AppImage")}\n${quote("./" + (appimage?.filename ?? "Movirune_0.1.0_amd64.AppImage"))}`}</code></pre>
+          </div>
+          <div><h3>Arch Linux</h3><p>Native Arch package.</p>
+            {arch ? <a class="button" href={arch.url}>{arch.label} ↓</a> : <span class="asset-pending">Arch package pending</span>}
+            <pre><code>sudo pacman -U {quote("./" + (arch?.filename ?? "movirune-0.1.0-1-x86_64.pkg.tar.zst"))}</code></pre>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="section verify-section" id="verify">
+    <div class="container">
+      <div class="verify-grid">
+        <div>
+          <span class="section-label">Built in the open</span>
+          <h2>Trust, then install.</h2>
+          <p>Download only from the project’s official GitHub release. Check the SHA-256 hash of the package and compare it with the published manifest. Checksum matching verifies integrity, not the identity of the publisher.</p>
+          <div class="download-hero-actions">
+          {desktopRelease && <a class="button primary" href={desktopRelease.checksumsUrl}>Download SHA256SUMS ↓</a>}
+          <a class="button" href={desktopRelease?.releaseUrl ?? repo + "/releases"} target="_blank" rel="noopener">GitHub release ↗</a>
+          </div>
+          {desktopRelease && <p class="small source-sha">Source commit: <a href={repo + "/commit/" + desktopRelease.sourceSha}>{desktopRelease.sourceSha}</a></p>}
+        </div>
+        <div class="verification-panel">
+          <h3>Verify the download</h3>
+          <p>If all release files are in one directory:</p>
+          <pre><code>sha256sum -c SHA256SUMS</code></pre>
+          <p>GitHub provenance, where available:</p>
+          <pre><code>gh attestation verify &lt;artifact&gt; --repo sidalikharef/movirune</code></pre>
+          <p class="small">Windows Authenticode / SignPath, Linux GPG signing and stable updater signing are not yet configured. There is no signed stable release.</p>
         </div>
       </div>
-      <div class="card" style="margin-top:26px;">
-        <h3 style="margin:0 0 10px;">Install commands (after download + checksum verification)</h3>
-        <ul style="margin:0;color:var(--muted);font-size:0.97rem;">
-          <li><strong>Fedora RPM:</strong> <code>sudo dnf install --allowerasing ./movirune-&lt;version&gt;.x86_64.rpm</code></li>
-          <li><strong>Debian/Ubuntu:</strong> <code>sudo apt install ./movirune_&lt;version&gt;_amd64.deb</code></li>
-          <li><strong>Arch:</strong> <code>sudo pacman -U ./movirune-&lt;version&gt;-x86_64.pkg.tar.zst</code></li>
-          <li><strong>AppImage:</strong> <code>chmod +x Movirune-&lt;version&gt;-x86_64.AppImage && ./Movirune-&lt;version&gt;-x86_64.AppImage</code></li>
-          <li><strong>Windows:</strong> run NSIS <code>.exe</code> or install MSI with <code>msiexec /i Movirune-&lt;version&gt;-x64.msi</code></li>
-        </ul>
-      </div>
-      <p class="small" style="margin-top:14px;">Windows signing is pending SignPath Foundation approval/credentials. Linux GPG signing is owner-controlled and documented. Do not treat unsigned alpha/RC artifacts as trusted stable releases.</p>
     </div>
   </section>
 </BaseLayout>
+
+<style>
+  .download-hero{position:relative;isolation:isolate;overflow:hidden;padding:clamp(68px,9vw,138px) 0 92px;background:radial-gradient(ellipse at 50% 25%,#241643 0%,#100d1e 44%,#0a0911 82%);text-align:center}
+  .download-atmosphere{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+  .download-atmosphere::after{content:"";position:absolute;inset:0;background-image:linear-gradient(#a78bfa0c 1px,transparent 1px),linear-gradient(90deg,#a78bfa0c 1px,transparent 1px);background-size:52px 52px;mask-image:radial-gradient(ellipse at center,#000,transparent 72%)}
+  .download-atmosphere span{position:absolute;width:340px;height:340px;border-radius:50%;background:radial-gradient(circle,#7c3aed30,transparent 68%);left:calc(50% - 200px);top:8%;animation:glow-drift 14s ease-in-out infinite alternate}
+  .download-atmosphere span+span{left:auto;right:12%;top:30%;width:230px;height:230px;background:radial-gradient(circle,#35c6eb18,transparent 70%);animation-delay:-6s}
+  .download-intro{position:relative;animation:download-enter .75s ease-out both}
+  .download-brand{display:inline-flex;align-items:center;gap:12px;color:#e2d9ff;font-size:.87rem;font-weight:650;margin-bottom:18px;letter-spacing:.03em}
+  .download-brand img{filter:drop-shadow(0 12px 34px #8b5cf666)}
+  .download-kicker{display:flex;align-items:center;justify-content:center;gap:9px;color:#bea6ff;font-size:.77rem;font-weight:700;text-transform:uppercase;letter-spacing:.12em;margin-bottom:16px}
+  .download-kicker i{width:7px;height:7px;background:#b99aff;border-radius:99px;box-shadow:0 0 14px #c4b5fd}
+  .download-hero h1{font-size:clamp(55px,11vw,116px);letter-spacing:-.075em;line-height:.91;margin:0 0 24px}
+  .download-hero em{font-style:normal;background:linear-gradient(105deg,#c4b5fd,#8b5cf6 68%,#ecb4ff);background-clip:text;color:transparent}
+  .download-lead{font-size:clamp(1rem,2vw,1.24rem);max-width:590px;margin:0 auto 26px;color:#bab5cd}
+  .download-hero-actions{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:12px}
+  .download-caption{margin:19px auto 0;font-size:.8rem;color:#a39cb8}
+  .quiet-link{font-weight:650;font-size:.9rem;color:#c4b5fd}
+  .download-packages{padding:0 0 58px;background:linear-gradient(180deg,#0a0911,#100e1b 74%,#0a0911)}
+  .release-notice{display:flex;align-items:flex-start;gap:15px;padding:19px 22px;margin:-36px 0 23px;background:#191427;border:1px solid #4b346b;border-radius:18px;position:relative;box-shadow:0 15px 42px #0004}
+  .release-notice-icon{display:grid;place-items:center;min-width:25px;height:25px;border:1px solid #bea6ff;color:#d7c5ff;border-radius:50%;font-weight:800}
+  .release-notice strong{color:#eee5ff}
+  .release-notice p{max-width:87ch;margin:4px 0 0;font-size:.9rem}
+  .release-notice .quiet-link{margin-left:auto;white-space:nowrap}
+  .download-grid{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+  .platform-card{display:block;min-width:0;padding:clamp(22px,4vw,38px);border:1px solid #362b4e;border-radius:23px;background:linear-gradient(145deg,#1a152a,#11101b 66%);box-shadow:0 16px 38px #0002;transition:border-color .2s,transform .2s;animation:download-enter .55s ease-out var(--card-delay) both}
+  .platform-card:hover{transform:translateY(-3px);border-color:#7054ac}
+  .platform-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;gap:14px}
+  .platform-symbol{display:grid;place-items:center;width:66px;height:66px;color:#eee2ff;background:#2c2048;border:1px solid #60458c;border-radius:18px;box-shadow:0 9px 24px #0003}
+  .linux-symbol{color:#ddd5fb;background:#252041}.platform-tag{font-size:12px;color:#bfb1e2;background:#2c233b;border:1px solid #4a3a63;border-radius:99px;padding:5px 9px;white-space:nowrap}
+  .platform-card h2{font-size:clamp(32px,4vw,46px);margin-bottom:11px}.platform-card>p{min-height:70px;margin-bottom:20px}
+  .asset-list{display:grid;gap:9px;margin-bottom:20px}.asset-list a{justify-content:space-between;display:flex;gap:10px;text-align:left}
+  .asset-pending{display:block;padding:12px 14px;background:#272137;border:1px solid #4d4065;border-radius:10px;color:#c3b5dd;font-size:.87rem;margin-bottom:18px}
+  .install-guide{padding:16px 0 0;border:0;border-top:1px solid #302745;background:none;border-radius:0;margin:0}.install-guide summary{color:#eee9fa;font-weight:700;cursor:pointer}.install-guide ol{list-style:decimal;padding-left:21px;margin-top:14px;margin-bottom:10px;color:#c3bdd3;font-size:.9rem}.install-guide p{font-size:.88rem;margin-bottom:0}.download-packages pre,.verification-panel pre{font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;padding:13px 15px;border:1px solid #302746;border-radius:12px;margin:9px 0 15px;background:#0b0a14;color:#e5d9ff;max-width:100%;overflow:auto}
+  .other-linux{margin-top:28px;padding:clamp(22px,4vw,36px);border:1px solid #332940;border-radius:23px;background:#15121f}
+  .other-linux-head{display:flex;align-items:end;justify-content:space-between;gap:18px;margin-bottom:20px}.other-linux-head h2{font-size:clamp(26px,4vw,38px);margin-bottom:0}.other-linux-head p{max-width:43ch;margin-bottom:0;font-size:.9rem}
+  .linux-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.linux-options>div{padding:20px;background:#100e1a;border:1px solid #30273f;border-radius:15px;min-width:0}.linux-options h3{font-size:1.1rem}.linux-options p{font-size:.87rem;margin-bottom:14px}
+  .verify-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,5vw,70px);align-items:center}.verify-section .download-hero-actions{justify-content:start}.verification-panel{padding:26px;background:#13101e;border:1px solid #392e4b;border-radius:20px;min-width:0}.verification-panel h3{font-size:1.3rem}.verification-panel p{font-size:.9rem}.source-sha{overflow-wrap:anywhere;margin:16px 0 0;letter-spacing:normal;text-transform:none;font-weight:500;color:#a39cb8}
+  @keyframes glow-drift{from{transform:translate3d(-35px,0,0)}to{transform:translate3d(38px,35px,0)}}
+  @keyframes download-enter{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+  @media(max-width:760px){.download-grid,.linux-options,.verify-grid{grid-template-columns:1fr}.release-notice,.other-linux-head{flex-wrap:wrap}.release-notice .quiet-link{margin-left:40px}.platform-card>p{min-height:0}.download-hero{padding-bottom:78px}.platform-card:hover{transform:none}.other-linux-head{align-items:start}.download-brand img{width:52px;height:52px}}
+  @media(prefers-reduced-motion:reduce){.download-intro,.platform-card,.download-atmosphere span{animation:none}.platform-card{transition:none}.platform-card:hover{transform:none}}
+</style>

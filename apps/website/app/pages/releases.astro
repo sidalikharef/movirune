@@ -1,10 +1,11 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { site, repo } from "../data";
+import { desktopRelease } from "../desktop-release";
 ---
 <BaseLayout
   title="Release History"
-  description="Movirune release history: no production release published yet."
+  description="Movirune release history, desktop previews and verification information."
   pathname="/releases/"
   image="/og.png"
 >
@@ -13,9 +14,9 @@ import { site, repo } from "../data";
       <div class="page-head">
         <span class="section-label">Releases</span>
         <h1 class="section-title">Release history</h1>
-        <p class="section-sub">No production release has been published. Development snapshots may change without migration support.</p>
+        <p class="section-sub">{desktopRelease ? "The first desktop preview is available. No signed stable release has been published." : "No production release has been published. Development snapshots may change without migration support."}</p>
       </div>
-      <p>When releases are published, notes will identify verified platforms, known limitations, checksums and signature instructions.</p>
+      {desktopRelease ? <p><a href={desktopRelease.releaseUrl}>{desktopRelease.tag} · Desktop preview ↗</a> — Windows and Linux unsigned validation builds. <a href="/downloads/">Downloads and verification</a>.</p> : <p>When releases are published, notes will identify verified platforms, known limitations, checksums and signature instructions.</p>}
       <p class="small" style="margin-top:18px;"><a href={repo + "/releases"} target="_blank" rel="noopener">GitHub Releases ↗</a></p>
     </div>
   </section>
