@@ -23,6 +23,15 @@ A cinematic, open-source desktop media application for discovering titles, manag
 > **First public desktop preview:** [v0.1.0-rc.1](https://github.com/sidalikharef/movirune/releases/tag/v0.1.0-rc.1) is available for Windows and Linux. Packages are unsigned validation builds, not a signed stable release. `develop` remains the integration branch; stable signing and release require owner approval.
 
 
+## Mobile app preview
+
+The existing [Expo mobile client](clients/android/) is a simple cinematic
+companion for Android/iOS phones and tablets: sign in, choose a profile,
+browse/search movies, series and anime, and view Continue Watching. Advanced
+add-on settings remain on desktop. The trusted account API origin is
+configured at build time; Watch Now reads enabled profile providers and plays only compatible authorized media on a trusted origin.
+Android/iOS bundle previews are not published installers or store releases.
+
 ## Table of contents
 
 - [Why Movirune](#why-movirune)

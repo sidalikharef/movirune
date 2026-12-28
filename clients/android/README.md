@@ -1,28 +1,26 @@
-# Movirune Android (Expo)
+# Movirune mobile (Expo)
 
-Development preview for Android phones/tablets, isolated from the desktop and
+Development preview for Android and iOS phones/tablets, isolated from the desktop and
 VIDAA pnpm workspace so Expo's React Native dependency versions do not alter
 the existing desktop/TV lock. The native UI uses the existing Movirune
 branding and dark cinematic palette.
 
 ## What is implemented
 
-- Branded startup, sign-in to an existing account, optional secure remembered
-  sign-in, owned profile selection and PIN unlock.
-- Movies/series trending metadata, search, details, seasons and released
-  episode selection using the existing Go discovery endpoint. Artwork is from
+- Cinematic animated startup and sign-in (native-driver ambient motion, OS reduced-motion respect, no artificial wait), show/hide password, keyboard focus, optional secure remembered
+  sign-in, owned profile selection and explicit PIN unlock for locked profiles.
+- Cinematic phone-sized login and profile tiles, dedicated Discover, Movies, Series, Anime, TV, Search and Library navigation using the original desktop icon paths, responsive virtualized poster grid and a single bounded search request per category (two for anime). Desktop-only provider and settings management stay off mobile.
+- Movie/series trending metadata, Japanese animation (anime) film and series browsing/search through the existing Go API, details, seasons and released
+  episode selection using the existing Go discovery endpoint. Mobile anime requests use the server's actual genre/original-language filter and the explicit Anime flag; no new backend endpoint. Artwork is from
   the fixed metadata image origin and is not bundled entertainment content.
 - Server Continue Watching with metadata hydration (first 15 distinct titles)
-  and exact movie/episode IDs. A previously watched title still requires the
-  authorized file to be supplied again; its URL is never persisted.
+  and exact movie/episode IDs. Watch Now reloads existing profile-enabled compatible sources. Source URLs are never persisted.
 - Native Expo VideoView progressive HTTPS MP4 playback, fullscreen native
   controls, background pause, resume from compatible checkpoint, explicit
   save-and-close with the observed server entry revision and unique
   idempotency key. A conflicting write requires reloading rather than
   automatically overwriting another device. Offline sync is not implemented.
-- Metadata and source availability are separate. The app contains no provider
-  stream finder, manifests, torrenting, DRM circumvention, TV playlist or
-  user-supplied arbitrary URL fetching. Kids uses server-filtered discovery,
+- Metadata and source availability are separate. Watch Now checks the account’s existing enabled streaming providers via read-only community list/streams actions and exposes compatible authorized progressive HTTPS MP4 sources only. No add-on management, arbitrary URL input, provider credential entry, manifest installs, torrenting, DRM bypass or TV playlist fetching. Kids uses server-filtered discovery,
   clears remembered credentials on entry, disables external playback/history,
   and requires reauthentication to leave Kids mode. No guest route or
   registration bypass is shipped in this preview.
@@ -50,6 +48,7 @@ Review Android SDK licenses locally. Then from this repository:
     npm run typecheck
     npm test
     npm run export:android
+    npm run export:ios
     npx expo prebuild --clean --platform android --no-install
     npm run android -- --device
 
@@ -77,12 +76,29 @@ remain to be performed by the owner. JDK21 was present; native Expo prebuild
 and actual Hermes Android export were verified, rather than only a syntax
 check. The app is not published.
 
+## iPhone / iPad preview
+
+The same Expo codebase and official icon are configured for both platforms.
+`npm run export:ios` verifies the iOS Hermes bundle without an Apple account.
+A native simulator/device build requires Xcode on macOS and the normal Apple
+development setup:
+
+    cd clients/android
+    npm ci --legacy-peer-deps
+    cp .env.example .env.local
+    npx expo prebuild --platform ios --no-install
+    npm run ios
+
+No iOS IPA, Apple signing, App Store publication, physical playback or
+simulator acceptance is claimed. Existing Android application ID is preserved;
+the iOS bundle ID is cc.sidalikharef.movirune.
+
 ## Free GitHub Actions preview
 
 The Android preview workflow runs on Android-specific PR/push changes (and
 manual dispatch when the workflow is present on the default branch). It uses
 the isolated npm lock, Node 24, TypeScript, unit tests, production dependency
-audit, actual Hermes export and native prebuild with manifest assertions.
+audit, Android and iOS Hermes exports and Android native prebuild with manifest assertions.
 
 Select the optional `build_debug_apk` input on manual dispatch to attempt the
 separate native job. It uses the hosted Linux Android SDK and JDK21 to assemble
@@ -105,12 +121,11 @@ This is an ephemeral runner debug-signed development build, **not** a release;
 a subsequent runner may use a different debug signing key. Use a disposable
 device/account and do not uninstall an existing app with important data just
 to replace its signing key. Never treat a failed/skipped job as an APK.
-The app requires an authorized test account and compatible media configured
-at build time; this preview intentionally does not embed a media origin.
+The app requires an authorized test account and a compatible trusted media origin, configured by the operator at build time. No media credentials are embedded.
 
 ## API and media settings
 
-Default account/discovery origin is https://movirune-server.sidalikharef.cc.
+Default account/discovery origin and the committed `.env.example` are https://movirune-server.sidalikharef.cc. Copy the example to a private ignored `.env.local` only if you need to override it; the default works without a settings screen.
 Set EXPO_PUBLIC_MOVIRUNE_API_ORIGIN at export/build time to your own trusted
 bare *HTTPS origin*; no passwords, tokens, or provider keys belong in
 EXPO_PUBLIC variables. These values are embedded in the client, not secret
@@ -126,28 +141,36 @@ HTTPS endpoint for phones, release builds and all normal use; never disable
 TLS certificate verification. Environment changes require restarting Metro
 and re-exporting/rebuilding a bundled app.
 
-The Go discovery service returns metadata, not usable stream URLs. To watch:
+The Go discovery service returns metadata, not playable URLs. Watch Now now
+uses the signed-in profile’s existing account add-ons (the same community
+list and streams actions used by the desktop account experience). It lists
+only enabled stream providers, resolves IMDb/episode ID or canonical TMDB
+identity, and presents a source chooser without a manual URL input. If a
+provider requires a secret stored only in the desktop native vault, it may
+not resolve on the account service. Neither mobile nor the Go API copies
+local desktop provider credentials.
 
-1. Configure EXPO_PUBLIC_MOVIRUNE_MEDIA_ORIGIN as a trusted **operator-owned
-   bare HTTPS origin**, e.g. your own authorized test media server.
-2. Serve an authorized direct MP4 with supported Android codecs (H.264/AAC is
-   a sensible baseline) through that origin. Ensure it does not redirect,
-   route through an arbitrary proxy, use HTML or require external credentials.
-3. Select a movie or released episode, choose Open authorized media, enter
-   the corresponding MP4 URL and confirm permission. Native playback allows
-   only exact configured origin, HTTPS and .mp4 path. No cross-origin
-   playback resolver or arbitrary provider is accepted by the UI.
-4. Save checkpoint & close to update account history. The app does not store
-   the media URL. For a new session use Continue Watching and re-enter the
-   same authorized file; mismatched content will not give meaningful progress.
+On Expo Go, the native player cannot replicate the desktop's restricted
+DNS, redirects and adaptive-stream transport. It therefore plays only
+authorized HTTPS MP4 returned by the account resolver at the operator's
+explicit trusted origin (EXPO_PUBLIC_MOVIRUNE_MEDIA_ORIGIN, default the
+trusted account origin). Configure an authorized owned media origin at build
+time, require direct non-redirecting media, no provider secrets in the env.
+Unrecognized origins, HLS/DASH, torrent sources, external links and local
+credentials are visibly desktop-only. The phone has no manual URL field and
+never logs or persists stream URLs. This is limited compatibility, not full
+desktop stream parity or a claim about any particular provider.
 
-Native networking/player redirect and DNS behavior are not a hardened
-arbitrary-provider transport. Trust the explicitly configured origin and
-ensure it serves directly without redirects. The API client sends bearer/
-refresh credentials only to its configured trusted account origin and checks
-reported redirects; platform redirect behavior must be reviewed on device.
-No external add-on resolution is supported. A remote operator cannot use this
-client as an open relay.
+Live TV is a dedicated view but currently has no channel sync: desktop live
+sources and sensitive playlist configuration are local. The phone tells
+the user when live channels cannot be loaded rather than inventing data.
+
+Choose Watch Now and a compatible authorized source. Save checkpoint and
+close to update your account history. Use the same authorized media on the
+next device. Native networking/player redirect and DNS behavior are not a
+hardened arbitrary-provider transport. Trust the explicitly configured media
+origin and ensure it serves directly without redirects; no external video
+relay, arbitrary provider fetch or media credentials are introduced.
 
 ## Security/QA
 
@@ -171,3 +194,109 @@ server conflict. No protected music/media is included. Verify dependency
 and platform security again before any installable public release.
 
 Dependency audit at validation time: the scoped @expo/fingerprint minimatch override to 11.0.10 removed the original build-time audit findings. Production npm audit reports 0 known vulnerabilities (0 low/moderate/high/critical). The override passed native prebuild, TypeScript, tests and actual Android export; native Gradle/device acceptance still pending.
+
+## Phone UI validation (2026-12-28)
+
+The default public API origin returned HTTP 200 for /healthz and /readyz.
+A public Japanese-animation TV filter request (genre 16, originalLanguage ja)
+returned 20 metadata items, all with the Anime flag, and More=true. No real
+account login, credential, media source or profile was used.
+
+On the Linux cloud test host (Node 24.24.0, npm 11.21.3), `npm ci --legacy-peer-deps`,
+`npm run typecheck`, `npm test` (8 tests), Android and iOS Hermes exports,
+Android native prebuild/manifest checks and production dependency audit
+(0 reported vulnerabilities) passed. Before/after Android Hermes bytes:
+1,594,988 → 1,602,792 (+0.49%); gzip -9 bytes: 719,657 → 724,107 (+0.62%).
+iOS Hermes: 1,598,147 bytes, gzip -9 720,675 bytes. No CSS bundle is used.
+The single 26 KB branding asset is unchanged. Preview bundles are not APKs/IPAs.
+Build/Metro timings are not cold app startup measurements, and cloud host
+results do not establish FPS, real-device startup, idle CPU, memory or
+playback performance. Those need physical phone tests. No dependencies or
+backend changes were necessary.
+
+### Owner-feedback polish pass
+
+Motion uses the native animation driver only during the authentication flow,
+stops when backgrounded and respects reduced motion. The navigation glyphs
+are generated from the desktop SVG paths and locally tinted; no icon-font
+dependency was added. Discover defaults to interleaved movie/TV metadata and
+anime retains its own category. The library now loads one server page at a
+time and hydrates at most 12 titles per page with two workers. The recurring
+React Native raw-text error is covered by a JSX type/whitespace regression
+test. Locked profiles continue to require their existing PIN.
+
+Polish-pass Android Hermes bundle: 1,627,438 bytes (736,378 bytes gzip -9);
+iOS: 1,622,776 bytes (733,083 gzip -9). The original app mark and eight tiny
+icon assets add no external font or network requests. Compared with the
+pre-feature Android baseline, the bundle is +2.03% raw and +2.32% gzip,
+while lists now virtualize and page their data. This is not measured device
+FPS or memory; use hardware acceptance for those. TypeScript, 14 unit/contract
+and JSX text safety tests, and Android/iOS Hermes exports were rerun. Actual
+profile source resolution and playback require owner testing with compatible
+authorized sources; no production account was used in validation.
+
+### Mobile device feedback pass (19:22 Algeria)
+
+- First unauthenticated launch has a three-page swipeable tour (Discover,
+  Library, app credits), Skip/Continue, and a minimal branded loading screen.
+  Seen-state is a nonsecret locally persisted flag. Login has a single logo,
+  show/hide password, and an App tour action to replay the intro. Startup
+  still never waits for an artificially timed splash.
+- Both header logo and selected avatar open a compact account page with
+  profile change, explicit sign-out and About Movirune/Sid-Ali credits.
+  The 25 desktop avatar assets retain their identifiers and artwork; mobile
+  uses 128 px JPEG copies (~76 KB file bytes). Unknown/legacy IDs use the
+  initial fallback. Kids profile change continues to require reauthentication.
+- Immersive title hero, concise expandable overview, primary Watch action,
+  automatic first suitable season, actual released episode cards and one
+  next upcoming episode (not playable), cast portrait rail. Rapid navigation
+  cancels metadata requests rather than letting stale episodes appear.
+- Source chooser shows existing synced provider state and compatible/direct
+  versus desktop-only results, with retry; it does not add arbitrary URL
+  entry, P2P, local-vault credential export, or an unsecured proxy. The
+  mobile native player has a dedicated buffering state and change-source
+  recovery without discarding server checkpoints. Device playback must be
+  tested with authorized compatible media; a provider being enabled does not
+  guarantee it produces an Expo Go playable stream.
+
+Local final pass: TypeScript, 17 tests (including season availability, raw
+JSX safety and provider diagnostics), Android/iOS Hermes exports passed.
+Android Hermes 1,663,685 bytes vs baseline 1,594,988 (+4.31% raw), gzip
+754,612 vs 719,657 (+4.86%). iOS 1,659,011 bytes, gzip 751,216. Desktop
+avatar/brand assets are local. Device startup/idle CPU/process-tree RAM/FPS
+and actual account playback remain unmeasured. Expo Go's own developer
+overlay is not a Movirune screen. No backend or dependency change.
+
+### Mobile browsing polish
+
+Search now keeps the field and category filters fixed above the virtualized
+results, with a lightweight native-driver ambient background only on the
+empty, unfocused search screen. The animation stops for app backgrounding,
+reduced motion, typing, results and overlays. No additional artwork or
+dependency is introduced. Poster cells are memoized with a stable open-title
+callback and immediate press feedback.
+
+Up to three recently visited catalogue tabs keep successful results in
+memory for two minutes (120 titles maximum per tab), including the chosen
+category, search query, page and best-effort scroll offset. Returning to a
+cached first page avoids its one or two discovery requests; changing the
+query/category or refreshing invalidates the snapshot. Switching profile or
+signing out clears all snapshots and invalidates late callbacks from the old profile. Nothing is persisted or cached across
+accounts. Search page-one debounce remains 260 ms; later pages have no
+extra debounce. All metadata still uses the existing profile-scoped API.
+
+Validation on Linux x86_64 cloud (Node 24.24.0, npm 11.21.3):
+`npm ci --no-audit --no-fund`, `npm run typecheck`, `npm test` (22 passed),
+`npm run export:android`, and `npm run export:ios`. Hermes output measured
+with `wc -c <bundle>` and `gzip -c <bundle> | wc -c` (default compression).
+Android baseline at 6afdc59: 1,673,581 raw / 764,261 gzip bytes;
+updated: 1,679,309 raw / 767,170 gzip bytes (+0.34% / +0.38%).
+Updated iOS: 1,674,641 raw / 764,150 gzip bytes; baseline iOS was not rebuilt
+for this pass. No CSS or new asset bundle. These are JS export sizes, not
+a measured startup, FPS, idle CPU or phone process-tree RAM improvement.
+No physical Android/iOS runner was available; confirm the following on
+device with authorized accounts/metadata before claiming acceptance:
+Search idle animation / OS reduced motion, uninterrupted keyboard entry,
+rapid query cancellation, scroll results, return from another catalogue
+tab, switch profile, resume the original sample player, and check native
+peer diagnostic separately. No production account or media was used.

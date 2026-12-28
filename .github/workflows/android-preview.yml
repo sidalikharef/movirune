@@ -45,11 +45,14 @@ jobs:
       - run: npm test
       - run: npm audit --omit=dev --audit-level=low
       - run: npm run export:android
-      - name: Check Android export bundle
+      - run: npm run export:ios
+      - name: Check Android and iOS export bundles
         run: |
           set -euo pipefail
           test -s dist/metadata.json
           test -n "$(find dist -name '*.hbc' -size +0c -print -quit)"
+          test -s dist-ios/metadata.json
+          test -n "$(find dist-ios -name '*.hbc' -size +0c -print -quit)"
       - run: npx --no-install expo prebuild --clean --platform android --no-install
       - name: Check native manifest and private storage policy
         run: |
@@ -60,6 +63,12 @@ jobs:
           manifest = ET.parse("android/app/src/main/AndroidManifest.xml").getroot()
           a = "{http://schemas.android.com/apk/res/android}"
           assert manifest.find("application").get(a + "allowBackup") == "false"
+          assert manifest.find("application").get(a + "usesCleartextTraffic") == "false"
+          assert manifest.find("application").get(a + "networkSecurityConfig") == "@xml/movirune_loopback"
+          network = ET.parse("android/app/src/main/res/xml/movirune_loopback.xml").getroot()
+          assert network.find("base-config").get("cleartextTrafficPermitted") == "false"
+          allowed = network.findall("./domain-config/domain")
+          assert len(allowed) == 1 and allowed[0].text == "127.0.0.1"
           removed = {p.get(a + "name") for p in manifest.findall("uses-permission")
                      if p.get("{http://schemas.android.com/tools}node") == "remove"}
           assert {"android.permission.CAMERA", "android.permission.RECORD_AUDIO",
@@ -69,6 +78,19 @@ jobs:
                   "android.permission.READ_MEDIA_IMAGES",
                   "android.permission.READ_MEDIA_VIDEO",
                   "android.permission.READ_MEDIA_AUDIO"}.issubset(removed)
+          PY
+      - name: Confirm native module discovery and Apple ATS configuration
+        run: |
+          set -euo pipefail
+          npx --no-install expo-modules-autolinking resolve --platform android | grep MoviruneTransportModule
+          npx --no-install expo-modules-autolinking resolve --platform apple | grep MoviruneTransportModule
+          npx --no-install expo prebuild --clean --platform ios --no-install
+          python3 - <<'PY'
+          import plistlib
+          with open("ios/Movirune/Info.plist", "rb") as f:
+              ats = plistlib.load(f)["NSAppTransportSecurity"]
+          assert ats["NSAllowsLocalNetworking"]
+          assert not ats.get("NSAllowsArbitraryLoads", False)
           PY
   debug-apk:
     if: github.event_name == 'workflow_dispatch' && inputs.build_debug_apk
@@ -111,6 +133,13 @@ jobs:
           test -d "$ANDROID_HOME/build-tools/37.0.0"
           test -d "$ANDROID_HOME/ndk/27.1.12297006"
       - run: npm ci --legacy-peer-deps
+      - name: Cross-compile bundled Rust peer transport
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006"
+          rustup update stable
+          rustup default stable
+          ./scripts/build-peer-android.sh
       - run: npx --no-install expo prebuild --clean --platform android --no-install
       - name: Assemble local debug APK with bundled JavaScript
         run: |
@@ -139,6 +168,8 @@ jobs:
           import sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as apk:
               assert apk.getinfo("assets/index.android.bundle").file_size > 0
+              for abi in ("arm64-v8a", "x86_64"):
+                  assert apk.getinfo(f"lib/{abi}/libmovirune_mobile_transport.so").file_size > 0
           PY
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
           mkdir -p "$RUNNER_TEMP/movirune-android-preview"

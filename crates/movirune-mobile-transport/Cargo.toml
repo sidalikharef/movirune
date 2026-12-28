@@ -1,0 +1,18 @@
+[package]
+name = "movirune-mobile-transport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
+tokio = { version = "1", features = ["sync", "net", "rt-multi-thread", "time", "io-util", "macros"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tempfile = "3"
+getrandom = "0.3"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"

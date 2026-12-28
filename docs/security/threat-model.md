@@ -11,3 +11,7 @@ Client-side BitTorrent playback is Linux-only and requires explicit per-session 
 
 
 Linux native playback uses an in-process libmpv client with the OpenGL render API. Decoded frames are rendered into a GLArea inside the Tauri/WebKitGTK window and never cross JavaScript, IPC, base64, canvas or screenshot boundaries. The GL surface is revealed only for an active native session; the web view receives pointer and keyboard input for the control overlay. The explicit separate-player-window preference is the only compatibility path that permits an external mpv process/window.
+
+### Mobile peer transport diagnostic (native preview)
+
+The mobile Expo native module currently exposes only an original bundled test clip. The seed and receiver are separate BitTorrent sessions restricted to loopback, with DHT, trackers, local discovery and UPnP disabled. A random per-session loopback URL serves verified receiver bytes, not arbitrary external URLs. The player uses bounded range requests and private ephemeral cache; closing/backgrounding tears down the sessions. This test does not change account history or enable external torrent peers. The Linux desktop policy for public peer networking remains unchanged.

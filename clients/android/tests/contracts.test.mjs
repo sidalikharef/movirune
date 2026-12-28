@@ -37,3 +37,58 @@ test("profile discovery and checkpoint use exact Go API contracts, no media URL"
  await api.sync("profile","tmdb:movie:1",3,{position:5,duration:10,completed:false},"unique-key");
  assert.deepEqual(sent.at(-1),{path:"/v1/profiles/profile/sync",body:{changes:[{key:"unique-key",kind:"progress",item:"tmdb:movie:1",base:3,position:5,duration:10,completed:false}]}});
 });
+test("phone discovery cancels stale search and reports the configured device platform",async()=>{
+ let device,requests=0;
+ const api=new Client(origin,memory(),async(url,opts)=>{
+   if(url.endsWith("/login")){device=JSON.parse(opts.body).device;return json({access:"token",refresh:"refresh"});}
+   requests++;
+   return new Promise((_,reject)=>opts.signal.addEventListener("abort",()=>reject(new Error("cancelled")),{once:true}));
+ },false,"iOS");
+ await api.login("fixture@example.invalid","fixture-password",false);
+ assert.equal(device,"iOS");
+ const controller=new AbortController();
+ const pending=api.discovery("profile",{kind:"movie",feed:"search",query:"a",page:1},controller.signal);
+ controller.abort();
+ await assert.rejects(pending,/cancelled/);
+ await assert.rejects(api.discovery("profile",{kind:"tv",feed:"search",query:"b",page:1},controller.signal),/canceled/);
+ assert.equal(requests,1);
+});
+test("watch sources are resolved from the signed-in profile's existing account configuration without changing add-ons",async()=>{
+ let requests=[];
+ const api=new Client(origin,memory(),async(url,opts)=>{
+  if(url.endsWith("/login"))return json({access:"token",refresh:"refresh"});
+  requests.push({path:new URL(url).pathname,body:JSON.parse(opts.body),auth:opts.headers.Authorization});
+  return json([{provider:"Test provider",name:"Authorized media",kind:"https",url:"https://owned.example.invalid/fixture.mp4"}]);
+ });
+ await api.login("fixture@example.invalid","fixture-password",false);
+ const result=await api.streams("profile","series","tt1234567:1:2");
+ assert.equal(result.length,1);
+ assert.deepEqual(requests,[{path:"/v1/profiles/profile/community",body:{action:"streams",type:"series",id:"tt1234567:1:2"},auth:"Bearer token"}]);
+});
+test("selected checkpoint stops as soon as the matching revision is found, including tombstones",async()=>{
+ let calls=0;
+ const api=new Client(origin,memory(),async(url)=>{
+   if(url.endsWith("/login"))return json({access:"token",refresh:"refresh"});
+   calls++;const after=Number(new URL(url).searchParams.get("after"));
+   assert.ok(url.includes("/sync?"));
+   return after===0?json({cursor:10,more:true,entries:[{item:"tmdb:movie:12",kind:"progress",revision:10,value:null}]}):json({cursor:42,more:true,entries:[{item:"tmdb:movie:42",kind:"progress",revision:42,value:null}]});
+ });
+ await api.login("fixture@example.invalid","fixture-password",false);
+ const entry=await api.checkpoint("profile","tmdb:movie:42");
+ assert.equal(entry.revision,42);assert.equal(entry.value,null);assert.equal(calls,2);
+});
+test("absent checkpoint is null only after a complete read, incomplete or malformed reads reject",async()=>{
+ let mode="complete",calls=0;
+ const api=new Client(origin,memory(),async(url)=>{
+   if(url.endsWith("/login"))return json({access:"token",refresh:"refresh"});
+   calls++;const after=Number(new URL(url).searchParams.get("after"));
+   if(mode==="failure")return json({error:"offline"},503);
+   if(mode==="stalled")return json({cursor:after,more:true,entries:[]});
+   return json({cursor:after+1,more:mode==="incomplete",entries:[]});
+ });
+ await api.login("fixture@example.invalid","fixture-password",false);
+ assert.equal(await api.checkpoint("profile","tmdb:movie:42"),null);
+ mode="stalled";await assert.rejects(api.checkpoint("profile","tmdb:movie:42"),/Invalid checkpoint/);
+ mode="failure";await assert.rejects(api.checkpoint("profile","tmdb:movie:42"));
+ mode="incomplete";calls=0;await assert.rejects(api.checkpoint("profile","tmdb:movie:42"),/incomplete/);assert.equal(calls,20);
+});
