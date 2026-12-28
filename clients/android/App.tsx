@@ -154,6 +154,7 @@ function Main(){
 }
 function Catalog({client,profile,search,fixedCategory,cache,cacheKey,visible,open}:{client:Client;profile:Profile;search:boolean;fixedCategory?:Category;cache:CatalogueCache;cacheKey:string;visible:boolean;open:(media:Media)=>void}){
   const [restored]=useState(()=>cache.read(cacheKey));
+  const [cacheScope]=useState(()=>cache.scope);
   const [category,setCategory]=useState<Category>(restored?.category??fixedCategory??"all");
   const [query,setQuery]=useState(restored?.query??""),[items,setItems]=useState<Media[]>(restored?.items??[]);
   const [page,setPage]=useState(restored?.page??1),[more,setMore]=useState(restored?.more??false);
@@ -185,17 +186,17 @@ function Catalog({client,profile,search,fixedCategory,cache,cacheKey,visible,ope
           const next=page===1?result.Items:appendUnique(currentItems.current,result.Items);
           const hasMore=result.More&&page<500;
           currentItems.current=next;setItems(next);setMore(hasMore);
-          cache.save(cacheKey,{category,query:normalizedQuery,page,items:next,more:hasMore,offset:offset.current,savedAt:Date.now()});
+          cache.save(cacheKey,{category,query:normalizedQuery,page,items:next,more:hasMore,offset:offset.current,savedAt:Date.now()},cacheScope);
         }).catch(e=>{
           if(gen===seq.current&&!controller.signal.aborted){setError(labelError(e));setMore(false);}
         }).finally(()=>{if(gen===seq.current&&!controller.signal.aborted)setLoading(false);});
     },search&&page===1?260:0);
     return()=>{clearTimeout(timer);controller.abort();seq.current++;};
-  },[client,profile.id,category,normalizedQuery,page,search,retry,cache,cacheKey]);
+  },[client,profile.id,category,normalizedQuery,page,search,retry,cache,cacheKey,cacheScope]);
   function resetResults(){
     // Preserve old results only while a subsequent page is loading; changing
     // query or category invalidates the previous cache immediately.
-    seq.current++;cache.discard(cacheKey);currentItems.current=[];setItems([]);setMore(false);setError("");setLoading(true);setPage(1);
+    seq.current++;cache.discard(cacheKey,cacheScope);currentItems.current=[];setItems([]);setMore(false);setError("");setLoading(true);setPage(1);
     restoreOffset.current=0;offset.current=0;list.current?.scrollToOffset({offset:0,animated:false});
   }
   function changeCategory(value:Category){
@@ -242,7 +243,7 @@ function Catalog({client,profile,search,fixedCategory,cache,cacheKey,visible,ope
       columnWrapperStyle={{gap}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       initialNumToRender={8} maxToRenderPerBatch={8} updateCellsBatchingPeriod={50} windowSize={5}
       onContentSizeChange={(_,height)=>{if(restoreOffset.current>0&&height>restoreOffset.current){const target=restoreOffset.current;restoreOffset.current=0;list.current?.scrollToOffset({offset:target,animated:false});}}}
-      onScroll={e=>{if(restoreOffset.current>0)return;const y=e.nativeEvent.contentOffset.y;offset.current=Math.max(0,y);cache.scroll(cacheKey,y);}} scrollEventThrottle={200}
+      onScroll={e=>{if(restoreOffset.current>0)return;const y=e.nativeEvent.contentOffset.y;offset.current=Math.max(0,y);cache.scroll(cacheKey,y,cacheScope);}} scrollEventThrottle={200}
       removeClippedSubviews={Platform.OS==="android"} showsVerticalScrollIndicator={false}/>
   </View>;
 }

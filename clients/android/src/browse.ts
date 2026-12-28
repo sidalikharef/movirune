@@ -63,6 +63,8 @@ export interface CatalogueSnapshot {
 }
 export class CatalogueCache {
   private readonly entries = new Map<string, CatalogueSnapshot>();
+  private generation = 0;
+  get scope() { return this.generation; }
   constructor(private readonly capacity = 3, private readonly ttl = 120_000, private readonly maxItems = 120) {}
   read(key: string, now = Date.now()): CatalogueSnapshot | undefined {
     const entry = this.entries.get(key);
@@ -72,16 +74,18 @@ export class CatalogueCache {
     this.entries.set(key, entry);
     return entry;
   }
-  save(key: string, entry: CatalogueSnapshot) {
+  save(key: string, entry: CatalogueSnapshot, scope = this.generation) {
+    if (scope !== this.generation) return;
     this.entries.delete(key);
     if (entry.items.length > this.maxItems) return;
     this.entries.set(key, {...entry});
     while (this.entries.size > this.capacity) this.entries.delete(this.entries.keys().next().value!);
   }
-  scroll(key: string, offset: number) {
+  scroll(key: string, offset: number, scope = this.generation) {
+    if (scope !== this.generation) return;
     const entry = this.entries.get(key);
     if (entry && Number.isFinite(offset)) entry.offset = Math.max(0, offset);
   }
-  discard(key: string) { this.entries.delete(key); }
-  clear() { this.entries.clear(); }
+  discard(key: string, scope = this.generation) { if (scope === this.generation) this.entries.delete(key); }
+  clear() { this.generation++; this.entries.clear(); }
 }

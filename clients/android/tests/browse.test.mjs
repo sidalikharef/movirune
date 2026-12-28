@@ -46,6 +46,13 @@ test("recent catalogue snapshot avoids duplicate fetches and has bounded retenti
  cache.discard("profile-a:Anime");
  assert.equal(cache.read("profile-a:Anime",1050),undefined);
  cache.save("profile-a:Home",snapshot);
+ const oldScope=cache.scope;
  cache.clear();
  assert.equal(cache.read("profile-a:Home",1050),undefined);
+ cache.save("profile-a:Home",snapshot,oldScope);
+ assert.equal(cache.read("profile-a:Home",1050),undefined);
+ cache.save("profile-a:Home",snapshot,cache.scope);
+ cache.scroll("profile-a:Home",900,oldScope);
+ cache.discard("profile-a:Home",oldScope);
+ assert.equal(cache.read("profile-a:Home",1050)?.offset,0);
 });

@@ -281,7 +281,7 @@ memory for two minutes (120 titles maximum per tab), including the chosen
 category, search query, page and best-effort scroll offset. Returning to a
 cached first page avoids its one or two discovery requests; changing the
 query/category or refreshing invalidates the snapshot. Switching profile or
-signing out clears all snapshots. Nothing is persisted or cached across
+signing out clears all snapshots and invalidates late callbacks from the old profile. Nothing is persisted or cached across
 accounts. Search page-one debounce remains 260 ms; later pages have no
 extra debounce. All metadata still uses the existing profile-scoped API.
 
@@ -290,8 +290,8 @@ Validation on Linux x86_64 cloud (Node 24.24.0, npm 11.21.3):
 `npm run export:android`, and `npm run export:ios`. Hermes output measured
 with `wc -c <bundle>` and `gzip -c <bundle> | wc -c` (default compression).
 Android baseline at 6afdc59: 1,673,581 raw / 764,261 gzip bytes;
-updated: 1,678,907 raw / 767,084 gzip bytes (+0.32% / +0.37%).
-Updated iOS: 1,674,226 raw / 763,849 gzip bytes; baseline iOS was not rebuilt
+updated: 1,679,309 raw / 767,170 gzip bytes (+0.34% / +0.38%).
+Updated iOS: 1,674,641 raw / 764,150 gzip bytes; baseline iOS was not rebuilt
 for this pass. No CSS or new asset bundle. These are JS export sizes, not
 a measured startup, FPS, idle CPU or phone process-tree RAM improvement.
 No physical Android/iOS runner was available; confirm the following on
