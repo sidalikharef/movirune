@@ -9,21 +9,40 @@ branding and dark cinematic palette.
 
 - Cinematic animated startup and sign-in (native-driver ambient motion, OS reduced-motion respect, no artificial wait), show/hide password, keyboard focus, optional secure remembered
   sign-in, owned profile selection and explicit PIN unlock for locked profiles.
-- Cinematic phone-sized login and profile tiles, dedicated Discover, Movies, Series, Anime, TV, Search and Library navigation using the original desktop icon paths, responsive virtualized poster grid and a single bounded search request per category (two for anime). Desktop-only provider and settings management stay off mobile.
+- Cinematic phone-sized login and profile tiles, dedicated Discover, Movies, Series, Anime, TV, Search and Library navigation using the original desktop icon paths, responsive virtualized poster grid and a single bounded search request per category (two for anime). Install and enable account add-ons on desktop. Android accepts a device-specific configuration for an enabled add-on.
 - Movie/series trending metadata, Japanese animation (anime) film and series browsing/search through the existing Go API, details, seasons and released
   episode selection using the existing Go discovery endpoint. Mobile anime requests use the server's actual genre/original-language filter and the explicit Anime flag; no new backend endpoint. Artwork is from
   the fixed metadata image origin and is not bundled entertainment content.
 - Server Continue Watching with metadata hydration (first 15 distinct titles)
   and exact movie/episode IDs. Watch Now reloads existing profile-enabled compatible sources. Source URLs are never persisted.
-- Native Expo VideoView progressive HTTPS MP4 playback, fullscreen native
+- Android Media3 playback through the Rust transport, fullscreen native
   controls, background pause, resume from compatible checkpoint, explicit
   save-and-close with the observed server entry revision and unique
   idempotency key. A conflicting write requires reloading rather than
   automatically overwriting another device. Offline sync is not implemented.
-- Metadata and source availability are separate. Watch Now checks the account’s existing enabled streaming providers via read-only community list/streams actions and exposes compatible authorized progressive HTTPS MP4 sources only. No add-on management, arbitrary URL input, provider credential entry, manifest installs, torrenting, DRM bypass or TV playlist fetching. Kids uses server-filtered discovery,
+- Watch Now resolves enabled profile add-ons on standalone Android. See the
+  [native playback boundary](modules/movirune-transport/README.md) for formats,
+  server requirements and device-only configuration. No DRM or entitlement
+  bypass, unreviewed default provider, account media relay or Live TV fetch.
+  Kids uses server-filtered discovery,
   clears remembered credentials on entry, disables external playback/history,
   and requires reauthentication to leave Kids mode. No guest route or
   registration bypass is shipped in this preview.
+
+## Local Android validation APK
+
+From the repository root, set `ANDROID_HOME` and use a JDK supported by the
+Gradle wrapper, Node 22.23+, rustup stable, curl, unzip and Python 3. Install
+Android SDK 37, build tools 37.0.0 and NDK 27.1.12297006 first.
+
+    bash scripts/build-android-apk.sh
+
+The script verifies a local release-variant APK with the Expo development
+signing key, Hermes bundle, Media3, Android certificate verifier and both
+64-bit Rust libraries. It prints the exact path, SHA-256 and update command.
+No EAS credits, store signing, installation, Metro server or backend changes
+are involved. If Android rejects a different signing certificate, request a
+build signed with the original key to retain the app's data.
 
 ## Expo Build configuration
 
@@ -260,25 +279,17 @@ HTTPS endpoint for phones, release builds and all normal use; never disable
 TLS certificate verification. Environment changes require restarting Metro
 and re-exporting/rebuilding a bundled app.
 
-The Go discovery service returns metadata, not playable URLs. Watch Now now
-uses the signed-in profile’s existing account add-ons (the same community
-list and streams actions used by the desktop account experience). It lists
-only enabled stream providers, resolves IMDb/episode ID or canonical TMDB
-identity, and presents a source chooser without a manual URL input. If a
-provider requires a secret stored only in the desktop native vault, it may
-not resolve on the account service. Neither mobile nor the Go API copies
-local desktop provider credentials.
+Discovery returns metadata. Watch Now reads the authenticated profile’s
+enabled stream manifests and requests the chosen movie or released episode
+from compatible providers. Use **Configure … on this device** to supply a
+configured HTTPS manifest from the same provider host. The value stays in
+SecureStore and can be removed there. Desktop vault credentials never sync.
+Select only authorized sources. BitTorrent additionally requires permission
+to share pieces and explicit confirmation each session.
 
-On Expo Go, the native player cannot replicate the desktop's restricted
-DNS, redirects and adaptive-stream transport. It therefore plays only
-authorized HTTPS MP4 returned by the account resolver at the operator's
-explicit trusted origin (EXPO_PUBLIC_MOVIRUNE_MEDIA_ORIGIN, default the
-trusted account origin). Configure an authorized owned media origin at build
-time, require direct non-redirecting media, no provider secrets in the env.
-Unrecognized origins, HLS/DASH, torrent sources, external links and local
-credentials are visibly desktop-only. The phone has no manual URL field and
-never logs or persists stream URLs. This is limited compatibility, not full
-desktop stream parity or a claim about any particular provider.
+Expo Go and the iOS preview retain the account resolver's limited direct
+MP4 path. Only use a trusted, non-redirecting HTTPS media origin there.
+The Android standalone player validates media and nested requests in Rust.
 
 Live TV is a dedicated view but currently has no channel sync: desktop live
 sources and sensitive playlist configuration are local. The phone tells
@@ -286,10 +297,9 @@ the user when live channels cannot be loaded rather than inventing data.
 
 Choose Watch Now and a compatible authorized source. Save checkpoint and
 close to update your account history. Use the same authorized media on the
-next device. Native networking/player redirect and DNS behavior are not a
-hardened arbitrary-provider transport. Trust the explicitly configured media
-origin and ensure it serves directly without redirects; no external video
-relay, arbitrary provider fetch or media credentials are introduced.
+next device. Changing sources carries the current position in memory. Save
+progress explicitly to sync a checkpoint. Backgrounding closes the native
+transport and allows a retry when the app returns.
 
 ## Security/QA
 

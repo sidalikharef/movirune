@@ -10,6 +10,20 @@ bin="$ndk/toolchains/llvm/prebuilt/$host/bin"
 [[ -x "$bin/llvm-ar" ]] || { echo 'NDK toolchain unavailable'; exit 1; }
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
 cd "$root"
+# The locked verifier uses three JVM classes via JNI. Extract only classes.jar:
+# the upstream AAR also declares its own network security policy.
+version=$(awk '/^name = "rustls-platform-verifier-android"$/ { getline; gsub(/"/,"",$3); print $3 }' Cargo.lock)
+[[ "$version" == 0.2.0 ]] || { echo "Review updated verifier and checksum"; exit 1; }
+aar="$CARGO_TARGET_DIR/rustls-platform-verifier-$version.aar"
+mkdir -p "$CARGO_TARGET_DIR" "$out/../../../libs"
+if [[ ! -s "$aar" ]]; then
+  curl -fsSL --retry 3 --proto '=https' "https://raw.githubusercontent.com/rustls/rustls-platform-verifier/maven-archive/android-release-support/maven/org/rustls/rustls-platform-verifier/$version/rustls-platform-verifier-$version.aar" -o "$aar.tmp"
+  mv "$aar.tmp" "$aar"
+fi
+if command -v sha256sum >/dev/null; then sum=$(sha256sum "$aar"); else sum=$(shasum -a 256 "$aar"); fi
+[[ "${sum%% *}" == aa021794230fbc2f0be355999e2cf67398dd563de066a2e17001ffbd0b69101b ]] || { echo "Invalid verifier checksum"; exit 1; }
+unzip -p "$aar" classes.jar > "$out/../../../libs/verifier.jar"
+
 for entry in 'aarch64-linux-android arm64-v8a aarch64-linux-android24-clang' 'x86_64-linux-android x86_64 x86_64-linux-android24-clang'; do
  read -r target abi linker <<< "$entry"
  rustup target add "$target"

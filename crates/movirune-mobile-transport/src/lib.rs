@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Mobile peer transport preview. The only exposed asset is the original
-//! Movirune diagnostic clip, exchanged between two separate loopback-only
-//! BitTorrent sessions. No public trackers, DHT, discovery, external add-ons,
-//! account service relay, or user-supplied media identifiers.
+//! Single-owner local capability server for authorized playback and diagnostics.
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod torrent;
 use librqbit::{
     AddTorrent, AddTorrentOptions, CreateTorrentOptions, ListenerOptions, ManagedTorrent, Session,
     SessionOptions, create_torrent, spawn_utils::BlockingSpawner,
@@ -36,11 +37,11 @@ static SLOT: Mutex<Option<Active>> = Mutex::new(None);
 
 struct Active {
     token: CancellationToken,
-    session: Option<Diagnostic>,
+    session: Option<PeerSession>,
 }
-struct Diagnostic {
+struct PeerSession {
     _dir: TempDir,
-    seed: Arc<Session>,
+    seed: Option<Arc<Session>>,
     receiver: Arc<Session>,
     token: CancellationToken,
     url: String,
@@ -80,7 +81,7 @@ fn options(listen: bool, token: CancellationToken) -> SessionOptions {
         ..Default::default()
     }
 }
-impl Diagnostic {
+impl PeerSession {
     async fn start(base: &Path, token: CancellationToken) -> Result<Self> {
         std::fs::create_dir_all(base).map_err(|_| "Cannot create private transport cache")?;
         let dir = tempfile::Builder::new()
@@ -176,10 +177,20 @@ impl Diagnostic {
             .map_err(|_| "Missing local player address")?;
         let capability = random_hex()?;
         let url = format!("http://{address}/{capability}/video.mp4");
-        tokio::spawn(serve(listener, capability, received, token.clone()));
+        tokio::spawn(serve(
+            listener,
+            capability,
+            Media {
+                handle: received,
+                index: 0,
+                len: CLIP.len() as u64,
+                ext: "mp4",
+            },
+            token.clone(),
+        ));
         Ok(Self {
             _dir: dir,
-            seed,
+            seed: Some(seed),
             receiver,
             token,
             url,
@@ -189,16 +200,24 @@ impl Diagnostic {
         self.token.cancel();
         // Stop both clients before freeing the temporary private cache.
         self.receiver.stop().await;
-        self.seed.stop().await;
+        if let Some(seed) = &self.seed {
+            seed.stop().await;
+        }
     }
 }
-impl Drop for Diagnostic {
+impl Drop for PeerSession {
     fn drop(&mut self) {
         self.token.cancel();
     }
 }
 
 async fn start(base: &Path) -> Result<String> {
+    reserve(START_TIMEOUT, |token| PeerSession::start(base, token)).await
+}
+async fn reserve<F: Future<Output = Result<PeerSession>>>(
+    timeout: Duration,
+    open: impl FnOnce(CancellationToken) -> F,
+) -> Result<String> {
     let token = CancellationToken::new();
     {
         let mut guard = SLOT.lock().map_err(|_| "Transport state unavailable")?;
@@ -212,7 +231,7 @@ async fn start(base: &Path) -> Result<String> {
     }
     let result = tokio::select! {
         _ = token.cancelled() => Err("Transport cancelled"),
-        result = tokio::time::timeout(START_TIMEOUT, Diagnostic::start(base, token.clone())) =>
+        result = tokio::time::timeout(timeout, open(token.clone())) =>
             result.unwrap_or(Err("Peer media startup timed out")),
     };
     match result {
@@ -307,12 +326,14 @@ fn response(status: &str, length: u64, extra: &str) -> String {
         "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nCache-Control: no-store\r\nConnection: close\r\n{extra}\r\n"
     )
 }
-async fn serve(
-    listener: TcpListener,
-    capability: String,
+#[derive(Clone)]
+struct Media {
     handle: Arc<ManagedTorrent>,
-    token: CancellationToken,
-) {
+    index: usize,
+    len: u64,
+    ext: &'static str,
+}
+async fn serve(listener: TcpListener, capability: String, media: Media, token: CancellationToken) {
     let permits = Arc::new(Semaphore::new(MAX_CLIENTS));
     loop {
         tokio::select! {
@@ -321,22 +342,23 @@ async fn serve(
                 let Ok((socket, peer)) = connection else { break; };
                 if !peer.ip().is_loopback() { continue; }
                 let Ok(permit) = permits.clone().try_acquire_owned() else { continue; };
-                let expected = format!("/{capability}/video.mp4");
-                let handle = handle.clone();
+                let expected = format!("/{capability}/video.{}",media.ext);
+                let media = media.clone();
                 let token = token.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
                     tokio::select! {
                         _ = token.cancelled() => {},
-                        _ = tokio::time::timeout(IO_TIMEOUT, serve_one(socket, &expected, handle)) => {},
+                        _ = serve_one(socket, &expected, media) => {},
                     }
                 });
             }
         }
     }
 }
-async fn serve_one(mut socket: TcpStream, expected: &str, handle: Arc<ManagedTorrent>) {
-    let Some(request) = read_request(&mut socket).await else {
+async fn serve_one(mut socket: TcpStream, expected: &str, media: Media) {
+    let Ok(Some(request)) = tokio::time::timeout(IO_TIMEOUT, read_request(&mut socket)).await
+    else {
         return;
     };
     let mut lines = request.lines();
@@ -366,7 +388,12 @@ async fn serve_one(mut socket: TcpStream, expected: &str, handle: Arc<ManagedTor
             requested = Some(value.trim());
         }
     }
-    let len = CLIP.len() as u64;
+    let len = media.len;
+    let mime = match media.ext {
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        _ => "video/mp4",
+    };
     let (first, last, status, extra) = match requested {
         Some(value) => match range(value, len) {
             Some((a, b)) => (
@@ -394,12 +421,12 @@ async fn serve_one(mut socket: TcpStream, expected: &str, handle: Arc<ManagedTor
     let headers = response(
         status,
         last - first + 1,
-        &format!("Content-Type: video/mp4\r\nAccept-Ranges: bytes\r\n{extra}"),
+        &format!("Content-Type: {mime}\r\nAccept-Ranges: bytes\r\n{extra}"),
     );
     if socket.write_all(headers.as_bytes()).await.is_err() || parts[0] == "HEAD" {
         return;
     }
-    let Ok(mut reader) = handle.clone().stream(0).await else {
+    let Ok(mut reader) = media.handle.stream(media.index).await else {
         return;
     };
     if reader.seek(std::io::SeekFrom::Start(first)).await.is_err() {
@@ -409,10 +436,17 @@ async fn serve_one(mut socket: TcpStream, expected: &str, handle: Arc<ManagedTor
     let mut buf = vec![0; MAX_CHUNK];
     while left > 0 {
         let want = left.min(MAX_CHUNK as u64) as usize;
-        let Ok(n) = reader.read(&mut buf[..want]).await else {
+        let Ok(Ok(n)) =
+            tokio::time::timeout(Duration::from_secs(30), reader.read(&mut buf[..want])).await
+        else {
             return;
         };
-        if n == 0 || socket.write_all(&buf[..n]).await.is_err() {
+        if n == 0
+            || !matches!(
+                tokio::time::timeout(IO_TIMEOUT, socket.write_all(&buf[..n])).await,
+                Ok(Ok(()))
+            )
+        {
             return;
         }
         left -= n as u64;
@@ -459,44 +493,10 @@ pub unsafe extern "C" fn movirune_peer_free(value: *mut c_char) {
     }
 }
 
-#[cfg(target_os = "android")]
-mod android {
-    use super::*;
-    use jni::{
-        JNIEnv,
-        objects::{JObject, JString},
-        sys::jstring,
-    };
-    #[unsafe(no_mangle)]
-    pub extern "system" fn Java_expo_modules_movirunetransport_MoviruneTransportModule_nativeStart(
-        mut env: JNIEnv,
-        _this: JObject,
-        cache: JString,
-    ) -> jstring {
-        let Ok(cache) = env.get_string(&cache) else {
-            return std::ptr::null_mut();
-        };
-        let Ok(Ok(url)) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            start_blocking(&cache.to_string_lossy())
-        })) else {
-            return std::ptr::null_mut();
-        };
-        env.new_string(url)
-            .map_or(std::ptr::null_mut(), |s| s.into_raw())
-    }
-    #[unsafe(no_mangle)]
-    pub extern "system" fn Java_expo_modules_movirunetransport_MoviruneTransportModule_nativeStop(
-        _env: JNIEnv,
-        _this: JObject,
-    ) {
-        movirune_peer_stop();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    async fn request(url: &str, suffix: &str, headers: &str) -> Vec<u8> {
+    pub(crate) async fn request(url: &str, suffix: &str, headers: &str) -> Vec<u8> {
         let rest = url.strip_prefix("http://").unwrap();
         let (address, path) = rest.split_once('/').unwrap();
         let mut socket = TcpStream::connect(address).await.unwrap();
@@ -511,7 +511,7 @@ mod tests {
         socket.read_to_end(&mut bytes).await.unwrap();
         bytes
     }
-    fn body(response: &[u8]) -> &[u8] {
+    pub(crate) fn body(response: &[u8]) -> &[u8] {
         let i = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
         &response[i + 4..]
     }

@@ -12,3 +12,26 @@ export function art(path:string|undefined,size:"w342"|"w780"="w342"){return path
 export function isProgress(value:unknown):value is Progress{if(!value||typeof value!=="object")return false;const v=value as Progress;return Number.isSafeInteger(v.position)&&Number.isSafeInteger(v.duration)&&v.position>=0&&v.duration>0&&v.position<=v.duration&&typeof v.completed==="boolean";}
 export function safeOrigin(value:string,allowDevHttp=false){const url=new URL(value);if(value!==url.origin||url.username||url.password||!(url.protocol==="https:"||(allowDevHttp&&url.protocol==="http:"&&["127.0.0.1","10.0.2.2","localhost"].includes(url.hostname))))throw new Error("Set a trusted bare HTTPS API origin.");return url.origin;}
 export function authorizedMedia(value:string,origin:string,confirmed:boolean,kids:boolean){if(!confirmed||kids||!origin)throw new Error("Playback requires an adult profile and an explicitly authorized media origin.");const allowed=safeOrigin(origin);const url=new URL(value.trim());if(url.protocol!=="https:"||url.origin!==allowed||url.username||url.password||url.hash||!/^\/[^?#]*\.mp4$/i.test(url.pathname))throw new Error("Only direct HTTPS MP4 files on the configured media origin are supported.");return url.href;}
+
+// An HTTPS candidate still requires the native DNS, TLS and redirect checks.
+// Never feed it directly to a video view.
+export function providerURL(raw: unknown): URL {
+  if (
+    typeof raw !== "string" ||
+    raw.length > 16384 ||
+    !/^https:\/\//i.test(raw) ||
+    /[\s\\#]/.test(raw) ||
+    raw.split("/")[2]?.includes("@")
+  ) throw Error("HTTPS required");
+  const url = new URL(raw);
+  if (url.username || url.password) {
+    throw Error("Embedded credentials are not supported.");
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.port ||
+    !/^([a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,24}$/i.test(url.hostname) ||
+    /\.(local|internal|localhost)$/i.test(url.hostname)
+  ) throw Error("Invalid media host");
+  return url;
+}

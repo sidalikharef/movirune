@@ -15,4 +15,14 @@ tempfile = "3"
 getrandom = "0.3"
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21.1"
+jni = "0.22.4"
+rustls-platform-verifier = "0.7"
+
+movirune-mpv = { path = "../movirune-mpv" }
+futures-util = "0.3"
+url = "2.5"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+movirune-mpv = { path = "../movirune-mpv" }
+futures-util = "0.3"
+url = "2.5"
