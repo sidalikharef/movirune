@@ -8,6 +8,10 @@ use tauri::{App, AppHandle, Emitter, Manager, State, WindowEvent};
 #[serde(rename_all = "camelCase", default)]
 pub struct DesktopConfig {
     pub autostart: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub updates_disabled: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub preview_updates: bool,
 }
 
 pub struct DesktopState {
@@ -64,7 +68,7 @@ fn set_autostart(_enabled: bool) -> Result<(), String> {
 }
 
 pub fn init(app: &mut App) {
-    // Only keep the existing autostart preference. Older tray settings are ignored.
+    // Keep startup and update preferences. Older tray settings are ignored.
     let config = load_config(app.handle());
     #[cfg(target_os = "linux")]
     let _ = set_autostart(config.autostart);

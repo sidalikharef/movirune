@@ -202,6 +202,15 @@ mod addons {
     }
 }
 mod guest;
+#[cfg(any(windows, target_os = "linux"))]
+mod updates;
+#[cfg(not(any(windows, target_os = "linux")))]
+mod updates {
+    #[tauri::command]
+    pub fn desktop_update() -> Result<(), &'static str> {
+        Err("unsupported")
+    }
+}
 #[cfg(target_os = "linux")]
 mod surface;
 #[cfg(not(target_os = "linux"))]
@@ -567,6 +576,7 @@ fn allow_window_commands(
 ) -> tauri::ipc::CapabilityBuilder {
     for permission in [
         "allow-diagnostics",
+        "allow-desktop-update",
         "allow-playback-capabilities",
         "allow-account-origin",
         "allow-account-environment-command",
@@ -739,6 +749,11 @@ fn main() {
                 .build(),
         )
         .setup(move |app| {
+            #[cfg(windows)]
+            if let Some(key) = updates::public_key() {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().pubkey(key).build())?;
+            }
             desktop_lifecycle::init(app);
             #[cfg(dev)]
             let url = {
@@ -802,6 +817,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             diagnostics,
+            updates::desktop_update,
             player_prepare_transition,
             playback_capabilities,
             account::account_origin,

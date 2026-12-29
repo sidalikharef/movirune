@@ -1,0 +1,8 @@
+.mv-update{position:sticky;inset-block-start:0;z-index:12;display:flex;align-items:center;flex-wrap:wrap;gap:.65rem 1rem;padding:.85rem 1.2rem;background:#a51228;color:white;text-align:start;box-shadow:0 .25rem 1rem #0003}
+.mv-update strong{margin-inline-end:auto}
+.mv-update button{border:1px solid #fff9;border-radius:.55rem;padding:.5rem .8rem;background:transparent;color:white;font:inherit;cursor:pointer}
+.mv-update button:first-of-type{background:white;color:#8b1022;font-weight:700}
+.mv-update summary{cursor:pointer;text-decoration:underline}
+.mv-update details[open]{flex-basis:100%}
+.mv-update p{white-space:pre-wrap;overflow-wrap:anywhere;max-height:10rem;overflow:auto}
+.mv-update progress{accent-color:white;max-width:100%}

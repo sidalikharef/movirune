@@ -70,6 +70,7 @@ fn main() {
     let attributes =
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
             "diagnostics",
+            "desktop_update",
             "playback_capabilities",
             "account_origin",
             "account_environment_command",

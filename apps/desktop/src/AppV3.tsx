@@ -1,3 +1,4 @@
+import { useUpdates } from "./Updates";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -2253,11 +2254,12 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
   );
 }
 
-function SettingsView({ api, session, profile, store, environment, endpoint, onProfileSwitch, onSignOut, onGuest, onToast, updatePrefs, interfaceLanguage, onLanguageChange, onPasswordChanged, initialSection, recControls, onToggleRecommendations, onResetRecommendations }: {
+function SettingsView({ updateControls, api, session, profile, store, environment, endpoint, onProfileSwitch, onSignOut, onGuest, onToast, updatePrefs, interfaceLanguage, onLanguageChange, onPasswordChanged, initialSection, recControls, onToggleRecommendations, onResetRecommendations }: {
   api?: Accounts; session?: SessionState; profile?: Profile; store: ProfileStore | null; environment: string; endpoint: string;
   onProfileSwitch: () => void; onSignOut: () => void; onGuest: () => void;
   onToast: (m: string) => void; updatePrefs: (next: Partial<typeof defaults>) => Promise<void> | void;
   interfaceLanguage: string; onLanguageChange: (language: string) => void; onPasswordChanged: () => void;
+  updateControls: React.ReactNode;
   initialSection?: string;
   recControls: RecommendationControls; onToggleRecommendations: (enabled: boolean) => void; onResetRecommendations: () => void;
 }) {
@@ -2282,9 +2284,10 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
   }, []);
   async function updateDesktopConfig(patch: Partial<{ autostart: boolean }>) {
     if (!isTauri() || !desktopConfig) return;
-    const next = { ...desktopConfig, ...patch };
+
     setDesktopConfigBusy(true);
     try {
+      const next = { ...await invoke<typeof desktopConfig>("desktop_config_get"), ...patch };
       const saved = await invoke<typeof next>("desktop_config_set", { config: next });
       setDesktopConfig(saved);
       onToast("Desktop startup preference saved.");
@@ -2434,6 +2437,7 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
             <label className="mv-field">Interface language<select value={interfaceLanguage} onChange={(e) => { onLanguageChange(e.currentTarget.value); onToast("Interface language preference saved."); }}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
             <button className="mv-btn" onClick={onProfileSwitch}>Switch profile</button>
             <div className="mv-desktop-settings">
+              {updateControls}
               <h3>Desktop startup</h3>
               {desktopConfig ? (
                 <>
@@ -2663,6 +2667,7 @@ export default function AppV3() {
     return typeof matchMedia === "function" ? matchMedia("(min-width: 1000px)").matches : true;
   });
   const [trailerPlayback, setTrailerPlayback] = useState<{ current: TrailerRecord; list: TrailerRecord[]; title: string }>();
+  const updates = useUpdates(interfaceLanguage);
   const [settingsStartSection, setSettingsStartSection] = useState("General");
   const [appLoading, setAppLoading] = useState(true);
   const [preparingProfile, setPreparingProfile] = useState<{ name: string; avatar: string } | null>(null);
@@ -3587,6 +3592,7 @@ export default function AppV3() {
       </aside>
       <ShelfViewContext.Provider value={mainViewKey}>
       <main className="mv-main" id="movirune-main">
+        {!kidsMode && updates.banner}
         {toast && <div className="mv-toast" role="status">{toast}<IconButton label="Dismiss notification" title="Dismiss" className="mv-toast-close" onClick={() => setToast("")}><Icon name="Close" size={16} /></IconButton></div>}
         {kidsMode && !["Home", "Discover", "Movies", "Series", "Anime"].includes(page as string) ? (
           <div className="mv-page"><div className="mv-empty-compact"><div><h3>Not available in Kids mode</h3><p>Search, library administration, add-ons and settings are disabled for Kids profiles. Ask a parent to exit Kids mode.</p><button type="button" className="mv-btn" onClick={() => { setParentalOpen(true); setParentalPassword(""); setParentalError(""); }}>Exit Kids mode</button></div></div></div>
@@ -3732,7 +3738,7 @@ export default function AppV3() {
         ) : page === "Add-ons" ? (
           <AddonsView api={api} profile={profileId} guest={guest} onGuestChange={saveGuest} account={session?.account} onToast={setToast} onChanged={refreshAddons} />
         ) : page === "Settings" ? (
-          <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} initialSection={settingsStartSection} recControls={recControls} onToggleRecommendations={toggleRecommendations} onResetRecommendations={resetRecommendations} />
+          <SettingsView updateControls={updates.settings} api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} initialSection={settingsStartSection} recControls={recControls} onToggleRecommendations={toggleRecommendations} onResetRecommendations={resetRecommendations} />
         ) : null}
       </main>
       </ShelfViewContext.Provider>
