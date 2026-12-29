@@ -10,7 +10,8 @@
     "android": "EXPO_TV=1 expo run:android",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-transform-types --test tests/*.test.mjs",
-    "export:android": "expo export --platform android --output-dir dist"
+    "export:android": "expo export --platform android --output-dir dist",
+    "native:android": "bash ../android/scripts/build-peer-android.sh"
   },
   "dependencies": {
     "expo": "58.1.5",
@@ -33,6 +34,14 @@
   "overrides": {
     "@expo/fingerprint": {
       "minimatch": "11.0.10"
+    }
+  },
+  "expo": {
+    "autolinking": {
+      "searchPaths": [
+        "../android/modules",
+        "./node_modules"
+      ]
     }
   }
 }
