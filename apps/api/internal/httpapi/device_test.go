@@ -115,7 +115,7 @@ func TestDeviceIntegration(t *testing.T) {
 		}
 		return w.Code
 	}
-	email := token() + "@example.org"
+	email := strings.ToLower(token()) + "@example.org"
 	password := "local-device-test-password"
 	grant := start()
 	secret := grant["deviceToken"].(string)
@@ -164,8 +164,9 @@ func TestDeviceIntegration(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+access)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), email) {
-		t.Fatal("wrong account")
+	var identity map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &identity); err != nil || w.Code != 200 || identity["email"] != email {
+		t.Fatal("wrong account identity")
 	}
 	// An approved TV cannot obtain an existing profile unlock or parental grant.
 	var grants int
