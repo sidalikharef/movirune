@@ -29,9 +29,13 @@ test("iOS zero normalized rows explain transport limits rather than claim provid
 });
 
 test("native peer diagnostic and real-title transport are independent capabilities", () => {
-  const diagnostic = preview({ peerDiagnostic: true, nativePlayback: true });
-  assert.equal(diagnostic.native, false, "iOS does not have a real-title bridge");
+  const diagnostic = preview({ peerDiagnostic: true });
+  assert.equal(diagnostic.native, false, "diagnostic-only module does not enable native playback");
   assert.match(diagnostic.peerDescription, /does not enable real-title/);
+  const ios = preview({ peerDiagnostic: true, nativePlayback: true });
+  assert.equal(ios.native, true, "explicit native capability flag enables the MP4 route");
+  assert.match(ios.title, /verified MP4 preview/);
+  assert.match(ios.description, /peer-source playback.*not supported/);
   const native = preview({ platform: "android", nativePlayback: true, peerDiagnostic: true });
   assert.equal(native.native, true);
   assert.match(native.title, /Native Android/);

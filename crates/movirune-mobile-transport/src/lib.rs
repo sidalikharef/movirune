@@ -2,6 +2,8 @@
 //! Single-owner local capability server for authorized playback and diagnostics.
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(any(target_os = "ios", all(test, target_os = "linux")))]
+mod ios;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 mod torrent;
 use librqbit::{

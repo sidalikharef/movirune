@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AppState,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -17,6 +18,7 @@ import { LoadingState } from "./AuthScreens";
 
 type Event = {
   error?: string;
+  confirmed?: boolean;
   loading: boolean;
   position: number;
   duration: number;
@@ -32,6 +34,8 @@ const NativeView = playbackAvailable
     }>("MoviruneTransport")
   : null;
 function failure(code: string) {
+  if (Platform.OS === "ios")
+    return "The verified iOS MP4 player could not open or decode this source.";
   if (code.includes("DECOD") || code.includes("FORMAT"))
     return "Android could not decode this video or audio format.";
   if (code.includes("PARSING"))
@@ -101,7 +105,13 @@ export function NativePlayback({
       return;
     }
     setBuffering(event.loading);
-    if (event.duration > 0 && event.position >= 0) {
+    if (
+      Number.isFinite(event.duration) &&
+      Number.isFinite(event.position) &&
+      event.duration > 0 &&
+      event.position >= 0 &&
+      (Platform.OS !== "ios" || event.confirmed === true)
+    ) {
       const value = {
         position: Math.min(event.position, event.duration),
         duration: event.duration,

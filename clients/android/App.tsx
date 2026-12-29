@@ -303,10 +303,10 @@ function SourceScreen({client,profile,target,back,start,checkpointPending,testPl
   const native=capability.native;
   const select=(source:MobileSource)=>{
     if(kids||loading||checkpointPending)return;
-    if(native&&source.play?.kind==="torrent"){
+    if(native&&Platform.OS==="android"&&source.play?.kind==="torrent"){
       const play=source.play;
       Alert.alert("Use BitTorrent for this session?", "Peers can see your IP address. Playback may upload pieces and use up to 8 GiB of private cache. Continue only if you have permission to receive and share this distribution.",[{text:"Cancel",style:"cancel"},{text:"I have permission",onPress:()=>start(play)}]);
-    }else if(native&&source.play)start(source.play);
+    }else if(native&&source.play?.kind==="https")start(source.play);
     else if(!native&&source.url)start(source.url);
   };
   const updateConfig=async(value:string)=>{
@@ -334,7 +334,7 @@ function SourceScreen({client,profile,target,back,start,checkpointPending,testPl
       const query=streamQuery(target.item,imdb);
       if(!query){if(live&&!controller.signal.aborted)setError("This title is not a playable movie or episode.");return;}
       if(native){
-        const rows=await resolveProfile(raw,client.origin+"/"+profile.id,query,controller.signal);
+        const rows=await resolveProfile(raw,client.origin+"/"+profile.id,query,controller.signal,Platform.OS==="ios"?"ios":"android");
         if(live&&!controller.signal.aborted){setSettings(rows.settings);setSources(rows.sources);}
         return;
       }

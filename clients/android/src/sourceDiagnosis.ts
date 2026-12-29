@@ -17,7 +17,7 @@ export function describeSourceCapabilities({
   mediaOrigin: string;
   explicitMediaOrigin: boolean;
 }) {
-  const native = platform === "android" && nativePlayback;
+  const native = (platform === "android" || platform === "ios") && nativePlayback;
   let validOrigin = false;
   try {
     safeOrigin(mediaOrigin);
@@ -28,9 +28,10 @@ export function describeSourceCapabilities({
   if (native)
     return {
       native,
-      title: "Native Android source resolver",
-      description:
-        "This build can resolve eligible provider results through the native transport. Media still has to pass transport and format checks.",
+      title: platform === "ios" ? "Native iOS · verified MP4 preview" : "Native Android source resolver",
+      description: platform === "ios"
+        ? "This standalone build resolves eligible authorized provider results and verifies progressive self-contained H.264 MP4 through a private native range transport. Adaptive playlists, peer-source playback and other containers are not supported by this preview."
+        : "This build can resolve eligible provider results through the native transport. Media still has to pass transport and format checks.",
       configuration: "Provider configuration is private to this device.",
       nextStep:
         "Check that your authorized provider serves this title and that any required device configuration is complete, then refresh.",
@@ -59,7 +60,7 @@ export function describeSourceCapabilities({
     configuration,
     nextStep:
       platform === "ios"
-        ? "Use an authorized non-redirecting HTTPS MP4 on the trusted media host. A standalone iOS build alone does not add real-title native provider playback. Refreshing cannot add a missing transport."
+        ? "Use an authorized non-redirecting HTTPS MP4 on the trusted media host. This runtime lacks the native iOS MP4 bridge; a compatible standalone build is required for that resolver. Refreshing cannot add a missing transport."
         : "Use an authorized non-redirecting HTTPS MP4 on the trusted media host, or the supported standalone Android build for eligible authorized media. Refreshing cannot add a missing transport.",
     peerDescription: peerDiagnostic
       ? "The linked peer diagnostic tests only our original on-device sample; it does not enable real-title provider playback."

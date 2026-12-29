@@ -22,6 +22,9 @@ movirune-mpv = { path = "../movirune-mpv" }
 futures-util = "0.3"
 url = "2.5"
 
+[target.'cfg(target_os = "ios")'.dependencies]
+movirune-mpv = { path = "../movirune-mpv" }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 movirune-mpv = { path = "../movirune-mpv" }
 futures-util = "0.3"

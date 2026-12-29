@@ -172,6 +172,7 @@ export function installations(
   raw: unknown,
   query: StreamQuery,
   kids: boolean,
+  platform: "android" | "ios" = "android",
 ): Installation[] {
   if (kids) return [];
   if (!Array.isArray(raw)) throw Error("Invalid profile provider response.");
@@ -209,8 +210,8 @@ export function installations(
       );
     });
     let reason: string | undefined;
-    if (platforms.length && !platforms.includes("android"))
-      reason = "This add-on does not declare Android support.";
+    if (platforms.length && !platforms.includes(platform))
+      reason = "This add-on does not declare support for this device.";
     else if (types.length && !types.includes(query.type))
       reason = "This add-on does not serve this title type.";
     else if (!ids.length)
@@ -264,6 +265,7 @@ export function providerSources(
   raw: unknown,
   addon: Installation,
   kids: boolean,
+  platform: "android" | "ios" = "android",
 ): MobileSource[] {
   if (kids || addon.reason) return [];
   if (!Array.isArray(raw)) throw Error("Invalid stream response.");
@@ -294,13 +296,18 @@ export function providerSources(
       row.reason = "Custom provider headers are not supported.";
     else if (v.url) {
       try {
-        row.play = { kind: "https", target: providerURL(v.url).href };
+        const url = providerURL(v.url);
+        if (platform === "ios" && !url.pathname.toLowerCase().endsWith(".mp4"))
+          row.reason = "The iOS native preview accepts only authorized progressive HTTPS MP4.";
+        else row.play = { kind: "https", target: url.href };
       } catch {
         row.reason =
           "Requires public HTTPS on port 443 without embedded login information.";
       }
     } else if (v.infoHash) {
-      if (!/^[a-f0-9]{40}$/.test(info))
+      if (platform === "ios")
+        row.reason = "This iOS preview does not support peer-source playback.";
+      else if (!/^[a-f0-9]{40}$/.test(info))
         row.reason = "Invalid BitTorrent v1 info hash.";
       else if (
         idx !== undefined &&

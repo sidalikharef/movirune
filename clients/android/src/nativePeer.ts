@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { requireOptionalNativeModule } from "expo";
+import { Platform } from "react-native";
 import { peerCapability, playbackCapability } from "./peerCapability";
 type NativePeer = {
+  playbackCapability?: () => string;
   startPlayback?: (
     kind: string,
     target: string,
@@ -54,8 +56,18 @@ export function openPeerDiagnostic() {
 }
 
 import type { Transport } from "./sources";
-export const playbackAvailable =
-  !!native?.startPlayback && !!native.fetchProvider && !!native.stopPlayback;
+function hasNativePlayback() {
+  if (!native?.startPlayback || !native.fetchProvider || !native.stopPlayback)
+    return false;
+  if (Platform.OS === "android") return true;
+  if (Platform.OS !== "ios") return false;
+  try {
+    return native.playbackCapability?.() === "ios-https-mp4-v1";
+  } catch {
+    return false;
+  }
+}
+export const playbackAvailable = hasNativePlayback();
 
 export async function fetchStreams(url: string) {
   const body = await native?.fetchProvider?.(url);
@@ -69,12 +81,18 @@ const errors: Record<string, string> = {
   discovery: "No reachable public IPv4 peers found through DHT.",
   buffer: "No verified media arrived from peers.",
   container: "Unsupported media container.",
+  cancelled: "Opening the source was canceled.",
+  session: "The native playback session is unavailable.",
   https:
-    "Cannot verify this stream. Check access, link expiry, TLS and server range support.",
+    Platform.OS === "ios"
+      ? "Cannot verify this MP4. Check authorized access, link expiry, TLS, byte ranges, and supported self-contained H.264 format."
+      : "Cannot verify this stream. Check access, link expiry, TLS and server range support.",
   "Peer media startup timed out":
     "Timed out waiting for verified media from peers.",
 };
 export async function openPlayback(play: Transport) {
+  if (!playbackAvailable || (Platform.OS === "ios" && play.kind !== "https"))
+    throw Error("This runtime does not support this source transport.");
   const result = await native?.startPlayback?.(
     play.kind,
     play.target,

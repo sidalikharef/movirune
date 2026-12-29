@@ -542,9 +542,78 @@ impl Stream {
             return Err(invalid(()));
         }
         let ext = media_ext(&head)?;
+        Self::serve_source(source, ext)
+    }
+
+    /// iOS first milestone: strictly non-redirecting, pinned public HTTPS,
+    /// verified range identity and a self-contained progressive H.264 MP4.
+    /// No adaptive or generic container fallback. The cancellation predicate
+    /// is evaluated between bounded metadata reads and before exposing a URL.
+    #[cfg(any(target_os = "ios", target_os = "linux"))]
+    pub fn for_ios_mp4(raw: &str, cancelled: impl Fn() -> bool) -> io::Result<(Self, u64)> {
+        if cancelled() {
+            return Err(invalid(()));
+        }
+        let (url, ips) = pinned(raw)?;
+        let client = builder()
+            .resolve_to_addrs(url.host_str().ok_or_else(|| invalid(()))?, &ips)
+            .build()
+            .map_err(invalid)?;
+        Self::start_ios_mp4(client, url, cancelled)
+    }
+    #[cfg(any(target_os = "ios", target_os = "linux"))]
+    fn start_ios_mp4(
+        client: Client,
+        url: Url,
+        cancelled: impl Fn() -> bool,
+    ) -> io::Result<(Self, u64)> {
+        if cancelled() {
+            return Err(invalid(()));
+        }
+        let mut source = Source {
+            client,
+            url,
+            len: 0,
+            tag: None,
+            budget: 80000,
+        };
+        let head = source.chunk(0, 65535)?;
+        if media_ext(&head)? != "mp4" {
+            return Err(invalid(()));
+        }
+        let length = source.len;
+        crate::ios_mp4::validate(length, |start, size| {
+            if size == 0 || start.checked_add(size).is_none_or(|end| end > length) {
+                return Err(invalid(()));
+            }
+            let mut out = Vec::with_capacity(usize::try_from(size).map_err(invalid)?);
+            let mut pos = start;
+            while pos < start + size {
+                if cancelled() {
+                    return Err(invalid(()));
+                }
+                let last = (start + size - 1).min(pos + BLOCK - 1);
+                let data = source.chunk(pos, last)?;
+                if data.len() as u64 != last - pos + 1 {
+                    return Err(invalid(()));
+                }
+                out.extend_from_slice(&data);
+                pos = last + 1;
+            }
+            Ok(out)
+        })?;
+        if cancelled() {
+            return Err(invalid(()));
+        }
+        Ok((Self::serve_source(source, "mp4")?, length))
+    }
+    fn serve_source(source: Source, ext: &'static str) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
         let mut key = [0u8; 32];
+        #[cfg(target_os = "ios")]
+        getrandom::fill(&mut key).map_err(invalid)?;
+        #[cfg(not(target_os = "ios"))]
         std::fs::File::open("/dev/urandom")?.read_exact(&mut key)?;
         let path = key.iter().map(|b| format!("{b:02x}")).collect::<String>();
         let address = format!("http://{}/{path}", listener.local_addr()?);
@@ -914,6 +983,64 @@ mod tests {
             );
         }
         assert!(subtitle_with(client, "http://media.test/subtitle.srt").is_err());
+    }
+
+    #[test]
+    #[ignore = "requires isolated HTTPS range fixture"]
+    fn ios_progressive_tls() {
+        let root = std::path::PathBuf::from(std::env::var_os("MOVIRUNE_TLS_FIXTURE").unwrap());
+        let cert =
+            reqwest::Certificate::from_pem(&std::fs::read(root.join("ca.pem")).unwrap()).unwrap();
+        let port = std::fs::read_to_string(root.join("port")).unwrap();
+        let client = builder()
+            .add_root_certificate(cert)
+            .resolve("media.test", format!("127.0.0.1:{port}").parse().unwrap())
+            .build()
+            .unwrap();
+        let open = |path: &str| {
+            Stream::start_ios_mp4(
+                client.clone(),
+                Url::parse(&format!("https://media.test/{path}")).unwrap(),
+                || false,
+            )
+        };
+        for bad in ["redirect", "playlist", "malformed", "ignored", "oversize", "bad", "changed"] {
+            assert!(open(bad).is_err(), "{bad}");
+        }
+        assert!(
+            Stream::start_ios_mp4(
+                client.clone(),
+                Url::parse("https://media.test/video").unwrap(),
+                || true,
+            )
+            .is_err()
+        );
+        let (stream, length) = open("video").unwrap();
+        let bytes = std::fs::read(root.join("video.mp4")).unwrap();
+        assert_eq!(length, bytes.len() as u64);
+        let local = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        for (begin, end) in [(0, 63), (600000, 1200000), (length - 64, length - 1)] {
+            let response = local
+                .get(&stream.address)
+                .header(RANGE, format!("bytes={begin}-{end}"))
+                .send()
+                .unwrap();
+            assert_eq!(response.status(), 206);
+            assert_eq!(
+                response.headers()[CONTENT_RANGE],
+                format!("bytes {begin}-{end}/{length}")
+            );
+            assert_eq!(response.bytes().unwrap().as_ref(), &bytes[begin as usize..=end as usize]);
+        }
+        let address = stream.address.clone();
+        drop(stream);
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(local.get(address).send().is_err());
     }
 
     #[test]
