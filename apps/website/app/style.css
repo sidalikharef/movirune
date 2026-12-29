@@ -1208,3 +1208,12 @@ html.js-reveal .stagger > [data-reveal]:nth-child(8) { transition-delay: 0.42s; 
   html.js-reveal [data-reveal] { transform: translateY(10px); transition-duration: 0.45s; }
   html.js-reveal [data-reveal].is-visible { transform: translateY(0); }
 }
+
+
+/* Real owner-supplied portrait mobile screenshots, without cropping or motion. */
+.mobile-preview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: clamp(12px, 2vw, 24px); align-items: start; margin-block: 32px 24px; }
+.mobile-preview-card { min-width: 0; margin: 0; text-align: center; }
+.mobile-preview-card a { display: block; max-width: 220px; margin-inline: auto; border: 1px solid #3b3456; border-radius: 16px; overflow: hidden; background: #0d0b17; }
+.mobile-preview-card a:focus-visible { outline: 3px solid #c4b5fd; outline-offset: 4px; }
+.mobile-preview-card img { display: block; width: 100%; height: auto; }
+.mobile-preview-card figcaption { color: var(--text, #f5f3ff); font-size: 14px; margin-top: 8px; }
