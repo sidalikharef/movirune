@@ -17,7 +17,11 @@ const rows=[{kind:"https",name:"Original test",provider:"Owned source",url},{kin
 const result=authorizedTVSources(rows,host,adult);
 assert.equal(result.filter(x=>x.url).length,1);
 assert.equal(authorizedTVSources(rows,host,kids).length,0);
-assert.equal(authorizedTVSources(rows,"",adult).length,0);
+assert.equal(authorizedTVSources(rows,"",adult).length,3);
+assert.equal(authorizedTVSources(rows,"",adult).filter(x=>x.url).length,0);
+assert.throws(()=>canPlayTVSource(host+"/file.mp4?token=private",host,adult,true));
+assert.throws(()=>canPlayTVSource("https://127.0.0.1/file.mp4","https://127.0.0.1",adult,true));
+assert.throws(()=>canPlayTVSource(host+":8443/file.mp4",host+":8443",adult,true));
 assert.equal(canPlayTVSource(url,host,adult,true),url);
 assert.throws(()=>canPlayTVSource(url,host,kids,true));
 assert.throws(()=>canPlayTVSource(url,host,restricted,true));

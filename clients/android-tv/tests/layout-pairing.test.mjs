@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {tvLayout} from "../src/tv-layout.ts";
+import {pairingStart,pairingPoll} from "../src/pairing.ts";
+const origin="https://account.example.test", valid={deviceToken:"a".repeat(43),userCode:"ABCD-2345",verificationUri:origin+"/device",verificationUriComplete:origin+"/device?code=ABCD-2345",expiresIn:600,interval:5};
+test("safe TV layout scales across density-independent TV dimensions",()=>{for(const [w,h] of [[640,360],[960,540],[1280,720],[1920,1080],[3840,2160]]){const l=tvLayout(w,h);assert.ok(l.inner>=w*.85);assert.ok(l.posterWidth*l.cards+(l.cards-1)*l.gap<=l.inner);assert.ok(l.heroHeight+l.nav<h);assert.ok(l.avatar>0);assert.ok(l.scale>=.70&&l.scale<=2);}});
+test("pairing QR contains exact first-party code and nothing private",()=>{assert.deepEqual(pairingStart(valid,origin),valid);for(const bad of [{verificationUriComplete:"https://bad.test/device?code=ABCD-2345"},{verificationUriComplete:origin+"/device?code=ABCD-2345&deviceToken="+valid.deviceToken},{verificationUriComplete:origin+"/device?code=ABCD-2345#secret"},{verificationUriComplete:origin+"/device?code=ZZZZ-2345"},{userCode:"ABCD-0123"},{interval:1},{expiresIn:999},{deviceToken:"bad"}])assert.throws(()=>pairingStart({...valid,...bad},origin));});
+test("poll accepts only explicit approved token pair, obeys polling limits",()=>{assert.equal(pairingPoll({status:"pending",interval:5}).status,"pending");assert.equal(pairingPoll({status:"slow_down",interval:10}).interval,10);assert.equal(pairingPoll({status:"approved",interval:5,access:"a",refresh:"r"}).status,"approved");assert.throws(()=>pairingPoll({status:"approved",interval:5}));assert.throws(()=>pairingPoll({status:"pending",interval:0}));assert.throws(()=>pairingPoll({status:"unknown",interval:5}));});

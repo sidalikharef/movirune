@@ -5,10 +5,16 @@ import {useVideoPlayer,VideoView} from "expo-video";
 import * as Crypto from "expo-crypto";
 import type {PlaybackTarget,Progress} from "./shared/contracts";
 import {FocusButton,Message,Loading,Heading,color,s} from "./TVUI";
-type Props={source:string|number;target:PlaybackTarget;save?:(p:Progress,key:string,base:number)=>Promise<unknown>;close:()=>void;demo?:boolean};
+type Props={source:string|number;origin?:string;target:PlaybackTarget;save?:(p:Progress,key:string,base:number)=>Promise<unknown>;close:()=>void;demo?:boolean};
 function clock(seconds:number){const whole=Math.max(0,Math.floor(seconds));return Math.floor(whole/60)+":"+String(whole%60).padStart(2,"0");}
-export function TVPlayer({source,target,save,close,demo=false}:Props){
- const player=useVideoPlayer(typeof source==="number"?source:{uri:source,contentType:"progressive"},p=>{p.loop=false;p.timeUpdateEventInterval=1;p.play();});
+import { AuthorizedTVPlayer } from "./AuthorizedTVPlayer";
+export function TVPlayer(props:Props){
+ if(typeof props.source==="number"&&props.demo) return <LocalTVPlayer {...props}/>;
+ if(typeof props.source==="string"&&!props.demo&&props.origin) return <AuthorizedTVPlayer source={props.source} origin={props.origin} target={props.target} save={props.save} close={props.close}/>;
+ return <View style={p.root}><Heading title="Playback unavailable" sub="Use the local diagnostic or a verified authorized source."/><FocusButton label="Back to sources" preferred onPress={props.close}/></View>;
+}
+function LocalTVPlayer({source,target,save,close,demo=false}:Props){
+ const player=useVideoPlayer(typeof source==="number"?source:null,p=>{p.loop=false;p.timeUpdateEventInterval=1;p.play();});
  const [status,setStatus]=useState("loading"),[error,setError]=useState(""),[playing,setPlaying]=useState(true),[position,setPosition]=useState(0),[duration,setDuration]=useState(0),[busy,setBusy]=useState(false);
  const alive=useRef(true),restored=useRef(false),lock=useRef(false),pending=useRef<{key:string;progress:Progress}|null>(null);
  useEffect(()=>{alive.current=true;const sub=AppState.addEventListener("change",state=>{if(state!=="active")try{player.pause();}catch{}});const report=(st:string)=>{setStatus(st);if(st==="error"){setError("The authorized file could not be opened.");try{player.pause();}catch{}}if(st==="readyToPlay"&&!restored.current){restored.current=true;const saved=target.progress;if(saved&&!saved.completed&&saved.position<player.duration)player.currentTime=saved.position;setDuration(Number.isFinite(player.duration)?player.duration:0);}};const statusSub=player.addListener("statusChange",event=>report(event.status));const progressSub=player.addListener("timeUpdate",event=>{if(Number.isFinite(event.currentTime))setPosition(event.currentTime);if(Number.isFinite(player.duration))setDuration(player.duration);});const playingSub=player.addListener("playingChange",e=>setPlaying(e.isPlaying));report(player.status);
