@@ -1,0 +1,47 @@
+# Movirune Android TV — isolated development preview
+
+Dedicated Android TV / Google TV client for the existing Movirune account service. The phone Expo app, desktop, and VIDAA clients are unchanged. The root pnpm workspace is unchanged; use this independent npm lock and SDK-matched React Native TV fork.
+
+## Local Fedora / Android TV setup
+
+Requires Node 22.13+ or 24.3+, JDK/Android Studio, Android SDK and build tools required by Expo SDK 58 / RN 0.88, an actual TV or Android TV emulator. Expo Go is not the supported target; install your own local development build.
+
+```sh
+cd clients/android-tv
+npm ci
+cp -n .env.example .env
+# Edit only approved public API/optional operator-owned media origin.
+npm run prebuild:android
+npm run android -- --device
+# On later JS development sessions with the local development build installed:
+npm start
+```
+
+The package alias `react-native: npm:react-native-tvos@0.88.2-0` matches the phone app's Expo 58 / RN 0.88.2 version. `@react-native-tvos/config-tv@0.1.7` is pinned; EXPO_TV enabled in scripts. Isolated Android package ID `cc.sidalikharef.movirune.tv` is a development identity, not a Play Store registration. No EAS project ID, signing, release, or paid build. Android SDK37/Gradle availability remains your native build prerequisite; do not downgrade SDK settings. TV launcher supports Leanback, required TV feature, no required touchscreen, TV banner and official icon, optional device-local remembered refresh credential. No camera, microphone, or external media permissions. No registration, provider install, manifest editor, administration or payment features.
+
+## Experience
+
+- Sign in to the existing Movirune account, select actual profiles, unlock PIN-protected profiles through the account API. Kids and restricted profiles cannot access playback/providers or switch profiles without fresh sign-in; remembered session is removed for those profiles.
+- D-pad native focus, large selected/focused controls, Back navigation, profile avatars. Discover, Movies, Series, Anime, Search, Library/Continue Watching/History. Detail pages, seasons/released episodes, Watch Now. Continue entries use the profile's actual saved checkpoint and explicit Save progress & close; no overwrite if checkpoint unverifiable.
+- Read-only enabled provider names. Existing account service resolves source candidates only after the user chooses Watch Now, and only when an explicit operator-owned trusted media origin is configured. A candidate is playable **only** if the direct HTTPS MP4 matches that exact configured origin, adult profile, and affirmative permission confirmation. No arbitrary media URLs, provider configuration, manifests, torrent/peer engine, DRM or external-host playback. Do not place passwords, keys, bearer tokens or private provider settings in .env. The Expo Video TV player is not the desktop hardened transport: only configure an operator-owned authorized media origin that does not redirect to external content. Native redirect/DNS hardened transport integration is still separate from this preview; never treat this as arbitrary-provider playback or guaranteed streaming compatibility.
+- The profile menu includes the exact original silent-owned local H.264 diagnostic clip already in the phone client. It requires no provider media or network transfer, writes no history, and exercises Play/Pause, ±10 s seek, replay, Back. Owner can test TV remote and controls independently.
+
+## Provenance and verification
+
+Official [Expo TV guide](https://docs.expo.dev/guides/building-for-tv/) describes the supported TV fork and configuration plugin. The account/discovery/episode/source/focus helpers below were copied byte-for-byte into the isolated project from exact develop `c3f2322ba07ca68b99603e696ba905d65666f031` to avoid loading the phone's native dependencies. Only the TV-specific source policy and screens are new. Keep the shared contracts synchronized through review rather than editing phone files from this branch.
+
+- `src/shared/api.ts` ← `clients/android/src/api.ts` (62f78f8d6aad)
+- `src/shared/contracts.ts` ← `clients/android/src/contracts.ts` (e43872f65f13)
+- `src/shared/browse.ts` ← `clients/android/src/browse.ts` (1aae5b1fc9e1)
+- `src/shared/episodes.ts` ← `clients/android/src/episodes.ts` (4ed9c823346a)
+- `src/shared/sources.ts` ← `clients/android/src/sources.ts` (ade0d9c5a0c7)
+- `src/shared/tv-navigation.ts` ← `packages/tv-navigation/index.ts` (abb3919043ae)
+
+Logo, icon, avatar assets and original diagnostic are exact existing Git blobs (no third-party media bundled); the TV 320×180 banner is composed from the original brand artwork. The reviewed source policy deliberately blocks unverified external media and no protected media/provider calls were executed during validation.
+
+Actual local verification: pinned npm lock installed 504 packages via npm ci --ignore-scripts; TypeScript passed; 41 focused synthetic source/focus/config checks passed; npm audit --omit=dev returned zero known vulnerabilities at the time; Expo SDK58 Android prebuild --no-install passed. Inspected generated manifest: Leanback MAIN launcher, required leanback feature, touchscreen not required, android:allowBackup=false, correct .tv app ID, official TV banner resources. Native Gradle/APK, remote-focus actual hardware, keyboard, decode/network and physical playback are **not verified**, and no SDK license/signing action was taken. Validate with your actual Android TV or emulator. Keep this branch separate from desktop release and mobile paused PRs.
+
+```sh
+npm run typecheck
+npm test
+```
