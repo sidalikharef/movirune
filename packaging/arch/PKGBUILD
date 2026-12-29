@@ -1,6 +1,6 @@
 # Maintainer: Sid-Ali Kharef <sidalikharef@gmail.com>
 pkgname=movirune
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Cinematic desktop media player and discovery app"
 arch=('x86_64')
