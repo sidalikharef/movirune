@@ -41,6 +41,44 @@ as a sample, is not a movie/episode, and cannot write account progress. The
 standard Expo Go app still supports the direct bundled-file test but will
 explain why this native module requires a standalone app.
 
+## iOS real-title HTTPS acceptance plan
+
+The Swift module currently exports only `startDiagnostic` and
+`stopDiagnostic`; the C header exposes only the bundled peer-sample
+functions. The real-title HTTPS resolver and player bridge exist only on
+Android: JNI uses `movirune_mpv::provider_json` and `Stream::for_player`,
+and the Media3 view permits requests only inside the current randomized
+loopback capability. The shared Rust HTTPS crate itself is compiled only
+for Linux/Android. An iOS standalone installation therefore does not yet
+turn an enabled provider into a real-title native playback capability.
+
+A separate owner-reviewed implementation should begin with an original or
+otherwise authorized progressive HTTPS MP4 test fixture only:
+
+1. Make the narrowly scoped HTTPS resolver/transport portable to iOS and
+   validate Apple trust/TLS, public DNS/IP pinning, redirects, byte ranges,
+   stable media identity and size limits. Keep provider configuration in
+   profile-scoped device SecureStore; never forward account/refresh tokens.
+2. Expose typed C-ABI session start/stop and provider-fetch operations to
+   Swift with cancellation, serialized lifetime, opaque loopback-only
+   capabilities and fixed sanitized errors. A new method's presence alone
+   is not enough to advertise supported playback.
+3. Add an iOS native AVFoundation player restricted to that specific local
+   session. Verify actual network isolation rather than passing remote
+   provider URLs directly to a player; keep ATS for remote traffic and
+   deny external redirects or nested requests outside the capability.
+   Initially support the chosen progressive MP4 fixture, not DRM, adaptive
+   playback, arbitrary headers, redirects or peer transports.
+4. Verify sign-in/profile/Kids boundaries, token-safe logs, teardown on
+   background/source change, cancellation, seeking, resume checkpoints,
+   network errors, and unsupported format handling on macOS/Xcode and a
+   signed standalone physical iPhone. Use only owned/authorized fixtures.
+   Expo JavaScript export and the local silent-sample test do not prove
+   real-title iOS playback.
+
+No real-title iOS implementation or expanded playback permission is added by
+the source-diagnosis change.
+
 ## Developer build (not an extra app for end users)
 
 From the repository root on Fedora/Linux, with Rust stable, Java 21 and the

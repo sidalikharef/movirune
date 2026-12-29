@@ -16,6 +16,7 @@ import {NativePlayback} from "./src/NativePlayback";
 import {configure,resolveProfile,type ProviderSettings} from "./src/resolve";
 import {transportLabel,type Transport} from "./src/sources";
 import {openPeerDiagnostic,peerAvailable,playbackAvailable} from "./src/nativePeer";
+import {describeSourceCapabilities,emptySourceState} from "./src/sourceDiagnosis";
 
 const colors={bg:"#07070c",surface:"#12131a",raised:"#1a1c26",ink:"#f5f3ff",muted:"#a8a6b8",brand:"#8b5cf6",accent:"#6366f1",line:"#ffffff1a",error:"#fda4af"};
 const apiOrigin=process.env.EXPO_PUBLIC_MOVIRUNE_API_ORIGIN||"https://movirune-server.sidalikharef.cc";
@@ -146,7 +147,7 @@ function Main(){
    changeSource={progress=>{if(progress)setSource({...playing.target,progress});setPlaying(null);}}
    close={()=>{setPlaying(null);closeSources();closeDetail();setTab("Library");}}/></Shell>;
  if(playing&&typeof playing.url==="string")return <Shell><Playback key={playing.target.item} url={playing.url} target={playing.target} save={(progress,key,base)=>client.sync(profile.id,playing.target.item,base,progress,key)} changeSource={()=>setPlaying(null)} close={()=>{setPlaying(null);closeSources();closeDetail();setTab("Library");}}/></Shell>;
- if(source)return <Shell><SourceScreen client={client} profile={profile} target={source} back={closeSources} checkpointPending={checkpointPending} testPlayer={()=>setDemo(true)} testPeer={()=>setPeerTest(true)} start={url=>{if(!checkpointPending)setPlaying({url,target:source});}}/></Shell>;
+ if(source)return <Shell><SourceScreen key={profile.id+":"+source.item} client={client} profile={profile} target={source} back={closeSources} checkpointPending={checkpointPending} testPlayer={()=>setDemo(true)} testPeer={()=>setPeerTest(true)} start={url=>{if(profile.system_kind!=="kids"&&!checkpointPending)setPlaying({url,target:source});}}/></Shell>;
  return <Shell><View style={styles.top}><Pressable accessibilityRole="button" accessibilityLabel="Open account page" onPress={()=>setAccountView("profile")}><Brand/></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Open profile and account" onPress={()=>setAccountView("profile")}><Avatar profile={profile} size={44}/></Pressable></View><Message message={error}/>
  <View style={styles.catalogArea}>
   <View style={styles.catalogArea} pointerEvents={detail||accountView?"none":"auto"} accessibilityElementsHidden={!!detail||!!accountView} importantForAccessibility={detail||accountView?"no-hide-descendants":"auto"}>
@@ -297,12 +298,16 @@ function Library({client,profile,resume}:{client:Client;profile:Profile;resume:(
 }
 function SourceScreen({client,profile,target,back,start,checkpointPending,testPlayer,testPeer}:{client:Client;profile:Profile;target:PlaybackTarget;back:()=>void;start:(url:string|Transport)=>void;checkpointPending:boolean;testPlayer:()=>void;testPeer:()=>void}){
   const [settings,setSettings]=useState<ProviderSettings[]>([]),[editing,setEditing]=useState<ProviderSettings|null>(null),[config,setConfig]=useState("");
-  const native=Platform.OS==="android"&&playbackAvailable;
+  const kids=profile.system_kind==="kids";
+  const capability=describeSourceCapabilities({platform:Platform.OS,nativePlayback:playbackAvailable,peerDiagnostic:peerAvailable,mediaOrigin,explicitMediaOrigin:!!process.env.EXPO_PUBLIC_MOVIRUNE_MEDIA_ORIGIN});
+  const native=capability.native;
   const select=(source:MobileSource)=>{
-    if(source.play?.kind==="torrent"){
+    if(kids||loading||checkpointPending)return;
+    if(native&&source.play?.kind==="torrent"){
       const play=source.play;
       Alert.alert("Use BitTorrent for this session?", "Peers can see your IP address. Playback may upload pieces and use up to 8 GiB of private cache. Continue only if you have permission to receive and share this distribution.",[{text:"Cancel",style:"cancel"},{text:"I have permission",onPress:()=>start(play)}]);
-    }else if(source.play||source.url)start(source.play??source.url!);
+    }else if(native&&source.play)start(source.play);
+    else if(!native&&source.url)start(source.url);
   };
   const updateConfig=async(value:string)=>{
     if(!editing)return;
@@ -327,7 +332,7 @@ function SourceScreen({client,profile,target,back,start,checkpointPending,testPl
         imdb=details.Items.find(m=>m.id===id.parent)?.IMDB;
       }catch(e){if(controller.signal.aborted)throw e;}}
       const query=streamQuery(target.item,imdb);
-      if(!query)throw new Error("This title is not a playable movie or episode.");
+      if(!query){if(live&&!controller.signal.aborted)setError("This title is not a playable movie or episode.");return;}
       if(native){
         const rows=await resolveProfile(raw,client.origin+"/"+profile.id,query,controller.signal);
         if(live&&!controller.signal.aborted){setSettings(rows.settings);setSources(rows.sources);}
@@ -343,23 +348,27 @@ function SourceScreen({client,profile,target,back,start,checkpointPending,testPl
       }
       if(live&&!controller.signal.aborted)setSources(result);
     };
-    void run().catch(e=>{if(live&&!controller.signal.aborted)setError(labelError(e));}).finally(()=>{if(live&&!controller.signal.aborted)setLoading(false);});
+    void run().catch(e=>{if(live&&!controller.signal.aborted)setError(e instanceof ApiError?labelError(e):"Could not retrieve a valid source list. Check the account connection and refresh sources.");}).finally(()=>{if(live&&!controller.signal.aborted)setLoading(false);});
     return()=>{live=false;controller.abort();};
-  },[client,profile.id,profile.system_kind,target.item,target.imdb,retry]);
-  const compatible=sources.filter(source=>!!source.url||!!source.play);
-  const unavailable=sources.filter(source=>!source.url&&!source.play);
+  },[client,profile.id,profile.system_kind,target.item,target.imdb,retry,native]);
+  const compatible=kids?[]:sources.filter(source=>native?!!source.play:!!source.url);
+  const unavailable=kids?[]:sources.filter(source=>!source.url&&!source.play);
+  const empty=emptySourceState(capability,{enabled:providers.length,unavailable:unavailable.length});
+  if(kids)return <ScrollView contentContainerStyle={styles.sourceBody}><BackControl back={back} label="Title"/><Text style={styles.sectionTitle}>Streaming sources are unavailable for Kids profiles.</Text><Text style={styles.muted}>Provider settings and external playback are not available in this protected profile.</Text></ScrollView>;
   return <ScrollView contentContainerStyle={styles.sourceBody} showsVerticalScrollIndicator={false}>
     <BackControl back={back} label="Title"/>
     <Text style={styles.eyebrow}>WATCH NOW</Text><Text style={styles.sourceTitle}>{target.title}</Text>
     <Text style={styles.muted}>Your profile’s enabled providers</Text>
+    <Text style={styles.small}>Enabled means selected in your profile, not verified playback on this device.</Text>
     {providers.length>0&&<View style={styles.providerChips}>{providers.map(provider=><View key={provider.name} style={styles.providerChip}><View style={styles.providerDot}/><Text style={styles.providerLabel}>{provider.name}</Text></View>)}</View>}
     <Message message={error}/>
     {loading&&<LoadingState message="Finding compatible sources…"/>}
-    {!loading&&compatible.length>0&&<Text style={styles.sectionTitle}>Ready to play · {compatible.length}</Text>}
+    <View style={styles.panel}><Text style={styles.eyebrow}>DEVICE COMPATIBILITY</Text><Text style={styles.cardTitle}>{capability.title}</Text><Text style={styles.muted}>{capability.description}</Text><Text style={styles.small}>{capability.configuration}</Text></View>
+    {!loading&&compatible.length>0&&<Text style={styles.sectionTitle}>Compatible candidates · {compatible.length}</Text>}
     {checkpointPending&&compatible.length>0&&<Text style={styles.small}>Checking saved playback position…</Text>}
     {!checkpointPending&&target.base===undefined&&compatible.length>0&&<Text style={styles.small}>Saved progress is unavailable. You can watch, but this session cannot update your history.</Text>}
-    {compatible.map(source=><Pressable key={source.key} accessibilityRole="button" disabled={checkpointPending} onPress={()=>select(source)} style={[styles.sourceCard,checkpointPending&&styles.disabled]}><View style={styles.sourcePlay}><Image source={require("./assets/nav/play.png")} style={styles.navIcon}/></View><View style={styles.catalogArea}><Text style={styles.eyebrow}>{source.provider}</Text><Text style={styles.cardTitle}>{source.name}</Text>{!!source.detail&&<Text numberOfLines={2} style={styles.muted}>{source.detail}</Text>}<Text style={styles.sourceReady}>{source.play?transportLabel(source.play):"Compatible HTTPS media"}</Text></View></Pressable>)}
-    {!loading&&!compatible.length&&!error&&<View style={styles.sourceEmpty}><Image source={require("./assets/nav/play.png")} style={styles.sourceEmptyIcon}/><Text style={styles.sectionTitle}>{providers.length?"No playable mobile streams":"No streaming provider enabled"}</Text><Text style={styles.muted}>{providers.length?"Check the results and configuration below. You can refresh after updating your provider.":"Enable an authorized streaming provider for this profile on desktop, then refresh."}</Text></View>}
+    {compatible.map(source=><Pressable key={source.key} accessibilityRole="button" disabled={loading||checkpointPending} onPress={()=>select(source)} style={[styles.sourceCard,(loading||checkpointPending)&&styles.disabled]}><View style={styles.sourcePlay}><Image source={require("./assets/nav/play.png")} style={styles.navIcon}/></View><View style={styles.catalogArea}><Text style={styles.eyebrow}>{source.provider}</Text><Text style={styles.cardTitle}>{source.name}</Text>{!!source.detail&&<Text numberOfLines={2} style={styles.muted}>{source.detail}</Text>}<Text style={styles.sourceReady}>{source.play?transportLabel(source.play):"Trusted HTTPS MP4 candidate"}</Text></View></Pressable>)}
+    {!loading&&!compatible.length&&!error&&<View style={styles.sourceEmpty}><Image source={require("./assets/nav/play.png")} style={styles.sourceEmptyIcon}/><Text style={styles.sectionTitle}>{empty.title}</Text><Text style={styles.muted}>{empty.description}</Text>{providers.length>0&&<Text style={styles.small}>{capability.nextStep}</Text>}</View>
     {settings.map(setting=><Button key={setting.key} title={(setting.configured?"Edit ":"Configure ")+setting.name+" on this device"} secondary onPress={()=>{setEditing(setting);setConfig("");}}/>)}
     {editing&&<View style={styles.panel}>
       <Text style={styles.cardTitle}>{editing.name}</Text>
@@ -369,10 +378,10 @@ function SourceScreen({client,profile,target,back,start,checkpointPending,testPl
       {editing.configured&&<Button title="Remove device configuration" secondary onPress={()=>void updateConfig("")}/>}
       <Button title="Cancel" secondary onPress={()=>{setEditing(null);setConfig("");}}/>
     </View>}
-    {!native&&providers.filter(p=>p.desktopConfigRequired||p.desktopOnlyPlatform).map(provider=><View key={provider.name} style={styles.panel}><Text style={styles.cardTitle}>{provider.name}</Text><Text style={styles.muted}>{provider.desktopConfigRequired?"This provider requires local desktop configuration.":"The provider only declares support for other platforms."}</Text></View>)}
+    {!native&&providers.filter(p=>p.desktopConfigRequired||p.desktopOnlyPlatform).map(provider=><View key={provider.name} style={styles.panel}><Text style={styles.cardTitle}>{provider.name}</Text>{provider.desktopConfigRequired&&<Text style={styles.muted}>This provider declares that local configuration is required; local configuration is not resolved by this preview.</Text>}{provider.desktopOnlyPlatform&&<Text style={styles.muted}>This provider does not declare support for this platform.</Text>}</View>)}
     {unavailable.length>0&&<View style={styles.catalogHeader}><Text style={styles.sectionTitle}>Unavailable results · {unavailable.length}</Text>{unavailable.map(source=><View key={source.key} style={styles.panel}><Text style={styles.cardTitle}>{source.name}</Text><Text style={styles.small}>{source.provider}</Text>{!!source.detail&&<Text numberOfLines={2} style={styles.muted}>{source.detail}</Text>}<Text style={styles.small}>{source.reason}</Text></View>)}</View>}
     {!loading&&<Button title="Refresh sources" secondary onPress={()=>setRetry(x=>x+1)}/>}
-    <View style={styles.panel}><Text style={styles.cardTitle}>Test this device’s player</Text><Text style={styles.muted}>An original 12-second silent sample is included in Movirune. It works offline and does not play this title or modify your library.</Text><Button title="Play built-in sample" secondary onPress={testPlayer}/><Button title={peerAvailable?"Test native peer transport":"Native peer test · standalone build"} secondary onPress={testPeer}/></View>
+    <View style={styles.panel}><Text style={styles.cardTitle}>Test this device’s player</Text><Text style={styles.muted}>An original 12-second silent sample is included in Movirune. It works offline and does not play this title or modify your library. A successful player test does not confirm provider compatibility.</Text><Button title="Play built-in sample" secondary onPress={testPlayer}/><Text style={styles.small}>{capability.peerDescription}</Text>{capability.peerDiagnostic&&<Button title="Test local peer diagnostic · sample only" secondary onPress={testPeer}/>}</View>
   </ScrollView>;
 
 }

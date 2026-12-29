@@ -46,12 +46,9 @@ export function mobileSources(
   for (const row of raw.slice(0, 20)) {
     if (!row || typeof row !== "object") continue;
     const v = row as Record<string, unknown>;
-    const provider =
-      typeof v.provider === "string"
-        ? v.provider.slice(0, 120)
-        : "Configured provider";
-    const name = typeof v.name === "string" ? v.name.slice(0, 120) : provider;
-    const detail = typeof v.detail === "string" ? v.detail.slice(0, 200) : "";
+    const provider = label(v.provider).slice(0, 120) || "Configured provider";
+    const name = label(v.name).slice(0, 120) || provider;
+    const detail = label(v.detail);
     const u = typeof v.url === "string" ? v.url : "";
     const unique = [provider, name, detail, u].join("\0");
     if (seen.has(unique)) continue;
@@ -70,7 +67,7 @@ export function mobileSources(
       out.push({
         ...base,
         reason:
-          "Playback is desktop-only or outside the trusted mobile media host.",
+          "This preview accepts only authorized direct HTTPS MP4 on the trusted media host.",
       });
     }
   }
@@ -94,7 +91,7 @@ export function enabledStreamProviderNames(raw: unknown): string[] {
     )
       continue;
     if (typeof row.manifest.name === "string" && row.manifest.name.trim())
-      names.add(row.manifest.name.slice(0, 120));
+      names.add(label(row.manifest.name).slice(0, 120) || "Configured provider");
   }
   return [...names];
 }
@@ -131,7 +128,7 @@ export function enabledProviderInfo(
       !m.name.trim()
     )
       continue;
-    const name = m.name.slice(0, 120);
+    const name = label(m.name).slice(0, 120) || "Configured provider";
     names.set(name, {
       name,
       desktopConfigRequired: m.needsConfig === true,

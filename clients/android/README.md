@@ -288,8 +288,21 @@ Select only authorized sources. BitTorrent additionally requires permission
 to share pieces and explicit confirmation each session.
 
 Expo Go and the iOS preview retain the account resolver's limited direct
-MP4 path. Only use a trusted, non-redirecting HTTPS media origin there.
+MP4 path. Watch Now now reports the runtime's actual resolver capability
+separately from its local player test. A provider badge means enabled in the
+account, not supported by this device. An empty normalized stream response
+does not establish that the original provider had no results: unsupported
+transports can be omitted before they reach the phone. Returned but rejected
+rows are distinguished from zero rows; provider labels and errors avoid
+showing raw URLs or credentials. Only use an authorized, non-redirecting
+HTTPS MP4 on the operator's trusted media host. If not explicitly set,
+`EXPO_PUBLIC_MOVIRUNE_MEDIA_ORIGIN` defaults to the account host. A different
+trusted host requires rebuilding the preview, not disabling validation.
 The Android standalone player validates media and nested requests in Rust.
+A linked iOS peer module currently provides only the on-device original
+silent-sample diagnostic, not a real-title provider playback bridge. Expo
+Go cannot load that module. See the [native transport boundary and iOS
+acceptance plan](modules/movirune-transport/README.md#ios-real-title-https-acceptance-plan).
 
 Live TV is a dedicated view but currently has no channel sync: desktop live
 sources and sensitive playlist configuration are local. The phone tells
