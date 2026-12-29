@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { requireOptionalNativeModule } from "expo";
+import {parseProviderReply,ProviderLookupError} from "./providerReply";
 import { peerCapability, playbackCapability } from "./peerCapability";
 type NativePeer = {
   startPlayback?: (
@@ -58,9 +59,10 @@ export const playbackAvailable =
   !!native?.startPlayback && !!native.fetchProvider && !!native.stopPlayback;
 
 export async function fetchStreams(url: string) {
-  const body = await native?.fetchProvider?.(url);
-  if (!body) throw Error("Provider unavailable");
-  return JSON.parse(body).streams as unknown;
+  let body: unknown;
+  try { body = await native?.fetchProvider?.(url); }
+  catch { throw new ProviderLookupError("provider_connection"); }
+  return parseProviderReply(body);
 }
 const errors: Record<string, string> = {
   storage: "The torrent exceeds available private storage or the 8 GiB limit.",

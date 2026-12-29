@@ -52,12 +52,12 @@ export function AccountPage({profile,busy,back,change,signOut,about}:{profile:Pr
 }
 const links=[{label:"Official website",url:"https://movirune.sidalikharef.cc/"},{label:"GitHub project",url:"https://github.com/sidalikharef/movirune"},{label:"Developer portfolio",url:"https://sidalikharef.cc/"}] as const;
 export function AboutPage({back,testPlayer,testPeer,peerAvailable}:{back:()=>void;testPlayer:()=>void;testPeer:()=>void;peerAvailable:boolean}){
- return <View style={s.scene}><CinemaBackground/><ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}><BackControl back={back}/><View style={s.aboutHero}><Image source={require("../assets/icon.png")} style={s.appMark}/><Text style={s.title}>Movirune</Text><Text style={s.eyebrow}>0.1.0 · MOBILE PREVIEW</Text><Text style={s.muted}>Your media. Every screen.</Text></View>
+ return <View style={s.scene}><CinemaBackground/><ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}><BackControl back={back}/><View style={s.aboutHero}><Image source={require("../assets/icon.png")} style={s.appMark}/><Text style={s.title}>Movirune</Text><Text style={s.eyebrow}>VERSION 0.1.0</Text><Text style={s.muted}>Your media. Every screen.</Text></View>
  <View style={s.group}><Text style={s.name}>About the developer</Text><Text style={s.action}>Sid-Ali Kharef</Text><Text style={s.muted}>Creator of Movirune, an independent open-source media player. One account, your profiles and your personal library, across screens.</Text></View>
  <View style={s.group}>{links.map(link=><Pressable key={link.url} accessibilityRole="link" onPress={()=>void Linking.openURL(link.url).catch(()=>{})} style={s.actionRow}><Text style={s.action}>{link.label}</Text><Text style={s.chevron}>↗</Text></Pressable>)}</View>
  <Pressable accessibilityRole="button" onPress={testPlayer} style={s.actionRow}><Text style={s.action}>Test built-in player</Text><Text style={s.chevron}>›</Text></Pressable>
  <Pressable accessibilityRole="button" onPress={testPeer} style={s.actionRow}><Text style={s.action}>{peerAvailable?"Test native peer transport":"Native peer test · standalone build"}</Text><Text style={s.chevron}>›</Text></Pressable>
- <Text style={s.footer}>GPL-3.0-or-later • Original silent test clip included • Development preview</Text></ScrollView></View>;
+ <Text style={s.footer}>GPL-3.0-or-later • Original silent test clip included</Text></ScrollView></View>;
 }
 const s=StyleSheet.create({scene:{flex:1,backgroundColor:c.bg},body:{padding:24,gap:18,paddingBottom:40},flex:{flex:1},
  avatar:{overflow:"hidden",alignItems:"center",justifyContent:"center",borderWidth:1,borderColor:"#c4b5fd35"},initial:{fontWeight:"900",color:c.ink},

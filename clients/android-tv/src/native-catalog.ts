@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+import { providerLookupMessage } from "./providerReply.ts";
 import { installations, providerSources, resourceURL, type MobileSource } from "./shared/sources.ts";
 import type { PlaybackTarget, Profile } from "./shared/contracts.ts";
 import { adultPlayback, configuredProviders, targetQuery, type TVSourceCatalog } from "./tv-policy.ts";
@@ -17,14 +18,14 @@ export async function nativeCatalog(client:Client,profile:Profile|null,target:Pl
   check();const blocked=(reason:string)=>sources.push({key:addon.id+"-status",provider:addon.name,name:addon.name,detail:"",reason});
   if(addon.reason){blocked(addon.reason);continue;}
   if(addon.needsConfig){blocked("Complete this provider's account configuration on desktop first.");continue;}
-  let result:MobileSource[]=[];let failed=false;
+  let result:MobileSource[]=[];let failure="";
   for(const id of addon.ids.slice(0,2)){
    check();attempted++;
    try{const rows=providerSources(await fetchStreams(resourceURL(addon,null,query.type,id)),addon,false);check();if(rows.length)result=rows;if(rows.some(r=>r.play))break;}
-   catch{check();failed=true;errors++;}
+   catch(error){check();failure||=providerLookupMessage(error);errors++;}
   }
   if(result.length)sources.push(...result.slice(0,20));
-  else blocked(failed?"Provider lookup failed. Check account configuration and retry.":"Provider returned no sources for this title.");
+  else blocked(failure||"Provider returned no sources for this title.");
   if(sources.length>=40)break;
  }
  return {providers,sources:sources.slice(0,40),attempted,errors,state:errors&&errors===attempted?"unavailable":errors?"partially-unavailable":sources.length?"results":"no-results"};
