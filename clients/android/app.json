@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Movirune",
-    "slug": "movirune-mobile",
+    "slug": "movirune",
     "version": "0.1.0",
     "orientation": "default",
     "userInterfaceStyle": "dark",
@@ -48,6 +48,12 @@
       "bundleIdentifier": "cc.sidalikharef.movirune",
       "supportsTablet": true,
       "buildNumber": "1"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "e6dfa117-a1f0-4f21-b2ff-5f7954757f24"
+      }
+    },
+    "owner": "sid-ali"
   }
 }

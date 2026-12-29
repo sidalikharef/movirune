@@ -14,3 +14,9 @@ out/
 next-env.d.ts
 /apps/website/public/guides/
 .astro/
+
+# Local Gradle cache
+**/.gradle/
+
+# Local Gradle cache
+**/.gradle/
