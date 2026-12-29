@@ -14,11 +14,12 @@ import {PeerTVPlayer} from "./src/PeerTVPlayer";
 import {playbackAvailable} from "./src/nativePeer";
 import type {Transport} from "./src/shared/sources";
 import {Pairing} from "./src/Pairing";
+import {TVProfile,TVAbout} from "./src/TVAccount";
 const originValue=process.env.EXPO_PUBLIC_MOVIRUNE_API_ORIGIN??"https://movirune-server.sidalikharef.cc";
 const mediaValue=process.env.EXPO_PUBLIC_MOVIRUNE_MEDIA_ORIGIN??"";
 const allowDev=__DEV__&&process.env.EXPO_PUBLIC_MOVIRUNE_DEV_HTTP==="1";
 const tokenKey="movirune.android-tv.session.v1";
-type Page="login"|"profiles"|"browse"|"detail"|"sources"|"player"|"account";
+type Page="login"|"profiles"|"browse"|"detail"|"sources"|"player"|"account"|"about";
 type Tab="discover"|"movies"|"series"|"anime"|"search"|"library";
 const tabs:{id:Tab;label:string}[]=[{id:"discover",label:"Discover"},{id:"movies",label:"Movies"},{id:"series",label:"Series"},{id:"anime",label:"Anime"},{id:"search",label:"Search"},{id:"library",label:"Library"}];
 function connection(){
@@ -36,10 +37,11 @@ function TVApp(){
  const [passwordMode,setPasswordMode]=useState(false);
  const [loading,setLoading]=useState(!!client),[busy,setBusy]=useState(false),[error,setError]=useState(""),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[remember,setRemember]=useState(false),[pinFor,setPinFor]=useState<Profile|null>(null),[pin,setPin]=useState("");
  const [detail,setDetail]=useState<Media|null>(null),[target,setTarget]=useState<PlaybackTarget|null>(null),[source,setSource]=useState<string|number|Transport|null>(null),[demo,setDemo]=useState(false),[sourceBack,setSourceBack]=useState<Page>("detail");
+ const relatedHistory=useRef<Media[]>([]);
  const active=useRef(true),scope=useRef(0),profileRef=useRef(profile),pageRef=useRef(page),lock=useRef(false),checkpoint=useRef<AbortController|null>(null),remembered=useRef<Record<Tab,string|undefined>>({discover:undefined,movies:undefined,series:undefined,anime:undefined,search:undefined,library:undefined});
  profileRef.current=profile;pageRef.current=page;
  function alive(gen:number){return active.current&&scope.current===gen;}
- function clearView(){scope.current++;checkpoint.current?.abort();checkpoint.current=null;setDetail(null);setTarget(null);setSource(null);setDemo(false);setPinFor(null);setPin("");setError("");remembered.current={discover:undefined,movies:undefined,series:undefined,anime:undefined,search:undefined,library:undefined};}
+ function clearView(){relatedHistory.current=[];scope.current++;checkpoint.current?.abort();checkpoint.current=null;setDetail(null);setTarget(null);setSource(null);setDemo(false);setPinFor(null);setPin("");setError("");remembered.current={discover:undefined,movies:undefined,series:undefined,anime:undefined,search:undefined,library:undefined};}
  async function openProfiles(gen:number){if(!client)return;const rows=profileList(await client.profiles());if(alive(gen)){setProfiles(rows);setProfile(null);profileRef.current=null;setPage("profiles");setError(rows.length?"":"No selectable profiles. Manage account profiles on desktop.");}}
  useEffect(()=>{active.current=true;if(!client){setLoading(false);return;}const gen=scope.current;
   void client.restore().then(ok=>{if(ok&&alive(gen))return openProfiles(gen);}).catch(()=>{if(alive(gen))setError("Account session unavailable. Sign in again.");}).finally(()=>{if(alive(gen))setLoading(false);});
@@ -64,17 +66,20 @@ function TVApp(){
   catch{if(!c.signal.aborted&&alive(gen))setError("Saved checkpoint unavailable. Watch history will not be overwritten.");}
   finally{if(!c.signal.aborted&&alive(gen)&&profileRef.current?.id===p.id){setTarget(next);setSourceBack(parent);setPage("sources");setBusy(false);}}
  }
- function openMedia(m:Media){if(busy)return;setDetail(m);setPage("detail");setError("");}
- function chooseTab(next:Tab){checkpoint.current?.abort();setBusy(false);setDetail(null);setTarget(null);setSource(null);setDemo(false);setTab(next);setError("");setPage("browse");}
+ function openMedia(m:Media){if(busy)return;relatedHistory.current=[];setDetail(m);setPage("detail");setError("");}
+ function openRelated(m:Media){if(busy||!detail)return;relatedHistory.current=[...relatedHistory.current,detail].slice(-8);setDetail(m);setPage("detail");setError("");}
+ function leaveDetail(){const prior=relatedHistory.current.pop();if(prior){setDetail(prior);}else{setDetail(null);setPage("browse");}setError("");}
+ function chooseTab(next:Tab){relatedHistory.current=[];checkpoint.current?.abort();setBusy(false);setDetail(null);setTarget(null);setSource(null);setDemo(false);setTab(next);setError("");setPage("browse");}
  function startPlayback(url:string|Transport){const p=profileRef.current;if(!client||pageRef.current!=="sources"||!p||!adultPlayback(p)||!target)return;try{if(typeof url==="object"){if(!playbackAvailable)throw Error("Missing native player");setSource(url);}else setSource(canPlayTVSource(url,config.media,p,true));setDemo(false);setPage("player");}catch{setError("Source is not authorized on this TV.");}}
  function localTest(){if(!adultPlayback(profileRef.current))return;setTarget({item:"local-demo",title:"Movirune original player test"});setSource(require("./assets/demo/player-test.mp4"));setDemo(true);setPage("player");}
  function peerTest(){if(!adultPlayback(profileRef.current)||!playbackAvailable)return;setTarget({item:"local-peer-demo",title:"Movirune native transport test"});setSource(null);setDemo(true);setPage("player");}
- function finishPlayback(){setSource(null);if(demo){setTarget(null);setDemo(false);setPage("account");}else setPage("sources");}
+ function finishPlayback(){setSource(null);if(demo){setTarget(null);setDemo(false);setPage("about");}else setPage("sources");}
  function back(){
   if(busy){checkpoint.current?.abort();setBusy(false);return true;}
   if(page==="profiles"&&pinFor){setPinFor(null);setPin("");return true;}
-  if(page==="detail"){setDetail(null);setPage("browse");return true;}
+  if(page==="detail"){leaveDetail();return true;}
   if(page==="sources"){setTarget(null);setPage(sourceBack);return true;}
+  if(page==="about"){setPage("account");return true;}
   if(page==="account"){setPage("browse");return true;}
   if(page==="browse"&&tab!=="discover"){chooseTab("discover");return true;}
   if(page==="browse"){Alert.alert("Exit Movirune TV?","Your current profile will close.",[{text:"Stay",style:"cancel"},{text:"Exit",onPress:()=>BackHandler.exitApp()}]);return true;}
@@ -115,9 +120,11 @@ function TVApp(){
   if(source!==null)return <TVPlayer key={target.item+(demo?"-demo":"-play")} source={source} origin={config.media} target={target} demo={demo} close={finishPlayback} save={save}/>;
  }
 
- if(page==="detail"&&detail)return <View style={styles.root}><Message text={error}/>{busy?<Loading label="Checking playback checkpoint…"/>:null}<Detail client={client} profile={profile} media={detail} onBack={()=>{setDetail(null);setPage("browse");}} onWatch={t=>void watch(t)}/></View>;
+ if(page==="detail"&&detail)return <View style={styles.root}><Message text={error}/>{busy?<Loading label="Checking playback checkpoint…"/>:null}<Detail key={detail.id} client={client} profile={profile} media={detail} onRelated={openRelated} onBack={leaveDetail} onWatch={t=>void watch(t)}/></View>;
  if(page==="sources"&&target)return <View style={styles.root}><Message text={error}/><Sources client={client} profile={profile} target={target} origin={config.media} onBack={()=>{setTarget(null);setPage(sourceBack);}} onPlay={startPlayback}/></View>;
- if(page==="account")return <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{flexGrow:1,paddingHorizontal:l.gutter,paddingVertical:px(18),justifyContent:"center",gap:px(18)}}><Logo/><View style={{flexDirection:"row",alignItems:"center",gap:px(26)}}><View style={{width:"30%",alignItems:"center",gap:px(8)}}><Avatar profile={profile} size={l.avatar}/><Text style={[s.heading,{fontSize:px(26)}]}>{profile.name}</Text><Text style={s.muted}>Movirune TV</Text></View><View style={{flex:1,gap:px(8)}}><Heading title="Your profile" sub="Choose how to continue."/><FocusButton label="Back to catalogue" preferred onPress={()=>setPage("browse")}/><FocusButton label="Change profile" onPress={()=>void switchProfile()}/><FocusButton label="Sign out" onPress={()=>void signOut()}/>{adultPlayback(profile)?<><FocusButton label="Play original local test clip" onPress={localTest}/>{playbackAvailable?<FocusButton label="Test native peer transport" onPress={peerTest}/>:null}</>:null}<Text style={s.muted}>Movirune · Open source · github.com/sidalikharef/movirune · TV development preview. Manage profiles, add-ons and technical settings on desktop.</Text></View></View></ScrollView>;
+ if(page==="account")return <TVProfile profile={profile} back={()=>setPage("browse")} change={()=>void switchProfile()} signOut={()=>Alert.alert("Disconnect from Movirune?","Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void signOut()}])} about={()=>setPage("about")}/>;
+ if(page==="about")return <TVAbout profile={profile} back={()=>setPage("account")} testPlayer={localTest} testPeer={peerTest} nativeAvailable={playbackAvailable}/>;
+
  const selectedCategory:Category=tab==="discover"||tab==="search"||tab==="library"?"all":tab;
  return <View style={styles.root}><View style={[styles.header,{height:l.nav,paddingHorizontal:l.gutter,gap:px(10),paddingVertical:px(4)}]}><Logo compact/>
  <ScrollView horizontal style={{flex:1}} contentContainerStyle={{alignItems:"center",gap:px(3),paddingHorizontal:px(2)}} showsHorizontalScrollIndicator={false}>
