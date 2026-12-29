@@ -23,6 +23,13 @@ import tomllib
 REPO = "sidalikharef/movirune"
 WORKFLOW = f"{REPO}/.github/workflows/release-candidates.yml"
 ROOT = Path(__file__).resolve().parents[1]
+OWNER_GPG_FINGERPRINT = "0F9EF6FD80DAF7CCF8ACBE3148002834C3A88E74"
+OWNER_TAURI_KEY_ID = "4C0AC7282670AA08"
+OWNER_GPG_PUBLIC_SHA256 = "c9366f9170a85c6817c25604a2ace23131a24e3d4d154db1eaab402f454431d1"
+OWNER_TAURI_PUBLIC_SHA256 = "651a857ed2127da088a98da5205bb07ab29f1bd032b6ba18faf9e41d576c17ee"
+PUBLIC_KEYS = ROOT / "docs" / "release" / "keys"
+GPG_PUBLIC_FILE = PUBLIC_KEYS / "movirune-release-public.asc"
+TAURI_PUBLIC_FILE = PUBLIC_KEYS / "movirune-updater-public.key"
 SAFE_ENV = {
     name: value for name, value in os.environ.items()
     if not name.startswith(("TAURI_SIGNING_", "TAURI_PRIVATE_"))
@@ -94,9 +101,11 @@ def main() -> None:
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--gpg-fingerprint", required=True)
+    parser.add_argument("--gpg-fingerprint", default=OWNER_GPG_FINGERPRINT,
+                        help="Must equal the reviewed owner public fingerprint.")
     parser.add_argument("--tauri-key", required=True, type=Path)
-    parser.add_argument("--tauri-public-key", required=True, type=Path)
+    parser.add_argument("--tauri-public-key", default=TAURI_PUBLIC_FILE, type=Path,
+                        help="Optional copy; must equal the checked-in public key.")
     parser.add_argument("--include-arch", action="store_true",
                         help="Include the verified run's Arch package (not attested).")
     args = parser.parse_args()
@@ -106,8 +115,8 @@ def main() -> None:
     require(re.fullmatch(r"[a-f0-9]{40}", sha) is not None, "Use the full commit SHA")
     require(re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version)
             is not None, "Use the numeric installer version, e.g. 0.1.2")
-    require(re.fullmatch(r"[A-F0-9]{40}|[A-F0-9]{64}", fingerprint) is not None,
-            "Use a full GPG fingerprint, not a short key ID")
+    require(fingerprint == OWNER_GPG_FINGERPRINT,
+            "Fingerprint differs from the reviewed owner key; rotate it in a reviewed PR first")
     require(os.name == "posix", "Run locally on the trusted Fedora signing machine")
     key = args.tauri_key.expanduser().absolute()
     public_key = args.tauri_public_key.expanduser().absolute()
@@ -118,10 +127,23 @@ def main() -> None:
     require(not key.is_relative_to(ROOT), "Keep the private key outside the repository")
     require(regular(public_key) and public_key.resolve() != key,
             "Expected the distinct updater public key file")
-    public_key_text = public_key.read_text(encoding="ascii").strip()
+    require(regular(TAURI_PUBLIC_FILE) and regular(GPG_PUBLIC_FILE),
+            "Missing reviewed public verification keys")
+    require(digest(GPG_PUBLIC_FILE) == OWNER_GPG_PUBLIC_SHA256
+            and digest(TAURI_PUBLIC_FILE) == OWNER_TAURI_PUBLIC_SHA256,
+            "Reviewed public key file hash mismatch; rotate keys through a reviewed PR")
+    public_key_text = TAURI_PUBLIC_FILE.read_text(encoding="ascii").strip()
+    require(public_key.read_text(encoding="ascii").strip() == public_key_text,
+            "Updater public key differs from the reviewed owner key")
     decoded_key = base64.b64decode(public_key_text, validate=True)
-    require(decoded_key.startswith(b"untrusted comment: minisign public key")
-            and len(decoded_key.splitlines()) == 2, "Invalid Tauri public key format")
+    lines = decoded_key.splitlines()
+    require(len(lines) == 2 and lines[0] ==
+            f"untrusted comment: minisign public key: {OWNER_TAURI_KEY_ID}".encode("ascii"),
+            "Invalid reviewed Tauri public key format")
+    public_record = base64.b64decode(lines[1], validate=True)
+    require(len(public_record) == 42 and public_record[:2] == b"Ed"
+            and public_record[2:10][::-1].hex().upper() == OWNER_TAURI_KEY_ID,
+            "Invalid reviewed minisign Ed25519 public key record")
     output = args.output.expanduser().absolute()
     require(not output.exists() and not output.is_symlink(),
             "Use a new output directory; never overwrite a published release")
@@ -184,12 +206,21 @@ def main() -> None:
         # Only after every input is checked, unlock the locally held keys.
         require(run(TAURI + ["--version"], capture=True).strip() == "tauri-cli 2.13.1",
                 "Use the reviewed locked Tauri CLI 2.13.1; no implicit tool upgrade")
-        gpg_public = run(["gpg", "--armor", "--export", fingerprint], capture=True)
+        gpg_public = GPG_PUBLIC_FILE.read_text(encoding="ascii")
         require(gpg_public.startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----"),
-                "Owner GPG public key not found")
+                "Reviewed owner GPG public key not found")
+        # Verification trusts only the public key pinned in the repository,
+        # not whatever key happens to be returned by the local signing keyring.
         (assets / "movirune-release-public.asc").write_text(gpg_public, encoding="ascii")
         run(["gpg", "--batch", "--homedir", str(verify_home),
              "--import", str(assets / "movirune-release-public.asc")])
+        listing = run(["gpg", "--batch", "--homedir", str(verify_home),
+                       "--with-colons", "--fingerprint", "--list-keys"], capture=True)
+        records = [line.split(":") for line in listing.splitlines()]
+        fingerprints = [row[9] for row in records if row[0] == "fpr"]
+        require(sum(row[0] == "pub" for row in records) == 1 and fingerprints
+                and fingerprints[0] == OWNER_GPG_FINGERPRINT,
+                "Reviewed OpenPGP verification key fingerprint mismatch")
         (assets / "movirune-updater-public.key").write_text(public_key_text, encoding="ascii")
         minisign_public = stage / "minisign.pub"
         minisign_public.write_bytes(decoded_key)
@@ -228,6 +259,7 @@ def main() -> None:
         source = {
             "repository": REPO, "source_sha": sha, "workflow_run": args.run_id,
             "installer_version": version, "gpg_fingerprint": fingerprint,
+            "tauri_key_id": OWNER_TAURI_KEY_ID,
             "packages": selected,
             "scope": "Detached signatures only. No Authenticode, embedded RPM signature, "
                      "repository metadata signature, updater feed, or publication.",

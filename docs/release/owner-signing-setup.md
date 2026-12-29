@@ -5,6 +5,28 @@ publish a release. Never share private keys, recovery certificates, passwords,
 tokens or secret values in chat, commits, issue bodies, CI logs or release
 assets. The previously published unsigned 0.1.1 remains unchanged.
 
+## Owner public verification keys
+
+Sid generated and supplied these **public-only** keys from his Fedora machine.
+Their reviewed identifiers are pinned in the local signing verifier:
+
+- [Movirune OpenPGP public key](keys/movirune-release-public.asc): RSA4096,
+  UID `Movirune Release <sidalikharef@gmail.com>`, full fingerprint
+  `0F9E F6FD 80DA F7CC F8AC BE31 4800 2834 C3A8 8E74`.
+  File SHA-256: `c9366f9170a85c6817c25604a2ace23131a24e3d4d154db1eaab402f454431d1`.
+- [Movirune Tauri updater public key](keys/movirune-updater-public.key):
+  minisign Ed25519 public-key ID `4C0AC7282670AA08`.
+  File SHA-256: `651a857ed2127da088a98da5205bb07ab29f1bd032b6ba18faf9e41d576c17ee`.
+
+The OpenPGP fingerprint and UID were inspected using an isolated temporary
+GnuPG home; the file contains only public-key, UID and signature packets.
+The Tauri public record was decoded and its Ed25519 key ID checked. Neither
+private key nor passphrase was accessed. These keys establish verification
+configuration, not a signed or published installer. Keep the separately held
+private keys secure. Authenticity ultimately depends on independently
+confirming the owner fingerprints, not trusting a downloaded key by itself.
+Any future key rotation must be reviewed before modifying these pins.
+
 ## What is and is not signed
 
 | Mechanism | What it proves | Limits |
@@ -18,12 +40,14 @@ assets. The previously published unsigned 0.1.1 remains unchanged.
 This procedure creates a signing staging directory, **not** a release, updater
 feed, tag, or installer action. Never replace the existing public assets.
 
-## 1. Generate owner keys on Fedora
+## 1. Owner Fedora keys (already generated)
 
-Run on the trusted Fedora machine, interactively, with a strong distinct
-passphrase for each key. Do not enter passphrases as command-line arguments.
-If a key already exists, use the existing verified key; do not widely rotate
-an updater public key without a planned migration.
+The current keys already exist. Do **not** generate or overwrite them again.
+Confirm the owner fingerprint and private key permissions locally and retain
+an encrypted offline backup. The following generation commands are retained
+only as a future recovery/rotation runbook; key rotation requires separate
+review first. Run interactively on the trusted Fedora machine with strong
+passwords, never as arguments or through shared terminal logs.
 
 ```sh
 # Tools only, not an application build. Use the official Fedora repos.
@@ -42,7 +66,7 @@ gpg --armor --export "$FPR" > "$HOME/.config/movirune/signing/movirune-release-p
 # From the reviewed Movirune checkout, use the locked Tauri CLI already installed.
 # The pinned CLI refuses to overwrite existing keys; never use --force.
 pnpm --filter @movirune/desktop exec tauri --version
-pnpm --filter @movirune/desktop exec tauri signer generate \
+env -u CI pnpm --filter @movirune/desktop exec tauri signer generate \
   --write-keys "$HOME/.config/movirune/signing/tauri-updater.key"
 chmod 600 "$HOME/.config/movirune/signing/tauri-updater.key"
 ```
@@ -66,7 +90,10 @@ The existing Arch job does not attest, so that runtime package requires an
 explicit `--include-arch` choice and its distinct trust status is recorded.
 The debug-symbol package is verified but not signed for normal downloads.
 It uses the locked Tauri CLI 2.13.1 (no implicit installations or upgrades) and
-checks each version-bound sidecar cryptographically with the owner public key.
+checks each version-bound sidecar cryptographically with the pinned owner public
+key. The optional fingerprint and Tauri public-file arguments must exactly match
+the committed owner keys, or it fails before signing. GPG verification imports
+only the reviewed public key into the isolated verification keyring.
 
 After the owner personally chooses a new exact-main candidate, from a clean
 reviewed checkout with the locked dependencies already installed:
@@ -76,13 +103,13 @@ reviewed checkout with the locked dependencies already installed:
 read -r -p "Successful Release candidates run ID: " RUN_ID
 read -r -p "Reviewed full main commit SHA: " RELEASE_SHA
 read -r -p "Numeric installer version: " VERSION
-read -r -p "Full Movirune public GPG fingerprint: " FPR
+FPR=0F9EF6FD80DAF7CCF8ACBE3148002834C3A88E74
 python3 scripts/sign-release-local.py \
   --run-id "$RUN_ID" --source-sha "$RELEASE_SHA" --version "$VERSION" \
   --output "$HOME/Downloads/movirune-signing-$VERSION" \
   --gpg-fingerprint "$FPR" \
   --tauri-key "$HOME/.config/movirune/signing/tauri-updater.key" \
-  --tauri-public-key "$HOME/.config/movirune/signing/tauri-updater.key.pub" \
+  --tauri-public-key docs/release/keys/movirune-updater-public.key \
   --include-arch
 ```
 
@@ -153,7 +180,7 @@ Tauri's private key is distinct from the GPG key and SignPath. Only the
 {
   "plugins": {
     "updater": {
-      "pubkey": "<OWNER_PUBLIC_TAURI_KEY>",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRDMEFDNzI4MjY3MEFBMDgKUldRSXFuQW1LTWNLVEdwcURkd1lBZ2Q5Qll5aG1yU04xUmZzMjBXYXNOWlBSMG4xZlJLT2lFQVoK",
       "requireSignedVersion": true
     }
   }
@@ -161,7 +188,8 @@ Tauri's private key is distinct from the GPG key and SignPath. Only the
 ```
 
 This is an illustrative configuration snippet, **not active configuration**.
-No placeholder is inserted in the actual application. No updater plugin,
+The value above is the reviewed real public key, but it is deliberately not
+inserted into active application configuration. No updater plugin,
 endpoint, `latest.json`, autoinstall permission or download/install control
 is enabled by this PR. Owner must separately approve the real public key,
 review HTTPS-only release metadata, signed version and monotonic upgrades,
