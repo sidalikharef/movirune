@@ -107,7 +107,10 @@ pub fn provider_json(raw: &str) -> io::Result<String> {
         .get(url)
         .header(ACCEPT, "application/json")
         .header(ACCEPT_ENCODING, "identity")
-        .header(USER_AGENT, "Movirune/0.1 (github.com/sidalikharef/movirune)")
+        .header(
+            USER_AGENT,
+            "Movirune/0.1 (github.com/sidalikharef/movirune)",
+        )
         .send()
         .map_err(|error| {
             lookup_failure(if error.is_timeout() {

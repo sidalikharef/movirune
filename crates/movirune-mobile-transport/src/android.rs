@@ -28,8 +28,8 @@ pub extern "system" fn Java_expo_modules_movirunetransport_MoviruneTransportModu
     target: JString,
 ) -> JString<'a> {
     env.with_env(|env| -> std::result::Result<_, Error> {
-        let body = movirune_mpv::provider_json(&target.try_to_string(env)?)
-            .unwrap_or_else(|error| {
+        let body =
+            movirune_mpv::provider_json(&target.try_to_string(env)?).unwrap_or_else(|error| {
                 // Only forward known static reason codes, not URLs or response bodies.
                 let code = error.to_string();
                 if matches!(
