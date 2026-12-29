@@ -1,10 +1,11 @@
-//! Linux account transport. Authentication tokens never enter the webview.
+//! Native desktop account transport. Authentication tokens never enter the webview.
 use reqwest::{Client, Method, Url, redirect::Policy};
 use serde_json::{Value, json};
+use std::time::Duration;
+#[cfg(target_os = "linux")]
 use std::{
     io::Write,
     process::{Command, Stdio},
-    time::Duration,
 };
 use tokio::sync::Mutex;
 
@@ -148,6 +149,7 @@ fn token(v: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+#[cfg(target_os = "linux")]
 // No shell, no secret in argv, no inherited terminal or diagnostic output.
 async fn keyring(host: &str, action: &'static str, secret: Option<String>) -> Result<String> {
     let host = host.to_owned();
@@ -187,6 +189,12 @@ async fn keyring(host: &str, action: &'static str, secret: Option<String>) -> Re
     .await
     .map_err(|_| Failure::new(503))?
 }
+
+#[cfg(windows)]
+#[path = "windows_credentials.rs"]
+mod windows_credentials;
+#[cfg(windows)]
+use windows_credentials::keyring;
 
 async fn send(
     client: &Client,

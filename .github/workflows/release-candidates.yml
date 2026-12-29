@@ -55,6 +55,8 @@ jobs:
       - run: /usr/bin/python3 scripts/brand.py
       - name: Build ${{ matrix.target }}
         run: pnpm --filter @movirune/desktop tauri build --bundles ${{ matrix.target }} --config src-tauri/release.bundle.json
+      - name: Verify native account configuration
+        run: env -u MOVIRUNE_ACCOUNT_ORIGIN -u MOVIRUNE_ALPHA_ACCOUNT_ORIGIN target/release/movirune-desktop --verify-official-account
       - name: Collect artifacts
         shell: bash
         run: |
@@ -98,6 +100,9 @@ jobs:
       - name: Build NSIS and MSI
         shell: bash
         run: pnpm --filter @movirune/desktop tauri build --config src-tauri/release.bundle.json --bundles nsis --bundles msi
+      - name: Verify account configuration in both installer payloads
+        shell: pwsh
+        run: ./scripts/verify-windows-packages.ps1
       - name: Checksums
         shell: bash
         run: |

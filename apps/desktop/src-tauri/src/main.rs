@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use tauri::Manager;
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 mod account;
 #[cfg(target_os = "linux")]
 mod addons;
@@ -204,7 +204,7 @@ mod addons {
 mod guest;
 #[cfg(target_os = "linux")]
 mod surface;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(windows, target_os = "linux")))]
 mod account {
     #[tauri::command]
     pub fn account_origin() -> Result<String, ()> {
@@ -711,6 +711,17 @@ fn playback_probe(window: tauri::WebviewWindow) {
 }
 
 fn main() {
+    // Offline packaging probe. Exercise the same commands as the account screen.
+    #[cfg(any(windows, target_os = "linux"))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--verify-official-account")
+    {
+        let valid = account::account_origin().as_deref()
+            == Ok("https://movirune-server.sidalikharef.cc")
+            && account::account_environment_command() == "alpha";
+        std::process::exit(if valid { 0 } else { 1 });
+    }
     #[cfg(target_os = "linux")]
     unsafe {
         libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
