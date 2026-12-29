@@ -136,6 +136,13 @@ const schema = JSON.stringify([
           try { localStorage.setItem('movirune-motion', paused ? 'paused' : 'playing'); } catch (e) {}
         });
 
+        // Pause when the document is hidden, including Safari background tabs.
+        function updatePageVisibility() {
+          document.documentElement.setAttribute('data-page-hidden', document.hidden ? 'true' : 'false');
+        }
+        document.addEventListener('visibilitychange', updatePageVisibility);
+        updatePageVisibility();
+
         // pause when hero is offscreen to save work
         var hero = document.querySelector('.cine-hero');
         if (hero && 'IntersectionObserver' in window) {

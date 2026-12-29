@@ -11,27 +11,28 @@ export class Client {
  private persistence:Promise<void>=Promise.resolve();
  private persist(fn:()=>Promise<void>){const task=this.persistence.then(fn,fn);this.persistence=task.catch(()=>{});return task;}
  readonly origin:string;
- constructor(origin:string,private readonly store:TokenStore,private readonly transport:typeof fetch=fetch,allowDevHttp=false){this.origin=safeOrigin(origin,allowDevHttp);}
- async request<T>(path:string,method="GET",body?:unknown,authenticated=true,retry=true):Promise<T>{
+ constructor(origin:string,private readonly store:TokenStore,private readonly transport:typeof fetch=fetch,allowDevHttp=false,private readonly device="Android"){this.origin=safeOrigin(origin,allowDevHttp);}
+ async request<T>(path:string,method="GET",body?:unknown,authenticated=true,retry=true,externalSignal?:AbortSignal):Promise<T>{
   if(!path.startsWith("/v1/")||path.startsWith("//"))throw new Error("Invalid API path");
   const before=this.tokens,gen=this.generation;
   if(authenticated&&!before)throw new ApiError(401,"Sign in required");
-  const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),10000);
+  const controller=new AbortController();const cancel=()=>controller.abort();if(externalSignal?.aborted)throw new Error("Request canceled");externalSignal?.addEventListener("abort",cancel,{once:true});const timeout=setTimeout(cancel,10000);
   try{
    const response=await this.transport(this.origin+path,{method,credentials:"omit",redirect:"error",cache:"no-store",signal:controller.signal,headers:{Accept:"application/json",...(body!==undefined?{"Content-Type":"application/json"}:{}),...(authenticated&&before?{Authorization:"Bearer "+before.access}:{})},body:body!==undefined?JSON.stringify(body):undefined});
    if(response.redirected||(response.url&&new URL(response.url).origin!==this.origin))throw new Error("Unexpected API redirect");
+   if(externalSignal?.aborted)throw new Error("Request canceled");
    if(authenticated&&gen!==this.generation)throw new Error("Session changed");
    if(response.status===401&&authenticated&&retry&&before&&!path.endsWith("/unlock")){
     await this.rotate(before,gen);
-    return this.request<T>(path,method,body,true,false);
+    return this.request<T>(path,method,body,true,false,externalSignal);
    }
    if(!response.ok){let code="Request failed ("+response.status+")";try{const error:unknown=await response.json();if(error&&typeof error==="object"&&typeof (error as {error?:unknown}).error==="string")code=(error as {error:string}).error.slice(0,120);}catch{}throw new ApiError(response.status,code);}
    const contentLength=Number(response.headers.get("content-length")||0);if(contentLength>2_000_000)throw new Error("Response exceeds limit");
    const text=await response.text();if(text.length>2_000_000)throw new Error("Response exceeds limit");return JSON.parse(text) as T;
-  }finally{clearTimeout(timeout);}
+  }finally{clearTimeout(timeout);externalSignal?.removeEventListener("abort",cancel);}
  }
  private async storePair(pair:Tokens,gen:number){if(this.generation!==gen)throw new Error("Session changed");await this.persist(async()=>{if(this.generation!==gen)throw new Error('Session changed');if(this.remember)await this.store.set(pair.refresh);});if(this.generation!==gen)throw new Error("Session changed");this.tokens=pair;}
- async login(email:string,password:string,remember:boolean){await this.clear();const gen=this.generation;this.remember=remember;try{await this.storePair(tokenPair(await this.request("/v1/login","POST",{email,password,device:"Android"},false,false)),gen);}catch(e){await this.clear();throw e;}}
+ async login(email:string,password:string,remember:boolean){await this.clear();const gen=this.generation;this.remember=remember;try{await this.storePair(tokenPair(await this.request("/v1/login","POST",{email,password,device:this.device},false,false)),gen);}catch(e){await this.clear();throw e;}}
  async restore(){const refresh=await this.store.get();if(!refresh)return false;const gen=this.generation;this.remember=true;try{await this.storePair(tokenPair(await this.request("/v1/refresh","POST",{refresh},false,false)),gen);return true;}catch{await this.clear();return false;}}
  private rotate(before:Tokens,gen:number){if(this.tokens!==before)return Promise.resolve();this.rotating??=(async()=>{try{await this.storePair(tokenPair(await this.request("/v1/refresh","POST",{refresh:before.refresh},false,false)),gen);}catch(e){if(this.generation===gen)await this.clear();throw e;}})().finally(()=>{this.rotating=undefined;});return this.rotating;}
  async clear(){this.generation++;this.tokens=undefined;this.remember=false;await this.persist(()=>this.store.remove());}
@@ -39,9 +40,24 @@ export class Client {
  async logout(){try{await this.request("/v1/logout","POST",{});}finally{await this.clear();}}
  profiles(){return this.request<Profile[]>("/v1/profiles");}
  unlock(id:string,pin:string){return this.request("/v1/profiles/"+encodeURIComponent(id)+"/unlock","POST",{pin},true,false);}
- createProfile(name:string){return this.request<{id:string}>("/v1/profiles","POST",{name,avatar:"abstract-1"});}
- discovery(profile:string|null,query:Browse){return this.request<Results>(profile?"/v1/profiles/"+encodeURIComponent(profile)+"/discovery":"/v1/public/discovery","POST",query,!!profile);}
- collection(profile:string,kind:"continue"|"history",after=0){return this.request<Page>("/v1/profiles/"+encodeURIComponent(profile)+"/"+kind+"?after="+after);}
+ discovery(profile:string|null,query:Browse,signal?:AbortSignal){return this.request<Results>(profile?"/v1/profiles/"+encodeURIComponent(profile)+"/discovery":"/v1/public/discovery","POST",query,!!profile,true,signal);}
+ addons(profile:string,signal?:AbortSignal){return this.request<unknown>("/v1/profiles/"+encodeURIComponent(profile)+"/community","POST",{action:"list"},true,true,signal);}
+ streams(profile:string,type:"movie"|"series",id:string,signal?:AbortSignal){return this.request<unknown>("/v1/profiles/"+encodeURIComponent(profile)+"/community","POST",{action:"streams",type,id},true,true,signal);}
+ collection(profile:string,kind:"continue"|"history"|"sync",after=0,signal?:AbortSignal){return this.request<Page>("/v1/profiles/"+encodeURIComponent(profile)+"/"+kind+"?after="+after,"GET",undefined,true,true,signal);}
  async entries(profile:string,kind:"continue"|"history"){let cursor=0;const items:Page["entries"]=[];for(let i=0;i<20;i++){const page=await this.collection(profile,kind,cursor);if(!Array.isArray(page.entries)||page.entries.length>50||!Number.isSafeInteger(page.cursor)||page.cursor<cursor)throw new Error("Invalid library response");items.push(...page.entries);if(!page.more)return items;if(page.cursor===cursor)throw new Error("Library cursor stalled");cursor=page.cursor;}throw new Error("Library exceeds this preview's 1,000 entry limit.");}
+ /** Find only the selected checkpoint, including deleted revisions. Incomplete
+  * reads must never be interpreted as a new item at revision zero. */
+ async checkpoint(profile:string,item:string,signal?:AbortSignal){
+  let cursor=0;
+  for(let i=0;i<20;i++){
+   const page=await this.collection(profile,"sync",cursor,signal);
+   if(!Array.isArray(page.entries)||page.entries.length>50||!Number.isSafeInteger(page.cursor)||page.cursor<cursor||(page.more&&page.cursor===cursor))throw new Error("Invalid checkpoint response");
+   const entry=page.entries.find(e=>e.item===item&&e.kind==="progress");
+   if(entry){if(!Number.isSafeInteger(entry.revision)||entry.revision<=0||entry.revision>page.cursor)throw new Error("Invalid checkpoint revision");return entry;}
+   if(!page.more)return null;
+   cursor=page.cursor;
+  }
+  throw new Error("Checkpoint lookup incomplete");
+ }
  sync(profile:string,item:string,base:number,progress:Progress,key:string){return this.request<{revisions:number[]}>("/v1/profiles/"+encodeURIComponent(profile)+"/sync","POST",{changes:[{key,kind:"progress",item,base,...progress}]});}
 }
