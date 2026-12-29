@@ -61,7 +61,7 @@ export function useUpdates(language:string) {
     setOffer(result);setStatus(result?"available":"current");
    }catch(e){
      if(action==="check"||action==="manual")setOffer(null);
-     setStatus(typeof e==="string"&&Object.hasOwn(en,e)?e as keyof typeof en:"failed");
+     setStatus(typeof e==="string"&&Object.prototype.hasOwnProperty.call(en,e)?e as keyof typeof en:"failed");
    }finally{running.current=false}
  },[]);
  useEffect(()=>{
