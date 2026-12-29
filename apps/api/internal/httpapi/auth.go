@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -46,14 +47,60 @@ type pair struct {
 	Refresh string `json:"refresh"`
 }
 
+// Shared account credential policy for direct login and first-party device approval.
+func accountCredentials(email, password string) (string, bool) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	addr, err := mail.ParseAddress(email)
+	return email, err == nil && addr.Address == email && len(email) <= 254 && len(password) >= 12 && len(password) <= 256
+}
+
+func (a *api) prepareAccount(ctx context.Context, email, password string, register bool) (db.PasswordRow, error) {
+	if register {
+		return db.PasswordRow{PasswordHash: derive(password, random(16))}, nil
+	}
+	u, err := db.New(a.pool).Password(ctx, email)
+	if !matches(password, u.PasswordHash) || err != nil {
+		return db.PasswordRow{}, denied
+	}
+	return u, nil
+}
+
+// Account creation/locking and mandatory Kids setup are shared by both entry
+// points. Changes to registration/account policy belong here, not in a TV flow.
+func ensureAccount(ctx context.Context, tx pgx.Tx, u *db.PasswordRow, email string, register bool) error {
+	if register {
+		err := tx.QueryRow(ctx, "INSERT INTO accounts(email,password_hash) VALUES($1,$2) RETURNING id::text", email, u.PasswordHash).Scan(&u.ID)
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == "23505" {
+			return conflict
+		}
+		if err != nil {
+			return err
+		}
+	} else {
+		if err := tx.QueryRow(ctx, "SELECT id::text FROM accounts WHERE id=$1 AND password_hash=$2 FOR UPDATE", u.ID, u.PasswordHash).Scan(&u.ID); err != nil {
+			return denied
+		}
+	}
+	return ensureKidsProfile(ctx, tx, u.ID)
+}
+
+func mintAccountSession(ctx context.Context, tx pgx.Tx, account, device string, p pair) error {
+	var sid string
+	if err := tx.QueryRow(ctx, "INSERT INTO sessions(account_id,device,access_hash) VALUES($1,$2,$3) RETURNING id::text", account, device, hash(p.Access)).Scan(&sid); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "INSERT INTO refresh_tokens(digest,session_id) VALUES($1,$2)", hash(p.Refresh), sid)
+	return err
+}
+
 func (a *api) credentials(r *http.Request, _ db.AuthenticateRow) (any, error) {
 	var b struct{ Email, Password, Device string }
 	if decode(r, &b) != nil {
 		return nil, bad
 	}
-	email := strings.ToLower(strings.TrimSpace(b.Email))
-	addr, err := mail.ParseAddress(email)
-	if err != nil || addr.Address != email || len(email) > 254 || len(b.Password) < 12 || len(b.Password) > 256 || len(b.Device) > 80 {
+	email, valid := accountCredentials(b.Email, b.Password)
+	if !valid || len(b.Device) > 80 {
 		return nil, bad
 	}
 	if !a.admit(r) {
@@ -61,41 +108,17 @@ func (a *api) credentials(r *http.Request, _ db.AuthenticateRow) (any, error) {
 	}
 	defer func() { <-a.slots }()
 	ctx := r.Context()
-	u := db.PasswordRow{}
 	register := r.URL.Path == "/v1/register"
-	if register {
-		u.PasswordHash = derive(b.Password, random(16))
-	} else {
-		u, err = db.New(a.pool).Password(ctx, email)
-		if !matches(b.Password, u.PasswordHash) || err != nil {
-			return nil, denied
-		}
+	u, err := a.prepareAccount(ctx, email, b.Password, register)
+	if err != nil {
+		return nil, err
 	}
 	p := pair{token(), token()}
 	err = pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
-		if register {
-			err := tx.QueryRow(ctx, "INSERT INTO accounts(email,password_hash) VALUES($1,$2) RETURNING id::text", email, u.PasswordHash).Scan(&u.ID)
-			var pg *pgconn.PgError
-			if errors.As(err, &pg) && pg.Code == "23505" {
-				return conflict
-			}
-			if err != nil {
-				return err
-			}
-		} else {
-			if err := tx.QueryRow(ctx, "SELECT id::text FROM accounts WHERE id=$1 AND password_hash=$2 FOR UPDATE", u.ID, u.PasswordHash).Scan(&u.ID); err != nil {
-				return denied
-			}
-		}
-		if err := ensureKidsProfile(ctx, tx, u.ID); err != nil {
+		if err := ensureAccount(ctx, tx, &u, email, register); err != nil {
 			return err
 		}
-		var sid string
-		if err := tx.QueryRow(ctx, "INSERT INTO sessions(account_id,device,access_hash) VALUES($1,$2,$3) RETURNING id::text", u.ID, b.Device, hash(p.Access)).Scan(&sid); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, "INSERT INTO refresh_tokens(digest,session_id) VALUES($1,$2)", hash(p.Refresh), sid)
-		return err
+		return mintAccountSession(ctx, tx, u.ID, b.Device, p)
 	})
 	return p, err
 }
