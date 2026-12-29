@@ -74,11 +74,13 @@ internal object AuthorizedMediaPolicy {
     .retryOnConnectionFailure(false)
     .connectTimeout(12, TimeUnit.SECONDS)
     .readTimeout(25, TimeUnit.SECONDS)
-    .dns(Dns { hostname ->
+    .dns(object : Dns {
+      override fun lookup(hostname: String): List<java.net.InetAddress> {
       if (hostname != target.host) throw UnknownHostException("invalid_media_host")
       val addresses = Dns.SYSTEM.lookup(hostname).filterIsInstance<Inet4Address>()
       if (addresses.isEmpty() || addresses.any { !publicIPv4(it) }) throw UnknownHostException("unapproved_media_address")
-      addresses
+        return addresses
+      }
     })
     .addInterceptor { chain ->
       val request = chain.request()

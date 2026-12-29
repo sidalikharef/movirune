@@ -1,3 +1,43 @@
+# Android TV native playback update
+
+This app now shares the phone's existing native Rust transport and Media3
+view. It resolves only enabled account installations. The same account
+manifest is used; provider configuration and management remain on desktop.
+Account manifests that still declare configuration required cannot be played
+until they are configured. A device-only override is not copied between devices.
+
+Use only media you own or have authorization to access. No media provider,
+credentials, stream links or video catalog are bundled. The separate original
+silent local diagnostic verifies the TV decoder; the native peer diagnostic
+verifies the existing loopback transport independently of third-party streams.
+No external movie or provider has been tested in CI.
+
+## Build native TV APK on Fedora
+
+Check the TV ABI first: `adb shell getprop ro.product.cpu.abilist`. This
+version supports **arm64-v8a and x86_64** only. From a clean repository
+checkout (with Android SDK 37, NDK 27.1.12297006, rustup stable and JDK 21):
+
+```sh
+cd clients/android-tv
+npm ci --legacy-peer-deps
+export ANDROID_HOME="$HOME/Android/Sdk"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006"
+npm run native:android
+EXPO_TV=1 npx expo prebuild --clean --platform android --no-install
+cd android
+printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+EXPO_TV=1 ./gradlew :app:assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+Use the same signing identity as your existing test app. The native
+Rust transport builds in the phone's shared module and is autolinked into the TV.
+A 32-bit TV needs a separately validated ABI expansion; do not install a
+64-bit-only APK on it. No backend rebuild is required for this TV-only change.
+
+## Older setup and compatibility notes
+
 # Movirune Android TV — isolated development preview
 
 Dedicated Android TV / Google TV client for the existing Movirune account service. The phone Expo app, desktop, and VIDAA clients are unchanged. The root pnpm workspace is unchanged; use this independent npm lock and SDK-matched React Native TV fork.
