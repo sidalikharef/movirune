@@ -5,7 +5,7 @@ import type {Client} from "./shared/api";
 import {art,mediaIdentity,isProgress,type Profile,type Media,type Chapter,type PlaybackTarget,type Entry} from "./shared/contracts";
 import {catalogueRequests,combinePages,appendUnique,categories,type Category} from "./shared/browse";
 import {initialSeason,episodeGroups} from "./shared/episodes";
-import {adultPlayback,visibleMedia,privateLabel,authorizedTVSources,configuredProviders,targetQuery,canPlayTVSource,savedTarget,tvFocus} from "./tv-policy";
+import {adultPlayback,visibleMedia,privateLabel,loadTVSourceCatalog,canPlayTVSource,type TVSourceCatalog,savedTarget,tvFocus} from "./tv-policy";
 import type {MobileSource} from "./shared/sources";
 import {FocusButton,Field,Heading,Loading,Message,color,s,useTVLayout,usePx} from "./TVUI";
 
@@ -125,23 +125,29 @@ export function Library({client,profile,onWatch}:{onWatch:(target:PlaybackTarget
  </ScrollView>;
 }
 export function Sources({client,profile,target,origin,onBack,onPlay}:{target:PlaybackTarget;origin:string;onBack:()=>void;onPlay:(url:string)=>void}&ScreenProps){
- const [providers,setProviders]=useState<ReturnType<typeof configuredProviders>>([]),[sources,setSources]=useState<MobileSource[]>([]),[busy,setBusy]=useState(true),[error,setError]=useState(""),[retry,setRetry]=useState(0);
- useEffect(()=>{const controller=new AbortController();setBusy(true);setError("");setSources([]);setProviders([]);if(!adultPlayback(profile)){setBusy(false);return;}
-  void (async()=>{const raw=await client.addons(profile.id,controller.signal);if(controller.signal.aborted)return;const installed=configuredProviders(raw,profile);setProviders(installed);if(!installed.length||!origin)return;const query=targetQuery(target);if(!query)throw Error("Choose an actual movie or released episode.");let available:MobileSource[]=[];
-   for(const id of query.ids){const rows=await client.streams(profile.id,query.type,id,controller.signal);if(controller.signal.aborted)return;const parsed=authorizedTVSources(rows,origin,profile);if(parsed.some(s=>s.url)){available=parsed;break;}if(parsed.length&&!available.length)available=parsed;}
-   if(!controller.signal.aborted)setSources(available);
-  })().catch(()=>{if(!controller.signal.aborted)setError("Configured sources unavailable. Check your account on desktop.");}).finally(()=>{if(!controller.signal.aborted)setBusy(false);});
+ const [catalog,setCatalog]=useState<TVSourceCatalog|null>(null),[busy,setBusy]=useState(true),[error,setError]=useState(""),[retry,setRetry]=useState(0);
+ const l=useTVLayout(),px=usePx();
+ useEffect(()=>{const controller=new AbortController();setBusy(true);setError("");setCatalog(null);
+  void loadTVSourceCatalog(client,profile,target,origin,controller.signal).then(result=>{if(!controller.signal.aborted)setCatalog(result);})
+   .catch(()=>{if(!controller.signal.aborted)setError("Configured sources could not be checked.");})
+   .finally(()=>{if(!controller.signal.aborted)setBusy(false);});
   return()=>controller.abort();
  },[client,profile.id,profile.system_kind,profile.max_age,target.item,target.imdb,origin,retry]);
- const usable=sources.filter(s=>!!s.url);
+ const providers=catalog?.providers??[],sources=catalog?.sources??[],usable=sources.filter(row=>!!row.url);
+ const blocked=sources.filter(row=>!row.url);
  function select(row:MobileSource){if(!row.url||!adultPlayback(profile)||!origin)return;const url=row.url;Alert.alert("Authorized media only","Play only a file that you own or have permission to view from the operator-configured media origin.",[{text:"Cancel",style:"cancel"},{text:"Play authorized file",onPress:()=>{try{onPlay(canPlayTVSource(url,origin,profile,true));}catch{setError("Source is not authorized for this TV client.");}}}]);}
- return <ScrollView contentContainerStyle={shell.body}><FocusButton label="‹ Title" onPress={onBack} preferred/><Heading title="Watch Now" sub={target.title}/><Text style={s.muted}>Your profile’s enabled providers. Technical and add-on configuration stays on desktop.</Text>
- <View style={shell.row}>{providers.map((p,i)=><View key={p.name+"-"+i} style={{backgroundColor:color.panel2,padding:10,borderRadius:8}}><Text style={s.action}>{p.name}</Text>{p.desktopConfigRequired||p.desktopOnlyPlatform?<Text style={shell.muted}>Desktop configuration / compatibility</Text>:null}</View>)}</View>
- <Message text={error}/>{busy?<Loading label="Checking authorized sources…"/>:null}
- {!origin?<Text style={s.muted}>No operator-owned TV media origin configured. External source playback is unavailable. The original local player test is in your profile menu.</Text>:null}
- {usable.map(row=><FocusButton key={row.key} label={privateLabel(row.name,"Authorized source")+" · "+row.provider} onPress={()=>select(row)}/>)}
- {sources.filter(row=>!row.url).map(row=><View style={shell.section} key={row.key}><Text style={s.action}>{row.name}</Text><Text style={s.muted}>{row.reason||"Desktop-only source."}</Text></View>)}
- {!busy&&!usable.length&&origin?<Text style={s.muted}>No compatible, authorized direct HTTPS MP4 source. Unsupported formats, torrents and external hosts remain desktop-only.</Text>:null}
- {error?<FocusButton label="Retry configured sources" onPress={()=>setRetry(n=>n+1)}/>:null}
+ const message=catalog?.state==="restricted"?"Playback is restricted for this profile.":catalog?.state==="no-providers"?"No enabled providers are configured for this profile.":catalog?.state==="no-results"?"Enabled providers returned no direct files or source information for this title.":catalog?.state==="unavailable"?"Source discovery was unavailable. Retry; this does not mean the title has no sources.":catalog?.state==="partially-unavailable"?"Some provider lookups failed. Available results are shown below.":null;
+ return <ScrollView contentContainerStyle={[shell.body,{paddingHorizontal:l.gutter,paddingVertical:px(12),gap:px(12)}]}><View style={shell.row}><FocusButton label="‹ Title" onPress={onBack} preferred={!usable.length}/></View><Heading title="Watch Now" sub={target.title}/>
+ <Text style={s.muted}>Enabled providers on this profile</Text>
+ <View style={shell.row}>{providers.map((p,i)=><View key={p.name+"-"+i} style={{backgroundColor:color.panel2,padding:px(8),borderRadius:px(7)}}><Text style={[s.action,{fontSize:px(14)}]}>{p.name}</Text>{p.desktopConfigRequired||p.desktopOnlyPlatform?<Text style={shell.muted}>Desktop configuration / compatibility</Text>:null}</View>)}</View>
+ <Message text={error}/>{busy?<Loading label="Checking configured provider results…"/>:null}
+ {message?<Text style={s.muted}>{message}</Text>:null}
+ {!origin?<Text style={s.muted}>No operator-owned TV media origin configured. Discovered results are shown, but the TV cannot play external files. The original local player test remains in the profile menu.</Text>:null}
+ {usable.length?<Heading title="Playable on this TV"/>:null}
+ {usable.map((row,i)=><FocusButton key={row.key} preferred={i===0} label={privateLabel(row.name,"Authorized source")+" · "+row.provider} onPress={()=>select(row)} style={{alignSelf:"flex-start",maxWidth:"100%"}}/>)}
+ {blocked.length?<Heading title="Other provider results"/>:null}
+ {blocked.map(row=><View style={shell.section} key={row.key}><Text numberOfLines={2} style={[s.action,{fontSize:px(16)}]}>{row.name} · {row.provider}</Text><Text style={s.muted}>{row.reason||"Desktop-only source."}</Text></View>)}
+ {!busy&&!usable.length&&origin&&sources.length>0?<Text style={s.muted}>No compatible, authorized direct HTTPS MP4 source. Unsupported formats, torrents and external hosts remain desktop-only.</Text>:null}
+ {error||catalog?.state==="unavailable"||catalog?.state==="partially-unavailable"?<FocusButton label="Retry configured sources" onPress={()=>setRetry(n=>n+1)} style={{alignSelf:"flex-start"}}/>:null}
  </ScrollView>;
 }
