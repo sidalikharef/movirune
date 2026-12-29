@@ -165,6 +165,11 @@ func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Ha
 	route("POST /v1/register", false, a.credentials)
 	route("POST /v1/login", false, a.credentials)
 	route("POST /v1/refresh", false, a.refresh)
+	route("POST /v1/device/start", false, a.startDevice)
+	route("POST /v1/device/poll", false, a.pollDevice)
+	route("POST /v1/device/cancel", false, a.cancelDevice)
+	mux.HandleFunc("GET /device", a.phoneDevice)
+	mux.HandleFunc("POST /device", a.phoneDevice)
 	route("GET /v1/me", true, func(_ *http.Request, u db.AuthenticateRow) (any, error) { return u, nil })
 	route("POST /v1/logout", true, a.revoke)
 	route("PUT /v1/password", true, a.changePassword)
@@ -208,7 +213,7 @@ func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Ha
 		}()
 		if origin := r.Header.Get("Origin"); origin != "" {
 			h.Add("Vary", "Origin")
-			if origin == "null" || origin == "*" || !slices.Contains(origins, origin) {
+			if origin == "null" || origin == "*" || (!slices.Contains(origins, origin) && !(r.URL.Path == "/device" && origin == deviceOrigin)) {
 				fail(w, failure{403, "origin_denied"})
 				return
 			}
