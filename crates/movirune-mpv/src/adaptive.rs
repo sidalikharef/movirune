@@ -739,6 +739,25 @@ fn serve_path(
     }
     Ok(())
 }
+pub(super) fn probe(raw: &str) -> io::Result<(Url, Option<&'static str>)> {
+    let (response, url) = send_follow(
+        raw,
+        &RequestOptions {
+            range: Some("bytes=0-4095".into()),
+        },
+    )?;
+    let mime = content_type(&response);
+    let path = url.path().to_ascii_lowercase();
+    let kind = if mime.contains("mpegurl") || path.ends_with(".m3u8") || path.ends_with(".m3u") {
+        Some("hls")
+    } else if mime.contains("dash+xml") || path.ends_with(".mpd") {
+        Some("dash")
+    } else {
+        None
+    };
+    Ok((url, kind))
+}
+
 pub(super) fn open(raw: &str) -> io::Result<(String, Arc<AtomicBool>, &'static str)> {
     let (url, _) = validate(raw)?;
     let path = url.path().to_ascii_lowercase();
@@ -749,6 +768,13 @@ pub(super) fn open(raw: &str) -> io::Result<(String, Arc<AtomicBool>, &'static s
     } else {
         return Err(invalid("adaptive extension"));
     };
+    open_kind(url, kind)
+}
+pub(super) fn open_kind(
+    url: Url,
+    kind: &'static str,
+) -> io::Result<(String, Arc<AtomicBool>, &'static str)> {
+    let raw = url.as_str();
     // Verify the top manifest is reachable and valid before launching mpv.
     let options = RequestOptions { range: None };
     let (response, _) = send_follow(raw, &options)?;

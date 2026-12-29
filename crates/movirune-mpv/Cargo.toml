@@ -4,9 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 url = "2.5"
 reqwest = { version = "0.13", features = ["blocking"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true
