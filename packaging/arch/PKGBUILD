@@ -22,6 +22,7 @@ build() {
   pnpm --filter @movirune/desktop build
   export MOVIRUNE_ALPHA_ACCOUNT_ORIGIN="${MOVIRUNE_ALPHA_ACCOUNT_ORIGIN:-https://movirune-server.sidalikharef.cc}"
   cargo build --locked --release -p movirune-desktop --features custom-protocol
+  env -u MOVIRUNE_ACCOUNT_ORIGIN -u MOVIRUNE_ALPHA_ACCOUNT_ORIGIN target/release/movirune-desktop --verify-official-account
 }
 
 package() {
