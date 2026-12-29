@@ -12,7 +12,9 @@ permissions:
   attestations: write
   id-token: write
 jobs:
-  nsis:
+  installers:
+    env:
+      MOVIRUNE_ALPHA_ACCOUNT_ORIGIN: https://movirune-server.sidalikharef.cc
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -26,24 +28,30 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: rustup update stable
       - run: rustup default stable
-      - run: pnpm --filter @movirune/desktop tauri build --bundles nsis --config src-tauri/alpha.windows.json
+      - run: pnpm --filter @movirune/desktop tauri build --config src-tauri/release.bundle.json --bundles nsis --bundles msi
+      - name: Verify account configuration in both installer payloads
+        shell: pwsh
+        run: ./scripts/verify-windows-packages.ps1
       - name: Checksums
         shell: bash
         run: |
-          cd target/release/bundle/nsis
-          sha256sum *.exe > SHA256SUMS
+          set -euo pipefail
+          mkdir -p dist/release
+          cp target/release/bundle/nsis/*.exe target/release/bundle/msi/*.msi dist/release/
+          cd dist/release
+          sha256sum *.exe *.msi > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          node -e 'const fs=require("fs"); const assets=fs.readdirSync(".").filter(f=>/\.(exe|msi)$/i.test(f)).map(filename=>({platform:"Windows",label:filename.endsWith(".exe")?"Download Windows EXE":"Download Windows MSI",filename,sha256:require("crypto").createHash("sha256").update(fs.readFileSync(filename)).digest("hex")})); fs.writeFileSync("website-candidate.json",JSON.stringify({sourceSha:process.env.GITHUB_SHA,buildUrl:process.env.GITHUB_SERVER_URL+"/"+process.env.GITHUB_REPOSITORY+"/actions/runs/"+process.env.GITHUB_RUN_ID,assets},null,2))'
       - name: Attest unsigned build provenance
         if: github.event_name != 'pull_request'
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
-            target/release/bundle/nsis/*.exe
-            target/release/bundle/nsis/SHA256SUMS
+            dist/release/*
       - uses: actions/upload-artifact@v4
         with:
           name: movirune-windows-unsigned-${{ github.sha }}
           path: |
-            target/release/bundle/nsis/*.exe
-            target/release/bundle/nsis/SHA256SUMS
+            dist/release/*
           if-no-files-found: error
           retention-days: 7

@@ -3053,11 +3053,11 @@ dependencies = [
 
 [[package]]
 name = "movirune-addons"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "movirune-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -3065,7 +3065,7 @@ dependencies = [
 
 [[package]]
 name = "movirune-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flate2",
  "gdkx11",
@@ -3086,15 +3086,16 @@ dependencies = [
  "tokio",
  "tokio-util",
  "webkit2gtk",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "movirune-discovery"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "movirune-media"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "movirune-core",
  "serde",
@@ -3105,11 +3106,27 @@ dependencies = [
 
 [[package]]
 name = "movirune-metadata"
-version = "0.1.0"
+version = "0.1.1"
+
+[[package]]
+name = "movirune-mobile-transport"
+version = "0.1.1"
+dependencies = [
+ "futures-util",
+ "getrandom 0.3.4",
+ "jni 0.22.4",
+ "librqbit",
+ "movirune-mpv",
+ "rustls-platform-verifier",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "url",
+]
 
 [[package]]
 name = "movirune-mpv"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "reqwest",
@@ -3120,33 +3137,33 @@ dependencies = [
 
 [[package]]
 name = "movirune-player"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "movirune-core",
 ]
 
 [[package]]
 name = "movirune-server"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "movirune-storage"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "movirune-streaming"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "movirune-core",
 ]
 
 [[package]]
 name = "movirune-subtitles"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "movirune-transcoder"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "moxcms"
@@ -5364,9 +5381,9 @@ dependencies = [
 
 [[package]]
 name = "tiny_http"
-version = "0.12.0"
+version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "389915df6413a2e74fb181895f933386023c71110878cd0825588928e64cdc82"
+checksum = "22826deb6e42ee87fd85d2a0a786edcfe5038beadc483f9ad4b5c51dba37e215"
 dependencies = [
  "ascii",
  "chunked_transfer",

@@ -20,7 +20,7 @@ const MAX_HEADER: usize = 8192;
 fn invalid(_: impl std::fmt::Debug) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "restricted media unavailable")
 }
-pub(super) fn public(ip: IpAddr) -> bool {
+pub fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => !matches!(
             ip.octets(),
@@ -79,6 +79,34 @@ fn builder() -> ClientBuilder {
         .timeout(Duration::from_secs(8))
         .connect_timeout(Duration::from_secs(4))
 }
+/// Fetch declarative add-on JSON without cookies, account headers or redirects.
+/// A configuration embedded in a path or query must stay on the chosen host.
+pub fn provider_json(raw: &str) -> io::Result<String> {
+    let (url, ips) = pinned(raw)?;
+    let response = builder()
+        .resolve_to_addrs(url.host_str().ok_or_else(|| invalid(()))?, &ips)
+        .build()
+        .map_err(invalid)?
+        .get(url)
+        .header(ACCEPT, "application/json")
+        .header(ACCEPT_ENCODING, "identity")
+        .send()
+        .map_err(invalid)?;
+    if !response.status().is_success() || response.headers().contains_key(CONTENT_ENCODING) {
+        return Err(invalid(()));
+    }
+    const MAX_JSON: u64 = 512 * 1024;
+    let mut data = String::new();
+    response
+        .take(MAX_JSON + 1)
+        .read_to_string(&mut data)
+        .map_err(invalid)?;
+    if data.len() > MAX_JSON as usize {
+        return Err(invalid(()));
+    }
+    Ok(data)
+}
+
 fn number(value: &str) -> Option<u64> {
     if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
@@ -290,7 +318,7 @@ impl Drop for ConnectionGuard {
         self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
-pub(super) struct Stream {
+pub struct Stream {
     stop: Arc<AtomicBool>,
     pub address: String,
     pub ext: &'static str,
@@ -396,6 +424,22 @@ fn serve_live_connection(
 }
 
 impl Stream {
+    /// Resolve signed redirects and extensionless provider endpoints before
+    /// selecting Media3's source type. Never fall back to a raw network URL.
+    pub fn for_player(raw: &str) -> io::Result<Self> {
+        let (url, adaptive) = crate::adaptive::probe(raw)?;
+        if let Some(kind) = adaptive {
+            let (address, stop, ext) = crate::adaptive::open_kind(url, kind)?;
+            return Ok(Self { stop, address, ext });
+        }
+        let (url, ips) = pinned(url.as_str())?;
+        let client = builder()
+            .resolve_to_addrs(url.host_str().ok_or_else(|| invalid(()))?, &ips)
+            .build()
+            .map_err(invalid)?;
+        Self::start(client, url)
+    }
+    #[cfg(target_os = "linux")]
     pub(super) fn trusted(address: String, ext: &'static str) -> Self {
         Self {
             stop: Arc::new(AtomicBool::new(false)),
@@ -545,6 +589,7 @@ impl Stream {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn subtitle_url(raw: &str) -> io::Result<Url> {
     if raw.len() > 16384 || raw.contains('\\') || raw.chars().any(char::is_control) {
         return Err(invalid(()));
@@ -563,6 +608,7 @@ fn subtitle_url(raw: &str) -> io::Result<Url> {
 
 /// Fetch a user-selected subtitle over pinned public HTTPS. Redirects, private
 /// destinations, credentials, compression and bodies over 1 MiB are rejected.
+#[cfg(target_os = "linux")]
 pub(super) fn subtitle(raw: &str) -> io::Result<String> {
     let (url, ips) = pinned(raw)?;
     let client = builder()
@@ -572,6 +618,7 @@ pub(super) fn subtitle(raw: &str) -> io::Result<String> {
     subtitle_with(client, raw)
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn subtitle_with(client: Client, raw: &str) -> io::Result<String> {
     const LIMIT: u64 = 1024 * 1024;
     let url = subtitle_url(raw)?;
@@ -657,13 +704,13 @@ pub fn media_ext(body: &[u8]) -> io::Result<&'static str> {
     if body.len() >= 12 && &body[0..4] == b"RIFF" && &body[8..12] == b"AVI " {
         return Ok("avi");
     }
-    if body.len() >= 188 && body[0] == 0x47 && body[188] == 0x47 {
+    if body.len() > 188 && body[0] == 0x47 && body[188] == 0x47 {
         return Ok("ts");
     }
     Err(invalid("unsupported media container"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

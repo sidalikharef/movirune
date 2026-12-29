@@ -1,0 +1,5 @@
+android/src/main/jniLibs/
+ios/MovirunePeerCore.xcframework/
+android/libs/verifier.jar
+android/build/
+android/.cxx/
