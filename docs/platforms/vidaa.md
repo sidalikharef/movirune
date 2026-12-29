@@ -2,8 +2,8 @@
 
 Movirune's existing lightweight Preact TV shell now has a signed-in TV
 experience: profile selection, PIN unlock, trending movie/series catalogue,
-search, details, seasons/episodes, and a restricted direct-video watch screen.
-It is not a VIDAA store-certified app. Login is memory-only and requires an
+search, an anime category, details, seasons/episodes, favorites, watchlist and watch history synchronized through the existing profile sync API, and a restricted direct-video watch screen. The TV keeps the most recent 12 compatible titles in each library section and uses desktop-compatible episode progress keys. It does not expose provider administration. Watch progress is saved periodically and on pause/stop/end when the profile library has been loaded; a failed sync refreshes recorded revisions instead of forcing a write over another device. Audio mute, seek, restart and saved autoplay/source sorting are supported; actual codec and remote key compatibility must be verified on hardware.
+It is not a VIDAA store-certified app. Library state, profiles and tokens are cleared when switching accounts; sign-in is required again after a TV restart. Login is memory-only and requires an
 existing Movirune account. Create accounts/profiles and manage providers on a
 supported desktop client. TV restart intentionally signs out.
 

@@ -12,6 +12,8 @@ try {
   const errors = [],
     requests = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  const entries = new Map();
+  let revision = 0;
   const movie = {
     id: "tmdb:movie:101",
     Name: "Fixture movie",
@@ -74,6 +76,31 @@ try {
           ],
         });
       if (path.endsWith("/unlock")) return route.fulfill({ headers, json: {} });
+      if (path.endsWith("/sync")) {
+        const profile = path.split("/")[3];
+        if (method === "GET") {
+          const own = Array.from(entries.values()).filter(
+            (e) => e.profile === profile,
+          );
+          return route.fulfill({
+            headers,
+            json: { entries: own, cursor: revision, more: false },
+          });
+        }
+        assert.equal(method, "POST");
+        const change = body.changes[0];
+        const key = profile + "|" + change.kind + "|" + change.item;
+        assert.equal(change.base, entries.get(key)?.revision || 0);
+        entries.set(key, {
+          profile,
+          kind: change.kind,
+          item: change.item,
+          value: change.delete ? null : true,
+          revision: ++revision,
+          updated: "2026-01-01",
+        });
+        return route.fulfill({ headers, json: { revisions: [revision] } });
+      }
       if (path.endsWith("/discovery")) {
         const result =
           body.kind === "movie"
@@ -125,6 +152,10 @@ try {
   await page.getByRole("button", { name: "View details" }).focus();
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Watch options" }).waitFor();
+  await page.getByRole("button", { name: "Add favorite" }).click();
+  await page.getByRole("button", { name: "Remove favorite" }).waitFor();
+  await page.getByRole("button", { name: "Add to watchlist" }).click();
+  await page.getByRole("button", { name: "Remove from watchlist" }).waitFor();
   await page.waitForFunction(
     () => !document.querySelector("[data-tv=watch]")?.disabled,
   );
@@ -136,6 +167,19 @@ try {
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(":focus").getAttribute("data-tv"), "hero");
+  await page.getByRole("button", { name: "My library" }).click();
+  await page.getByRole("button", { name: /Fixture movie/ }).waitFor();
+  await page.getByRole("button", { name: "Watchlist", exact: true }).click();
+  await page.getByRole("button", { name: /Fixture movie/ }).waitFor();
+  await page
+    .getByRole("button", { name: "Watch history", exact: true })
+    .click();
+  await page.getByText("No supported titles in this section.").waitFor();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("button", { name: "Anime", exact: true }).click();
+  await page
+    .getByRole("heading", { name: "Trending anime", exact: true })
+    .waitFor();
   await page.getByRole("button", { name: "Series", exact: true }).click();
   await page
     .getByRole("heading", { name: "Fixture series", exact: true })
@@ -171,6 +215,23 @@ try {
     ),
   );
   assert(requests.some((r) => r.body?.season === 1));
+  assert(
+    requests.some(
+      (r) =>
+        r.body?.feed === "filter" &&
+        r.body.genre === 16 &&
+        r.body.originalLanguage === "ja",
+    ),
+  );
+  assert.equal(
+    Array.from(entries.values()).filter((e) => e.profile === "profile-one")
+      .length,
+    2,
+  );
+  assert.equal(
+    Array.from(entries.values()).filter((e) => e.profile === "kids").length,
+    0,
+  );
   assert(!requests.some((r) => r.path.endsWith("/community")));
   assert.deepEqual(errors, []);
   console.log(

@@ -42,3 +42,49 @@ test("VIDAA requires an explicitly configured exact HTTPS MP4 origin", () => {
     undefined,
   );
 });
+
+import {
+  mediaIdentity,
+  watchIdentity,
+  progressValue,
+  nextChange,
+  entryKey,
+} from "../apps/vidaa/src/library";
+test("TV library uses the same profile revision and episode identity as desktop", () => {
+  assert.deepEqual(mediaIdentity("tmdb:tv:12:s2:e4"), {
+    parent: "tmdb:tv:12",
+    kind: "tv",
+    id: 12,
+    season: 2,
+    episode: 4,
+  });
+  assert.equal(mediaIdentity("https://example.invalid/video"), undefined);
+  assert.equal(
+    watchIdentity("tmdb:tv:12", { Season: 2, Number: 4 }),
+    "tmdb:tv:12:s2:e4",
+  );
+  assert.deepEqual(progressValue(12.9, 90.7, false, "tmdb:tv:12"), {
+    position: 12,
+    duration: 90,
+    completed: false,
+    series: "tmdb:tv:12",
+  });
+  assert.equal(progressValue(10, Infinity, false), undefined);
+  const entries = new Map([
+    [
+      entryKey("favorite", "tmdb:movie:1"),
+      {
+        item: "tmdb:movie:1",
+        kind: "favorite" as const,
+        value: null,
+        revision: 7,
+        updated: "2026-01-01",
+      },
+    ],
+  ]);
+  assert.equal(
+    nextChange(entries, { kind: "favorite", item: "tmdb:movie:1" }, "fixture")
+      .base,
+    7,
+  );
+});
