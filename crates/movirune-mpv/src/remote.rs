@@ -1004,7 +1004,15 @@ mod tests {
                 || false,
             )
         };
-        for bad in ["redirect", "playlist", "malformed", "ignored", "oversize", "bad", "changed"] {
+        for bad in [
+            "redirect",
+            "playlist",
+            "malformed",
+            "ignored",
+            "oversize",
+            "bad",
+            "changed",
+        ] {
             assert!(open(bad).is_err(), "{bad}");
         }
         assert!(
@@ -1035,7 +1043,10 @@ mod tests {
                 response.headers()[CONTENT_RANGE],
                 format!("bytes {begin}-{end}/{length}")
             );
-            assert_eq!(response.bytes().unwrap().as_ref(), &bytes[begin as usize..=end as usize]);
+            assert_eq!(
+                response.bytes().unwrap().as_ref(),
+                &bytes[begin as usize..=end as usize]
+            );
         }
         let address = stream.address.clone();
         drop(stream);

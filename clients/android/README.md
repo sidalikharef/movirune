@@ -287,8 +287,10 @@ SecureStore and can be removed there. Desktop vault credentials never sync.
 Select only authorized sources. BitTorrent additionally requires permission
 to share pieces and explicit confirmation each session.
 
-Expo Go and the iOS preview retain the account resolver's limited direct
-MP4 path. Watch Now now reports the runtime's actual resolver capability
+Expo Go and iOS builds without the native MP4 capability retain the account
+resolver's limited direct MP4 path. A linked iOS verified MP4 preview can
+resolve enabled compatible adult-profile sources and open authorized,
+self-contained progressive H.264 MP4 in its native AVFoundation player. Watch Now now reports the runtime's actual resolver capability
 separately from its local player test. A provider badge means enabled in the
 account, not supported by this device. An empty normalized stream response
 does not establish that the original provider had no results: unsupported
@@ -299,9 +301,11 @@ HTTPS MP4 on the operator's trusted media host. If not explicitly set,
 `EXPO_PUBLIC_MOVIRUNE_MEDIA_ORIGIN` defaults to the account host. A different
 trusted host requires rebuilding the preview, not disabling validation.
 The Android standalone player validates media and nested requests in Rust.
-A linked iOS peer module currently provides only the on-device original
-silent-sample diagnostic, not a real-title provider playback bridge. Expo
-Go cannot load that module. See the [native transport boundary and iOS
+The iOS native path validates stable HTTPS ranges and MP4 structure in
+Rust; Swift decodes via a bounded private resource loader. iOS peer playback,
+adaptive streams and DRM remain unsupported. The Android native peer diagnostic is separate and cannot record account
+progress; iOS retains the original direct silent-file test, excluding the
+incompatible native peer engine. Expo Go cannot load the native module. See the [native transport boundary and iOS
 acceptance plan](modules/movirune-transport/README.md#ios-real-title-https-acceptance-plan).
 
 Live TV is a dedicated view but currently has no channel sync: desktop live

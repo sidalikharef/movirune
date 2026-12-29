@@ -198,7 +198,17 @@ pub(super) fn validate(
                 if brands.len() as u64 != size
                     || !matches!(
                         brands.get(..4),
-                        Some(b"isom" | b"iso2" | b"iso4" | b"iso5" | b"iso6" | b"mp41" | b"mp42" | b"avc1" | b"M4V ")
+                        Some(
+                            b"isom"
+                                | b"iso2"
+                                | b"iso4"
+                                | b"iso5"
+                                | b"iso6"
+                                | b"mp41"
+                                | b"mp42"
+                                | b"avc1"
+                                | b"M4V "
+                        )
                     )
                 {
                     return Err(invalid());
@@ -235,9 +245,7 @@ mod tests {
         validate(data.len() as u64, |offset, length| {
             let start = offset as usize;
             let end = start + length as usize;
-            data.get(start..end)
-                .map(<[u8]>::to_vec)
-                .ok_or_else(invalid)
+            data.get(start..end).map(<[u8]>::to_vec).ok_or_else(invalid)
         })
     }
 

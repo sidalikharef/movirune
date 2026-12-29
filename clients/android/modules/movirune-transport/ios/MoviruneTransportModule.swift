@@ -63,7 +63,6 @@ public class MoviruneTransportModule: Module {
         forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil
       ) { _ in
         IOSMediaLease.shared.stop()
-        DispatchQueue.global(qos: .utility).async { movirune_peer_stop() }
       }
     }
 
@@ -80,7 +79,6 @@ public class MoviruneTransportModule: Module {
       let lease = IOSMediaLease.shared
       let ticket = lease.begin()
       guard ticket != 0 else { return "session" }
-      movirune_peer_stop()
       var length: UInt64 = 0
       guard let response = target.withCString({ movirune_ios_open(ticket, $0, &length) }) else {
         lease.stop(ticket: ticket)
@@ -97,21 +95,10 @@ public class MoviruneTransportModule: Module {
 
     Function("stopPlayback") { IOSMediaLease.shared.stop() }
 
-    AsyncFunction("startDiagnostic") { () -> String in
-      IOSMediaLease.shared.stop()
-      guard let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { throw PeerError() }
-      let path = cache.appendingPathComponent("movirune-peer", isDirectory: true)
-      try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
-      guard let value = path.path.withCString({ movirune_peer_start($0) }) else { throw PeerError() }
-      defer { movirune_peer_free(value) }
-      return String(cString: value)
-    }
-    AsyncFunction("stopDiagnostic") { movirune_peer_stop() }
     OnDestroy {
       if let token = self.backgroundObserver { NotificationCenter.default.removeObserver(token) }
       self.backgroundObserver = nil
       IOSMediaLease.shared.stop()
-      DispatchQueue.global(qos: .utility).async { movirune_peer_stop() }
     }
 
     View(IOSProviderPlayer.self) {

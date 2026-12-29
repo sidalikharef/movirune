@@ -5,9 +5,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-char *movirune_peer_start(const char *cache);
-void movirune_peer_stop(void);
-void movirune_peer_free(char *value);
 uint64_t movirune_ios_begin(void);
 void movirune_ios_cancel(uint64_t ticket);
 char *movirune_ios_open(uint64_t ticket, const char *target, uint64_t *length);

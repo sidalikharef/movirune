@@ -47,13 +47,15 @@ jobs:
             x86_64) target=x86_64-apple-ios ;;
             *) exit 1 ;;
           esac
+          export IPHONEOS_DEPLOYMENT_TARGET=16.4
           rustup target add "$target"
           cargo build --locked --release -p movirune-mobile-transport --target "$target"
           module=clients/android/modules/movirune-transport/ios
-          xcodebuild -create-xcframework -library "target/$target/release/libmovirune_mobile_transport.a" -headers "$module/include" -output "$module/MovirunePeerCore.xcframework"
+          cp "target/$target/release/libmovirune_mobile_transport.a" "$RUNNER_TEMP/libMovirunePeerCore.a"
+          xcodebuild -create-xcframework -library "$RUNNER_TEMP/libMovirunePeerCore.a" -headers "$module/include" -output "$module/MovirunePeerCore.xcframework"
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24.24.0'
       - name: Prepare Expo and compile unsigned simulator app
         working-directory: clients/android
         shell: bash

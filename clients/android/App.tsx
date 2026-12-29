@@ -389,7 +389,7 @@ function PeerDiagnostic({close}:{close:()=>void}){
  const [url,setURL]=useState<string|null>(null),[error,setError]=useState("");
  const closeRef=useRef(close);closeRef.current=close;
  useEffect(()=>{
-   if(!peerAvailable){setError("Install the standalone Movirune development build to test the embedded peer engine. Expo Go does not contain it.");return;}
+   if(!peerAvailable){setError(Platform.OS==="ios"?"Use the built-in player sample on iOS. The native peer diagnostic is Android-only.":"Install the standalone Movirune development build to test the embedded peer engine. Expo Go does not contain it.");return;}
    let live=true;
    const lease=openPeerDiagnostic();
    const sub=AppState.addEventListener("change",state=>{if(state!=="active")closeRef.current();});

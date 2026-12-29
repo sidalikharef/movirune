@@ -7,7 +7,7 @@ license.workspace = true
 [lib]
 crate-type = ["rlib", "staticlib", "cdylib"]
 
-[dependencies]
+[target.'cfg(not(target_os = "ios"))'.dependencies]
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 tokio = { version = "1", features = ["sync", "net", "rt-multi-thread", "time", "io-util", "macros"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }

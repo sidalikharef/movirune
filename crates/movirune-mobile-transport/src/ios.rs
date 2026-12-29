@@ -140,7 +140,10 @@ mod tests {
         let invalid = CString::new("http://127.0.0.1/original.mp4").unwrap();
         let mut length = 99;
         let value = unsafe { movirune_ios_open(first, invalid.as_ptr(), &mut length) };
-        assert_eq!(unsafe { CStr::from_ptr(value) }.to_str().unwrap(), "cancelled");
+        assert_eq!(
+            unsafe { CStr::from_ptr(value) }.to_str().unwrap(),
+            "cancelled"
+        );
         assert_eq!(length, 0);
         unsafe { movirune_ios_free(value) };
         let value = unsafe { movirune_ios_open(second, invalid.as_ptr(), &mut length) };

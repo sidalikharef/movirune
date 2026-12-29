@@ -11,11 +11,11 @@ type NativePeer = {
   ) => Promise<string>;
   stopPlayback?: () => void;
   fetchProvider?: (url: string) => Promise<string>;
-  startDiagnostic: () => Promise<string>;
-  stopDiagnostic: () => Promise<void>;
+  startDiagnostic?: () => Promise<string>;
+  stopDiagnostic?: () => Promise<void>;
 };
 const native = requireOptionalNativeModule<NativePeer>("MoviruneTransport");
-export const peerAvailable = !!native;
+export const peerAvailable = !!native?.startDiagnostic && !!native.stopDiagnostic;
 let sequence: Promise<void> = Promise.resolve();
 // Serialize lifecycle calls so a previous screen cannot cancel a new session.
 function enqueue<T>(fn: () => Promise<T>): Promise<T> {
@@ -29,9 +29,9 @@ function enqueue<T>(fn: () => Promise<T>): Promise<T> {
 export function openPeerDiagnostic() {
   let closed = false;
   const ready = enqueue(async () => {
-    if (!native)
+    if (!native?.startDiagnostic || !native.stopDiagnostic)
       throw new Error(
-        "Native peer test requires the standalone Movirune build.",
+        "Native peer test requires the supported standalone Android build.",
       );
     if (closed) throw new Error("Peer test canceled.");
     try {
@@ -49,7 +49,7 @@ export function openPeerDiagnostic() {
       if (closed) return;
       closed = true;
       void enqueue(async () => {
-        await native?.stopDiagnostic().catch(() => {});
+        await native?.stopDiagnostic?.().catch(() => {});
       });
     },
   };
