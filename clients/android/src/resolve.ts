@@ -40,10 +40,11 @@ export async function resolveProfile(
   scope: string,
   query: StreamQuery,
   signal: AbortSignal,
+  platform: "android" | "ios" = "android",
 ) {
   const settings: ProviderSettings[] = [],
     sources: MobileSource[] = [];
-  for (const addon of installations(raw, query, false)) {
+  for (const addon of installations(raw, query, false, platform)) {
     if (signal.aborted) break;
     const unavailable = (reason: string) =>
       sources.push({
@@ -91,7 +92,7 @@ export async function resolveProfile(
         const streams = await fetchStreams(
           resourceURL(addon, override, query.type, id),
         );
-        const rows = providerSources(streams, addon, false);
+        const rows = providerSources(streams, addon, false, platform);
         if (rows.length) found = rows;
         if (rows.some((row) => row.play)) break;
       } catch {

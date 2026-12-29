@@ -1,0 +1,71 @@
+name: iOS verified MP4 preview
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - '.github/workflows/ios-preview.yml'
+      - 'clients/android/**'
+      - 'crates/movirune-mpv/**'
+      - 'crates/movirune-mobile-transport/**'
+      - 'Cargo.lock'
+permissions:
+  contents: read
+jobs:
+  native-ios:
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Decode and seek the original silent clip
+        shell: bash
+        run: |
+          set -euo pipefail
+          module=clients/android/modules/movirune-transport/ios
+          tests=clients/android/tests/ios
+          fixture=clients/android/assets/demo/player-test.mp4
+          state="$RUNNER_TEMP/range-fixture.json"
+          python3 "$tests/range_fixture.py" "$fixture" "$state" &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..50}; do
+            [ -s "$state" ] && break
+            sleep 0.1
+          done
+          address=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["address"])' "$state")
+          length=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["length"])' "$state")
+          xcrun swiftc -swift-version 5 "$module/VerifiedMP4Loader.swift" "$tests/VerifiedMP4Smoke.swift" -o "$RUNNER_TEMP/verified-mp4-smoke" -framework AVFoundation
+          "$RUNNER_TEMP/verified-mp4-smoke" "$address" "$length"
+          test -s "${state%.json}.ranges"
+      - name: Build Rust simulator transport
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            arm64) target=aarch64-apple-ios-sim ;;
+            x86_64) target=x86_64-apple-ios ;;
+            *) exit 1 ;;
+          esac
+          export IPHONEOS_DEPLOYMENT_TARGET=16.4
+          rustup target add "$target"
+          cargo build --locked --release -p movirune-mobile-transport --target "$target"
+          module=clients/android/modules/movirune-transport/ios
+          cp "target/$target/release/libmovirune_mobile_transport.a" "$RUNNER_TEMP/libMovirunePeerCore.a"
+          xcodebuild -create-xcframework -library "$RUNNER_TEMP/libMovirunePeerCore.a" -headers "$module/include" -output "$module/MovirunePeerCore.xcframework"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Prepare Expo and compile unsigned simulator app
+        working-directory: clients/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --legacy-peer-deps
+          npx expo prebuild --clean --platform ios --no-install
+          (cd ios && pod install)
+          workspace=$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)
+          test -n "$workspace"
+          scheme=$(basename "$workspace" .xcworkspace)
+          xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/movirune-ios" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES build > "$RUNNER_TEMP/ios-build.log" 2>&1 || { tail -n 140 "$RUNNER_TEMP/ios-build.log"; exit 1; }
+          tail -n 10 "$RUNNER_TEMP/ios-build.log"

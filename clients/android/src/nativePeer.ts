@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { requireOptionalNativeModule } from "expo";
+import { Platform } from "react-native";
 import { peerCapability, playbackCapability } from "./peerCapability";
 type NativePeer = {
+  playbackCapability?: () => string;
   startPlayback?: (
     kind: string,
     target: string,
@@ -9,11 +11,11 @@ type NativePeer = {
   ) => Promise<string>;
   stopPlayback?: () => void;
   fetchProvider?: (url: string) => Promise<string>;
-  startDiagnostic: () => Promise<string>;
-  stopDiagnostic: () => Promise<void>;
+  startDiagnostic?: () => Promise<string>;
+  stopDiagnostic?: () => Promise<void>;
 };
 const native = requireOptionalNativeModule<NativePeer>("MoviruneTransport");
-export const peerAvailable = !!native;
+export const peerAvailable = !!native?.startDiagnostic && !!native.stopDiagnostic;
 let sequence: Promise<void> = Promise.resolve();
 // Serialize lifecycle calls so a previous screen cannot cancel a new session.
 function enqueue<T>(fn: () => Promise<T>): Promise<T> {
@@ -27,9 +29,9 @@ function enqueue<T>(fn: () => Promise<T>): Promise<T> {
 export function openPeerDiagnostic() {
   let closed = false;
   const ready = enqueue(async () => {
-    if (!native)
+    if (!native?.startDiagnostic || !native.stopDiagnostic)
       throw new Error(
-        "Native peer test requires the standalone Movirune build.",
+        "Native peer test requires the supported standalone Android build.",
       );
     if (closed) throw new Error("Peer test canceled.");
     try {
@@ -47,15 +49,25 @@ export function openPeerDiagnostic() {
       if (closed) return;
       closed = true;
       void enqueue(async () => {
-        await native?.stopDiagnostic().catch(() => {});
+        await native?.stopDiagnostic?.().catch(() => {});
       });
     },
   };
 }
 
 import type { Transport } from "./sources";
-export const playbackAvailable =
-  !!native?.startPlayback && !!native.fetchProvider && !!native.stopPlayback;
+function hasNativePlayback() {
+  if (!native?.startPlayback || !native.fetchProvider || !native.stopPlayback)
+    return false;
+  if (Platform.OS === "android") return true;
+  if (Platform.OS !== "ios") return false;
+  try {
+    return native.playbackCapability?.() === "ios-https-mp4-v1";
+  } catch {
+    return false;
+  }
+}
+export const playbackAvailable = hasNativePlayback();
 
 export async function fetchStreams(url: string) {
   const body = await native?.fetchProvider?.(url);
@@ -69,12 +81,18 @@ const errors: Record<string, string> = {
   discovery: "No reachable public IPv4 peers found through DHT.",
   buffer: "No verified media arrived from peers.",
   container: "Unsupported media container.",
+  cancelled: "Opening the source was canceled.",
+  session: "The native playback session is unavailable.",
   https:
-    "Cannot verify this stream. Check access, link expiry, TLS and server range support.",
+    Platform.OS === "ios"
+      ? "Cannot verify this MP4. Check authorized access, link expiry, TLS, byte ranges, and supported self-contained H.264 format."
+      : "Cannot verify this stream. Check access, link expiry, TLS and server range support.",
   "Peer media startup timed out":
     "Timed out waiting for verified media from peers.",
 };
 export async function openPlayback(play: Transport) {
+  if (!playbackAvailable || (Platform.OS === "ios" && play.kind !== "https"))
+    throw Error("This runtime does not support this source transport.");
   const result = await native?.startPlayback?.(
     play.kind,
     play.target,

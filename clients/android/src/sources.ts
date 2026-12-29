@@ -46,12 +46,9 @@ export function mobileSources(
   for (const row of raw.slice(0, 20)) {
     if (!row || typeof row !== "object") continue;
     const v = row as Record<string, unknown>;
-    const provider =
-      typeof v.provider === "string"
-        ? v.provider.slice(0, 120)
-        : "Configured provider";
-    const name = typeof v.name === "string" ? v.name.slice(0, 120) : provider;
-    const detail = typeof v.detail === "string" ? v.detail.slice(0, 200) : "";
+    const provider = label(v.provider).slice(0, 120) || "Configured provider";
+    const name = label(v.name).slice(0, 120) || provider;
+    const detail = label(v.detail);
     const u = typeof v.url === "string" ? v.url : "";
     const unique = [provider, name, detail, u].join("\0");
     if (seen.has(unique)) continue;
@@ -70,7 +67,7 @@ export function mobileSources(
       out.push({
         ...base,
         reason:
-          "Playback is desktop-only or outside the trusted mobile media host.",
+          "This preview accepts only authorized direct HTTPS MP4 on the trusted media host.",
       });
     }
   }
@@ -94,7 +91,7 @@ export function enabledStreamProviderNames(raw: unknown): string[] {
     )
       continue;
     if (typeof row.manifest.name === "string" && row.manifest.name.trim())
-      names.add(row.manifest.name.slice(0, 120));
+      names.add(label(row.manifest.name).slice(0, 120) || "Configured provider");
   }
   return [...names];
 }
@@ -131,7 +128,7 @@ export function enabledProviderInfo(
       !m.name.trim()
     )
       continue;
-    const name = m.name.slice(0, 120);
+    const name = label(m.name).slice(0, 120) || "Configured provider";
     names.set(name, {
       name,
       desktopConfigRequired: m.needsConfig === true,
@@ -175,6 +172,7 @@ export function installations(
   raw: unknown,
   query: StreamQuery,
   kids: boolean,
+  platform: "android" | "ios" = "android",
 ): Installation[] {
   if (kids) return [];
   if (!Array.isArray(raw)) throw Error("Invalid profile provider response.");
@@ -212,8 +210,8 @@ export function installations(
       );
     });
     let reason: string | undefined;
-    if (platforms.length && !platforms.includes("android"))
-      reason = "This add-on does not declare Android support.";
+    if (platforms.length && !platforms.includes(platform))
+      reason = "This add-on does not declare support for this device.";
     else if (types.length && !types.includes(query.type))
       reason = "This add-on does not serve this title type.";
     else if (!ids.length)
@@ -267,6 +265,7 @@ export function providerSources(
   raw: unknown,
   addon: Installation,
   kids: boolean,
+  platform: "android" | "ios" = "android",
 ): MobileSource[] {
   if (kids || addon.reason) return [];
   if (!Array.isArray(raw)) throw Error("Invalid stream response.");
@@ -297,13 +296,18 @@ export function providerSources(
       row.reason = "Custom provider headers are not supported.";
     else if (v.url) {
       try {
-        row.play = { kind: "https", target: providerURL(v.url).href };
+        const url = providerURL(v.url);
+        if (platform === "ios" && !url.pathname.toLowerCase().endsWith(".mp4"))
+          row.reason = "The iOS native preview accepts only authorized progressive HTTPS MP4.";
+        else row.play = { kind: "https", target: url.href };
       } catch {
         row.reason =
           "Requires public HTTPS on port 443 without embedded login information.";
       }
     } else if (v.infoHash) {
-      if (!/^[a-f0-9]{40}$/.test(info))
+      if (platform === "ios")
+        row.reason = "This iOS preview does not support peer-source playback.";
+      else if (!/^[a-f0-9]{40}$/.test(info))
         row.reason = "Invalid BitTorrent v1 info hash.";
       else if (
         idx !== undefined &&

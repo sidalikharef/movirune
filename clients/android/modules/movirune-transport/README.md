@@ -29,17 +29,49 @@ digest, ABI and license (MIT or Apache-2.0) when updating the Cargo dependency.
 
 ## Separate diagnostic
 
-The native diagnostic creates two distinct BitTorrent sessions inside the
+The Android native diagnostic creates two distinct BitTorrent sessions inside the
 same process. It seeds our own bundled silent test clip over loopback, receives
 verified pieces in the receiver's private cache, and exposes the receiver
 stream to the existing video player via a randomized, loopback-only HTTP
 capability with GET/HEAD, byte-range seeking, bounded connections and cleanup.
 
-The test is accessible from **About Movirune → Test native peer transport**,
+On supported Android builds, the test is accessible from **About Movirune → Test native peer transport**,
 and from **Watch Now** below the normal source list. It is explicitly labeled
 as a sample, is not a movie/episode, and cannot write account progress. The
 standard Expo Go app still supports the direct bundled-file test but will
 explain why this native module requires a standalone app.
+
+## iOS real-title HTTPS acceptance plan
+
+The native preview implements an iOS-only progressive HTTPS MP4 path
+without the unsupported iOS peer engine. The original silent-file playback
+test remains available on both platforms; the native peer diagnostic is
+Android-only. When the Swift bridge reports
+`ios-https-mp4-v1`, the adult profile can resolve compatible enabled
+providers. The iOS resolver does not accept torrent results, HLS/DASH,
+MKV, custom headers, DRM, or opaque extensionless media. Expo Go
+continues to use the limited legacy authorized-host path.
+
+The Rust transport uses the existing pinned public HTTPS client, prohibits
+redirects and requires stable identity, bounded ranges and a self-contained
+MP4 with one H.264 video track and at most one MP4A audio track. The
+Swift player receives a generation-scoped loopback capability and verified
+length, not an upstream URL. Its AVAssetResourceLoader requests bounded
+ranges only for that capability, with no redirects, cache, or cookies.
+AVFoundation handles native decoding, seeking and controls. A native
+progress event must confirm playback before account history is updated.
+
+The macOS preview CI decodes the repository's original silent clip at
+the start and six-second seek using the same Swift resource loader, checks
+invalid range/capability rejection, and attempts a Rust/Expo simulator
+compile without signing. Native C-ABI tests cover generation cancellation;
+the HTTPS fixture tests use owned media and local test certificates.
+Do not treat a successful JS export or macOS decoder smoke as proof of a
+physical phone build. Before merge, verify the simulator compile and
+perform a standalone physical iPhone test: profile/Kids boundaries,
+authorized HTTPS MP4, play/seek/resume, loading and network failure,
+background teardown, source change, and account checkpoints. No wider
+transport is enabled by this implementation.
 
 ## Developer build (not an extra app for end users)
 
@@ -67,7 +99,9 @@ npm ci --legacy-peer-deps
 npx expo run:ios --device
 ```
 
-This generates a device/simulator static XCFramework, linked by CocoaPods.
+This generates a device/simulator static XCFramework with the iOS HTTPS
+transport, linked by CocoaPods. The iOS target excludes the Android peer
+engine because its pinned socket dependency lacks Apple support.
 Use the Xcode signing configuration appropriate for the test device. Native
 iOS compilation/device signing is not possible from Linux alone.
 
@@ -109,4 +143,4 @@ pinned by the desktop application. The module adds no npm dependencies.
   stripped; only the target ABI is loaded. No engine runtime starts until
   the diagnostic is tapped. Phone cold-start/idle memory/CPU/actual FPS
   and physical playback remain unmeasured. Apple XCFramework build and
-  signing need macOS/Xcode.
+  signing need macOS/Xcode. This historical peer build result is Android/Linux only.

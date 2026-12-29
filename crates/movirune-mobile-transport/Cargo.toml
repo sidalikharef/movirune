@@ -7,7 +7,7 @@ license.workspace = true
 [lib]
 crate-type = ["rlib", "staticlib", "cdylib"]
 
-[dependencies]
+[target.'cfg(not(target_os = "ios"))'.dependencies]
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 tokio = { version = "1", features = ["sync", "net", "rt-multi-thread", "time", "io-util", "macros"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
@@ -21,6 +21,9 @@ rustls-platform-verifier = "0.7"
 movirune-mpv = { path = "../movirune-mpv" }
 futures-util = "0.3"
 url = "2.5"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+movirune-mpv = { path = "../movirune-mpv" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 movirune-mpv = { path = "../movirune-mpv" }

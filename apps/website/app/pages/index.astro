@@ -85,11 +85,19 @@ const goals = [
   { title: "Independent open-source future", text: "Grow through open collaboration, not lock-in or mandatory subscriptions." },
 ];
 
+const mobileCaptures = [
+  { src: "/images/mobile/onboarding.png", label: "Onboarding", width: 946, height: 2048 },
+  { src: "/images/mobile/discover.jpg", label: "Discover", width: 710, height: 1536 },
+  { src: "/images/mobile/series.jpg", label: "Series", width: 710, height: 1536 },
+  { src: "/images/mobile/anime.jpg", label: "Anime", width: 710, height: 1536 },
+  { src: "/images/mobile/login.png", label: "Sign-in", width: 946, height: 2048 },
+];
+
 const screens = [
   { name: "Television", note: "The living-room experience, designed for distance and comfort.", status: "In development" },
   { name: "Desktop", note: "A focused space for discovery, organization and playback.", status: "In development" },
   { name: "Tablet", note: "A personal screen for relaxed browsing and watching.", status: "Planned" },
-  { name: "Mobile", note: "Your media companion, wherever you are.", status: "Planned" },
+  { name: "Mobile", note: "Real iPhone UI preview; playback remains under development.", status: "In development" },
 ];
 ---
 <BaseLayout
@@ -302,6 +310,28 @@ const screens = [
         </ul>
         <p class="small" style="margin-top:18px;max-width:52ch;">Platform details and current validation status are listed on the <a href="/platforms/" class="inline-link">Platforms page</a>.</p>
       </div>
+    </div>
+  </section>
+
+  <!-- REAL MOBILE PREVIEW -->
+  <section class="section cine-section" id="mobile-preview" aria-labelledby="mobile-preview-title">
+    <div class="container">
+      <div class="cine-center-head">
+        <span class="section-label">Mobile development preview</span>
+        <h2 class="cine-heading" id="mobile-preview-title">Movirune.<br /><span class="text-accent">On iPhone.</span></h2>
+        <p class="cine-body cine-body-center">Real iPhone captures from December 29, 2026. Browse onboarding, sign-in, discovery, series and anime. Mobile playback remains under development; no app-store release is claimed.</p>
+      </div>
+      <div class="mobile-preview-grid">
+        {mobileCaptures.map((capture) => (
+          <figure class="mobile-preview-card">
+            <a href={capture.src} aria-label={`Open full-size iPhone screenshot: ${capture.label}`}>
+              <img src={capture.src} alt={`Movirune iPhone development preview: ${capture.label}`} width={capture.width} height={capture.height} loading="lazy" decoding="async" />
+            </a>
+            <figcaption>{capture.label}</figcaption>
+          </figure>
+        ))}
+      </div>
+      <p class="cine-artwork-note">Catalogue artwork belongs to its respective rights holders. Movirune does not host or supply copyrighted media.</p>
     </div>
   </section>
 
