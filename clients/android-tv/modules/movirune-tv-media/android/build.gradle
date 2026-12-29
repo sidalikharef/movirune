@@ -1,0 +1,19 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+group = 'cc.sidalikharef.movirune'
+version = '0.1.0'
+android {
+  namespace 'expo.modules.movirunetvmedia'
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+dependencies {
+  // Same reviewed Media3 version already used by the native mobile transport.
+  ['exoplayer', 'ui', 'datasource-okhttp'].each { name ->
+    implementation "androidx.media3:media3-${name}:1.9.1"
+  }
+}
