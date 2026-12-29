@@ -4,9 +4,23 @@ import type {
   Results,
   ResolvedSource,
   MediaRecord,
+  Entry,
+  Change,
+  Progress,
+  Preferences,
 } from "../../../packages/api-client/accounts";
 
-export type { Browse, Profile, Results, ResolvedSource, MediaRecord };
+export type {
+  Browse,
+  Profile,
+  Results,
+  ResolvedSource,
+  MediaRecord,
+  Entry,
+  Change,
+  Progress,
+  Preferences,
+};
 type Tokens = { access: string; refresh: string };
 export class TVError extends Error {
   constructor(
@@ -69,12 +83,14 @@ export function artwork(value: string | undefined): string | undefined {
 export class TVAccounts {
   private tokens?: Tokens;
   private generation = 0;
+  private refreshing?: Promise<void>;
   constructor(readonly origin: string) {
     trustedOrigin(origin);
   }
   clear() {
     this.generation++;
     this.tokens = undefined;
+    this.refreshing = undefined;
   }
   private async request<T>(
     path: string,
@@ -118,16 +134,40 @@ export class TVAccounts {
         path !== "logout"
       ) {
         try {
-          this.tokens = await this.request<Tokens>(
-            "refresh",
-            { refresh: pair.refresh },
-            false,
-          );
+          if (this.tokens === pair) {
+            if (!this.refreshing) {
+              const refresh = this.request<Tokens>(
+                "refresh",
+                { refresh: pair.refresh },
+                false,
+              ).then((tokens) => {
+                if (generation !== this.generation)
+                  throw new TVError(401, "Session ended.");
+                if (
+                  !tokens ||
+                  typeof tokens.access !== "string" ||
+                  typeof tokens.refresh !== "string"
+                )
+                  throw new TVError(401, "Session expired.");
+                this.tokens = tokens;
+              });
+              this.refreshing = refresh;
+              void refresh.then(
+                () => {
+                  if (this.refreshing === refresh) this.refreshing = undefined;
+                },
+                () => {
+                  if (this.refreshing === refresh) this.refreshing = undefined;
+                },
+              );
+            }
+            await this.refreshing;
+          }
           if (generation !== this.generation)
             throw new TVError(401, "Session ended.");
           return this.request<T>(path, body, false);
         } catch {
-          this.clear();
+          if (generation === this.generation) this.clear();
           throw new TVError(401, "Session expired. Please sign in again.");
         }
       }
@@ -184,6 +224,17 @@ export class TVAccounts {
     return this.request<Results>(
       "profiles/" + encodeURIComponent(id) + "/discovery",
       request,
+    );
+  }
+  pull(id: string, after: number) {
+    return this.request<{ entries: Entry[]; more: boolean; cursor: number }>(
+      "profiles/" + encodeURIComponent(id) + "/sync?after=" + after,
+    );
+  }
+  push(id: string, changes: Change[]) {
+    return this.request<{ revisions: number[] }>(
+      "profiles/" + encodeURIComponent(id) + "/sync",
+      { changes },
     );
   }
   streams(id: string, type: "movie" | "series", item: string) {

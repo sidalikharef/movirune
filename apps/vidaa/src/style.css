@@ -210,3 +210,78 @@ dl div {
     transition: background-color 100ms ease;
   }
 }
+
+/* Cinematic, remote-first consumer screens. Keep a low-cost static backdrop
+   and avoid blur/filter animation on legacy TV engines. */
+.tv-shell {
+  background: linear-gradient(150deg, #16122b 0%, #0b0d15 39%, #0b0d15 100%);
+}
+.tv-shell header {
+  border-bottom: 1px solid #33364c;
+  padding-bottom: 1.25vh;
+}
+.tv-shell .hero {
+  background-color: #151827;
+  min-height: 34vh;
+  border: 1px solid #36314e;
+  padding: 4vh 4vw;
+}
+.tv-shell .hero h1 {
+  max-width: 18em;
+}
+.tv-shell .detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2em;
+}
+.tv-shell .profiles button {
+  border: 1px solid #5a4d85;
+  background: #201a31;
+}
+.tv-shell .profiles button:focus {
+  background: #d5c6ff;
+}
+.tv-shell .avatar {
+  min-width: 2.6em;
+  text-align: center;
+}
+.tv-shell .card,
+.tv-shell .card:hover,
+.tv-shell .card:focus {
+  background: transparent;
+  color: #f6f4ff;
+}
+.tv-shell .card .poster {
+  border-radius: 9px;
+  border: 1px solid #39354f;
+}
+.tv-shell .card:focus .poster {
+  border-color: #c8afff;
+}
+.tv-shell .card:focus small {
+  color: #e4d9ff;
+}
+.tv-shell .source-list button {
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+.tv-shell .avatar-orbit {
+  background: #5c48a1;
+}
+.tv-shell .avatar-ember {
+  background: #983f65;
+}
+.tv-shell .avatar-aurora {
+  background: #256465;
+}
+.tv-shell .avatar-tide {
+  background: #34659b;
+}
+.tv-shell .avatar-meadow {
+  background: #4e754d;
+}
+.tv-shell .avatar-violet {
+  background: #7445a7;
+}

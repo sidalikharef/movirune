@@ -11,8 +11,24 @@ import {
   type Profile,
   type MediaRecord,
   type ResolvedSource,
+  type Entry,
+  type Progress,
+  type Change,
+  type Preferences,
+  type Browse,
 } from "./api";
+import {
+  entryKey,
+  mediaIdentity,
+  watchIdentity,
+  progressValue,
+  mutationKey,
+  pullLibrary,
+  nextChange,
+} from "./library";
 import "./style.css";
+
+type Category = "movie" | "tv" | "anime";
 
 type Page =
   | "login"
@@ -20,6 +36,7 @@ type Page =
   | "pin"
   | "home"
   | "search"
+  | "library"
   | "detail"
   | "watch"
   | "player"
@@ -140,7 +157,7 @@ function App() {
     [password, setPassword] = useState(""),
     [pin, setPin] = useState("");
   const [query, setQuery] = useState(""),
-    [kind, setKind] = useState<"movie" | "tv">("movie");
+    [kind, setKind] = useState<Category>("movie");
   const [items, setItems] = useState<MediaRecord[]>([]),
     [detail, setDetail] = useState<MediaRecord>(),
     [episode, setEpisode] = useState<number>();
@@ -148,7 +165,32 @@ function App() {
     [videoUrl, setVideoUrl] = useState("");
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  const [previous, setPrevious] = useState<"home" | "search">("home");
+  const [previous, setPrevious] = useState<"home" | "search" | "library">(
+    "home",
+  );
+  const [records, setRecords] = useState<Map<string, Entry>>(new Map());
+  const [libraryTitles, setLibraryTitles] = useState<MediaRecord[]>([]);
+  const [libraryTab, setLibraryTab] = useState<
+    "favorite" | "watchlist" | "progress"
+  >("favorite");
+  const [libraryReady, setLibraryReady] = useState(false);
+  const [mutating, setMutating] = useState(false);
+  const [prefs, setPrefs] = useState<Preferences>();
+  const [volume, setVolume] = useState(1);
+  const [position, setPosition] = useState(0),
+    [duration, setDuration] = useState(0);
+  const [resumePoint, setResumePoint] = useState(0);
+  const entriesRef = useRef(new Map<string, Entry>());
+  const profileGeneration = useRef(0),
+    writePending = useRef(false),
+    loadedLibrary = useRef(false),
+    lastSaved = useRef(0);
+  const episodeTarget = useRef<{
+    Season: number;
+    Number: number;
+    ID: number;
+  }>();
+  const profileRef = useRef<Profile>();
   const request = useRef(0),
     remembered = useRef(""),
     catalogFocus = useRef(""),
@@ -159,6 +201,17 @@ function App() {
     setError("");
   }
   function clearProfile() {
+    profileGeneration.current++;
+    profileRef.current = undefined;
+    loadedLibrary.current = false;
+    writePending.current = false;
+    entriesRef.current = new Map();
+    setRecords(new Map());
+    setLibraryTitles([]);
+    setLibraryReady(false);
+    setMutating(false);
+    setPrefs(undefined);
+    episodeTarget.current = undefined;
     setProfile(undefined);
     setItems([]);
     setDetail(undefined);
@@ -170,13 +223,20 @@ function App() {
     request.current++;
     setBusy(false);
     if (page === "player") {
+      saveProgress(false);
       player.current?.pause();
       setVideoUrl("");
       go("watch");
-    } else if (page === "watch") go("detail", "watch");
+    } else if (page === "watch")
+      go(
+        "detail",
+        episodeTarget.current ? "episode-" + episodeTarget.current.ID : "watch",
+      );
     else if (page === "detail") go(previous, catalogFocus.current);
-    else if (page === "search") go("home", "search");
-    else if (page === "home") {
+    else if (page === "search" || page === "library") {
+      go("home", page === "library" ? "library" : "search");
+      loadCatalog(kind);
+    } else if (page === "home") {
       clearProfile();
       go("profiles");
     } else if (page === "pin") {
@@ -246,7 +306,12 @@ function App() {
     } else enter(p);
   }
   function enter(p: Profile) {
+    clearProfile();
+    profileRef.current = p;
     setProfile(p);
+    setVolume(1);
+    setLibraryTab("favorite");
+    void refreshLibrary(p);
     setItems([]);
     setKind("movie");
     go("home", "movies");
@@ -266,19 +331,37 @@ function App() {
       () => enter(p),
     );
   }
-  function loadCatalog(k: "movie" | "tv", search = false) {
+  function browseRequest(k: Category, search = false): Browse {
+    if (search)
+      return {
+        ...base,
+        kind: k === "movie" ? "movie" : "tv",
+        feed: "search",
+        query: query.trim(),
+      };
+    if (k === "anime")
+      return {
+        ...base,
+        kind: "tv",
+        feed: "filter",
+        genre: 16,
+        originalLanguage: "ja",
+        sort: "popularity.desc",
+      };
+    return { ...base, kind: k, feed: "trending" };
+  }
+  function loadCatalog(k: Category, search = false) {
     if (!profile) return;
     setKind(k);
     setItems([]);
     void run(
-      () =>
-        api.discovery(profile.id, {
-          ...base,
-          kind: k,
-          feed: search ? "search" : "trending",
-          ...(search ? { query: query.trim() } : {}),
-        }),
-      (r) => setItems(r.Items || []),
+      () => api.discovery(profile.id, browseRequest(k, search)),
+      (r) =>
+        setItems(
+          k === "anime" && search
+            ? (r.Items || []).filter((m) => m.Anime)
+            : r.Items || [],
+        ),
     );
   }
   function open(m: MediaRecord) {
@@ -287,9 +370,10 @@ function App() {
     if (!match) return;
     catalogFocus.current =
       (document.activeElement as HTMLElement)?.dataset.tv || m.id;
-    setPrevious(page === "search" ? "search" : "home");
+    setPrevious(page === "search" || page === "library" ? page : "home");
     setDetail(m);
     setEpisode(undefined);
+    episodeTarget.current = undefined;
     go("detail", "back");
     void run(
       () =>
@@ -324,6 +408,10 @@ function App() {
     if (!profile || !detail || profile.system_kind === "kids") return;
     const series = detail.id.startsWith("tmdb:tv:");
     if (series && !ep) return;
+    episodeTarget.current = ep
+      ? detail.Episodes?.find((e) => e.ID === ep)
+      : undefined;
+    if (series && !episodeTarget.current) return;
     setEpisode(ep);
     setSources([]);
     go("watch", "back");
@@ -333,7 +421,13 @@ function App() {
         api.streams(
           profile.id,
           series ? "series" : "movie",
-          series ? "tv:" + ep : detail.id.replace(/^tmdb:/, ""),
+          (/^tt[0-9]+$/.test(detail.IMDB || "") ? detail.IMDB! : detail.id) +
+            (episodeTarget.current
+              ? ":" +
+                episodeTarget.current.Season +
+                ":" +
+                episodeTarget.current.Number
+              : ""),
         ),
       (list) => setSources(Array.isArray(list) ? list : []),
     );
@@ -341,9 +435,164 @@ function App() {
   function play(source: ResolvedSource) {
     const url = approvedVideo(source, mediaOrigin);
     if (!url) return;
+    if (!detail) return;
+    const stored = entriesRef.current.get(
+      entryKey("progress", watchIdentity(detail.id, episodeTarget.current)),
+    )?.value as Progress | undefined;
+    setResumePoint(stored && !stored.completed ? stored.position : 0);
+    lastSaved.current = 0;
+    setPosition(0);
+    setDuration(0);
     setVideoUrl(url);
     go("player", "toggle");
   }
+
+  async function refreshLibrary(
+    p: Profile,
+  ): Promise<Map<string, Entry> | undefined> {
+    const generation = profileGeneration.current;
+    const active = () =>
+      profileGeneration.current === generation &&
+      profileRef.current?.id === p.id;
+    try {
+      const current = await pullLibrary(api, p.id, active);
+      if (!active()) return;
+      entriesRef.current = current;
+      loadedLibrary.current = true;
+      setRecords(current);
+      setLibraryReady(true);
+      const values = current.get(entryKey("preferences", "home"))?.value;
+      if (values && typeof values === "object" && "autoplay" in values)
+        setPrefs(values as Preferences);
+      return current;
+    } catch {
+      if (active()) {
+        loadedLibrary.current = false;
+        setLibraryReady(false);
+      }
+    }
+  }
+  async function mutate(change: Omit<Change, "key" | "base">, silent = false) {
+    const p = profileRef.current,
+      generation = profileGeneration.current;
+    if (!p || !loadedLibrary.current || writePending.current) return;
+    writePending.current = true;
+    setMutating(true);
+    try {
+      const payload = nextChange(entriesRef.current, change, mutationKey());
+      const result = await api.push(p.id, [payload]);
+      if (generation !== profileGeneration.current) return;
+      if (!result?.revisions?.length) throw Error("Invalid revision.");
+      const value = change.delete
+        ? null
+        : change.kind === "progress"
+          ? {
+              position: change.position || 0,
+              duration: change.duration || 0,
+              completed: !!change.completed,
+              ...(change.series ? { series: change.series } : {}),
+            }
+          : true;
+      const updated = new Map(entriesRef.current);
+      updated.set(entryKey(change.kind, change.item), {
+        kind: change.kind,
+        item: change.item,
+        revision: result.revisions[0],
+        updated: new Date().toISOString(),
+        value,
+      });
+      entriesRef.current = updated;
+      setRecords(updated);
+    } catch {
+      if (generation !== profileGeneration.current) return;
+      await refreshLibrary(p);
+      if (!silent && generation === profileGeneration.current)
+        setError(
+          "Library changed or the network failed. Check your library and retry.",
+        );
+    } finally {
+      if (generation === profileGeneration.current) {
+        writePending.current = false;
+        setMutating(false);
+      }
+    }
+  }
+  function saveProgress(ended: boolean) {
+    const v = player.current;
+    if (!v || !detail || !loadedLibrary.current) return;
+    const value = progressValue(
+      v.currentTime,
+      v.duration,
+      ended,
+      episodeTarget.current ? detail.id : undefined,
+    );
+    if (!value || (!ended && value.position < 1) || writePending.current)
+      return;
+    if (!ended && value.position === lastSaved.current) return;
+    lastSaved.current = value.position;
+    void mutate(
+      {
+        kind: "progress",
+        item: watchIdentity(detail.id, episodeTarget.current),
+        ...value,
+      },
+      true,
+    );
+  }
+  function openLibrary(tab: "favorite" | "watchlist" | "progress") {
+    if (!profile || writePending.current) return;
+    setLibraryTab(tab);
+    setLibraryTitles([]);
+    go("library", "library-" + tab);
+    const p = profile,
+      generation = profileGeneration.current;
+    void run(async () => {
+      const navigation = request.current;
+      const current = await refreshLibrary(p);
+      if (!current || generation !== profileGeneration.current)
+        throw Error("Library unavailable. Try again.");
+      const parents = Array.from(
+        new Set(
+          Array.from(current.values())
+            .filter((e) => e.kind === tab && e.value !== null)
+            .sort((a, b) => b.revision - a.revision)
+            .map((e) => mediaIdentity(e.item)?.parent)
+            .filter((x): x is string => !!x),
+        ),
+      ).slice(0, 12);
+      const titles: MediaRecord[] = [];
+      for (const parent of parents) {
+        if (
+          generation !== profileGeneration.current ||
+          request.current !== navigation
+        )
+          break;
+        const identity = mediaIdentity(parent);
+        if (!identity) continue;
+        try {
+          const r = await api.discovery(p.id, {
+            ...base,
+            kind: identity.kind,
+            feed: "details",
+            id: identity.id,
+          });
+          if (r.Items?.[0]?.id === parent) titles.push(r.Items[0]);
+        } catch {
+          /* An unavailable or age-restricted title remains unshown. */
+        }
+      }
+      return titles;
+    }, setLibraryTitles);
+  }
+  function toggleSaved(kind: "favorite" | "watchlist") {
+    if (!detail) return;
+    void mutate({
+      kind,
+      item: detail.id,
+      delete: records.get(entryKey(kind, detail.id))?.value === true,
+    });
+  }
+
   const tv = (id: string) => ({ "data-tv": id });
   const btn = (
     id: string,
@@ -421,7 +670,21 @@ function App() {
                   key={p.id}
                   onClick={() => choose(p)}
                 >
-                  <span className="avatar">
+                  <span
+                    className={
+                      "avatar avatar-" +
+                      ([
+                        "orbit",
+                        "ember",
+                        "aurora",
+                        "tide",
+                        "meadow",
+                        "violet",
+                      ].includes(p.avatar)
+                        ? p.avatar
+                        : "orbit")
+                    }
+                  >
                     {p.name.slice(0, 1).toUpperCase()}
                   </span>
                   {p.name}
@@ -474,6 +737,18 @@ function App() {
                 () => loadCatalog("tv", page === "search"),
                 busy,
               )}
+              {btn(
+                "anime",
+                "Anime",
+                () => loadCatalog("anime", page === "search"),
+                busy,
+              )}
+              {btn(
+                "library",
+                "My library",
+                () => openLibrary("favorite"),
+                busy || mutating,
+              )}
               {btn("search", page === "search" ? "Home" : "Search", () => {
                 if (page === "search") {
                   go("home", "search");
@@ -506,7 +781,12 @@ function App() {
                 }
               >
                 <span className="eyebrow">
-                  TRENDING · {kind === "movie" ? "MOVIES" : "SERIES"}
+                  TRENDING ·{" "}
+                  {kind === "movie"
+                    ? "MOVIES"
+                    : kind === "anime"
+                      ? "ANIME"
+                      : "SERIES"}
                 </span>
                 <h1>{items[0]?.Name || "Discover your next favorite."}</h1>
                 <p>{items[0]?.Overview?.slice(0, 240)}</p>
@@ -543,7 +823,9 @@ function App() {
                 ? "Search results"
                 : kind === "movie"
                   ? "Trending movies"
-                  : "Trending series"}
+                  : kind === "anime"
+                    ? "Trending anime"
+                    : "Trending series"}
             </h2>
             <div className="cards">
               {items.slice(0, 40).map((m) => (
@@ -564,6 +846,66 @@ function App() {
               ))}
             </div>
             {!busy && !items.length && <p>No titles available.</p>}
+          </>
+        )}
+        {page === "library" && (
+          <>
+            <span className="eyebrow">YOUR COLLECTION</span>
+            <h1>My library</h1>
+            <nav>
+              {btn("home", "Home", back)}
+              {btn(
+                "library-favorite",
+                "Favorites",
+                () => openLibrary("favorite"),
+                busy,
+              )}
+              {btn(
+                "library-watchlist",
+                "Watchlist",
+                () => openLibrary("watchlist"),
+                busy,
+              )}
+              {btn(
+                "library-progress",
+                "Watch history",
+                () => openLibrary("progress"),
+                busy,
+              )}
+            </nav>
+            <p>
+              Synced to your selected profile. Up to 12 recent supported titles
+              are shown.
+            </p>
+            <div className="cards">
+              {libraryTitles.map((m) => (
+                <button
+                  className="card"
+                  key={m.id}
+                  {...tv(m.id)}
+                  onClick={() => open(m)}
+                >
+                  <div className="poster">
+                    {artwork(m.Poster) && (
+                      <img src={artwork(m.Poster)} alt="" />
+                    )}
+                  </div>
+                  <span>{m.Name}</span>
+                  <small>
+                    {libraryTab === "progress"
+                      ? "Watch history"
+                      : m.Date?.slice(0, 4)}
+                  </small>
+                </button>
+              ))}
+            </div>
+            {!busy && !libraryTitles.length && (
+              <p>
+                {libraryReady
+                  ? "No supported titles in this section."
+                  : "Library unavailable. Choose a tab to retry."}
+              </p>
+            )}
           </>
         )}
         {page === "detail" && detail && (
@@ -590,6 +932,24 @@ function App() {
               {detail.Rating != null && (
                 <p>Rating {detail.Rating.toFixed(1)}</p>
               )}
+              <div className="detail-actions">
+                {btn(
+                  "favorite",
+                  records.get(entryKey("favorite", detail.id))?.value === true
+                    ? "Remove favorite"
+                    : "Add favorite",
+                  () => toggleSaved("favorite"),
+                  !libraryReady || mutating,
+                )}
+                {btn(
+                  "watchlist",
+                  records.get(entryKey("watchlist", detail.id))?.value === true
+                    ? "Remove from watchlist"
+                    : "Add to watchlist",
+                  () => toggleSaved("watchlist"),
+                  !libraryReady || mutating,
+                )}
+              </div>
               {!detail.id.startsWith("tmdb:tv:") &&
                 profile?.system_kind !== "kids" &&
                 btn("watch", "Watch options", () => watch(), busy)}
@@ -661,6 +1021,13 @@ function App() {
             <div className="source-list">
               {sources
                 .filter((s) => approvedVideo(s, mediaOrigin))
+                .sort((a, b) =>
+                  prefs?.sourceSort === "name"
+                    ? a.name.localeCompare(b.name)
+                    : prefs?.sourceSort === "provider"
+                      ? a.provider.localeCompare(b.provider)
+                      : 0,
+                )
                 .map((s, i) => (
                   <button
                     {...tv("source-" + i)}
@@ -681,12 +1048,42 @@ function App() {
               src={videoUrl}
               playsInline
               preload="metadata"
+              onLoadedMetadata={() => {
+                const v = player.current;
+                if (!v) return;
+                v.volume = volume;
+                setDuration(v.duration);
+                if (resumePoint > 0 && resumePoint < v.duration - 1)
+                  v.currentTime = resumePoint;
+                if (prefs?.autoplay) {
+                  const promise = v.play();
+                  if (promise) promise.catch(() => {});
+                }
+              }}
+              onTimeUpdate={() => {
+                const v = player.current;
+                if (!v) return;
+                setPosition(v.currentTime);
+                if (v.currentTime - lastSaved.current >= 30)
+                  saveProgress(false);
+              }}
+              onPause={() => saveProgress(false)}
+              onEnded={() => saveProgress(true)}
               onError={() =>
                 setError(
                   "Playback failed. TV codec or network may be unsupported.",
                 )
               }
             />
+            <p>
+              {Math.floor(position / 60)}:
+              {("0" + Math.floor(position % 60)).slice(-2)} /{" "}
+              {Number.isFinite(duration)
+                ? Math.floor(duration / 60) +
+                  ":" +
+                  ("0" + Math.floor(duration % 60)).slice(-2)
+                : "—"}
+            </p>
             <nav>
               {btn("toggle", "Play / Pause", () => {
                 const v = player.current;
@@ -705,6 +1102,20 @@ function App() {
                 const v = player.current;
                 if (v && isFinite(v.duration))
                   v.currentTime = Math.min(v.duration, v.currentTime + 10);
+              })}
+              {btn("volume", volume === 0 ? "Unmute" : "Mute", () => {
+                const v = player.current;
+                if (!v) return;
+                const next = volume === 0 ? 1 : 0;
+                v.volume = next;
+                setVolume(next);
+              })}
+              {btn("restart", "Restart", () => {
+                const v = player.current;
+                if (v) {
+                  v.currentTime = 0;
+                  setPosition(0);
+                }
               })}
               {btn("back", "Stop & Back", back)}
             </nav>
