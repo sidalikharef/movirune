@@ -109,3 +109,11 @@ export async function loadTVSourceCatalog(client:SourceClient,profile:Profile|nu
  }
  return {providers,sources,attempted,errors,state:errors===attempted?"unavailable":errors?"partially-unavailable":sources.length?"results":"no-results"};
 }
+
+/** Recommendations aren't always certificate-filtered by the provider. Keep
+ * them off restricted profiles; each selected title is verified afresh. */
+export function relatedTitles(raw:unknown,parent:string,profile:Profile|null):Media[]{
+ if(!adultPlayback(profile)||!Array.isArray(raw))return [];
+ const seen=new Set<string>([parent]);
+ return visibleMedia(raw).filter(m=>{if(seen.has(m.id))return false;seen.add(m.id);return true;}).slice(0,12);
+}

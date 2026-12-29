@@ -5,7 +5,7 @@ import type {Client} from "./shared/api";
 import {art,mediaIdentity,isProgress,type Profile,type Media,type Chapter,type PlaybackTarget,type Entry} from "./shared/contracts";
 import {catalogueRequests,combinePages,appendUnique,categories,type Category} from "./shared/browse";
 import {initialSeason,episodeGroups} from "./shared/episodes";
-import {adultPlayback,visibleMedia,privateLabel,loadTVSourceCatalog,canPlayTVSource,type TVSourceCatalog,savedTarget,tvFocus} from "./tv-policy";
+import {adultPlayback,visibleMedia,relatedTitles,privateLabel,loadTVSourceCatalog,canPlayTVSource,type TVSourceCatalog,savedTarget,tvFocus} from "./tv-policy";
 import {transportLabel,type MobileSource,type Transport} from "./shared/sources";
 import {nativeCatalog} from "./native-catalog";
 import {fetchStreams,playbackAvailable} from "./nativePeer";
@@ -79,10 +79,10 @@ export function Catalog({client,profile,category,search,onChoose,remembered,onRe
   {error?<FocusButton label="Retry catalogue" onPress={()=>fetchPage(1,query,filter)}/>:null}
  </ScrollView>;
 }
-export function Detail({client,profile,media,onBack,onWatch}:{media:Media;onBack:()=>void;onWatch:(target:PlaybackTarget)=>void}&ScreenProps){
+export function Detail({client,profile,media,onBack,onWatch,onRelated}:{media:Media;onBack:()=>void;onWatch:(target:PlaybackTarget)=>void;onRelated:(media:Media)=>void}&ScreenProps){
  const [detail,setDetail]=useState(media),[verified,setVerified]=useState(false),[seasons,setSeasons]=useState<Chapter[]>([]),[season,setSeason]=useState<number|null>(null),[episodes,setEpisodes]=useState<Chapter[]>([]),[busy,setBusy]=useState(true),[episodeBusy,setEpisodeBusy]=useState(false),[error,setError]=useState(""),[refresh,setRefresh]=useState(0);
  const id=mediaIdentity(media.id);
- useEffect(()=>{const controller=new AbortController();setVerified(false);setBusy(true);setError("");setEpisodes([]);setSeasons([]);setSeason(null);
+ useEffect(()=>{const controller=new AbortController();setDetail(media);setVerified(false);setBusy(true);setError("");setEpisodes([]);setSeasons([]);setSeason(null);
   if(!id){setBusy(false);setError("Invalid title.");return;}
   void client.discovery(profile.id,{kind:id.kind,feed:"details",id:id.id,page:1,language:"en"},controller.signal).then(res=>{
    if(controller.signal.aborted)return;const actual=visibleMedia(res.Items).find(m=>m.id===id.parent);if(!actual)throw Error("Title no longer authorized.");setDetail(actual);setVerified(true);const ss=Array.isArray(actual.Seasons)?actual.Seasons.filter(v=>Number.isInteger(v.Season)&&v.Season>=0&&v.Season<=999):[];setSeasons(ss);setSeason(id.kind==="tv"?initialSeason(ss,today()):null);
@@ -93,6 +93,9 @@ export function Detail({client,profile,media,onBack,onWatch}:{media:Media;onBack
   }).catch(()=>{if(!controller.signal.aborted)setError("Episode list unavailable.");}).finally(()=>{if(!controller.signal.aborted)setEpisodeBusy(false);});return()=>controller.abort();},[client,profile.id,media.id,season,verified]);
  const l=useTVLayout(),px=usePx();
  const groups=episodeGroups(episodes,today()),poster=art(detail.Poster,"w780"),backdrop=art(detail.Backdrop,"w780"),canPlay=adultPlayback(profile)&&verified&&!busy;
+ const related=verified?relatedTitles(detail.Related,detail.id,profile):[];
+ const crew=Array.isArray(detail.CrewCredits)?detail.CrewCredits.filter(c=>c&&typeof c.Name==="string").slice(0,10):[];
+ const simpleCrew=Array.isArray(detail.Crew)?detail.Crew.filter(c=>typeof c==="string").slice(0,8):[];
  const cast=Array.isArray(detail.Cast)?detail.Cast.filter(c=>c&&typeof c.Name==="string").slice(0,12):[];
  const trailers=Array.isArray(detail.Trailers)?detail.Trailers.filter(t=>t&&t.Site==="YouTube"&&typeof t.Key==="string"&&/^[A-Za-z0-9_-]{6,32}$/.test(t.Key)).slice(0,4):[];
  function trailer(key:string){if(!canPlay)return;void Linking.openURL("https://www.youtube.com/watch?v="+encodeURIComponent(key)).catch(()=>setError("YouTube is not available on this TV."));}
@@ -105,19 +108,25 @@ export function Detail({client,profile,media,onBack,onWatch}:{media:Media;onBack
    {poster?<Image source={{uri:poster}} style={[shell.heroImage,{width:Math.min(px(168),Math.floor(l.inner*.22))}]} resizeMode="cover" fadeDuration={0}/>:<View style={[shell.heroImage,{width:px(145)}]}/>}
    <View style={{flex:1,gap:px(10),alignItems:"flex-start"}}>
    <Text style={{fontSize:px(11),letterSpacing:2,color:color.soft,fontWeight:"800"}}>{detail.Anime?"ANIME":id?.kind==="movie"?"MOVIE":"SERIES"} · MOVIRUNE</Text>
-   <Text numberOfLines={3} style={{fontSize:px(38),lineHeight:px(41),fontWeight:"900",color:color.ink}}>{detail.Name}</Text>
-   <Text style={[s.muted,{fontSize:px(15)}]}>{[detail.Date?.slice(0,4),typeof detail.Rating==="number"&&Number.isFinite(detail.Rating)?"★ "+detail.Rating.toFixed(1):null,detail.Runtime?detail.Runtime+" min":null,detail.Language?.toUpperCase()].filter(Boolean).join("   ·   ")}</Text>
+   {art(detail.Logo,"w780")?<Image source={{uri:art(detail.Logo,"w780")}} accessibilityLabel={detail.Name} resizeMode="contain" fadeDuration={0} style={{width:"85%",maxWidth:px(290),height:px(68)}}/>:<Text numberOfLines={3} style={{fontSize:px(38),lineHeight:px(41),fontWeight:"900",color:color.ink}}>{detail.Name}</Text>}
+   <Text style={[s.muted,{fontSize:px(15)}]}>{[detail.Date||null,typeof detail.Rating==="number"&&Number.isFinite(detail.Rating)?"★ "+detail.Rating.toFixed(1):null,detail.Runtime?detail.Runtime+" min":null,detail.Language?.toUpperCase()].filter(Boolean).join("   ·   ")}</Text>
    <Text style={[s.muted,{fontSize:px(15),lineHeight:px(21)}]} numberOfLines={4}>{detail.Overview||"No overview recorded."}</Text><Text style={{color:color.soft,fontSize:px(13),fontWeight:"700"}}>{detail.Genres?.slice(0,5).join("  ·  ")}</Text>
-   <View style={shell.row}>{id?.kind==="movie"?<FocusButton label="▶  Watch Now" disabled={!canPlay||!!detail.Date&&detail.Date>today()} onPress={()=>watch()} style={{backgroundColor:color.purple}}/>:null}{canPlay&&trailers[0]?<FocusButton label="Trailer · YouTube" onPress={()=>trailer(trailers[0]!.Key)}/>:null}</View>
+   <View style={shell.row}>{id?.kind==="movie"?<FocusButton label={detail.Date&&detail.Date>today()?"Coming soon":"▶  Watch Now"} disabled={!canPlay||!!detail.Date&&detail.Date>today()} onPress={()=>watch()} style={{backgroundColor:color.purple}}/>:null}{canPlay&&trailers[0]?<FocusButton label="Trailer · YouTube" onPress={()=>trailer(trailers[0]!.Key)}/>:null}</View>
    {!adultPlayback(profile)?<Text style={s.muted}>Playback is restricted on this profile.</Text>:null}</View></View></View>
   <Message text={error}/>{busy?<Loading label="Loading title details…"/>:null}{error?<FocusButton label="Retry title" onPress={()=>setRefresh(n=>n+1)}/>:null}
   {id?.kind==="tv"&&verified?<><Heading title="Seasons"/><View style={shell.row}>{seasons.map(s=> <FocusButton key={s.Season} label={"Season "+s.Season} active={season===s.Season} onPress={()=>setSeason(s.Season)}/>)}</View>{episodeBusy?<Loading label="Loading episodes…"/>:null}
    {groups.released.length>0?<FocusButton label="Watch Now · first released episode" disabled={!canPlay||episodeBusy} onPress={()=>watch(groups.released[0])}/>:<Text style={s.muted}>{episodeBusy?"":"No released episodes."}</Text>}
    {groups.released.map(e=><FocusButton key={e.ID} label={"S"+e.Season+" E"+e.Number+" · "+e.Name} style={{alignSelf:"stretch",flexDirection:"row",alignItems:"center",gap:px(12)}} disabled={!canPlay||episodeBusy} onPress={()=>watch(e)}>{art(e.Still,"w342")?<Image source={{uri:art(e.Still,"w342")}} style={{width:px(125),height:px(70),borderRadius:px(7)}} resizeMode="cover"/>:null}<View style={{flex:1,gap:px(4)}}><Text style={[s.action,{fontSize:px(16)}]}>S{e.Season} E{e.Number} · {e.Name}</Text><Text style={{fontSize:px(13),color:color.muted}} numberOfLines={2}>{[e.Runtime?e.Runtime+" min":null,e.Overview].filter(Boolean).join(" · ")}</Text></View></FocusButton>)}
    {groups.next?<Text style={s.muted}>Next episode: E{groups.next.Number} · {groups.next.Date}</Text>:null}</>:null}
-  {verified&&detail.Overview?<View style={{gap:px(7)}}><Heading title="Synopsis"/><Text style={[s.muted,{fontSize:px(15),lineHeight:px(22)}]}>{detail.Overview}</Text></View>:null}
+  {verified?<View style={{gap:px(7),backgroundColor:color.panel,padding:px(15),borderRadius:px(12)}}><Heading title="About this title"/>
+   {detail.OriginalTitle&&detail.OriginalTitle!==detail.Name?<Text style={{color:color.soft,fontSize:px(13),fontWeight:"700"}}>Original title: {detail.OriginalTitle}</Text>:null}
+   <View style={shell.row}>{[["Release date",detail.Date],["Runtime",detail.Runtime?detail.Runtime+" min":""],["Language",detail.Language?.toUpperCase()],["Genres",detail.Genres?.join(" · ")]].filter(([,v])=>!!v).map(([k,v])=><View key={k} style={{padding:px(8),borderRadius:px(7),backgroundColor:color.panel2,gap:px(3),maxWidth:"100%"}}><Text style={{fontSize:px(11),color:color.muted}}>{k}</Text><Text style={{fontSize:px(14),color:color.ink,fontWeight:"700"}}>{v}</Text></View>)}</View>
+   <Text style={[s.muted,{fontSize:px(15),lineHeight:px(22)}]}>{detail.Overview||"Synopsis not available."}</Text>
+  </View>:null}
   {verified&&cast.length>0?<View style={{gap:px(9)}}><Heading title="Cast"/><View style={{flexDirection:"row",flexWrap:"wrap",gap:px(12)}}>{cast.map((c,i)=>{const photo=art(c.Profile);return <View key={i} style={{width:px(100),gap:px(5)}}>{photo?<Image source={{uri:photo}} resizeMode="cover" fadeDuration={0} style={{width:px(100),height:px(130),borderRadius:px(10),backgroundColor:color.panel2}}/>:<View style={{height:px(130),backgroundColor:color.panel2,borderRadius:px(10),alignItems:"center",justifyContent:"center"}}><Text style={s.action}>{c.Name.slice(0,1)}</Text></View>}<Text style={[s.action,{fontSize:px(13)}]} numberOfLines={2}>{c.Name}</Text><Text style={{color:color.muted,fontSize:px(11)}} numberOfLines={2}>{c.Role}</Text></View>;})}</View></View>:null}
+  {verified&&(crew.length||simpleCrew.length)?<View style={{gap:px(8)}}><Heading title="Crew"/><View style={shell.row}>{crew.length?crew.map((c,i)=><View key={i} style={{backgroundColor:color.panel2,padding:px(11),borderRadius:px(9),minWidth:px(120),gap:px(4)}}><Text style={[s.action,{fontSize:px(14)}]}>{c.Name}</Text><Text style={{fontSize:px(12),color:color.muted}}>{c.Role||"Crew"}</Text></View>):simpleCrew.map((c,i)=><Text key={i} style={s.muted}>{c}</Text>)}</View></View>:null}
   {canPlay&&trailers.length>1?<View style={{gap:px(8)}}><Heading title="Trailers & teasers"/><View style={shell.row}>{trailers.map(t=><FocusButton key={t.Key} label={t.Name||"Trailer on YouTube"} onPress={()=>trailer(t.Key)}/>)}</View></View>:null}
+  {related.length?<MediaShelf title="More like this" items={related} onChoose={onRelated} onRemember={()=>{}}/>:null}
  </ScrollView>;
 }
 export function Library({client,profile,onWatch}:{onWatch:(target:PlaybackTarget)=>void}&ScreenProps){
