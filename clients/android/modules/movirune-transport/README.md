@@ -1,10 +1,33 @@
-# Embedded mobile peer transport preview
+# Android provider playback
 
-One Movirune app: Expo/React Native UI, expo-video (AVPlayer/Media3), and a
-local Expo native module wrapping Rust librqbit. No second application, account
-service video relay, public provider or add-on installation.
+Watch Now uses the account service for authenticated profile installations,
+metadata and checkpoints. The service's normalized stream response omits
+torrent identifiers. Standalone Android queries the stream resource of each
+compatible installation directly, matching its type and identifier prefixes.
+A configured manifest path or query may be saved separately on the phone for
+the same HTTPS host. The SecureStore key includes API origin, profile, add-on
+ID and installation URL. No provider URLs belong in Expo build variables.
 
-## What actually works in this milestone
+| Result | Playback conditions |
+| --- | --- |
+| HTTPS MP4, M4V, MKV, WebM | Pinned public HTTPS, exact 206 ranges, strong stable ETag, supported header and Android device codecs |
+| HLS and DASH | Supported clear playlists and segments rewritten by the shared Rust adaptive proxy, including nested HTTPS resources |
+| Signed and debrid URLs | Existing user entitlement and compatible HTTPS media. Up to three checked redirects. No custom cookies or header injection |
+| Torrentio and other compatible add-ons | Same rules as each returned stream. No provider is bundled or enabled by default |
+| Public BitTorrent v1 | Per-session consent, DHT discovery, up to 32 public IPv4 peers, unambiguous file or explicit file index, up to 4096 files and 8 GiB total with 512 MiB free reserve |
+| Unsupported | Private or tracker-only swarms, external links, YouTube, DRM licenses, arbitrary player headers, sidecar subtitle URLs and codecs absent on the device |
+
+The Kotlin view reuses the Media3 1.9.1 components included with Expo Video.
+It confines every request to the current loopback session through OkHttp,
+including manifest-relative requests. System codecs choose hardware decoding
+when available. Use the native controls to seek, change embedded audio or
+captions and enter landscape fullscreen. Closing or backgrounding tears down
+the session. The Rust verifier needs its matching JVM classes for Android TLS.
+The build hook checks the pinned 0.2.0 AAR digest and extracts the 6,847-byte
+classes.jar only, preserving Movirune's network security policy. Review the
+digest, ABI and license (MIT or Apache-2.0) when updating the Cargo dependency.
+
+## Separate diagnostic
 
 The native diagnostic creates two distinct BitTorrent sessions inside the
 same process. It seeds our own bundled silent test clip over loopback, receives
@@ -17,14 +40,6 @@ and from **Watch Now** below the normal source list. It is explicitly labeled
 as a sample, is not a movie/episode, and cannot write account progress. The
 standard Expo Go app still supports the direct bundled-file test but will
 explain why this native module requires a standalone app.
-
-This milestone deliberately does **not** connect to outside torrent trackers or
-peers, fetch provider metadata or change the account API. The desktop provider
-list/HTTPS playback remains independent. A real authorized title provider must
-be implemented, reviewed and tested before enabling public peer networking;
-that includes authenticated source metadata, path/file selection, resource
-limits, peer discovery boundaries, informed user consent, and mobile device
-QA. Do not bundle unreviewed third-party providers or credentials.
 
 ## Developer build (not an extra app for end users)
 
@@ -95,7 +110,3 @@ pinned by the desktop application. The module adds no npm dependencies.
   the diagnostic is tapped. Phone cold-start/idle memory/CPU/actual FPS
   and physical playback remain unmeasured. Apple XCFramework build and
   signing need macOS/Xcode.
-
-The account service currently publishes HTTPS and informational stream entries
-rather than torrent identifiers. This preview does not change that contract;
-integration of an authorized real-title source is a distinct next milestone.

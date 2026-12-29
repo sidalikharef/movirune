@@ -3111,12 +3111,16 @@ version = "0.1.0"
 name = "movirune-mobile-transport"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "getrandom 0.3.4",
- "jni 0.21.1",
+ "jni 0.22.4",
  "librqbit",
+ "movirune-mpv",
+ "rustls-platform-verifier",
  "tempfile",
  "tokio",
  "tokio-util",
+ "url",
 ]
 
 [[package]]
@@ -5376,9 +5380,9 @@ dependencies = [
 
 [[package]]
 name = "tiny_http"
-version = "0.12.0"
+version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "389915df6413a2e74fb181895f933386023c71110878cd0825588928e64cdc82"
+checksum = "22826deb6e42ee87fd85d2a0a786edcfe5038beadc483f9ad4b5c51dba37e215"
 dependencies = [
  "ascii",
  "chunked_transfer",
