@@ -142,12 +142,13 @@ const screens = [
       </div>
       {desktopRelease && (
         <p class="cine-artwork-note" data-reveal style="margin-top:12px;">
-          Unsigned desktop preview · {windowsDownload && <a href={windowsDownload.url}>Windows EXE ↓</a>}
-          {windowsDownload && fedoraDownload && " · "}
-          {fedoraDownload && <a href={fedoraDownload.url}>Fedora RPM ↓</a>}
+          <span data-release-slot="exe" data-release-compact>{windowsDownload ? <a href={windowsDownload.url}>Windows EXE ({desktopRelease.tag}) ↓</a> : <a href="/downloads/">Windows downloads</a>}</span>
+          {" · "}
+          <span data-release-slot="rpm" data-release-compact>{fedoraDownload ? <a href={fedoraDownload.url}>Fedora RPM ({desktopRelease.tag}) ↓</a> : <a href="/downloads/">Fedora downloads</a>}</span>
           {" · "}<a href="/downloads/">Verify downloads</a>
         </p>
       )}
+      <p class="cine-artwork-note" data-release-status role="status" aria-live="polite">Saved unsigned desktop preview · live catalog loads if available.</p>
       <div class="cine-hero-meta" data-reveal>
         <span>Open source</span>
         <span aria-hidden="true" class="meta-sep"></span>
@@ -166,6 +167,15 @@ const screens = [
         <span class="motion-toggle-icon" aria-hidden="true">❚❚</span>
         <span class="motion-toggle-label">Pause motion</span>
       </button>
+    </div>
+  </section>
+
+  <section class="section cine-section" id="release-notes" aria-labelledby="release-notes-title">
+    <div class="container release-catalog-panel">
+      <span class="section-label">Built in the open</span>
+      <h2 class="cine-heading" id="release-notes-title">What's new in Movirune.</h2>
+      <p class="cine-body">Published version dates, additions and fixes from the official GitHub release notes.</p>
+      <div data-release-history>{desktopRelease && <p><a href={desktopRelease.releaseUrl}>{desktopRelease.tag} · Saved preview release notes ↗</a></p>}<a href={repo + "/releases"}>All GitHub releases ↗</a></div>
     </div>
   </section>
 
@@ -372,3 +382,8 @@ const screens = [
     </div>
   </section>
 </BaseLayout>
+
+<script>
+  import {hydrateReleaseDownloads} from "../live-release-ui";
+  void hydrateReleaseDownloads();
+</script>

@@ -14,13 +14,14 @@ const deb = otherLinux.find((asset) => asset.filename.endsWith(".deb"));
 const appimage = otherLinux.find((asset) => asset.filename.endsWith(".AppImage"));
 const arch = otherLinux.find((asset) => asset.filename.includes(".pkg.tar."));
 const quote = (filename: string) => '"' + filename + '"';
+const unavailable = "No matching package — see GitHub Releases.";
 ---
 <BaseLayout title="Download Movirune" description="Get the Movirune Windows and Linux desktop preview, with exact package links, checksums and installation guides." pathname="/downloads/" image="/og.png">
   <section class="download-hero">
     <div class="download-atmosphere" aria-hidden="true"><span></span><span></span></div>
     <div class="container download-intro">
       <div class="download-brand"><img src="/monogram.svg" alt="" width="72" height="72" /><span>Movirune desktop</span></div>
-      <div class="download-kicker"><i aria-hidden="true"></i>{desktopRelease ? desktopRelease.tag + " · Public preview" : "Desktop release candidate"}</div>
+      <div class="download-kicker"><i aria-hidden="true"></i><span data-release-fallback-only>{desktopRelease ? desktopRelease.tag + " · Saved public preview" : "Desktop release candidate"}</span><span data-release-live-only hidden>Live desktop release catalog</span></div>
       <h1>Make it <em>yours.</em></h1>
       <p class="download-lead">One cinematic media experience. Install on Windows or Linux, bring your own authorized media, and start exploring.</p>
       <div class="download-hero-actions">
@@ -36,11 +37,13 @@ const quote = (filename: string) => '"' + filename + '"';
     <div class="container">
       <div class="release-notice" role="note">
         <span class="release-notice-icon" aria-hidden="true">!</span>
-        <div><strong>{desktopRelease ? "Unsigned public preview" : "Release packaging in progress"}</strong>
+        <div data-release-fallback-only><strong>{desktopRelease ? "Unsigned public preview" : "Release packaging in progress"}</strong>
           <p>{desktopRelease ? "These are unsigned validation builds, not a signed stable release. Verify file hashes and provenance before installing. Windows SmartScreen may warn; do not bypass protection for an unverified installer." : "Official direct download buttons will appear after the owner-approved GitHub release files are published and verified. Until then, builds are available for developer validation through GitHub Actions."}</p></div>
-        <a href={desktopRelease?.releaseUrl ?? repo + "/actions/workflows/release-candidates.yml"} class="quiet-link" target="_blank" rel="noopener">{desktopRelease ? "Release notes ↗" : "Build workflow ↗"}</a>
+        <div data-release-live-only hidden><strong>Check signing and checksums before installing</strong><p>Packages are linked to each release and its checksum manifest. GitHub publication does not verify the platform code signature or stable updater signing. Read each release’s notes before installing; do not bypass operating system warnings for unverified packages.</p></div>
+        <a href={repo + "/releases"} class="quiet-link" target="_blank" rel="noopener">GitHub Releases ↗</a>
       </div>
 
+      <p class="small" data-release-status role="status" aria-live="polite">Saved release snapshot · live catalog loads if available.</p>
       <div class="download-grid">
         <article class="platform-card" id="windows" style="--card-delay:80ms">
           <div class="platform-top">
@@ -49,19 +52,23 @@ const quote = (filename: string) => '"' + filename + '"';
           </div>
           <h2>Windows</h2>
           <p>Windows 10 / 11, x86-64. Use the EXE setup for a simple install, or MSI for a package-managed installation.</p>
-          {windows.length ? <div class="asset-list">{windows.map((asset) => <a class={asset.filename.endsWith(".exe") ? "button primary" : "button"} href={asset.url}><span>{asset.label}</span><span aria-hidden="true">↓</span></a>)}</div> : <span class="asset-pending">Installer coming with the verified release</span>}
+          <div class="asset-list">
+            <div data-release-slot="exe">{exe ? <a class="button primary" href={exe.url}><span>{exe.label}</span><span aria-hidden="true">↓</span></a> : <span class="asset-pending">EXE pending</span>}</div>
+            <div data-release-slot="msi">{msi ? <a class="button" href={msi.url}><span>{msi.label}</span><span aria-hidden="true">↓</span></a> : <span class="asset-pending">MSI pending</span>}</div>
+          </div>
           <details class="install-guide" open>
             <summary>How to install on Windows</summary>
             <ol>
               <li>Download the EXE or MSI and SHA256SUMS from the release.</li>
               <li>Open PowerShell in the download folder and compare this hash with the matching line of SHA256SUMS:</li>
             </ol>
-            <pre><code>Get-FileHash -Algorithm SHA256 {quote(exe?.filename ?? "Movirune_0.1.0_x64-setup.exe")}</code></pre>
+            <pre><code data-release-command="exe-hash">{exe ? `Get-FileHash -Algorithm SHA256 ${quote(exe.filename)}` : unavailable}</code></pre>
+            <pre><code data-release-command="msi-hash">{msi ? `Get-FileHash -Algorithm SHA256 ${quote(msi.filename)}` : unavailable}</code></pre>
             <ol start="3">
               <li>Once verified, run the EXE setup and follow its instructions, or install the MSI:</li>
             </ol>
-            <pre><code>msiexec /i {quote(msi?.filename ?? "Movirune_0.1.0_x64_en-US.msi")}</code></pre>
-            <p>Launch Movirune from Start. Signing is pending; check the official release notes before installing.</p>
+            <pre><code data-release-command="msi-install">{msi ? `msiexec /i ${quote(msi.filename)}` : unavailable}</code></pre>
+            <p>Launch Movirune from Start. Check the selected release’s signing instructions before installing.</p>
           </details>
         </article>
 
@@ -72,16 +79,16 @@ const quote = (filename: string) => '"' + filename + '"';
           </div>
           <h2>Fedora</h2>
           <p>Native RPM package for Fedora x86-64. Install through DNF so required platform packages are resolved by your system.</p>
-          {fedora.length ? <div class="asset-list">{fedora.map((asset) => <a class="button primary" href={asset.url}><span>{asset.label}</span><span aria-hidden="true">↓</span></a>)}</div> : <span class="asset-pending">RPM coming with the verified release</span>}
+          <div class="asset-list" data-release-slot="rpm">{rpm ? <a class="button primary" href={rpm.url}><span>{rpm.label}</span><span aria-hidden="true">↓</span></a> : <span class="asset-pending">RPM pending</span>}</div>
           <details class="install-guide" open>
             <summary>How to install on Fedora</summary>
             <ol>
               <li>Download the RPM and SHA256SUMS into your Downloads folder.</li>
               <li>Open Terminal, then compare the hash with the matching line of SHA256SUMS:</li>
             </ol>
-            <pre><code>{`cd ~/Downloads\nsha256sum ${quote(rpm?.filename ?? "Movirune-0.1.0-1.x86_64.rpm")}`}</code></pre>
+            <pre><code data-release-command="rpm-hash">{rpm ? `cd ~/Downloads\nsha256sum ${quote(rpm.filename)}` : unavailable}</code></pre>
             <ol start="3"><li>Install the verified RPM:</li></ol>
-            <pre><code>sudo dnf install {quote("./" + (rpm?.filename ?? "Movirune-0.1.0-1.x86_64.rpm"))}</code></pre>
+            <pre><code data-release-command="rpm-install">{rpm ? `sudo dnf install ${quote("./" + rpm.filename)}` : unavailable}</code></pre>
             <p>Open Movirune from your applications menu or run <code>movirune-desktop</code>. If upgrading from an older alpha, review any DNF conflict resolution before approving it.</p>
           </details>
         </article>
@@ -90,20 +97,20 @@ const quote = (filename: string) => '"' + filename + '"';
       <article class="other-linux" id="linux">
         <div class="other-linux-head">
           <div><span class="section-label">More Linux distributions</span><h2>Choose your package.</h2></div>
-          <p>Check the release notes for required libraries and unsupported configurations. All packages are x86-64 validation builds.</p>
+          <p>Check the release notes for required libraries and unsupported configurations. These packages target x86-64; consult the selected release’s signing and validation notes.</p>
         </div>
         <div class="linux-options">
           <div><h3>Debian / Ubuntu</h3><p>Native DEB package.</p>
-            {deb ? <a class="button" href={deb.url}>{deb.label} ↓</a> : <span class="asset-pending">DEB pending</span>}
-            <pre><code>sudo apt install {quote("./" + (deb?.filename ?? "Movirune_0.1.0_amd64.deb"))}</code></pre>
+            <div data-release-slot="deb">{deb ? <a class="button" href={deb.url}>{deb.label} ↓</a> : <span class="asset-pending">DEB pending</span>}</div>
+            <pre><code data-release-command="deb-install">{deb ? `sudo apt install ${quote("./" + deb.filename)}` : unavailable}</code></pre>
           </div>
           <div><h3>AppImage</h3><p>Portable Linux preview.</p>
-            {appimage ? <a class="button" href={appimage.url}>{appimage.label} ↓</a> : <span class="asset-pending">{desktopRelease ? "Public upload pending · " : "AppImage pending"}{desktopRelease && <a href={desktopRelease.buildUrl}>Developer CI build ↗</a>}</span>}
-            <pre><code>{`chmod +x ${quote(appimage?.filename ?? "Movirune_0.1.0_amd64.AppImage")}\n${quote("./" + (appimage?.filename ?? "Movirune_0.1.0_amd64.AppImage"))}`}</code></pre>
+            <div data-release-slot="appimage">{appimage ? <a class="button" href={appimage.url}>{appimage.label} ↓</a> : <span class="asset-pending">{desktopRelease ? "Public upload pending · " : "AppImage pending"}{desktopRelease && <a href={desktopRelease.buildUrl}>Developer CI build ↗</a>}</span>}</div>
+            <pre><code data-release-command="appimage-install">{appimage ? `chmod +x ${quote(appimage.filename)}\n${quote("./" + appimage.filename)}` : unavailable}</code></pre>
           </div>
           <div><h3>Arch Linux</h3><p>Native Arch package.</p>
-            {arch ? <a class="button" href={arch.url}>{arch.label} ↓</a> : <span class="asset-pending">{desktopRelease ? "Public upload pending · " : "Arch package pending"}{desktopRelease && <a href={desktopRelease.buildUrl}>Developer CI build ↗</a>}</span>}
-            <pre><code>sudo pacman -U {quote("./" + (arch?.filename ?? "movirune-0.1.0-1-x86_64.pkg.tar.zst"))}</code></pre>
+            <div data-release-slot="arch">{arch ? <a class="button" href={arch.url}>{arch.label} ↓</a> : <span class="asset-pending">{desktopRelease ? "Public upload pending · " : "Arch package pending"}{desktopRelease && <a href={desktopRelease.buildUrl}>Developer CI build ↗</a>}</span>}</div>
+            <pre><code data-release-command="arch-install">{arch ? `sudo pacman -U ${quote("./" + arch.filename)}` : unavailable}</code></pre>
           </div>
         </div>
       </article>
@@ -118,23 +125,27 @@ const quote = (filename: string) => '"' + filename + '"';
           <h2>Trust, then install.</h2>
           <p>Download only from the project’s official GitHub release. Check the SHA-256 hash of the package and compare it with the published manifest. Checksum matching verifies integrity, not the identity of the publisher.</p>
           <div class="download-hero-actions">
-          {desktopRelease && <a class="button primary" href={desktopRelease.checksumsUrl}>Download SHA256SUMS ↓</a>}
-          <a class="button" href={desktopRelease?.releaseUrl ?? repo + "/releases"} target="_blank" rel="noopener">GitHub release ↗</a>
+          {desktopRelease && <a class="button primary" data-release-fallback-only href={desktopRelease.checksumsUrl}>Download saved preview SHA256SUMS ↓</a>}
+          <a class="button" href={repo + "/releases"} target="_blank" rel="noopener">GitHub Releases ↗</a>
           </div>
-          {desktopRelease && <p class="small source-sha">Source commit: <a href={repo + "/commit/" + desktopRelease.sourceSha}>{desktopRelease.sourceSha}</a></p>}
+          {desktopRelease && <p class="small source-sha" data-release-fallback-only>Saved preview source commit: <a href={repo + "/commit/" + desktopRelease.sourceSha}>{desktopRelease.sourceSha}</a></p>}
         </div>
         <div class="verification-panel">
           <h3>Verify the download</h3>
-          <p>If all release files are in one directory:</p>
+          <p>If files from one selected release are in one directory (do not mix manifests from different versions):</p>
           <pre><code>sha256sum -c SHA256SUMS</code></pre>
           <p>GitHub provenance, where available:</p>
           <pre><code>gh attestation verify &lt;artifact&gt; --repo sidalikharef/movirune</code></pre>
-          <p class="small">Windows Authenticode / SignPath, Linux GPG signing and stable updater signing are not yet configured. There is no signed stable release.</p>
+          <p class="small">A release tag is not proof of Authenticode, Linux GPG or updater signing. Check the selected release notes and independently verify any signature before installing.</p>
         </div>
       </div>
     </div>
   </section>
 </BaseLayout>
+<script>
+  import {hydrateReleaseDownloads} from "../live-release-ui";
+  void hydrateReleaseDownloads();
+</script>
 
 <style>
   .download-hero{position:relative;isolation:isolate;overflow:hidden;padding:clamp(68px,9vw,138px) 0 92px;background:radial-gradient(ellipse at 50% 25%,#241643 0%,#100d1e 44%,#0a0911 82%);text-align:center}

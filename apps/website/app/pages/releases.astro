@@ -14,10 +14,16 @@ import { desktopRelease } from "../desktop-release";
       <div class="page-head">
         <span class="section-label">Releases</span>
         <h1 class="section-title">Release history</h1>
-        <p class="section-sub">{desktopRelease ? "The first desktop preview is available. No signed stable release has been published." : "No production release has been published. Development snapshots may change without migration support."}</p>
+        <p class="section-sub">Published release dates and notes are loaded from the official GitHub repository; signing must be verified separately.</p>
       </div>
-      {desktopRelease ? <p><a href={desktopRelease.releaseUrl}>{desktopRelease.tag} · Desktop preview ↗</a> — Windows and Linux unsigned validation builds. <a href="/downloads/">Downloads and verification</a>.</p> : <p>When releases are published, notes will identify verified platforms, known limitations, checksums and signature instructions.</p>}
+      <p class="small" data-release-status role="status" aria-live="polite">Saved release snapshot · live catalog loads if available.</p>
+      <div data-release-history>{desktopRelease ? <p><a href={desktopRelease.releaseUrl}>{desktopRelease.tag} · Saved unsigned desktop preview ↗</a> — Windows and Linux validation builds. <a href="/downloads/">Downloads and verification</a>.</p> : <p>See the official GitHub releases.</p>}</div>
       <p class="small" style="margin-top:18px;"><a href={repo + "/releases"} target="_blank" rel="noopener">GitHub Releases ↗</a></p>
     </div>
   </section>
 </BaseLayout>
+
+<script>
+  import {hydrateReleaseDownloads} from "../live-release-ui";
+  void hydrateReleaseDownloads();
+</script>
