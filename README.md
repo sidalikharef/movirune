@@ -32,6 +32,20 @@ add-on settings remain on desktop. The trusted account API origin is
 configured at build time; Watch Now reads enabled profile providers and plays only compatible authorized media on a trusted origin.
 Android/iOS bundle previews are not published installers or store releases.
 
+### Real iPhone development preview
+
+Owner-supplied captures from December 29, 2026: onboarding, sign-in and catalogue navigation. These demonstrate the mobile UI, not completed mobile playback or an app-store release. Catalogue artwork belongs to its respective rights holders.
+
+<div align="center">
+  <a href="docs/screenshots/mobile/onboarding.png"><img src="docs/screenshots/mobile/onboarding.png" width="155" alt="Movirune iPhone — Onboarding"></a>
+  <a href="docs/screenshots/mobile/discover.jpg"><img src="docs/screenshots/mobile/discover.jpg" width="155" alt="Movirune iPhone — Discover"></a>
+  <a href="docs/screenshots/mobile/series.jpg"><img src="docs/screenshots/mobile/series.jpg" width="155" alt="Movirune iPhone — Series"></a>
+  <a href="docs/screenshots/mobile/anime.jpg"><img src="docs/screenshots/mobile/anime.jpg" width="155" alt="Movirune iPhone — Anime"></a>
+  <a href="docs/screenshots/mobile/login.png"><img src="docs/screenshots/mobile/login.png" width="155" alt="Movirune iPhone — Sign-in"></a>
+</div>
+
+[Mobile capture notes](docs/screenshots/mobile/README.md).
+
 ## Table of contents
 
 - [Why Movirune](#why-movirune)
