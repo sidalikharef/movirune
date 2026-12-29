@@ -16,11 +16,22 @@ export function authorizedMedia(value:string,origin:string,confirmed:boolean,kid
 // An HTTPS candidate still requires the native DNS, TLS and redirect checks.
 // Never feed it directly to a video view.
 export function providerURL(raw: unknown): URL {
-  if(typeof raw !== "string" || raw.length > 16384 || !/^https:\/\//i.test(raw) ||
-    /[\s\\#]/.test(raw) || raw.split("/")[2]?.includes("@")) throw Error("HTTPS required");
+  if (
+    typeof raw !== "string" ||
+    raw.length > 16384 ||
+    !/^https:\/\//i.test(raw) ||
+    /[\s\\#]/.test(raw) ||
+    raw.split("/")[2]?.includes("@")
+  ) throw Error("HTTPS required");
   const url = new URL(raw);
-  if(url.protocol !== "https:" || url.username || url.password || url.port ||
-     !/^([a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,24}$/i.test(url.hostname) ||
-     /\.(local|internal|localhost)$/i.test(url.hostname)) throw Error("Invalid media host");
+  if (url.username || url.password) {
+    throw Error("Embedded credentials are not supported.");
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.port ||
+    !/^([a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,24}$/i.test(url.hostname) ||
+    /\.(local|internal|localhost)$/i.test(url.hostname)
+  ) throw Error("Invalid media host");
   return url;
 }
