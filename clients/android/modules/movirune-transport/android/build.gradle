@@ -4,20 +4,26 @@ plugins {
 }
 group = 'cc.sidalikharef.movirune'
 version = '0.1.0'
+// The phone stays 64-bit by default. TV builds can request ARMv7 via the
+// same React Native architecture property used by the application.
+def nativeAbis = (rootProject.findProperty('reactNativeArchitectures') ?: 'arm64-v8a,x86_64').toString().split(',').toList()
+if (nativeAbis.isEmpty() || nativeAbis.toSet().size() != nativeAbis.size() || nativeAbis.any { !(it in ['armeabi-v7a', 'arm64-v8a', 'x86_64']) }) {
+  throw new GradleException("Unsupported Movirune native ABI selection: ${nativeAbis}")
+}
 android {
   namespace 'expo.modules.movirunetransport'
   defaultConfig {
     consumerProguardFiles "consumer-rules.pro"
     versionCode 1
     versionName '0.1.0'
-    ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    ndk { abiFilters(*nativeAbis) }
   }
 }
 // Fail early rather than producing an APK with a missing Rust library.
 tasks.named('preBuild').configure {
   doFirst {
     if (!file('libs/verifier.jar').exists()) throw new GradleException('Missing Rust Android verifier. Run scripts/build-peer-android.sh first.')
-    ['arm64-v8a', 'x86_64'].each { abi ->
+    nativeAbis.each { abi ->
       if (!file("src/main/jniLibs/${abi}/libmovirune_mobile_transport.so").exists()) {
         throw new GradleException("Missing Movirune native transport for ${abi}. Run scripts/build-peer-android.sh first.")
       }

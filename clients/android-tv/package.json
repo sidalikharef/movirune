@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-transform-types --test tests/*.test.mjs",
     "export:android": "expo export --platform android --output-dir dist",
-    "native:android": "bash ../android/scripts/build-peer-android.sh"
+    "native:android": "MOVIRUNE_ANDROID_ABIS=${MOVIRUNE_ANDROID_ABIS:-armeabi-v7a,arm64-v8a,x86_64} bash ../android/scripts/build-peer-android.sh"
   },
   "dependencies": {
     "expo": "58.1.5",

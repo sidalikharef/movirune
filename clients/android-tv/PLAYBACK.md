@@ -1,6 +1,6 @@
 # Native playback update
 
-The standalone 64-bit TV app uses the existing mobile transport module with
+The standalone TV app (ARMv7, ARM64 and x86-64) uses the existing mobile transport module with
 bounded public HTTPS, adaptive and authorized peer-media support. It requires
 native libraries from `npm run native:android`. Provider selection follows
 the installed account configuration; playback still depends on provider

@@ -15,7 +15,7 @@ No external movie or provider has been tested in CI.
 ## Build native TV APK on Fedora
 
 Check the TV ABI first: `adb shell getprop ro.product.cpu.abilist`. This
-version supports **arm64-v8a and x86_64** only. From a clean repository
+version targets **armeabi-v7a, arm64-v8a and x86_64**. From a clean repository
 checkout (with Android SDK 37, NDK 27.1.12297006, rustup stable and JDK 21):
 
 ```sh
@@ -23,18 +23,20 @@ cd clients/android-tv
 npm ci --legacy-peer-deps
 export ANDROID_HOME="$HOME/Android/Sdk"
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006"
+# IRIS TV owner test: 32-bit ARM only. Omit for a multi-ABI build.
+export MOVIRUNE_ANDROID_ABIS=armeabi-v7a
 npm run native:android
 EXPO_TV=1 npx expo prebuild --clean --platform android --no-install
 cd android
 printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
 EXPO_TV=1 ./gradlew :app:assembleRelease
+unzip -l app/build/outputs/apk/release/app-release.apk | grep "lib/armeabi-v7a/libmovirune_mobile_transport.so"
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
 Use the same signing identity as your existing test app. The native
 Rust transport builds in the phone's shared module and is autolinked into the TV.
-A 32-bit TV needs a separately validated ABI expansion; do not install a
-64-bit-only APK on it. No backend rebuild is required for this TV-only change.
+The Rust build asserts that each requested library is the correct ELF architecture; Gradle requires all selected libraries. Verify the APK includes lib/armeabi-v7a/libmovirune_mobile_transport.so for a 32-bit IRIS TV. Physical playback is a separate test. No backend rebuild is required for this TV-only change.
 
 ## Older setup and compatibility notes
 
