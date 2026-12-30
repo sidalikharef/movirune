@@ -1,3 +1,45 @@
+# Android TV native playback update
+
+This app now shares the phone's existing native Rust transport and Media3
+view. It resolves only enabled account installations. The same account
+manifest is used; provider configuration and management remain on desktop.
+Account manifests that still declare configuration required cannot be played
+until they are configured. A device-only override is not copied between devices.
+
+Use only media you own or have authorization to access. No media provider,
+credentials, stream links or video catalog are bundled. The separate original
+silent local diagnostic verifies the TV decoder; the native peer diagnostic
+verifies the existing loopback transport independently of third-party streams.
+No external movie or provider has been tested in CI.
+
+## Build native TV APK on Fedora
+
+Check the TV ABI first: `adb shell getprop ro.product.cpu.abilist`. This
+version targets **armeabi-v7a, arm64-v8a and x86_64**. From a clean repository
+checkout (with Android SDK 37, NDK 27.1.12297006, rustup stable and JDK 21):
+
+```sh
+cd clients/android-tv
+npm ci --legacy-peer-deps
+export ANDROID_HOME="$HOME/Android/Sdk"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006"
+# IRIS TV owner test: 32-bit ARM only. Omit for a multi-ABI build.
+export MOVIRUNE_ANDROID_ABIS=armeabi-v7a
+npm run native:android
+EXPO_TV=1 npx expo prebuild --clean --platform android --no-install
+cd android
+printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+EXPO_TV=1 ./gradlew :app:assembleRelease
+unzip -l app/build/outputs/apk/release/app-release.apk | grep "lib/armeabi-v7a/libmovirune_mobile_transport.so"
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+Use the same signing identity as your existing test app. The native
+Rust transport builds in the phone's shared module and is autolinked into the TV.
+The Rust build asserts that each requested library is the correct ELF architecture; Gradle requires all selected libraries. Verify the APK includes lib/armeabi-v7a/libmovirune_mobile_transport.so for a 32-bit IRIS TV. Physical playback is a separate test. No backend rebuild is required for this TV-only change.
+
+## Older setup and compatibility notes
+
 # Movirune Android TV — isolated development preview
 
 Dedicated Android TV / Google TV client for the existing Movirune account service. The phone Expo app, desktop, and VIDAA clients are unchanged. The root pnpm workspace is unchanged; use this independent npm lock and SDK-matched React Native TV fork.
@@ -24,7 +66,7 @@ The package alias `react-native: npm:react-native-tvos@0.88.2-0` matches the pho
 - Phone QR sign-in uses first-party device pairing when the server supports it; scan the expiring QR, approve on your phone and then select an actual profile. Password login stays as explicit fallback. The QR only contains the first-party verification URL and human code, never the private device token or account credentials. Until the paired backend endpoints are deployed, password fallback is required. Select actual profiles, unlock PIN-protected profiles through the account API. Kids and restricted profiles cannot access playback/providers or switch profiles without fresh sign-in; remembered session is removed for those profiles.
 - D-pad native focus, large selected/focused controls, Back navigation, profile avatars. Discover, Movies, Series, Anime, Search, Library/Continue Watching/History. Detail pages, seasons/released episodes, Watch Now. Continue entries use the profile's actual saved checkpoint and explicit Save progress & close; no overwrite if checkpoint unverifiable.
 - Read-only enabled provider names. Existing account service resolves source candidates after Watch Now, even when no media origin is configured, and shows informational/blocked results without pretending they are playable. An operator-owned media origin is required for actual remote playback. A candidate is playable **only** if the direct HTTPS MP4 matches that exact configured origin, adult profile, and affirmative permission confirmation. No arbitrary media URLs, provider configuration, manifests, torrent/peer engine, DRM or external-host playback. Do not place passwords, keys, bearer tokens or private provider settings in .env. Remote playback uses the dedicated protected Android Media3 module: exact configured origin, checked public IPv4 DNS and no redirects, proxies, credentials or unsupported manifests. Native module changes require the owner to rebuild and reinstall the APK; see [PLAYBACK.md](PLAYBACK.md). Never treat this as arbitrary-provider playback or guaranteed streaming compatibility.
-- The profile menu includes the exact original silent-owned local H.264 diagnostic clip already in the phone client. It requires no provider media or network transfer, writes no history, and exercises Play/Pause, ±10 s seek, replay, Back. Owner can test TV remote and controls independently.
+- The profile’s **About Movirune** page includes the version/build, developer links, and the exact original silent-owned local H.264 diagnostic clip already in the phone client. It requires no provider media or network transfer, writes no history, and exercises Play/Pause, ±10 s seek, replay, Back. Owner can test TV remote and controls independently.
 
 ## Provenance and verification
 

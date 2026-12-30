@@ -1,3 +1,12 @@
+# Native playback update
+
+The standalone TV app (ARMv7, ARM64 and x86-64) uses the existing mobile transport module with
+bounded public HTTPS, adaptive and authorized peer-media support. It requires
+native libraries from `npm run native:android`. Provider selection follows
+the installed account configuration; playback still depends on provider
+availability, source entitlement, TV codecs and ABI. The older exact-origin
+MP4 path described below is a fallback, not the default for native builds.
+
 # Android TV source discovery and protected playback
 
 The TV now queries the existing authenticated profile's enabled provider

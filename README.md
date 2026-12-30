@@ -13,7 +13,7 @@ A cinematic, open-source desktop media application for discovering titles, manag
 [![Foundation CI](https://github.com/sidalikharef/movirune/actions/workflows/foundation.yml/badge.svg?branch=develop)](https://github.com/sidalikharef/movirune/actions/workflows/foundation.yml)
 [![Release Candidates](https://github.com/sidalikharef/movirune/actions/workflows/release-candidates.yml/badge.svg?branch=develop)](https://github.com/sidalikharef/movirune/actions/workflows/release-candidates.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-6846bd)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.0--rc-d97706)](CHANGELOG.md)
+[![Desktop candidate](https://img.shields.io/badge/desktop%20candidate-0.1.2--rc.1-d97706)](CHANGELOG.md)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-2563eb)](#platform-compatibility)
 [![Security](https://img.shields.io/badge/security-policy-0f766e)](SECURITY.md)
 

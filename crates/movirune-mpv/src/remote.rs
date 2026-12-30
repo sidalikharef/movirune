@@ -80,31 +80,87 @@ fn builder() -> ClientBuilder {
         .connect_timeout(Duration::from_secs(4))
 }
 /// Fetch declarative add-on JSON without cookies, account headers or redirects.
-/// A configuration embedded in a path or query must stay on the chosen host.
+/// Errors are stable, sanitized codes, not provider URLs or response bodies.
+fn lookup_failure(code: &'static str) -> io::Error {
+    io::Error::other(code)
+}
+fn provider_status(status: u16) -> &'static str {
+    match status {
+        300..=399 => "provider_redirect",
+        401 | 403 => "provider_denied",
+        404 | 410 => "provider_not_found",
+        429 => "provider_rate_limited",
+        500..=599 => "provider_server_error",
+        _ => "provider_http_error",
+    }
+}
 pub fn provider_json(raw: &str) -> io::Result<String> {
-    let (url, ips) = pinned(raw)?;
+    let (url, ips) = pinned(raw).map_err(|_| lookup_failure("provider_address"))?;
     let response = builder()
-        .resolve_to_addrs(url.host_str().ok_or_else(|| invalid(()))?, &ips)
+        .resolve_to_addrs(
+            url.host_str()
+                .ok_or_else(|| lookup_failure("provider_address"))?,
+            &ips,
+        )
         .build()
-        .map_err(invalid)?
+        .map_err(|_| lookup_failure("provider_client"))?
         .get(url)
         .header(ACCEPT, "application/json")
         .header(ACCEPT_ENCODING, "identity")
+        .header(
+            USER_AGENT,
+            "Movirune/0.1 (github.com/sidalikharef/movirune)",
+        )
         .send()
-        .map_err(invalid)?;
-    if !response.status().is_success() || response.headers().contains_key(CONTENT_ENCODING) {
-        return Err(invalid(()));
+        .map_err(|error| {
+            lookup_failure(if error.is_timeout() {
+                "provider_timeout"
+            } else {
+                "provider_connection"
+            })
+        })?;
+    if response.status().as_u16() != 200 {
+        return Err(lookup_failure(provider_status(response.status().as_u16())));
+    }
+    let unexpected_encoding = response
+        .headers()
+        .get_all(CONTENT_ENCODING)
+        .iter()
+        .any(|value| {
+            !value
+                .to_str()
+                .is_ok_and(|encoding| encoding.trim().eq_ignore_ascii_case("identity"))
+        });
+    if unexpected_encoding {
+        return Err(lookup_failure("provider_encoding"));
+    }
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok());
+    if content_type.is_some_and(|value| value.to_ascii_lowercase().starts_with("text/html")) {
+        return Err(lookup_failure("provider_response"));
     }
     const MAX_JSON: u64 = 512 * 1024;
     let mut data = String::new();
     response
         .take(MAX_JSON + 1)
         .read_to_string(&mut data)
-        .map_err(invalid)?;
+        .map_err(|_| lookup_failure("provider_response"))?;
     if data.len() > MAX_JSON as usize {
-        return Err(invalid(()));
+        return Err(lookup_failure("provider_too_large"));
     }
     Ok(data)
+}
+
+#[cfg(test)]
+#[test]
+fn provider_status_is_sanitized() {
+    assert_eq!(provider_status(403), "provider_denied");
+    assert_eq!(provider_status(302), "provider_redirect");
+    assert_eq!(provider_status(404), "provider_not_found");
+    assert_eq!(provider_status(429), "provider_rate_limited");
+    assert_eq!(provider_status(503), "provider_server_error");
 }
 
 fn number(value: &str) -> Option<u64> {

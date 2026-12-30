@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addonPlaybackSummary, addonSourceId, addonStreamRequestId, addonSupports, canonicalLanguage, languageDisplayName, languageFlag, normalizeManifestInput, parseAddonSourceId, parseTorrentSource, sourceMetadata, sourceTransport, validPublicManifestUrl, validateManifest } from "../apps/desktop/src/addonTransport.ts";
+import { addonPlaybackSummary, fetchManifestNative, fetchAddonStreams, addonSourceId, addonStreamRequestId, addonSupports, canonicalLanguage, languageDisplayName, languageFlag, normalizeManifestInput, parseAddonSourceId, parseTorrentSource, sourceMetadata, sourceTransport, validPublicManifestUrl, validateManifest } from "../apps/desktop/src/addonTransport.ts";
 
 test("Stremio manifest compatibility, unknown optional resources and config mapping", () => {
   const manifest = validateManifest({
@@ -129,4 +129,45 @@ test("torrent stream metadata validates info hashes, tracker schemes and file hi
   assert.deepEqual(parsed, { infoHash: hash, trackers: ["https://tracker.example/announce", "udp://tracker.example:80/announce", "http://tracker.example/announce", "https://backup.example/announce"], fileHint: "Example.S02E01.1080p.mkv", fileIdx: 2 });
   assert.equal(parseTorrentSource({ infoHash: "not-a-hash" }), null);
   assert.equal(parseTorrentSource({ infoHash: hash, sources: ["tracker:file:///etc/passwd"], trackers: ["tracker:" + "a".repeat(600)] })?.trackers, undefined);
+});
+
+test("native Windows-style IPC uses the normalized manifest and same authorized source transport", async () => {
+  const globals = globalThis as unknown as { window?: unknown; isTauri?: boolean };
+  const originalWindow = globals.window;
+  const originalTauri = globals.isTauri;
+  const requested: string[] = [];
+  const origin = "https://provider.example/manifest.json";
+  const fixture = {
+    id: "org.example.fixture", name: "Original Example", version: "1.0.0",
+    description: "Synthetic protocol fixture", types: ["movie"], resources: ["stream"],
+    idPrefixes: ["test:"], catalogs: [],
+  };
+  globals.isTauri = true;
+  globals.window = { __TAURI_INTERNALS__: {
+    invoke: async (command: string, args: { url?: string }) => {
+      if (command === "addon_config_get") return "{}";
+      assert.equal(command, "addon_fetch");
+      requested.push(args.url ?? "");
+      if (args.url === origin) return JSON.stringify(fixture);
+      if (args.url === "https://provider.example/stream/movie/test%3Aexample.json") {
+        return JSON.stringify({ streams: [
+          { name: "Authorized synthetic", url: "https://media.example/original-fixture.mp4" },
+          { name: "Private destination", url: "https://127.0.0.1/private.mp4" }
+        ] });
+      }
+      throw "400:invalid request";
+    },
+  } };
+  try {
+    const candidate = await fetchManifestNative("stremio://provider.example/manifest.json");
+    assert.equal(candidate.id, fixture.id);
+    const result = await fetchAddonStreams({ origin, manifest: candidate, enabled: true }, "movie", "test:example");
+    assert.deepEqual(requested, [origin, "https://provider.example/stream/movie/test%3Aexample.json"]);
+    assert.equal(result[0]?.kind, "https");
+    assert.equal(result[0]?.url, "https://media.example/original-fixture.mp4");
+    assert.equal(result[1]?.kind, "unsupported");
+  } finally {
+    if (originalWindow === undefined) delete globals.window; else globals.window = originalWindow;
+    if (originalTauri === undefined) delete globals.isTauri; else globals.isTauri = originalTauri;
+  }
 });

@@ -2,6 +2,7 @@
 import * as SecureStore from "expo-secure-store";
 import * as Crypto from "expo-crypto";
 import { fetchStreams } from "./nativePeer";
+import {providerLookupMessage} from "./providerReply";
 import {
   installations,
   providerSources,
@@ -84,7 +85,7 @@ export async function resolveProfile(
       continue;
     }
     let found: MobileSource[] = [],
-      failed = false;
+      failure = "";
     for (const id of addon.ids) {
       if (signal.aborted) break;
       try {
@@ -94,16 +95,14 @@ export async function resolveProfile(
         const rows = providerSources(streams, addon, false);
         if (rows.length) found = rows;
         if (rows.some((row) => row.play)) break;
-      } catch {
-        failed = true;
+      } catch(error) {
+        failure ||= providerLookupMessage(error);
       }
     }
     if (found.length) sources.push(...found);
     else
       unavailable(
-        failed
-          ? "The add-on could not return a valid HTTPS stream list. Check its configuration and access."
-          : "The add-on returned no streams for this title.",
+        failure || "The add-on returned no streams for this title.",
       );
   }
   return { sources, settings };

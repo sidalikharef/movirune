@@ -1,0 +1,53 @@
+name: Android TV native ABI
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - 'clients/android/scripts/build-peer-android.sh'
+      - 'clients/android/modules/movirune-transport/android/**'
+      - 'clients/android-tv/plugins/tv-requirements.cjs'
+      - 'clients/android-tv/package.json'
+      - 'crates/movirune-mobile-transport/**'
+      - 'crates/movirune-mpv/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/android-tv-native-abi.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-armv7:
+    # Compile the shared 32-bit Rust library, not an APK or store release.
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate pinned Android NDK
+        run: |
+          set -euo pipefail
+          test -n "${ANDROID_HOME:-}"
+          ndk="$ANDROID_HOME/ndk/27.1.12297006"
+          if [[ ! -d "$ndk" ]]; then
+            test -s "$ANDROID_HOME/licenses/android-sdk-license"
+            sdkmanager_bin="$(command -v sdkmanager || true)"
+            if [[ -z "$sdkmanager_bin" ]]; then
+              sdkmanager_bin="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f -print | sort -V | tail -1)"
+            fi
+            test -x "$sdkmanager_bin"
+            "$sdkmanager_bin" --sdk_root="$ANDROID_HOME" "ndk;27.1.12297006" </dev/null
+          fi
+          test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+      - name: Compile locked Rust ARMv7 library and verify ELF ABI
+        env:
+          MOVIRUNE_ANDROID_ABIS: armeabi-v7a
+        run: |
+          set -euo pipefail
+          bash clients/android/scripts/build-peer-android.sh
+          so=clients/android/modules/movirune-transport/android/src/main/jniLibs/armeabi-v7a/libmovirune_mobile_transport.so
+          test -s "$so"
+          readelf -h "$so" | grep -E 'Class:.*ELF32'
+          readelf -h "$so" | grep -E 'Machine:.*ARM'
+          readelf --dyn-syms --wide "$so" | grep 'Java_expo_modules_movirunetransport_MoviruneTransportModule_nativeStart'
