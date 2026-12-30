@@ -33,6 +33,11 @@ tasks.named('preBuild').configure {
 
 dependencies {
   implementation files('libs/verifier.jar')
+  // Media3 1.9.1 already resolves OkHttp 4.12.0; explicitly use it for provider JSON.
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+  testImplementation 'com.squareup.okhttp3:okhttp-tls:4.12.0'
   // Same Media3 components and versions as expo-video 58.0.14.
   ['exoplayer', 'exoplayer-hls', 'exoplayer-dash', 'ui', 'datasource-okhttp'].each { name ->
     implementation "androidx.media3:media3-${name}:1.9.1"

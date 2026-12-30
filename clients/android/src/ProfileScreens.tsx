@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import React from "react";
-import {Image,Linking,Pressable,ScrollView,StyleSheet,Text,View} from "react-native";
+import React,{useState} from "react";
+import {Image,Linking,Platform,Pressable,ScrollView,StyleSheet,Text,View} from "react-native";
 import type {Profile} from "./contracts";
 import {CinemaBackground} from "./AuthScreens";
+import {testProviderHTTPS} from "./nativePeer";
 const art:Record<string,number>={
   "abstract-geo":require("../assets/avatars/abstract-geo.jpg"),
   "abstract-mosaic":require("../assets/avatars/abstract-mosaic.jpg"),
@@ -52,11 +53,14 @@ export function AccountPage({profile,busy,back,change,signOut,about}:{profile:Pr
 }
 const links=[{label:"Official website",url:"https://movirune.sidalikharef.cc/"},{label:"GitHub project",url:"https://github.com/sidalikharef/movirune"},{label:"Developer portfolio",url:"https://sidalikharef.cc/"}] as const;
 export function AboutPage({back,testPlayer,testPeer,peerAvailable}:{back:()=>void;testPlayer:()=>void;testPeer:()=>void;peerAvailable:boolean}){
+ const [testing,setTesting]=useState(false),[networkStatus,setNetworkStatus]=useState("");
+ async function testNetwork(){if(testing)return;setTesting(true);setNetworkStatus("Checking verified HTTPS…");try{await testProviderHTTPS();setNetworkStatus("HTTPS passed (official account diagnostic).");}catch(error){setNetworkStatus(error instanceof Error?error.message:"HTTPS test failed.");}finally{setTesting(false);}}
  return <View style={s.scene}><CinemaBackground/><ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}><BackControl back={back}/><View style={s.aboutHero}><Image source={require("../assets/icon.png")} style={s.appMark}/><Text style={s.title}>Movirune</Text><Text style={s.eyebrow}>VERSION 0.1.0</Text><Text style={s.muted}>Your media. Every screen.</Text></View>
  <View style={s.group}><Text style={s.name}>About the developer</Text><Text style={s.action}>Sid-Ali Kharef</Text><Text style={s.muted}>Creator of Movirune, an independent open-source media player. One account, your profiles and your personal library, across screens.</Text></View>
  <View style={s.group}>{links.map(link=><Pressable key={link.url} accessibilityRole="link" onPress={()=>void Linking.openURL(link.url).catch(()=>{})} style={s.actionRow}><Text style={s.action}>{link.label}</Text><Text style={s.chevron}>↗</Text></Pressable>)}</View>
  <Pressable accessibilityRole="button" onPress={testPlayer} style={s.actionRow}><Text style={s.action}>Test built-in player</Text><Text style={s.chevron}>›</Text></Pressable>
  <Pressable accessibilityRole="button" onPress={testPeer} style={s.actionRow}><Text style={s.action}>{peerAvailable?"Test native peer transport":"Native peer test · standalone build"}</Text><Text style={s.chevron}>›</Text></Pressable>
+ {Platform.OS==="android"&&peerAvailable?<><Pressable accessibilityRole="button" disabled={testing} onPress={()=>void testNetwork()} style={s.actionRow}><Text style={s.action}>{testing?"Checking HTTPS…":"Test source HTTPS"}</Text><Text style={s.chevron}>›</Text></Pressable>{networkStatus?<Text accessibilityLiveRegion="polite" style={s.muted}>{networkStatus}</Text>:null}</>:null}
  <Text style={s.footer}>GPL-3.0-or-later • Original silent test clip included</Text></ScrollView></View>;
 }
 const s=StyleSheet.create({scene:{flex:1,backgroundColor:c.bg},body:{padding:24,gap:18,paddingBottom:40},flex:{flex:1},

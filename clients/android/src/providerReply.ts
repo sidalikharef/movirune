@@ -3,6 +3,8 @@ const messages:Record<string,string>={
  provider_address:"Provider address or DNS could not be verified.",
  provider_client:"The secure provider client could not initialize.",
  provider_timeout:"Provider request timed out. Try again.",
+ provider_tls:"The provider TLS certificate or secure handshake could not be verified.",
+ provider_socket:"The provider host resolved, but the secure network connection could not open.",
  provider_connection:"Secure HTTPS connection failed. Check network and provider availability.",
  provider_redirect:"Provider returned an unsupported redirect. Check its installed manifest.",
  provider_denied:"Provider refused access (HTTP 401/403). Check your account or configuration.",
@@ -31,4 +33,14 @@ export function parseProviderReply(body:unknown):unknown[]{
  if(streams==null)return [];
  if(!Array.isArray(streams))throw new ProviderLookupError("provider_response");
  return streams;
+}
+
+// The official account health endpoint is a harmless public diagnostic, not
+// a provider or playback source. Never treat arbitrary result JSON as success.
+export function parseProviderHealth(body:unknown):void {
+ if(typeof body!=="string"||!body)throw new ProviderLookupError("provider_connection");
+ if(body.startsWith("error:"))throw new ProviderLookupError(body.slice(6));
+ let data:unknown;
+ try { data=JSON.parse(body); } catch { throw new ProviderLookupError("provider_response"); }
+ if(!data||typeof data!=="object"||(data as {ok?:unknown}).ok!==true)throw new ProviderLookupError("provider_response");
 }

@@ -11,7 +11,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 class MoviruneTransportModule : Module() {
   private external fun nativeInit(context: Context)
-  private external fun nativeFetch(target: String): String
   private external fun nativeStart(cache: String, kind: String, target: String, index: Int, budget: Long): String
   private external fun nativeStop()
 
@@ -71,8 +70,7 @@ class MoviruneTransportModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MoviruneTransport")
     AsyncFunction("fetchProvider") { url: String ->
-      initialize()
-      nativeFetch(url)
+      ProviderHttp.fetch(url)
     }
     AsyncFunction("startDiagnostic") { promise: Promise -> start("diagnostic", "", -1, promise) }
     AsyncFunction("stopDiagnostic") { stop() }
