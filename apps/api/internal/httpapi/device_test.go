@@ -42,18 +42,59 @@ func TestDevicePhonePage(t *testing.T) {
 	request := httptest.NewRequest("GET", deviceVerification+"?code=ABCD-EFGH", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, request)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "ABCD-EFGH") || !strings.Contains(w.Body.String(), "Create account and connect TV") || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "form-action 'self'") {
+	body := w.Body.String()
+	if w.Code != 200 || !strings.Contains(body, "ABCD-EFGH") || !strings.Contains(body, "Create account and connect TV") || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "form-action 'self'") || w.Header().Get("Referrer-Policy") != "strict-origin" {
 		t.Fatal("phone page missing confirmation or controls")
 	}
-	// Untrusted Origin, no Origin, and form without explicit consent all fail before DB access.
-	for _, origin := range []string{"", "https://evil.invalid", deviceOrigin} {
-		request = httptest.NewRequest("POST", deviceVerification, strings.NewReader("code=ABCD-EFGH&email=owner%40example.org&password=local-test-password&action=login"))
+	// Browser form POST reproduction: Safari iOS may omit Origin on same-site POST; strict-origin referrer carries exact origin.
+	request = httptest.NewRequest("POST", deviceVerification, strings.NewReader("code=BAD&email=owner%40example.org&password=local-test-password&action=login&confirm=yes"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("Referer", deviceVerification+"?code=ABCD-EFGH")
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, request)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "Check your code") || strings.Contains(w.Body.String(), "Open the official connection page") || w.Header().Get("Referrer-Policy") != "strict-origin" {
+		t.Fatal("trusted same-origin referrer was not accepted")
+	}
+	// Exact trusted Origin still accepted.
+	request = httptest.NewRequest("POST", deviceVerification, strings.NewReader("code=BAD&email=owner%40example.org&password=local-test-password&action=login&confirm=yes"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("Origin", deviceOrigin)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, request)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "Check your code") {
+		t.Fatal("trusted origin was rejected")
+	}
+	// Missing/untrusted origin evidence fails before DB access. Null/wildcard/cross-origin never accepted.
+	cases := []struct{ origin, referer string }{
+		{"", ""},
+		{"https://evil.invalid", ""},
+		{"null", ""},
+		{"*", ""},
+		{"https://movirune-server.sidalikharef.cc.evil.invalid", ""},
+		{"", "https://evil.invalid/device?code=ABCD-EFGH"},
+		{"", "https://movirune-server.sidalikharef.cc.evil.invalid/device"},
+		{"", "http://movirune-server.sidalikharef.cc/device?code=ABCD-EFGH"},
+	}
+	for _, c := range cases {
+		request = httptest.NewRequest("POST", deviceVerification, strings.NewReader("code=ABCD-EFGH&email=owner%40example.org&password=local-test-password&action=login&confirm=yes"))
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		request.Header.Set("Origin", origin)
+		if c.origin != "" {
+			request.Header.Set("Origin", c.origin)
+		}
+		if c.referer != "" {
+			request.Header.Set("Referer", c.referer)
+		}
 		w = httptest.NewRecorder()
 		handler.ServeHTTP(w, request)
-		if w.Code < 400 || strings.Contains(w.Body.String(), "local-test-password") {
-			t.Fatal("unauthorized form")
+		if w.Code != 403 || strings.Contains(w.Body.String(), "local-test-password") {
+			t.Fatalf("unauthorized form: origin=%q referer=%q code=%d body=%q", c.origin, c.referer, w.Code, w.Body.String())
+		}
+		// Missing Origin is rejected by the device handler (HTML). Wrong Origin is rejected by global origin gate (JSON) before handler.
+		if c.origin == "" && !strings.Contains(w.Body.String(), "Open the official connection page") {
+			t.Fatalf("missing origin should be rejected by handler: origin=%q referer=%q body=%q", c.origin, c.referer, w.Body.String())
+		}
+		if c.origin != "" && !strings.Contains(w.Body.String(), "origin_denied") {
+			t.Fatalf("wrong origin should be rejected by origin gate: origin=%q referer=%q body=%q", c.origin, c.referer, w.Body.String())
 		}
 	}
 }
