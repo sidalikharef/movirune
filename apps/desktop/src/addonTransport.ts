@@ -222,7 +222,7 @@ export async function fetchManifestNative(url: string): Promise<ManifestInfo> {
   if (!validPublicManifestUrl(normalized)) throw Error("Enter a direct HTTPS manifest URL ending in /manifest.json.");
   if (!isTauri()) throw Error("Installing add-ons requires the Movirune desktop application.");
   let body: string;
-  try { body = await invoke<string>("addon_fetch", { url }); }
+  try { body = await invoke<string>("addon_fetch", { url: normalized }); }
   catch (error) { throw nativeError(error); }
   if (body.length > 256 * 1024) throw Error("The manifest is larger than the 256 KB limit.");
   let parsed: unknown;

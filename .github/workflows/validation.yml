@@ -70,6 +70,15 @@ jobs:
       - run: cargo check --workspace --locked
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - if: runner.os == 'Windows'
+        name: Verify native add-on command is not the unsupported-build stub
+        shell: pwsh
+        run: |
+          $result = cargo test --locked -p movirune-desktop native_addon_entry_tests::registered_addon_entry_has_real_https_boundary -- --exact 2>&1 | Tee-Object -Variable output
+          if ($LASTEXITCODE -ne 0 -or -not ($output -match 'test native_addon_entry_tests::registered_addon_entry_has_real_https_boundary \.\.\. ok')) {
+            $result | Write-Output
+            throw 'Expected native Windows add-on entry regression test did not pass.'
+          }
       - if: runner.os == 'Linux'
         name: Native account transport against disposable PostgreSQL
         run: |
