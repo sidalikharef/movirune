@@ -1,10 +1,17 @@
 # Changelog
 
-## Unreleased
+## v0.1.2-rc.1 — desktop validation candidate
 
-- Prepare desktop version 0.1.1 for owner-reviewed Windows validation (candidate only; no new public download yet).
-- Windows native account transport now uses the same validated API client as Linux and per-user Credential Manager storage for remembered sessions. The NSIS and MSI build checks probe the installed/extracted application with its compiled account origin and verify intentional guest override.
-- Signed automatic update installation remains deferred. Owner sign-in, installation/upgrade, and playback testing remain required; unsigned builds are not a signed stable release.
+- Fixed Windows native add-on manifest review and source metadata lookup, preserving HTTPS, public DNS, response-size and redirect restrictions.
+- Windows add-on secrets use Credential Manager; normalized manifest URLs are passed correctly to native IPC.
+- Patched the zbus 5.19.2, zvariant 5.15.2 and minimatch 11.0.25 security advisories.
+- Windows native media playback, P2P and Live TV transport remain unsupported; unsigned desktop validation packages only. No Android, TV, API, signing or updater release in this candidate.
+
+## v0.1.1-rc.1 — 2026-12-29
+
+- Published unsigned Windows/Linux desktop validation prerelease ([release](https://github.com/sidalikharef/movirune/releases/tag/v0.1.1-rc.1)).
+- Windows native account transport uses the same validated API client as Linux and per-user Credential Manager storage for remembered sessions. The NSIS and MSI build checks probe the installed/extracted application with its compiled account origin and verify intentional guest override.
+- Signed automatic update installation remains deferred.
 
 ## v0.1.0-rc.1 — 2026-12-28
 

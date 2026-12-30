@@ -31,6 +31,9 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - if: runner.os == 'Linux'
+        name: Verify one-shot desktop release gate and artifact integrity
+        run: python3 -m unittest discover -s tests -p test_publish_desktop_v012.py
       - run: pnpm build
       - if: runner.os == 'Linux'
         run: |

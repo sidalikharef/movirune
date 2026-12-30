@@ -1,24 +1,25 @@
 # Maintainer: Sid-Ali Kharef <sidalikharef@gmail.com>
 pkgname=movirune
-pkgver=0.1.1
+pkgver=0.1.2
 pkgrel=1
+_source_version="$pkgver-rc.1"
 pkgdesc="Cinematic desktop media player and discovery app"
 arch=('x86_64')
 url="https://movirune.sidalikharef.cc"
 license=('GPL-3.0-or-later')
 depends=('mpv' 'webkit2gtk-4.1' 'zenity' 'ffmpeg' 'libsecret')
 makedepends=('cargo' 'rust' 'pnpm' 'nodejs' 'npm' 'git')
-options=('!lto')
-source=("$pkgname-$pkgver.tar.gz::https://github.com/sidalikharef/movirune/archive/refs/tags/v$pkgver.tar.gz")
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/sidalikharef/movirune/archive/refs/tags/v$_source_version.tar.gz")
 sha256sums=('SKIP') # Replace with release tarball SHA256 before publishing.
 
 prepare() {
-  cd "$srcdir/movirune-$pkgver"
+  cd "$srcdir/movirune-$_source_version"
   pnpm install --frozen-lockfile
 }
 
 build() {
-  cd "$srcdir/movirune-$pkgver"
+  cd "$srcdir/movirune-$_source_version"
   pnpm --filter @movirune/desktop build
   export MOVIRUNE_ALPHA_ACCOUNT_ORIGIN="${MOVIRUNE_ALPHA_ACCOUNT_ORIGIN:-https://movirune-server.sidalikharef.cc}"
   cargo build --locked --release -p movirune-desktop --features custom-protocol
@@ -26,7 +27,7 @@ build() {
 }
 
 package() {
-  cd "$srcdir/movirune-$pkgver"
+  cd "$srcdir/movirune-$_source_version"
   install -Dm755 target/release/movirune-desktop "$pkgdir/usr/bin/movirune-desktop"
   install -Dm644 assets/branding/icon-256.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/org.movirune.desktop.png"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
