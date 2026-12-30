@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { requireOptionalNativeModule } from "expo";
-import {parseProviderReply,ProviderLookupError} from "./providerReply";
+import {parseProviderHealth,parseProviderReply,ProviderLookupError} from "./providerReply";
 import { peerCapability, playbackCapability } from "./peerCapability";
 type NativePeer = {
   startPlayback?: (
@@ -58,6 +58,13 @@ import type { Transport } from "./shared/sources";
 export const playbackAvailable =
   !!native?.startPlayback && !!native.fetchProvider && !!native.stopPlayback;
 
+export async function testProviderHTTPS() {
+  if (!native?.fetchProvider) throw Error("The standalone Android build is required.");
+  let body: unknown;
+  try { body = await native.fetchProvider("https://movirune-server.sidalikharef.cc/healthz"); }
+  catch { throw new ProviderLookupError("provider_connection"); }
+  parseProviderHealth(body);
+}
 export async function fetchStreams(url: string) {
   let body: unknown;
   try { body = await native?.fetchProvider?.(url); }

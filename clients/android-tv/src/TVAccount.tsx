@@ -3,6 +3,7 @@ import React,{useState} from "react";
 import {Image,Linking,Platform,ScrollView,Text,View} from "react-native";
 import type {Profile} from "./shared/contracts";
 import {adultPlayback} from "./tv-policy";
+import {testProviderHTTPS} from "./nativePeer";
 import {Avatar,FocusButton,Heading,Logo,Message,color,s,useTVLayout,usePx} from "./TVUI";
 const info=require("../app.json").expo as {version:string;android:{versionCode:number}};
 const links=[
@@ -34,6 +35,8 @@ export function TVProfile({profile,back,change,signOut,about}:{profile:Profile;b
 export function TVAbout({profile,back,testPlayer,testPeer,nativeAvailable}:{profile:Profile;back:()=>void;testPlayer:()=>void;testPeer:()=>void;nativeAvailable:boolean}){
  const l=useTVLayout(),px=usePx(),[error,setError]=useState("");
  const permitted=adultPlayback(profile);
+ const [testing,setTesting]=useState(false),[networkStatus,setNetworkStatus]=useState("");
+ async function testNetwork(){if(testing||!permitted)return;setTesting(true);setNetworkStatus("Checking verified HTTPS…");try{await testProviderHTTPS();setNetworkStatus("HTTPS passed (official account diagnostic).");}catch(error){setNetworkStatus(error instanceof Error?error.message:"HTTPS test failed.");}finally{setTesting(false);}}
  function open(url:string){if(!permitted)return;setError("");void Linking.openURL(url).catch(()=>setError("No browser is available. Visit this link from your phone."));}
  return <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{flexGrow:1,paddingHorizontal:l.gutter,paddingVertical:px(14),gap:px(17),justifyContent:"center"}}>
   <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between"}}><FocusButton label="‹ Profile" preferred onPress={back}/><Logo compact/></View>
@@ -53,6 +56,6 @@ export function TVAbout({profile,back,testPlayer,testPeer,nativeAvailable}:{prof
    </View>
   </View>
   <Message text={error}/>
-  {permitted?<View style={{gap:px(7),backgroundColor:color.panel,padding:px(12),borderRadius:px(12)}}><Heading title="Playback diagnostics" sub="Original local sample · no account history is changed."/><View style={{flexDirection:"row",flexWrap:"wrap",gap:px(8)}}><FocusButton label="Test built-in player" onPress={testPlayer}/>{nativeAvailable?<FocusButton label="Test native transport" onPress={testPeer}/>:null}</View></View>:null}
+  {permitted?<View style={{gap:px(7),backgroundColor:color.panel,padding:px(12),borderRadius:px(12)}}><Heading title="Playback diagnostics" sub="Original local sample · no account history is changed."/><View style={{flexDirection:"row",flexWrap:"wrap",gap:px(8)}}><FocusButton label="Test built-in player" onPress={testPlayer}/>{nativeAvailable?<><FocusButton label="Test native transport" onPress={testPeer}/><FocusButton label={testing?"Checking HTTPS…":"Test source HTTPS"} onPress={()=>void testNetwork()}/></>:null}</View>{networkStatus?<Text accessibilityLiveRegion="polite" style={s.muted}>{networkStatus}</Text>:null}</View>:null}
  </ScrollView>;
 }
