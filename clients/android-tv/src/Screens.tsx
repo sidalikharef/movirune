@@ -1,13 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import React,{useEffect,useRef,useState} from "react";
-import {Alert,Image,ScrollView,FlatList,Text,View,StyleSheet,Linking} from "react-native";
+import {Image,ScrollView,FlatList,Text,View,StyleSheet,Linking} from "react-native";
 import type {Client} from "./shared/api";
 import {art,mediaIdentity,isProgress,type Profile,type Media,type Chapter,type PlaybackTarget,type Entry} from "./shared/contracts";
 import {catalogueRequests,combinePages,appendUnique,categories,type Category} from "./shared/browse";
 import {initialSeason,episodeGroups} from "./shared/episodes";
 import {adultPlayback,visibleMedia,relatedTitles,privateLabel,loadTVSourceCatalog,canPlayTVSource,type TVSourceCatalog,savedTarget,tvFocus} from "./tv-policy";
-import {transportLabel,type MobileSource,type Transport} from "./shared/sources";
+import type {MobileSource,Transport} from "./shared/sources";
 import {nativeCatalog} from "./native-catalog";
+import {rankSources,sourceStats,type SourceOrder} from "./source-presentation";
 import {fetchStreams,playbackAvailable} from "./nativePeer";
 import {FocusButton,Field,Heading,Loading,Message,color,s,useTVLayout,usePx} from "./TVUI";
 
@@ -151,7 +152,7 @@ export function Library({client,profile,onWatch}:{onWatch:(target:PlaybackTarget
  </ScrollView>;
 }
 export function Sources({client,profile,target,origin,onBack,onPlay}:{target:PlaybackTarget;origin:string;onBack:()=>void;onPlay:(source:string|Transport)=>void}&ScreenProps){
- const [catalog,setCatalog]=useState<TVSourceCatalog|null>(null),[busy,setBusy]=useState(true),[error,setError]=useState(""),[retry,setRetry]=useState(0);
+ const [catalog,setCatalog]=useState<TVSourceCatalog|null>(null),[busy,setBusy]=useState(true),[error,setError]=useState(""),[retry,setRetry]=useState(0),[order,setOrder]=useState<SourceOrder>("balanced");
  const l=useTVLayout(),px=usePx();
  useEffect(()=>{const controller=new AbortController();setBusy(true);setError("");setCatalog(null);
   void (playbackAvailable?nativeCatalog(client,profile,target,fetchStreams,controller.signal):loadTVSourceCatalog(client,profile,target,origin,controller.signal)).then(result=>{if(!controller.signal.aborted)setCatalog(result);})
@@ -159,9 +160,17 @@ export function Sources({client,profile,target,origin,onBack,onPlay}:{target:Pla
    .finally(()=>{if(!controller.signal.aborted)setBusy(false);});
   return()=>controller.abort();
  },[client,profile.id,profile.system_kind,profile.max_age,target.item,target.imdb,origin,retry]);
- const providers=catalog?.providers??[],sources=catalog?.sources??[],usable=sources.filter(row=>!!row.url||!!row.play);
+ const providers=catalog?.providers??[],sources=catalog?.sources??[],usable=rankSources(sources.filter(row=>!!row.url||!!row.play),order);
  const blocked=sources.filter(row=>!row.url&&!row.play);
- function select(row:MobileSource){if(!adultPlayback(profile)||(!row.play&&!row.url))return;const play=row.play;if(play){Alert.alert("Confirm playback", "Play only media you own or are authorized to access. Peer sources may share pieces with other peers.",[{text:"Cancel",style:"cancel"},{text:"Play authorized media",onPress:()=>onPlay(play)}]);return;}if(!row.url||!origin)return;const url=row.url;Alert.alert("Authorized media only","Play only a file that you own or have permission to view from the operator-configured media origin.",[{text:"Cancel",style:"cancel"},{text:"Play authorized file",onPress:()=>{try{onPlay(canPlayTVSource(url,origin,profile,true));}catch{setError("Source is not authorized for this TV client.");}}}]);}
+ // The selection itself is the explicit affirmative action. No modal and
+ // no persisted blanket consent: every play has a visible authorization label.
+ function select(row:MobileSource){
+  if(!adultPlayback(profile)||(!row.play&&!row.url))return;
+  if(row.play){onPlay(row.play);return;}
+  if(!row.url||!origin)return;
+  try{onPlay(canPlayTVSource(row.url,origin,profile,true));}
+  catch{setError("Source is not authorized for this TV client.");}
+ }
  const message=catalog?.state==="restricted"?"Playback is restricted for this profile.":catalog?.state==="no-providers"?"No enabled providers are configured for this profile.":catalog?.state==="no-results"?"Enabled providers returned no direct files or source information for this title.":catalog?.state==="unavailable"?"Source discovery was unavailable. Retry; this does not mean the title has no sources.":catalog?.state==="partially-unavailable"?"Some provider lookups failed. Available results are shown below.":null;
  return <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[shell.body,{paddingHorizontal:l.gutter,paddingVertical:px(12),gap:px(12)}]}><View style={shell.row}><FocusButton label="‹ Title" onPress={onBack} preferred={!usable.length}/></View><Heading title="Watch Now" sub={target.title}/>
  <Text style={s.muted}>Enabled providers on this profile</Text>
@@ -169,8 +178,24 @@ export function Sources({client,profile,target,origin,onBack,onPlay}:{target:Pla
  <Message text={error}/>{busy?<Loading label="Checking configured provider results…"/>:null}
  {message?<Text style={s.muted}>{message}</Text>:null}
  {!origin&&!playbackAvailable?<Text style={s.muted}>This build requires a configured authorized HTTPS media origin. Use the native TV build for compatible installed providers.</Text>:null}
- {usable.length?<Heading title="Playable on this TV"/>:null}
- {usable.map((row,i)=><FocusButton key={row.key} preferred={i===0} label={privateLabel(row.name,"Authorized source")+" · "+row.provider+(row.play?" · "+transportLabel(row.play):"")} onPress={()=>select(row)} style={{alignSelf:"stretch",maxWidth:"100%"}}><Text style={[s.action,{fontSize:px(18)}]}>{privateLabel(row.name,"Authorized source")} · {row.provider}</Text><Text numberOfLines={2} style={s.muted}>{[row.play?transportLabel(row.play):"Verified HTTPS",row.detail].filter(Boolean).join(" · ")}</Text></FocusButton>)}
+ {usable.length?<>
+  <View style={[shell.row,{justifyContent:"space-between",alignItems:"center"}]}><Text style={[shell.cardTitle,{fontSize:px(25)}]}>Choose a source · {usable.length}</Text>
+   <View style={shell.row}>{([{id:"balanced",label:"Balanced"},{id:"peers",label:"Most reported peers"},{id:"quality",label:"Highest quality"}] as const).map(mode=><FocusButton key={mode.id} label={mode.label} active={order===mode.id} onPress={()=>setOrder(mode.id)} style={{minHeight:px(34),paddingVertical:px(4)}}/>)}</View>
+  </View>
+  <View style={{backgroundColor:"#151923",borderColor:color.line,borderWidth:1,borderRadius:px(10),padding:px(10),gap:px(3)}}>
+   <Text style={{color:color.ink,fontWeight:"700",fontSize:px(14)}}>Play authorized media</Text>
+   <Text style={{color:color.muted,fontSize:px(12),lineHeight:px(17)}}>Selecting a Play action confirms you own or have permission to access that media. Peer sources may share pieces with others. Quality and peer counts are provider claims; playback is verified on open.</Text>
+  </View>
+  {usable.map((row,i)=>{const stats=sourceStats(row);return <FocusButton key={row.key} preferred={i===0} label={"Play authorized media · "+privateLabel(row.name,"Source candidate")+" · "+row.provider} onPress={()=>select(row)} style={{alignSelf:"stretch",maxWidth:"100%",padding:px(12),backgroundColor:color.panel}}>
+    <View style={{flexDirection:"row",alignItems:"center",gap:px(10)}}>
+     <View style={{minWidth:px(68),alignItems:"center",justifyContent:"center",backgroundColor:"#26203a",borderRadius:px(8),padding:px(8)}}><Text style={{color:color.soft,fontWeight:"900",fontSize:px(17)}}>{stats.resolution?stats.resolution>=2160?(stats.resolution===4320?"8K":"4K"):stats.resolution+"p":"AUTO"}</Text></View>
+     <View style={{flex:1,gap:px(3)}}><Text numberOfLines={1} style={[s.action,{fontSize:px(17)}]}>{privateLabel(row.name,"Source candidate")} · {row.provider}</Text>
+      <Text numberOfLines={1} style={{color:color.soft,fontSize:px(12),fontWeight:"700"}}>{[row.play?.kind==="torrent"?"Peer source":"HTTPS",stats.peers!==null?stats.peers+" reported peers":null,stats.size].filter(Boolean).join(" · ")}</Text>
+      {row.detail?<Text numberOfLines={2} style={{color:color.muted,fontSize:px(12),lineHeight:px(16)}}>{row.detail}</Text>:null}
+     </View><Text style={{fontWeight:"800",color:color.ink,fontSize:px(14)}}>▶ Play authorized</Text>
+    </View>
+   </FocusButton>;})}
+ </>:null}
  {blocked.length?<Heading title="Other provider results"/>:null}
  {blocked.map(row=><View style={shell.section} key={row.key}><Text numberOfLines={2} style={[s.action,{fontSize:px(16)}]}>{row.name} · {row.provider}</Text><Text style={s.muted}>{row.reason||"Desktop-only source."}</Text></View>)}
  {!busy&&!usable.length&&origin&&!playbackAvailable&&sources.length>0?<Text style={s.muted}>No compatible, authorized direct HTTPS MP4 source. Unsupported formats, torrents and external hosts remain desktop-only.</Text>:null}
