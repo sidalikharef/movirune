@@ -110,6 +110,7 @@ class AuthorizedTVVideo(context: Context, appContext: AppContext) : ExpoView(con
   private var client: OkHttpClient? = null
   private var currentKey: String? = null
   private var appliedCommand = ""
+  private var firstFrame = false
   var source = ""
   var origin = ""
   var resumeAt = 0
@@ -129,6 +130,7 @@ class AuthorizedTVVideo(context: Context, appContext: AppContext) : ExpoView(con
     if (key != currentKey) {
       release()
       currentKey = key
+      firstFrame = false
       try {
         val approved = AuthorizedMediaPolicy.validate(source, origin)
         val http = AuthorizedMediaPolicy.client(approved)
@@ -141,6 +143,7 @@ class AuthorizedTVVideo(context: Context, appContext: AppContext) : ExpoView(con
         surface.player = engine
         engine.addListener(object : Player.Listener {
           override fun onPlaybackStateChanged(playbackState: Int) = report()
+          override fun onRenderedFirstFrame() { if (player === engine) { firstFrame = true; report() } }
           override fun onIsPlayingChanged(isPlaying: Boolean) {
             surface.keepScreenOn = isPlaying
             report()
@@ -198,6 +201,9 @@ class AuthorizedTVVideo(context: Context, appContext: AppContext) : ExpoView(con
     onPlayback(mapOf("status" to status,
       "position" to (engine.currentPosition.coerceAtLeast(0) / 1000.0),
       "duration" to (engine.duration.coerceAtLeast(0) / 1000.0),
+      "buffered" to (engine.bufferedPosition.coerceAtLeast(0) / 1000.0),
+      "firstFrame" to firstFrame,
+      "seekable" to engine.isCurrentMediaItemSeekable,
       "playing" to engine.isPlaying))
   }
   private val tick = object : Runnable {

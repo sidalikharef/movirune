@@ -2,6 +2,7 @@
 import { providerLookupMessage } from "./providerReply.ts";
 import { installations, providerSources, resourceURL, type MobileSource } from "./shared/sources.ts";
 import type { PlaybackTarget, Profile } from "./shared/contracts.ts";
+import {rankSources} from "./source-presentation.ts";
 import { adultPlayback, configuredProviders, targetQuery, type TVSourceCatalog } from "./tv-policy.ts";
 type Client = {addons(profile:string,signal?:AbortSignal):Promise<unknown>};
 export async function nativeCatalog(client:Client,profile:Profile|null,target:PlaybackTarget,fetchStreams:(url:string)=>Promise<unknown>,signal:AbortSignal):Promise<TVSourceCatalog>{
@@ -24,7 +25,13 @@ export async function nativeCatalog(client:Client,profile:Profile|null,target:Pl
    try{const rows=providerSources(await fetchStreams(resourceURL(addon,null,query.type,id)),addon,false);check();if(rows.length)result=rows;if(rows.some(r=>r.play))break;}
    catch(error){check();failure||=providerLookupMessage(error);errors++;}
   }
-  if(result.length)sources.push(...result.slice(0,20));
+  if(result.length){
+   // Retain a bounded union of the top candidates for each sort; a large
+   // quality-first provider response must not discard the best-reported peers.
+   const seen=new Set<string>();
+   const picks=[...rankSources(result,"peers").slice(0,20),...rankSources(result,"balanced").slice(0,20),...rankSources(result,"quality").slice(0,10)];
+   sources.push(...picks.filter(row=>!seen.has(row.key)&&!!seen.add(row.key)).slice(0,40));
+  }
   else blocked(failure||"Provider returned no sources for this title.");
   if(sources.length>=40)break;
  }

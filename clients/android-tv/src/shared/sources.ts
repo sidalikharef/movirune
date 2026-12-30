@@ -10,6 +10,7 @@ export type MobileSource = {
   play?: Transport;
   url?: string;
   reason?: string;
+  reportedPeers?: number;
 };
 export function streamQuery(item: string, imdb?: string): StreamQuery | null {
   const media = mediaIdentity(item);
@@ -291,6 +292,9 @@ export function providerSources(
       name,
       detail,
     };
+    const reported = v.seeders ?? v.peers;
+    if (Number.isSafeInteger(reported) && reported >= 0 && reported <= 1000000)
+      row.reportedPeers = reported;
     if (v.drm || v.drmInfo || v.licenseUrl || hints?.drm)
       row.reason = "This stream requires a DRM license.";
     else if (v.headers || hints?.proxyHeaders)

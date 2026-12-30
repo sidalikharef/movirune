@@ -83,10 +83,12 @@ class MoviruneTransportModule : Module() {
     View(ProviderPlayer::class) {
       Events("onPlayback")
       Prop("source") { view: ProviderPlayer, value: String ->
-        if (value == current) view.source = value
+        view.source = value.takeIf { it == current }
       }
       Prop("resumeAt") { view: ProviderPlayer, seconds: Int -> view.resumeAt = seconds }
-      Prop("paused") { view: ProviderPlayer, paused: Boolean -> if (paused) view.pause() }
+      Prop("customControls") { view: ProviderPlayer, enabled: Boolean -> view.setCustomControls(enabled) }
+      Prop("paused") { view: ProviderPlayer, paused: Boolean -> view.setPaused(paused) }
+      Prop("command") { view: ProviderPlayer, value: String -> view.command = value }
       OnViewDidUpdateProps { view -> view.prepare() }
       OnViewDestroys { it.release() }
     }

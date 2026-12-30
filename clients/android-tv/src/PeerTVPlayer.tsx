@@ -1,31 +1,72 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import React,{useEffect,useRef,useState} from "react";
-import {AppState,BackHandler,View,Text,StyleSheet,type ViewStyle} from "react-native";
+import {AppState,StyleSheet,type ViewStyle} from "react-native";
 import {requireNativeViewManager} from "expo-modules-core";
 import * as Crypto from "expo-crypto";
 import type {PlaybackTarget,Progress} from "./shared/contracts";
 import type {Transport} from "./shared/sources";
 import {openPlayback,stopPlayback,playbackAvailable,openPeerDiagnostic} from "./nativePeer";
-import {FocusButton,Heading,Message,Loading,color,s} from "./TVUI";
-type Event={error?:string;loading:boolean;position:number;duration:number;ended:boolean};
-const NativeView=playbackAvailable?requireNativeViewManager<{style:ViewStyle;source:string;resumeAt:number;paused:boolean;onPlayback:(e:{nativeEvent:Event})=>void}>("MoviruneTransport"):null;
+import {CinemaPlayer} from "./CinemaPlayer";
+import type {PlaybackPhase} from "./playback-display";
+type Event={error?:string;loading:boolean;state?:"ready"|"ended"|"buffering";position:number;duration:number;buffered?:number;ended:boolean;firstFrame?:boolean;playing?:boolean;seekable?:boolean;audioTracks?:boolean;textTracks?:boolean};
+const NativeView=playbackAvailable?requireNativeViewManager<{style:ViewStyle;source:string;resumeAt:number;paused:boolean;customControls:boolean;command:string;onPlayback:(e:{nativeEvent:Event})=>void}>("MoviruneTransport"):null;
 type Props={target:PlaybackTarget;play:Transport|"diagnostic";close:()=>void;save?:(p:Progress,key:string,base:number)=>Promise<unknown>};
+function nativeFailure(code:string){
+ if(/DECOD|FORMAT_UNSUPPORTED/.test(code))return "The TV video decoder cannot play this format.";
+ if(/PARSING|CONTENT_TYPE/.test(code))return "The media container or format is unsupported.";
+ if(/IO_|NETWORK|TIMEOUT/i.test(code))return "The video stopped receiving readable data. Retry or choose another authorized source.";
+ if(code==="policy")return "The secure media location could not be verified.";
+ return "The player could not read or decode this media.";
+}
 export function PeerTVPlayer({target,play,close,save}:Props){
- const [uri,setUri]=useState(""),[err,setErr]=useState(""),[loading,setLoading]=useState(true),[attempt,setAttempt]=useState(0),[busy,setBusy]=useState(false),[progress,setProgress]=useState<Progress>();
- const latest=useRef<Progress|undefined>(undefined),pending=useRef<{progress:Progress;key:string}|null>(null),lock=useRef(false);
+ const [uri,setUri]=useState(""),[err,setErr]=useState(""),[phase,setPhase]=useState<PlaybackPhase>("opening"),[attempt,setAttempt]=useState(0),[busy,setBusy]=useState(false);
+ const [progress,setProgress]=useState<Progress>(),[buffered,setBuffered]=useState(0),[firstFrame,setFirstFrame]=useState(false),[playing,setPlaying]=useState(false),[paused,setPaused]=useState(false);
+ const [seekable,setSeekable]=useState(false),[audio,setAudio]=useState(false),[subtitles,setSubtitles]=useState(false),[command,setCommand]=useState("");
+ const latest=useRef<Progress|undefined>(undefined),pending=useRef<{progress:Progress;key:string}|null>(null),lock=useRef(false),sequence=useRef(0),generation=useRef(0),active=useRef(false);
  const resume=useRef(target.progress?.completed?0:target.progress?.position??0);
  const demo=play==="diagnostic";
  useEffect(()=>{
-  let alive=true;const diagnostic=demo?openPeerDiagnostic():null;
+  let alive=true;active.current=true;const ticket=++generation.current;
+  const diagnostic=demo?openPeerDiagnostic():null;
   const stop=()=>{if(diagnostic)diagnostic.close();else stopPlayback();};
-  const sub=AppState.addEventListener("change",state=>{if(state!=="active"&&alive){alive=false;stop();setUri("");setLoading(false);setErr("Playback stopped in the background. Retry when ready.");}});
-  if(!NativeView){setErr("Native TV transport is unavailable in this build.");setLoading(false);}
-  else void (diagnostic?diagnostic.ready:openPlayback(play as Transport)).then(url=>{if(alive)setUri(url);}).catch(e=>{if(alive){setLoading(false);setErr(e instanceof Error?e.message:"Unable to open media.");}});
-  return()=>{alive=false;sub.remove();stop();};
+  const sub=AppState.addEventListener("change",state=>{if(state!=="active"&&alive){alive=false;active.current=false;stop();setUri("");setPhase("error");setPlaying(false);setErr("Playback stopped in the background. Retry when ready.");}});
+  if(!NativeView){setErr("Native TV transport is unavailable in this build.");setPhase("error");}
+  else void (diagnostic?diagnostic.ready:openPlayback(play as Transport)).then(url=>{if(alive&&generation.current===ticket){setUri(url);setPhase("buffering");}}).catch(e=>{if(alive&&generation.current===ticket){setPhase("error");setErr(e instanceof Error?e.message:"Unable to open media.");}});
+  return()=>{alive=false;active.current=false;sub.remove();stop();};
  },[play,attempt,demo]);
- useEffect(()=>{const sub=BackHandler.addEventListener("hardwareBackPress",()=>{if(!lock.current)close();return true;});return()=>sub.remove();},[close]);
- function report(e:Event){if(e.error){setUri("");setLoading(false);setErr("Playback could not decode or read this source. Choose another compatible source.");stopPlayback();return;}setLoading(e.loading);if(Number.isSafeInteger(e.position)&&Number.isSafeInteger(e.duration)&&e.duration>0&&e.position>=0){const p={position:Math.min(e.position,e.duration),duration:e.duration,completed:e.ended||e.position>=e.duration-2,...(target.series?{series:target.series}:{})};latest.current=p;setProgress(p);}}
- async function saveClose(){if(demo||lock.current||!latest.current||!save||target.base===undefined)return;lock.current=true;setBusy(true);pending.current??={progress:latest.current,key:Crypto.randomUUID()};try{await save(pending.current.progress,pending.current.key,target.base);close();}catch{setErr("Progress was not confirmed. Retry saving or close without saving.");}finally{lock.current=false;setBusy(false);}}
- return <View style={styles.root}><Heading title={target.title} sub={demo?"Original owned-media transport diagnostic":"Native TV playback"}/><View style={styles.video}>{!!uri&&NativeView?<NativeView style={{width:"100%",height:"100%"}} source={uri} resumeAt={resume.current} paused={busy||!!pending.current} onPlayback={e=>report(e.nativeEvent)}/>:null}{loading&&!err?<View style={styles.overlay}><Loading label={uri?"Buffering…":demo?"Starting local diagnostic…":"Preparing secure video stream…"}/></View>:null}</View><Message text={err}/>{progress?<Text style={s.muted}>{Math.floor(progress.position/60)}:{String(progress.position%60).padStart(2,"0")} / {Math.floor(progress.duration/60)} min</Text>:null}<View style={styles.actions}>{err&&!pending.current?<FocusButton label="Retry" preferred onPress={()=>{resume.current=latest.current?.position??resume.current;setErr("");setUri("");setLoading(true);setAttempt(n=>n+1);}}/>:null}{!demo&&target.base!==undefined?<FocusButton label={busy?"Saving…":"Save & close"} disabled={busy||!progress} onPress={()=>void saveClose()}/>:null}<FocusButton label={demo?"Close diagnostic":"Back to sources"} preferred={!err} disabled={busy} onPress={close}/></View></View>;
+ function report(e:Event,ticket:number){
+  if(!active.current||ticket!==generation.current)return;
+  if(e.error){active.current=false;setUri("");setPhase("error");setPlaying(false);setErr(nativeFailure(e.error));stopPlayback();return;}
+  setFirstFrame(!!e.firstFrame);setPlaying(!!e.playing);setSeekable(!!e.seekable);setAudio(!!e.audioTracks);setSubtitles(!!e.textTracks);
+  setPhase(e.ended?"ended":e.state==="ready"&&e.firstFrame?"ready":"buffering");
+  if(Number.isSafeInteger(e.buffered)&&e.buffered!>=0)setBuffered(e.buffered!);
+  if(e.firstFrame&&(e.state==="ready"||e.ended)&&Number.isSafeInteger(e.position)&&Number.isSafeInteger(e.duration)&&e.duration>0&&e.position>=0){
+   const p={position:Math.min(e.position,e.duration),duration:e.duration,completed:e.ended||e.position>=e.duration-2,...(target.series?{series:target.series}:{})};
+   latest.current=p;setProgress(p);
+  }
+ }
+ function issue(action:string){setCommand(action+":"+(++sequence.current));}
+ function retry(){
+  if(lock.current||pending.current)return;
+  resume.current=latest.current?.completed?0:latest.current?.position??resume.current;
+  setErr("");setUri("");setPhase("opening");setPlaying(false);setFirstFrame(false);setBuffered(0);setPaused(false);setSeekable(false);setAudio(false);setSubtitles(false);setCommand("");setAttempt(n=>n+1);
+ }
+ async function saveClose(){
+  if(demo||lock.current||!latest.current||!save||target.base===undefined)return;
+  lock.current=true;setBusy(true);setPaused(true);setErr("");pending.current??={progress:latest.current,key:Crypto.randomUUID()};
+  try{await save(pending.current.progress,pending.current.key,target.base);close();}
+  catch{setErr("Progress was not confirmed. Retry saving the same checkpoint or exit without saving.");}
+  finally{lock.current=false;setBusy(false);}
+ }
+ function leave(){if(!lock.current)close();}
+ const ticket=generation.current;
+ return <CinemaPlayer title={target.title} phase={phase} firstFrame={firstFrame} playing={playing} playIntent={!paused&&!busy&&!pending.current} position={progress?.position??0} duration={progress?.duration??0} buffered={buffered}
+  error={err} busy={busy} canSeek={seekable&&!pending.current} audio={audio&&!pending.current} subtitles={subtitles&&!pending.current}
+  onPlayPause={()=>{if(pending.current)return;if(phase==="ended"){issue("restart");setPaused(false);}else setPaused(v=>!v);}}
+  onSeek={delta=>{if(seekable&&!pending.current)issue(delta<0?"back":"forward");}}
+  onAudio={()=>issue("audio")} onSubtitles={()=>issue("subtitles")}
+  onRetry={!pending.current?retry:undefined} onLeave={leave} onSave={!demo&&save&&target.base!==undefined?()=>void saveClose():undefined} canSave={!!progress}
+ >
+  {!!uri&&NativeView?<NativeView key={attempt} style={StyleSheet.absoluteFill} source={uri} resumeAt={resume.current} paused={paused||busy||!!pending.current} customControls={true} command={command} onPlayback={e=>report(e.nativeEvent,ticket)}/>:null}
+ </CinemaPlayer>;
 }
-const styles=StyleSheet.create({root:{flex:1,backgroundColor:color.bg,padding:20,gap:12},video:{flex:1,backgroundColor:"#000",justifyContent:"center"},overlay:{position:"absolute",top:0,bottom:0,left:0,right:0,justifyContent:"center",alignItems:"center",backgroundColor:"#0008"},actions:{flexDirection:"row",gap:12}});
