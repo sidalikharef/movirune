@@ -44,6 +44,105 @@ paths:
           application/json:
             schema: {type: object, required: [refresh], properties: {refresh: {type: string}}}
       responses: {200: {$ref: '#/components/responses/Tokens'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/device/start:
+    post:
+      security: []
+      description: Start a ten-minute TV device authorization. Keep deviceToken in the client only; display userCode and encode verificationUriComplete in QR.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [device]
+              properties: {device: {type: string, maxLength: 80}}
+      responses:
+        200:
+          description: Short-lived pairing challenge
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deviceToken,userCode,verificationUri,verificationUriComplete,expiresIn,interval]
+                properties:
+                  deviceToken: {type: string, minLength: 43, maxLength: 43}
+                  userCode: {type: string, minLength: 9, maxLength: 9}
+                  verificationUri: {type: string, format: uri}
+                  verificationUriComplete: {type: string, format: uri}
+                  expiresIn: {type: integer, const: 600}
+                  interval: {type: integer, const: 5}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/device/poll:
+    post:
+      security: []
+      description: Poll at returned interval. Only approved contains the ordinary account access and refresh tokens. A grant is redeemable once; profile/PIN selection remains mandatory.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [deviceToken]
+              properties: {deviceToken: {type: string, minLength: 43, maxLength: 43}}
+      responses:
+        200:
+          description: Pairing state; obey interval including slow_down
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status,interval]
+                properties:
+                  status: {type: string, enum: [pending,slow_down,expired,approved]}
+                  interval: {type: integer, minimum: 5, maximum: 30}
+                  access: {type: string}
+                  refresh: {type: string}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/device/cancel:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [deviceToken]
+              properties: {deviceToken: {type: string}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /device:
+    get:
+      security: []
+      description: First-party phone approval page, with optional public code query parameter. No authentication on GET.
+      parameters: [{name: code, in: query, schema: {type: string}}]
+      responses:
+        200:
+          description: Sign in or register and explicitly approve the matching TV code
+          content: {text/html: {schema: {type: string}}}
+    post:
+      security: []
+      description: Fresh account password and explicit consent required. Exact official Origin required, no cookies or bearer tokens. Existing account registration policy applies.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [code,email,password,action,confirm]
+              properties:
+                code: {type: string}
+                email: {type: string}
+                password: {type: string}
+                action: {type: string, enum: [login,register]}
+                confirm: {type: string, const: 'yes'}
+      responses:
+        200: {description: Account approved; TV must poll}
+        400: {description: Invalid or unavailable request}
+        403: {description: Origin denied}
+        429: {description: Rate limited}
   /v1/me:
     get:
       responses:
@@ -119,7 +218,7 @@ paths:
                 properties:
                   categories: {type: array, items: {type: object, properties: {id: {type: string}, label: {type: string}}}}
                   providers: {type: array, items: {type: object, properties: {id: {type: string}, name: {type: string}, enabled: {type: boolean}, installed: {type: boolean}, removed: {type: boolean}, source: {type: string}, category: {type: string}}}}
-        default: {$ref: '#/components/responses/Error'}}
+        default: {$ref: '#/components/responses/Error'}
     post:
       requestBody:
         required: true

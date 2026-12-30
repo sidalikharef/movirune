@@ -1,0 +1,61 @@
+import {chromium} from "playwright";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {resolve} from "node:path";
+const site = "https://movirune.sidalikharef.cc";
+const github = "https://github.com/sidalikharef/movirune/releases";
+const api = "https://api.github.com/repos/sidalikharef/movirune/releases?per_page=100";
+const root = resolve("apps/website/out");
+const malicious='<img src=x onerror="window.releaseXss=true">';
+const asset=(tag,name,url=`${github}/download/${tag}/${name}`)=>({name,browser_download_url:url,state:"uploaded",size:100});
+const release=(tag,assets,body)=>({tag_name:tag,name:`Version ${tag}`,html_url:`${github}/tag/${tag}`,published_at:"2026-12-29T12:00:00Z",prerelease:tag.includes("-"),draft:false,body,assets:[...assets,asset(tag,"SHA256SUMS")]});
+const fixture=[release("v0.2.0-rc.2",[asset("v0.2.0-rc.2","Movirune_0.2.0_x64-setup.exe"),asset("v0.2.0-rc.2","Movirune_0.2.0_amd64.AppImage","https://evil.example/payload")],malicious),release("v0.1.1",[asset("v0.1.1","Movirune-0.1.1-1.x86_64.rpm")],null)];
+const browser=await chromium.launch(process.env.WEBSITE_CHROMIUM_EXECUTABLE?{executablePath:process.env.WEBSITE_CHROMIUM_EXECUTABLE}:{});
+async function pageFor(status, payload, width=390, javascript=true){
+ const context=await browser.newContext({viewport:{width,height:900},reducedMotion:"reduce",javaScriptEnabled:javascript});
+ const page=await context.newPage(); let calls=0;
+ await page.route("**/*", route=>{
+   const url=new URL(route.request().url());
+   if(url.href===api){calls++;assert(!route.request().headers()["authorization"]);return route.fulfill({status,contentType:"application/json",body:JSON.stringify(payload),headers:{"Access-Control-Allow-Origin":"*"}});}
+   if(url.origin!==site)return route.abort();
+   const file=resolve(root,"."+url.pathname+(url.pathname.endsWith("/")?"index.html":""));
+   return file.startsWith(root+"/")&&fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404});
+ });
+ return {context,page,calls:()=>calls};
+}
+try{
+ for(const width of [320,390,1440]){
+  const {context,page,calls}=await pageFor(200,fixture,width);
+  await page.goto(site+"/downloads/");
+  await page.waitForFunction(()=>document.querySelector('[data-release-status]').textContent.includes('Live GitHub catalog'));
+  assert.equal(calls(),1);
+  assert.equal(await page.locator('[data-release-slot="exe"] a.button').getAttribute('href'),`${github}/download/v0.2.0-rc.2/Movirune_0.2.0_x64-setup.exe`);
+  assert.equal(await page.locator('[data-release-slot="rpm"] a.button').getAttribute('href'),`${github}/download/v0.1.1/Movirune-0.1.1-1.x86_64.rpm`);
+  assert.equal(await page.locator('[data-release-slot="rpm"] a').filter({hasText:"SHA256SUMS"}).getAttribute("href"),`${github}/download/v0.1.1/SHA256SUMS`);
+  assert((await page.locator('[data-release-command="rpm-install"]').textContent()).includes('Movirune-0.1.1-1.x86_64.rpm'));
+  assert((await page.locator('[data-release-command="msi-install"]').textContent()).includes("No matching package"));
+  assert.equal(await page.locator('[data-release-slot="appimage"] a.button').count(),0);
+  assert.equal(await page.locator('a[href*="evil.example"]').count(),0);
+  assert.equal(await page.locator('[data-release-fallback-only]:visible').count(),0);
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.goto(site+"/");await page.waitForFunction(()=>document.querySelector('[data-release-status]').textContent.includes('Live GitHub catalog'));
+  assert.equal(await page.locator('[data-release-slot="exe"] a').getAttribute('href'),`${github}/download/v0.2.0-rc.2/Movirune_0.2.0_x64-setup.exe`);
+  await page.locator('[data-release-history] summary').first().click();
+  assert((await page.locator('[data-release-history] .live-release-notes').first().textContent()).includes(malicious));
+  assert.equal(await page.locator('[data-release-history] img').count(),0);
+  assert.equal(await page.evaluate(()=>window.releaseXss===true),false);
+  assert((await page.locator('[data-release-history] summary').first().textContent()).includes('2026-12-29'));
+  await page.locator('[data-release-history] summary').nth(1).click();
+  assert((await page.locator('[data-release-history] .live-release-notes').nth(1).textContent()).includes('No notes supplied'));
+  await page.goto(site+"/releases/");await page.waitForFunction(()=>document.querySelector('[data-release-status]').textContent.includes('Live GitHub catalog'));
+  assert.equal(await page.locator('[data-release-history] summary').count(),2);
+  await context.close(); console.log(width,"live links, old format fallback, malicious notes and missing notes passed");
+ }
+ for(const javascript of [true,false]){
+  const {context,page,calls}=await pageFor(403,{},390,javascript);await page.goto(site+"/downloads/");
+  if(javascript)await page.waitForFunction(()=>document.querySelector('[data-release-status]').textContent.includes('Live catalog unavailable'));
+  assert((await page.locator('[data-release-slot="exe"] a').first().getAttribute('href')).includes('/v0.1.0-rc.1/'));
+  assert(await page.locator('[data-release-fallback-only]').first().isVisible());assert.equal(calls(),javascript?1:0);
+  await context.close(); console.log(javascript?"403 rate-limit fallback passed":"no-JS fallback passed");
+ }
+}finally{await browser.close();}

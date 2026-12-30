@@ -1,0 +1,137 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+import React,{useEffect,useRef,useState} from "react";
+import {Alert,BackHandler,Image,ScrollView,StyleSheet,Text,View,Platform} from "react-native";
+import {SafeAreaProvider,SafeAreaView} from "react-native-safe-area-context";
+import * as SecureStore from "expo-secure-store";
+import {Client} from "./src/shared/api";
+import {safeOrigin,isProgress,type Profile,type Media,type PlaybackTarget,type Progress} from "./src/shared/contracts";
+import type {Category} from "./src/shared/browse";
+import {adultPlayback,profileList,canPlayTVSource,targetQuery,tvMediaOrigin,tvFocus} from "./src/tv-policy";
+import {FocusButton,Field,Logo,Avatar,Heading,Loading,Message,color,s,useTVLayout,usePx} from "./src/TVUI";
+import {Catalog,Detail,Library,Sources} from "./src/Screens";
+import {TVPlayer} from "./src/TVPlayer";
+import {PeerTVPlayer} from "./src/PeerTVPlayer";
+import {playbackAvailable} from "./src/nativePeer";
+import type {Transport} from "./src/shared/sources";
+import {Pairing} from "./src/Pairing";
+import {TVProfile,TVAbout} from "./src/TVAccount";
+const originValue=process.env.EXPO_PUBLIC_MOVIRUNE_API_ORIGIN??"https://movirune-server.sidalikharef.cc";
+const mediaValue=process.env.EXPO_PUBLIC_MOVIRUNE_MEDIA_ORIGIN??"";
+const allowDev=__DEV__&&process.env.EXPO_PUBLIC_MOVIRUNE_DEV_HTTP==="1";
+const tokenKey="movirune.android-tv.session.v1";
+type Page="login"|"profiles"|"browse"|"detail"|"sources"|"player"|"account"|"about";
+type Tab="discover"|"movies"|"series"|"anime"|"search"|"library";
+const tabs:{id:Tab;label:string}[]=[{id:"discover",label:"Discover"},{id:"movies",label:"Movies"},{id:"series",label:"Series"},{id:"anime",label:"Anime"},{id:"search",label:"Search"},{id:"library",label:"Library"}];
+function connection(){
+ try{const api=safeOrigin(originValue,allowDev),media=tvMediaOrigin(mediaValue);
+  const key=tokenKey+"."+api.replace(/[^A-Za-z0-9._-]/g,"-");
+  const client=new Client(api,{get:()=>SecureStore.getItemAsync(key),set:value=>SecureStore.setItemAsync(key,value,{keychainAccessible:SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY}),remove:()=>SecureStore.deleteItemAsync(key)},fetch,allowDev,"Android TV");
+  return {client,media,error:""};
+ }catch{return {client:null,media:"",error:"Invalid deployment API or authorized media origin. Verify the TV app’s build configuration."};}
+}
+export default function App(){return <SafeAreaProvider><SafeAreaView style={styles.root} edges={["top","right","left","bottom"]}><TVApp/></SafeAreaView></SafeAreaProvider>;}
+function TVApp(){
+ const l=useTVLayout(),px=usePx();
+ const [config]=useState(connection),client=config.client;
+ const [page,setPage]=useState<Page>("login"),[tab,setTab]=useState<Tab>("discover"),[profile,setProfile]=useState<Profile|null>(null),[profiles,setProfiles]=useState<Profile[]>([]);
+ const [passwordMode,setPasswordMode]=useState(false);
+ const [loading,setLoading]=useState(!!client),[busy,setBusy]=useState(false),[error,setError]=useState(""),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[remember,setRemember]=useState(false),[pinFor,setPinFor]=useState<Profile|null>(null),[pin,setPin]=useState("");
+ const [detail,setDetail]=useState<Media|null>(null),[target,setTarget]=useState<PlaybackTarget|null>(null),[source,setSource]=useState<string|number|Transport|null>(null),[demo,setDemo]=useState(false),[sourceBack,setSourceBack]=useState<Page>("detail");
+ const relatedHistory=useRef<Media[]>([]);
+ const active=useRef(true),scope=useRef(0),profileRef=useRef(profile),pageRef=useRef(page),lock=useRef(false),checkpoint=useRef<AbortController|null>(null),remembered=useRef<Record<Tab,string|undefined>>({discover:undefined,movies:undefined,series:undefined,anime:undefined,search:undefined,library:undefined});
+ profileRef.current=profile;pageRef.current=page;
+ function alive(gen:number){return active.current&&scope.current===gen;}
+ function clearView(){relatedHistory.current=[];scope.current++;checkpoint.current?.abort();checkpoint.current=null;setDetail(null);setTarget(null);setSource(null);setDemo(false);setPinFor(null);setPin("");setError("");remembered.current={discover:undefined,movies:undefined,series:undefined,anime:undefined,search:undefined,library:undefined};}
+ async function openProfiles(gen:number){if(!client)return;const rows=profileList(await client.profiles());if(alive(gen)){setProfiles(rows);setProfile(null);profileRef.current=null;setPage("profiles");setError(rows.length?"":"No selectable profiles. Manage account profiles on desktop.");}}
+ useEffect(()=>{active.current=true;if(!client){setLoading(false);return;}const gen=scope.current;
+  void client.restore().then(ok=>{if(ok&&alive(gen))return openProfiles(gen);}).catch(()=>{if(alive(gen))setError("Account session unavailable. Sign in again.");}).finally(()=>{if(alive(gen))setLoading(false);});
+  return()=>{active.current=false;scope.current++;checkpoint.current?.abort();};
+ },[client]);
+ async function signIn(){if(!client||lock.current||!email.trim()||!password)return;lock.current=true;setBusy(true);setError("");const gen=++scope.current;const secret=password;setPassword("");
+  try{await client.login(email.trim(),secret,remember);if(alive(gen))await openProfiles(gen);}catch{if(alive(gen)){await client.clear().catch(()=>{});setError("Sign-in could not be confirmed. Check credentials and your connection.");setPage("login");}}finally{lock.current=false;if(active.current)setBusy(false);}
+ }
+ async function signOut(){if(!client||lock.current)return;lock.current=true;setBusy(true);clearView();profileRef.current=null;setProfile(null);setProfiles([]);setRemember(false);try{await client.logout();}catch{await client.clear().catch(()=>{});}finally{if(active.current){setPage("login");setPasswordMode(false);setBusy(false);lock.current=false;}}}
+ async function switchProfile(){if(profile?.system_kind==="kids"||!adultPlayback(profile)){void signOut();return;}if(!client||lock.current)return;clearView();setProfile(null);profileRef.current=null;setProfiles([]);setPage("profiles");setLoading(true);const gen=scope.current;try{await openProfiles(gen);}catch{if(alive(gen))setError("Could not refresh the account profiles.");}finally{if(alive(gen))setLoading(false);}}
+ function chooseProfile(p:Profile){if(busy)return;if(p.locked){setPinFor(p);setPin("");setError("");return;}void activate(p);}
+ async function activate(p:Profile){if(!client||lock.current||p.locked&&pinFor?.id!==p.id)return;lock.current=true;setBusy(true);setError("");const gen=scope.current;
+  try{
+   if(p.locked){if(!pin.trim())throw Error("PIN required");await client.unlock(p.id,pin.trim());}
+   if(!adultPlayback(p))await client.disableRemember();
+   if(!alive(gen))return;clearView();profileRef.current=p;setProfile(p);setTab("discover");setPage("browse");
+  }catch{if(alive(gen))setError("Profile could not be unlocked. Check the PIN and account.");}finally{lock.current=false;setPin("");if(active.current)setBusy(false);}
+ }
+ async function watch(t:PlaybackTarget){if(!client||!adultPlayback(profileRef.current)||busy||!targetQuery(t))return;const p=profileRef.current!;checkpoint.current?.abort();const c=new AbortController();checkpoint.current=c;const gen=scope.current;setBusy(true);setError("");
+  const parent=pageRef.current==="detail"?"detail":"browse";const next:PlaybackTarget={...t,progress:undefined,base:undefined};
+  try{const record=await client.checkpoint(p.id,t.item,c.signal);if(record){next.base=record.revision;if(isProgress(record.value))next.progress=record.value;}else next.base=0;}
+  catch{if(!c.signal.aborted&&alive(gen))setError("Saved checkpoint unavailable. Watch history will not be overwritten.");}
+  finally{if(!c.signal.aborted&&alive(gen)&&profileRef.current?.id===p.id){setTarget(next);setSourceBack(parent);setPage("sources");setBusy(false);}}
+ }
+ function openMedia(m:Media){if(busy)return;relatedHistory.current=[];setDetail(m);setPage("detail");setError("");}
+ function openRelated(m:Media){if(busy||!detail)return;relatedHistory.current=[...relatedHistory.current,detail].slice(-8);setDetail(m);setPage("detail");setError("");}
+ function leaveDetail(){const prior=relatedHistory.current.pop();if(prior){setDetail(prior);}else{setDetail(null);setPage("browse");}setError("");}
+ function chooseTab(next:Tab){relatedHistory.current=[];checkpoint.current?.abort();setBusy(false);setDetail(null);setTarget(null);setSource(null);setDemo(false);setTab(next);setError("");setPage("browse");}
+ function startPlayback(url:string|Transport){const p=profileRef.current;if(!client||pageRef.current!=="sources"||!p||!adultPlayback(p)||!target)return;try{if(typeof url==="object"){if(!playbackAvailable)throw Error("Missing native player");setSource(url);}else setSource(canPlayTVSource(url,config.media,p,true));setDemo(false);setPage("player");}catch{setError("Source is not authorized on this TV.");}}
+ function localTest(){if(!adultPlayback(profileRef.current))return;setTarget({item:"local-demo",title:"Movirune original player test"});setSource(require("./assets/demo/player-test.mp4"));setDemo(true);setPage("player");}
+ function peerTest(){if(!adultPlayback(profileRef.current)||!playbackAvailable)return;setTarget({item:"local-peer-demo",title:"Movirune native transport test"});setSource(null);setDemo(true);setPage("player");}
+ function finishPlayback(){setSource(null);if(demo){setTarget(null);setDemo(false);setPage("about");}else setPage("sources");}
+ function back(){
+  if(busy){checkpoint.current?.abort();setBusy(false);return true;}
+  if(page==="profiles"&&pinFor){setPinFor(null);setPin("");return true;}
+  if(page==="detail"){leaveDetail();return true;}
+  if(page==="sources"){setTarget(null);setPage(sourceBack);return true;}
+  if(page==="about"){setPage("account");return true;}
+  if(page==="account"){setPage("browse");return true;}
+  if(page==="browse"&&tab!=="discover"){chooseTab("discover");return true;}
+  if(page==="browse"){Alert.alert("Exit Movirune TV?","Your current profile will close.",[{text:"Stay",style:"cancel"},{text:"Exit",onPress:()=>BackHandler.exitApp()}]);return true;}
+  return false;
+ }
+ useEffect(()=>{const sub=BackHandler.addEventListener("hardwareBackPress",()=>page==="player"?false:back());return()=>sub.remove();},[page,tab,busy,pinFor,sourceBack]);
+ if(!client)return <View style={styles.center}><Logo/><Heading title="Movirune TV" sub={config.error}/></View>;
+ if(loading)return <View style={styles.center}><Logo/><Loading label="Connecting your cinema…"/></View>;
+ if(page==="login")return <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{flexGrow:1,paddingHorizontal:l.gutter,paddingVertical:px(20),justifyContent:"center"}}>
+  <View style={{flexDirection:"row",alignItems:"center",gap:px(28)}}>
+   <View style={{flex:1.15,gap:px(14)}}><Logo/><Text style={{fontSize:px(12),letterSpacing:3,color:color.soft,fontWeight:"800"}}>YOUR PERSONAL CINEMA</Text>
+    <Text style={{fontSize:px(46),lineHeight:px(49),color:color.ink,fontWeight:"900"}}>Every story.\nOne screen.</Text>
+    <Text style={{fontSize:px(17),lineHeight:px(24),color:color.muted}}>Movies, series, anime and your watch history, together on the big screen.</Text>
+    <Text style={{fontSize:px(13),color:color.muted}}>Navigate with your remote · OK to select</Text>
+   </View>
+   <View style={{flex:1,gap:px(10),padding:px(18),borderRadius:px(16),backgroundColor:color.panel,borderWidth:1,borderColor:color.line}}>
+    {passwordMode?<Heading title="Sign in" sub="Use your existing Movirune account."/>:<Heading title="Sign in with your phone" sub="Scan the QR code and confirm this TV."/>}
+    {!passwordMode?<><Pairing client={client} remember={remember} onPassword={()=>setPasswordMode(true)} onApproved={async()=>{const gen=++scope.current;try{await openProfiles(gen);}catch{await client.clear().catch(()=>{});throw Error("Account profiles unavailable.");}}}/><FocusButton label={remember?"✓ Remember this TV":"Remember this TV (optional)"} active={remember} onPress={()=>setRemember(v=>!v)}/></>:<>
+    <Field placeholder="Email address" value={email} onChangeText={setEmail} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" maxLength={254} editable={!busy}/>
+    <Field placeholder="Password" value={password} onChangeText={setPassword} secureTextEntry editable={!busy} onSubmitEditing={()=>void signIn()}/>
+    <FocusButton label={remember?"✓ Remember this TV":"Remember this TV (optional)"} active={remember} onPress={()=>setRemember(v=>!v)} disabled={busy}/>
+    <Message text={error}/>
+    <FocusButton label={busy?"Signing in…":"Sign in"} onPress={()=>void signIn()} disabled={busy||!email.trim()||!password} preferred style={{backgroundColor:color.purple}}/>
+    <FocusButton label="Use phone QR instead" onPress={()=>{setPassword("");setError("");setPasswordMode(false);}} disabled={busy}/></>}
+    <Text style={{fontSize:px(12),lineHeight:px(17),color:color.muted}}>Registration and technical settings stay on desktop.</Text>
+   </View>
+  </View>
+ </ScrollView>;
+ if(page==="profiles")return <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{flexGrow:1,justifyContent:"center",alignItems:"center",paddingHorizontal:l.gutter,paddingVertical:px(10),gap:px(10)}}><Logo/><Text style={{fontSize:px(30),fontWeight:"900",color:color.ink}}>{pinFor?"Unlock profile":"Who's watching?"}</Text>
+ <Text style={{fontSize:px(15),color:color.muted}}>{pinFor?"Enter the profile PIN to continue.":"Choose your cinema experience."}</Text><Message text={error}/>
+  {pinFor?<View style={{width:Math.min(l.inner,px(390)),gap:px(7),alignItems:"stretch",padding:px(10),backgroundColor:color.panel,borderRadius:px(14)}}><View style={{alignItems:"center",gap:px(7)}}><Avatar profile={pinFor} size={Math.min(l.avatar,px(65))}/><Text style={[s.action,{fontSize:px(19)}]}>{pinFor.name}</Text></View><Field value={pin} onChangeText={setPin} secureTextEntry keyboardType="number-pad" placeholder="Profile PIN" maxLength={12} editable={!busy} onSubmitEditing={()=>void activate(pinFor)}/><FocusButton label="Unlock" onPress={()=>void activate(pinFor)} disabled={busy||!pin.trim()} preferred style={{backgroundColor:color.purple}}/><FocusButton label="Choose another profile" onPress={()=>{setPinFor(null);setPin("");}} disabled={busy}/></View>:<View style={{flexDirection:"row",flexWrap:"wrap",justifyContent:"center",gap:l.gap,maxWidth:l.inner}}>{profiles.map((p,i)=><FocusButton key={p.id} label={p.name+(p.locked?" · PIN protected":"")} preferred={i===0} disabled={busy} onPress={()=>chooseProfile(p)} style={{width:l.avatar+px(24),alignItems:"center",gap:px(7),padding:px(9),backgroundColor:color.panel}}><Avatar profile={p} size={l.avatar}/><Text style={[s.action,{fontSize:px(17),maxWidth:"100%"}]} numberOfLines={1}>{p.name}</Text><Text style={{fontSize:px(12),color:color.muted}} numberOfLines={1}>{p.system_kind==="kids"?"Kids":p.locked?"PIN protected":!adultPlayback(p)?"Restricted":"Personal"}</Text></FocusButton>)}</View>}
+  <FocusButton label="Sign out" onPress={()=>void signOut()} disabled={busy} style={{alignSelf:"center",paddingVertical:px(4),minHeight:px(30)}}/></ScrollView>;
+ if(!profile)return <View style={styles.center}><Heading title="Profile required"/><FocusButton label="Sign in again" onPress={()=>void signOut()}/></View>;
+ if(page==="player"&&target){
+  const save=async(progress:Progress,key:string,base:number)=>{if(!adultPlayback(profileRef.current)||profileRef.current?.id!==profile.id)throw Error("Profile changed");const result=await client.sync(profile.id,target.item,base,progress,key);if(!Array.isArray(result.revisions)||result.revisions.length!==1||!Number.isSafeInteger(result.revisions[0])||result.revisions[0]!<=base)throw Error("Progress not verified.");return result;};
+  if(demo&&source===null)return <PeerTVPlayer play="diagnostic" target={target} close={finishPlayback}/>;
+  if(source&&typeof source==="object")return <PeerTVPlayer play={source} target={target} save={save} close={finishPlayback}/>;
+  if(source!==null)return <TVPlayer key={target.item+(demo?"-demo":"-play")} source={source} origin={config.media} target={target} demo={demo} close={finishPlayback} save={save}/>;
+ }
+
+ if(page==="detail"&&detail)return <View style={styles.root}><Message text={error}/>{busy?<Loading label="Checking playback checkpoint…"/>:null}<Detail key={detail.id} client={client} profile={profile} media={detail} onRelated={openRelated} onBack={leaveDetail} onWatch={t=>void watch(t)}/></View>;
+ if(page==="sources"&&target)return <View style={styles.root}><Message text={error}/><Sources client={client} profile={profile} target={target} origin={config.media} onBack={()=>{setTarget(null);setPage(sourceBack);}} onPlay={startPlayback}/></View>;
+ if(page==="account")return <TVProfile profile={profile} back={()=>setPage("browse")} change={()=>void switchProfile()} signOut={()=>Alert.alert("Disconnect from Movirune?","Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void signOut()}])} about={()=>setPage("about")}/>;
+ if(page==="about")return <TVAbout profile={profile} back={()=>setPage("account")} testPlayer={localTest} testPeer={peerTest} nativeAvailable={playbackAvailable}/>;
+
+ const selectedCategory:Category=tab==="discover"||tab==="search"||tab==="library"?"all":tab;
+ return <View style={styles.root}><View style={[styles.header,{height:l.nav,paddingHorizontal:l.gutter,gap:px(10),paddingVertical:px(4)}]}><Logo compact/>
+ <ScrollView horizontal style={{flex:1}} contentContainerStyle={{alignItems:"center",gap:px(3),paddingHorizontal:px(2)}} showsHorizontalScrollIndicator={false}>
+ {tabs.map(item=><FocusButton key={item.id} label={item.label} active={tab===item.id} onPress={()=>chooseTab(item.id)} style={{paddingHorizontal:px(9),minHeight:px(36),paddingVertical:px(4),backgroundColor:tab===item.id?color.panel2:"transparent"}}><Text style={{color:tab===item.id?color.ink:color.muted,fontWeight:"700",fontSize:px(14)}}>{item.label}</Text></FocusButton>)}
+ </ScrollView><FocusButton label={"Profile: "+profile.name} onPress={()=>setPage("account")} style={{padding:px(3),minHeight:0,backgroundColor:color.panel2,borderRadius:px(20)}}><Avatar profile={profile} size={px(30)}/></FocusButton></View>
+ <Message text={error}/>{busy?<Loading label="Checking playback checkpoint…"/>:null}
+ {tab==="library"?<Library key={profile.id+"-library"} client={client} profile={profile} onWatch={t=>void watch(t)}/>:<Catalog key={profile.id+":"+tab} client={client} profile={profile} category={selectedCategory} search={tab==="search"} remembered={remembered.current[tab]} onRemember={id=>{remembered.current[tab]=id;}} onChoose={openMedia}/>}
+ </View>;
+}
+const styles=StyleSheet.create({root:{flex:1,backgroundColor:color.bg},header:{flexDirection:"row",alignItems:"center",backgroundColor:color.bg,borderBottomWidth:1,borderBottomColor:color.line},nav:{flex:1,flexDirection:"row",flexWrap:"wrap",gap:7},center:{flex:1,alignItems:"center",justifyContent:"center",gap:20,padding:30},auth:{padding:35,gap:16,maxWidth:620,width:"100%",alignSelf:"center"},select:{padding:35,gap:18},pin:{maxWidth:450,gap:16},profileGrid:{flexDirection:"row",flexWrap:"wrap",gap:15}});

@@ -34,7 +34,12 @@ try {
         url,
       );
       assert(await p.locator('meta[property="og:image"]').count());
-      assert.equal(await p.locator("script[src]").count(), 0);
+      for (const src of await p.locator("script[src]").evaluateAll(els => els.map(el => el.getAttribute("src")))) {
+        const script = new URL(src, url);
+        assert.equal(script.origin, new URL(url).origin, "third-party script forbidden");
+        assert.match(script.pathname, /^\/_astro\/[A-Za-z0-9_.-]+\.js$/, "only Astro-bundled local scripts are allowed");
+        assert(fs.existsSync(root + script.pathname));
+      }
       if (url === urls[0]) {
         const schema = JSON.parse(
           await p.locator('script[type="application/ld+json"]').textContent(),
@@ -171,3 +176,6 @@ try {
 } finally {
   await b.close();
 }
+
+// Run mock-catalog browser coverage in the existing Chromium CI website step.
+if (process.env.WEBSITE_BROWSER !== "webkit") await import("./live-release-website.mjs");

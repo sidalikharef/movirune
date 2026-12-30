@@ -1,13 +1,19 @@
 //! Client-side declarative add-on transport and OS credential storage.
 use reqwest::{Client, Url, redirect::Policy};
 use serde_json::{Value, json};
+#[cfg(target_os = "linux")]
 use std::{
     io::Write,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
     process::{Command, Stdio},
+};
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     time::Duration,
 };
 use tauri::Manager;
+#[cfg(windows)]
+#[path = "windows_addon_credentials.rs"]
+mod windows_addon_credentials;
 
 type Result<T> = std::result::Result<T, u16>;
 
@@ -194,6 +200,7 @@ pub async fn addon_fetch(url: String) -> std::result::Result<String, String> {
     String::from_utf8(body).map_err(|_| format!("463:Provider returned invalid UTF-8 JSON (HTTP {status}, content-type {content_type}, {size} bytes)."))
 }
 
+#[cfg(target_os = "linux")]
 #[tauri::command]
 pub async fn livetv_fetch(url: String) -> Result<String> {
     use std::io::Read;
@@ -306,7 +313,15 @@ pub async fn livetv_fetch(url: String) -> Result<String> {
     String::from_utf8(body).map_err(|_| 463u16)
 }
 
-// secrets are passed on stdin only; values are never logged or placed in argv.
+// Native Live TV transport is a separate Linux-only feature for now.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn livetv_fetch(_url: String) -> Result<String> {
+    Err(501)
+}
+
+// Linux sends secrets on stdin only; Windows uses Credential Manager instead.
+#[cfg(target_os = "linux")]
 async fn keyring(
     scope: String,
     key: String,
@@ -366,6 +381,16 @@ async fn keyring(
     })
     .await
     .map_err(|_| 503u16)?
+}
+
+#[cfg(windows)]
+async fn keyring(
+    scope: String,
+    key: String,
+    action: &'static str,
+    secret: Option<String>,
+) -> Result<String> {
+    windows_addon_credentials::keyring(scope, key, action, secret).await
 }
 
 #[tauri::command]
@@ -473,8 +498,13 @@ pub fn addon_config_set(
     let encoded = serde_json::to_vec(&root).map_err(|_| 503u16)?;
     let temporary = path.with_extension("json.tmp");
     std::fs::write(&temporary, encoded).map_err(|_| 503u16)?;
-    std::fs::rename(&temporary, &path).map_err(|_| 503u16)?;
+    replace_config_file(&temporary, &path)?;
     Ok(())
+}
+
+// std::fs::rename uses the platform's replace-existing file operation.
+fn replace_config_file(temporary: &std::path::Path, path: &std::path::Path) -> Result<()> {
+    std::fs::rename(temporary, path).map_err(|_| 503u16)
 }
 
 #[cfg(test)]
@@ -512,6 +542,37 @@ mod tests {
 #[cfg(test)]
 mod config_tests {
     use super::*;
+    #[test]
+    fn native_config_replaces_existing_file_without_leaking_secret() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "movirune-addon-config-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("addon-config.json");
+        let temporary = dir.join("addon-config.json.tmp");
+        std::fs::write(&path, b"{}").unwrap();
+        std::fs::write(
+            &temporary,
+            br#"{"guest":{"https://provider.example/manifest.json":{"enabled":true}}}"#,
+        )
+        .unwrap();
+        let result = replace_config_file(&temporary, &path);
+        let saved = read_config_file(&path);
+        let present = temporary.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(result.is_ok());
+        assert!(!present);
+        assert_eq!(
+            saved["guest"]["https://provider.example/manifest.json"]["enabled"],
+            true
+        );
+    }
+
     #[test]
     fn addon_config_values_are_bounded() {
         assert!(valid_config_values(

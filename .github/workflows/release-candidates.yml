@@ -16,6 +16,8 @@ on:
       - 'packages/**'
       - 'scripts/release-checksums.sh'
       - 'scripts/sbom.sh'
+      - 'scripts/publish_desktop_v012.py'
+      - 'docs/release/v0.1.2-rc.1.md'
       - 'Cargo.lock'
       - 'pnpm-lock.yaml'
 
@@ -150,7 +152,7 @@ jobs:
           cp packaging/arch/PKGBUILD /tmp/pkg/
           sed -i "s|source=.*|source=()|" /tmp/pkg/PKGBUILD
           sed -i "s|sha256sums=.*|sha256sums=()|" /tmp/pkg/PKGBUILD
-          sed -i "s|cd \"\$srcdir/movirune-\$pkgver\"|cd $PWD|g" /tmp/pkg/PKGBUILD
+          sed -i "s|cd \"\$srcdir/movirune-\$_source_version\"|cd $PWD|g" /tmp/pkg/PKGBUILD
           chown -R builder:builder /tmp/pkg
           su builder -c "cd /tmp/pkg && makepkg -f --nodeps --skipchecksums"
           mkdir -p dist/release
@@ -163,3 +165,52 @@ jobs:
           path: dist/release/*
           if-no-files-found: error
           retention-days: 14
+
+  # Deliberate one-shot owner-authorized validation publication. It cannot
+  # run for PRs, develop pushes, tag pushes, workflow_dispatch, or another
+  # commit title/version. The Python gate independently checks the exact
+  # event SHA, title and version before downloads and again before writing.
+  publish-validation-v012:
+    name: Publish v0.1.2 desktop validation prerelease
+    if: >-
+      github.event_name == 'push' && github.repository == 'sidalikharef/movirune' &&
+      github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release(desktop): v0.1.2')
+    needs: [linux, windows, arch]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: movirune-desktop-v012-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check one-shot exact release gate
+        run: python3 scripts/publish_desktop_v012.py --check-gate
+      - uses: actions/download-artifact@v4
+        with:
+          name: movirune-windows-${{ github.sha }}
+          path: release-input/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: movirune-linux-deb-${{ github.sha }}
+          path: release-input/deb
+      - uses: actions/download-artifact@v4
+        with:
+          name: movirune-linux-rpm-${{ github.sha }}
+          path: release-input/rpm
+      - uses: actions/download-artifact@v4
+        with:
+          name: movirune-linux-appimage-${{ github.sha }}
+          path: release-input/appimage
+      - uses: actions/download-artifact@v4
+        with:
+          name: movirune-arch-${{ github.sha }}
+          path: release-input/arch
+      - name: Verify assets and publish the exact unsigned desktop prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish_desktop_v012.py

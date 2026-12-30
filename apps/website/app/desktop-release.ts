@@ -1,5 +1,6 @@
 // Set only after the owner-approved GitHub prerelease and its asset URLs have
-// been verified. No runtime GitHub API requests or guessed download URLs.
+// been verified. This is the offline/no-JavaScript snapshot; live-releases.ts
+// validates actual published GitHub assets without guessing download URLs.
 export interface DesktopRelease {
   tag: string;
   sourceSha: string;

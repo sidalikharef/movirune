@@ -28,7 +28,31 @@ pub extern "system" fn Java_expo_modules_movirunetransport_MoviruneTransportModu
     target: JString,
 ) -> JString<'a> {
     env.with_env(|env| -> std::result::Result<_, Error> {
-        let body = movirune_mpv::provider_json(&target.try_to_string(env)?).unwrap_or_default();
+        let body =
+            movirune_mpv::provider_json(&target.try_to_string(env)?).unwrap_or_else(|error| {
+                // Only forward known static reason codes, not URLs or response bodies.
+                let code = error.to_string();
+                if matches!(
+                    code.as_str(),
+                    "provider_address"
+                        | "provider_client"
+                        | "provider_timeout"
+                        | "provider_connection"
+                        | "provider_redirect"
+                        | "provider_denied"
+                        | "provider_not_found"
+                        | "provider_rate_limited"
+                        | "provider_server_error"
+                        | "provider_http_error"
+                        | "provider_encoding"
+                        | "provider_response"
+                        | "provider_too_large"
+                ) {
+                    format!("error:{code}")
+                } else {
+                    "error:provider_connection".to_owned()
+                }
+            });
         JString::from_str(env, body)
     })
     .resolve::<ThrowRuntimeExAndDefault>()
