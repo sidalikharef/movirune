@@ -3,7 +3,7 @@
 use tauri::Manager;
 #[cfg(any(windows, target_os = "linux"))]
 mod account;
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 mod addons;
 #[cfg(target_os = "linux")]
 mod chrome;
@@ -166,7 +166,7 @@ mod p2p {
         Err("P2P streaming settings are currently available in the Linux desktop build.".into())
     }
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(windows, target_os = "linux")))]
 mod addons {
     #[tauri::command]
     pub async fn addon_fetch(_url: String) -> Result<String, String> {
@@ -884,5 +884,22 @@ mod tests {
         assert!(!should_disable_dmabuf(true, true, true));
         assert!(!should_disable_dmabuf(false, true, false));
         assert!(!should_disable_dmabuf(true, false, false));
+    }
+}
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod native_addon_entry_tests {
+    #[tokio::test]
+    async fn registered_addon_entry_has_real_https_boundary() {
+        // Calls the same Rust command registered by generate_handler!, without
+        // making any network request or relying on a particular provider.
+        for url in [
+            "https://127.0.0.1/manifest.json",
+            "https://192.168.1.10/stream/movie/test.json",
+            "http://provider.example/manifest.json",
+        ] {
+            let error = super::addons::addon_fetch(url.into()).await.unwrap_err();
+            assert!(error.starts_with("400:"), "{error}");
+        }
     }
 }
