@@ -56,3 +56,7 @@ Users should verify:
 
 - Suspected key compromise: stop signing, revoke/rotate credentials, notify users in release/security notes, and reissue artifacts.
 - Malicious or tampered artifact: yank release assets, publish incident details, and provide clean replacement artifacts.
+
+## Local release signing
+
+The owner-only [signing runbook](owner-signing-setup.md) and `scripts/sign-release-local.py` prepare detached GPG and version-bound Tauri signatures from an exact verified release-candidate workflow without changing the installer bytes. They do not publish a release, activate the updater, provide Windows Authenticode, or embed native RPM signatures. The owner public verification keys are pinned under [release keys](keys/). Keep the owner-generated private keys off repository and ordinary CI.
