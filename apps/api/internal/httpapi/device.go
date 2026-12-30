@@ -214,9 +214,25 @@ type devicePageData struct {
 func renderDevicePage(w http.ResponseWriter, status int, data devicePageData) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	// Safari iOS drops Origin on same-site form POST when Referrer-Policy is no-referrer.
+	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.WriteHeader(status)
 	_ = devicePage.Execute(w, data)
+}
+
+func trustedDeviceOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin != "" {
+		return origin == deviceOrigin
+	}
+	// Safari iOS may omit Origin on same-site form POST; strict-origin Referrer-Policy exposes only the trusted origin.
+	ref := r.Header.Get("Referer")
+	if ref == "" {
+		return false
+	}
+	u, err := url.Parse(ref)
+	return err == nil && u.Scheme == "https" && u.Host == "movirune-server.sidalikharef.cc" && u.User == nil
 }
 
 func (a *api) phoneDevice(w http.ResponseWriter, r *http.Request) {
@@ -228,8 +244,8 @@ func (a *api) phoneDevice(w http.ResponseWriter, r *http.Request) {
 		renderDevicePage(w, 200, devicePageData{Code: normalizeUserCode(r.URL.Query().Get("code"))})
 		return
 	}
-	// Exact trusted origin, not Host/Referer fallback. No ambient session to steal.
-	if r.Header.Get("Origin") != deviceOrigin {
+	// Exact trusted origin evidence. Safari iOS may omit Origin; accept only exact Origin or exact trusted referrer origin.
+	if !trustedDeviceOrigin(r) {
 		renderDevicePage(w, 403, devicePageData{Error: "Open the official connection page from your TV."})
 		return
 	}
