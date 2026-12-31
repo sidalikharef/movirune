@@ -16,6 +16,7 @@ import {NativePlayback} from "./src/NativePlayback";
 import {configure,resolveProfile,type ProviderSettings} from "./src/resolve";
 import {transportLabel,type Transport} from "./src/sources";
 import {openPeerDiagnostic,peerAvailable,playbackAvailable} from "./src/nativePeer";
+import {authorizePeer} from "./src/peerConsent";
 
 const colors={bg:"#07070c",surface:"#12131a",raised:"#1a1c26",ink:"#f5f3ff",muted:"#a8a6b8",brand:"#8b5cf6",accent:"#6366f1",line:"#ffffff1a",error:"#fda4af"};
 const apiOrigin=process.env.EXPO_PUBLIC_MOVIRUNE_API_ORIGIN||"https://movirune-server.sidalikharef.cc";
@@ -146,14 +147,14 @@ function Main(){
    changeSource={progress=>{if(progress)setSource({...playing.target,progress});setPlaying(null);}}
    close={()=>{setPlaying(null);closeSources();closeDetail();setTab("Library");}}/></Shell>;
  if(playing&&typeof playing.url==="string")return <Shell><Playback key={playing.target.item} url={playing.url} target={playing.target} save={(progress,key,base)=>client.sync(profile.id,playing.target.item,base,progress,key)} changeSource={()=>setPlaying(null)} close={()=>{setPlaying(null);closeSources();closeDetail();setTab("Library");}}/></Shell>;
- if(source)return <Shell><SourceScreen client={client} profile={profile} target={source} back={closeSources} checkpointPending={checkpointPending} start={url=>{if(!checkpointPending)setPlaying({url,target:source});}}/></Shell>;
+ if(source)return <Shell><SourceScreen key={profile.id+":"+source.item} client={client} profile={profile} target={source} back={closeSources} checkpointPending={checkpointPending} start={url=>{if(!checkpointPending)setPlaying({url,target:source});}}/></Shell>;
  return <Shell><View style={styles.top}><Pressable accessibilityRole="button" accessibilityLabel="Open account page" onPress={()=>setAccountView("profile")}><Brand/></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Open profile and account" onPress={()=>setAccountView("profile")}><Avatar profile={profile} size={44}/></Pressable></View><Message message={error}/>
  <View style={styles.catalogArea}>
   <View style={styles.catalogArea} pointerEvents={detail||accountView?"none":"auto"} accessibilityElementsHidden={!!detail||!!accountView} importantForAccessibility={detail||accountView?"no-hide-descendants":"auto"}>
    {tab==="Library"?<Library key={profile.id} client={client} profile={profile} resume={(e,title)=>void resumeEntry(e,title)}/>:tab==="TV"?<LiveTV/>:<Catalog key={profile.id+tab} client={client} profile={profile} search={tab==="Search"} fixedCategory={tab==="Movies"?"movies":tab==="Series"?"series":tab==="Anime"?"anime":undefined} cache={catalogueCache} cacheKey={profile.id+":"+tab} visible={!detail&&!accountView} open={m=>void openDetails(m)}/>}
   </View>
   {detail&&<View style={styles.detailOverlay} pointerEvents={accountView?"none":"auto"} accessibilityElementsHidden={!!accountView} importantForAccessibility={accountView?"no-hide-descendants":"auto"}><DetailScreen key={detail.id} media={detail} kids={profile.system_kind==="kids"} loading={detailLoading} busy={busy} episodeLoading={episodeLoading} error={detailError} episodeError={episodeError} season={season} episodes={episodes} back={closeDetail} chooseSeason={n=>void openSeason(n)} watch={ep=>void (ep?preparePlayback(detail.id+":s"+ep.Season+":e"+ep.Number,detail.Name+" · S"+ep.Season+" E"+ep.Number,detail.id,detail.IMDB):preparePlayback(detail.id,detail.Name,undefined,detail.IMDB))}/></View>}
-  {accountView&&<View style={styles.detailOverlay}>{accountView==="about"?<AboutPage back={()=>setAccountView("profile")} testPlayer={()=>setDemo(true)} testPeer={()=>setPeerTest(true)} peerAvailable={peerAvailable}/>:<AccountPage profile={profile} busy={busy} back={()=>setAccountView(null)} change={backToProfiles} signOut={()=>Alert.alert("Disconnect from Movirune?","Sign out of this device. Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void act(signOut)}])} about={()=>setAccountView("about")}/>}</View>}
+  {accountView&&<View style={styles.detailOverlay}>{accountView==="about"?<AboutPage profileId={profile.id} back={()=>setAccountView("profile")} testPlayer={()=>setDemo(true)} testPeer={()=>setPeerTest(true)} peerAvailable={peerAvailable}/>:<AccountPage profile={profile} busy={busy} back={()=>setAccountView(null)} change={backToProfiles} signOut={()=>Alert.alert("Disconnect from Movirune?","Sign out of this device. Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void act(signOut)}])} about={()=>setAccountView("about")}/>}</View>}
  </View>
  {!detail&&!accountView&&<BottomNav selected={tab} choose={setTab} kids={profile.system_kind==="kids"}/>}
 
@@ -298,10 +299,16 @@ function Library({client,profile,resume}:{client:Client;profile:Profile;resume:(
 function SourceScreen({client,profile,target,back,start,checkpointPending}:{client:Client;profile:Profile;target:PlaybackTarget;back:()=>void;start:(url:string|Transport)=>void;checkpointPending:boolean}){
   const [settings,setSettings]=useState<ProviderSettings[]>([]),[editing,setEditing]=useState<ProviderSettings|null>(null),[config,setConfig]=useState("");
   const native=Platform.OS==="android"&&playbackAvailable;
-  const select=(source:MobileSource)=>{
+  const consentLive=useRef(true),consentPending=useRef(false);
+  useEffect(()=>{consentLive.current=true;return()=>{consentLive.current=false;};},[]);
+  const select=async(source:MobileSource)=>{
+    if(checkpointPending||consentPending.current||profile.system_kind==="kids")return;
     if(source.play?.kind==="torrent"){
-      const play=source.play;
-      Alert.alert("Use BitTorrent for this session?", "Peers can see your IP address. Playback may upload pieces and use up to 8 GiB of private cache. Continue only if you have permission to receive and share this distribution.",[{text:"Cancel",style:"cancel"},{text:"I have permission",onPress:()=>start(play)}]);
+      if(!native)return;
+      consentPending.current=true;
+      try{if(await authorizePeer(profile.id,()=>consentLive.current))start(source.play);}
+      catch{if(consentLive.current)setError("BitTorrent permission could not be saved. Check secure storage and retry.");}
+      finally{consentPending.current=false;}
     }else if(source.play||source.url)start(source.play??source.url!);
   };
   const updateConfig=async(value:string)=>{
@@ -358,7 +365,8 @@ function SourceScreen({client,profile,target,back,start,checkpointPending}:{clie
     {!loading&&compatible.length>0&&<Text style={styles.sectionTitle}>Ready to play · {compatible.length}</Text>}
     {checkpointPending&&compatible.length>0&&<Text style={styles.small}>Checking saved playback position…</Text>}
     {!checkpointPending&&target.base===undefined&&compatible.length>0&&<Text style={styles.small}>Saved progress is unavailable. You can watch, but this session cannot update your history.</Text>}
-    {compatible.map(source=><Pressable key={source.key} accessibilityRole="button" disabled={checkpointPending} onPress={()=>select(source)} style={[styles.sourceCard,checkpointPending&&styles.disabled]}><View style={styles.sourcePlay}><Image source={require("./assets/nav/play.png")} style={styles.navIcon}/></View><View style={styles.catalogArea}><Text style={styles.eyebrow}>{source.provider}</Text><Text style={styles.cardTitle}>{source.name}</Text>{!!source.detail&&<Text numberOfLines={2} style={styles.muted}>{source.detail}</Text>}<Text style={styles.sourceReady}>{source.play?transportLabel(source.play):"Compatible HTTPS media"}</Text></View></Pressable>)}
+    {compatible.some(source=>source.play?.kind==="torrent")&&<Text style={styles.small}>Use BitTorrent only for distributions you have permission to receive and share. Manage your permission in About.</Text>}
+    {compatible.map(source=><Pressable key={source.key} accessibilityRole="button" disabled={checkpointPending} onPress={()=>void select(source)} style={[styles.sourceCard,checkpointPending&&styles.disabled]}><View style={styles.sourcePlay}><Image source={require("./assets/nav/play.png")} style={styles.navIcon}/></View><View style={styles.catalogArea}><Text style={styles.eyebrow}>{source.provider}</Text><Text style={styles.cardTitle}>{source.name}</Text>{!!source.detail&&<Text numberOfLines={2} style={styles.muted}>{source.detail}</Text>}<Text style={styles.sourceReady}>{source.play?transportLabel(source.play):"Compatible HTTPS media"}</Text></View></Pressable>)}
     {!loading&&!compatible.length&&!error&&<View style={styles.sourceEmpty}><Image source={require("./assets/nav/play.png")} style={styles.sourceEmptyIcon}/><Text style={styles.sectionTitle}>{providers.length?"No playable sources yet":"No streaming provider enabled"}</Text><Text style={styles.muted}>{providers.length?"Check the provider status below, then refresh if needed.":"Enable an authorized streaming provider for this profile on desktop, then refresh."}</Text></View>}
     {settings.map(setting=><Button key={setting.key} title={(setting.configured?"Edit ":"Configure ")+setting.name+" on this device"} secondary onPress={()=>{setEditing(setting);setConfig("");}}/>)}
     {editing&&<View style={styles.panel}>

@@ -121,7 +121,7 @@ function TVApp(){
  }
 
  if(page==="detail"&&detail)return <View style={styles.root}><Message text={error}/>{busy?<Loading label="Checking playback checkpoint…"/>:null}<Detail key={detail.id} client={client} profile={profile} media={detail} onRelated={openRelated} onBack={leaveDetail} onWatch={t=>void watch(t)}/></View>;
- if(page==="sources"&&target)return <View style={styles.root}><Message text={error}/><Sources client={client} profile={profile} target={target} origin={config.media} onBack={()=>{setTarget(null);setPage(sourceBack);}} onPlay={startPlayback}/></View>;
+ if(page==="sources"&&target)return <View style={styles.root}><Message text={error}/><Sources key={profile.id+":"+target.item} client={client} profile={profile} target={target} origin={config.media} onBack={()=>{setTarget(null);setPage(sourceBack);}} onPlay={startPlayback}/></View>;
  if(page==="account")return <TVProfile profile={profile} back={()=>setPage("browse")} change={()=>void switchProfile()} signOut={()=>Alert.alert("Disconnect from Movirune?","Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void signOut()}])} about={()=>setPage("about")}/>;
  if(page==="about")return <TVAbout profile={profile} back={()=>setPage("account")} testPlayer={localTest} testPeer={peerTest} nativeAvailable={playbackAvailable}/>;
 

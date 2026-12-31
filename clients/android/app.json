@@ -2,7 +2,7 @@
   "expo": {
     "name": "Movirune",
     "slug": "movirune",
-    "version": "0.1.0",
+    "version": "0.1.2",
     "orientation": "default",
     "userInterfaceStyle": "dark",
     "android": {
@@ -22,7 +22,7 @@
         "android.permission.READ_MEDIA_VIDEO",
         "android.permission.READ_MEDIA_AUDIO"
       ],
-      "versionCode": 1
+      "versionCode": 3
     },
     "plugins": [
       "expo-dev-client",
