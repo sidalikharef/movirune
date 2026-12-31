@@ -1,5 +1,6 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
+import MobileScreenshots from "../components/MobileScreenshots.astro";
 import { site, hero, discord, repo, founder, tmdb } from "../data";
 import { desktopRelease } from "../desktop-release";
 
@@ -278,14 +279,15 @@ const screens = [
               <figcaption><span>Desktop</span><a href="/downloads/#windows">Desktop downloads</a></figcaption>
             </figure>
             <article class="device-feature phone-feature">
-              <img src="/monogram.svg" alt="" width="45" height="45" loading="lazy" />
               <span class="section-label">Android</span>
               <h3>Take cinema with you.</h3>
               <p>Native touch-first phone &amp; tablet preview.</p>
+              <MobileScreenshots compact />
+              <a class="inline-link" href="/platforms/#mobile-screenshots">View all five mobile captures</a>
               <span data-release-slot="android" data-release-compact><a class="button" href="/platforms/#android">Phone APK availability</a></span>
             </article>
           </div>
-          <p class="small device-caption">Actual Android TV and desktop app screenshots. Movie artwork is displayed for media discovery.</p>
+          <p class="small device-caption">Actual Android TV, desktop and iPhone mobile UI screenshots. Movie artwork is displayed for media discovery.</p>
         </div>
       </div>
       <div class="cine-screens-copy" data-reveal data-delay="2">

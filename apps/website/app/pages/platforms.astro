@@ -1,5 +1,6 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
+import MobileScreenshots from "../components/MobileScreenshots.astro";
 import { platforms, statusLabel } from "../data";
 ---
 <BaseLayout
@@ -27,6 +28,7 @@ import { platforms, statusLabel } from "../data";
             <li><strong>Preview compatibility</strong><span>0.1.2 build: Android 7.0+, 64-bit ARM or x86.</span></li>
           </ul>
           <p class="small">Android APK preview · not a Google Play release.</p>
+          <a class="inline-link" href="#mobile-screenshots">See the real mobile UI gallery</a>
           <div class="android-download" data-release-slot="android">
             <a class="button" href="/downloads/#android-devices">Check Android APK availability</a>
           </div>
@@ -46,6 +48,13 @@ import { platforms, statusLabel } from "../data";
         </article>
       </div>
       <p class="small" data-release-status role="status" aria-live="polite">APK links load from official published GitHub releases that include checksums.</p>
+      <section class="card mobile-preview-section" id="mobile-screenshots" aria-labelledby="mobile-screenshot-title">
+        <span class="section-label">In your pocket</span>
+        <h2 id="mobile-screenshot-title">A closer look at the mobile app</h2>
+        <p>Five actual phone captures showing onboarding, browsing and sign-in. Tap any screenshot to see its full size.</p>
+        <MobileScreenshots />
+        <p class="small">Catalogue artwork belongs to its respective rights holders. These previews do not certify mobile playback or an app-store release.</p>
+      </section>
       <div class="table-wrap">
         <table>
           <thead>
@@ -93,6 +102,9 @@ import { platforms, statusLabel } from "../data";
   .platform-capture{margin:0;width:100%;border:1px solid #4a3f60;border-radius:12px;overflow:hidden;background:#0b0914}
   .platform-capture img{display:block;width:100%;height:auto}
   .platform-capture figcaption{padding:9px 11px;font-size:.76rem;color:#bfb5d4}
+  .mobile-preview-section{margin:26px 0;display:grid;gap:14px;min-width:0;padding:clamp(18px,4vw,34px);background:linear-gradient(150deg,#21172f,#15121f 75%)}
+  .mobile-preview-section h2{margin:0;font-size:clamp(1.5rem,3vw,2.25rem)}
+  .mobile-preview-section p{margin:0;color:#c8bddb}
   .android-download{margin-top:auto;padding-top:12px;max-width:100%;overflow-wrap:anywhere}
   @media(max-width:760px){.android-showcase{grid-template-columns:1fr}}
 </style>
