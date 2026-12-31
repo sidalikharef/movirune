@@ -56,6 +56,16 @@ try{
   await homeCapture.scrollIntoViewIfNeeded();
   await homeCapture.evaluate(img=>img.decode());
   assert.equal(await homeCapture.evaluate(img=>img.naturalWidth),1920);
+  const homeGallery=page.locator("[data-mobile-gallery]");
+  assert.equal(await homeGallery.locator("img").count(),2);
+  assert.match(await homeGallery.textContent(),/Real iPhone development captures/);
+  assert.match(await homeGallery.textContent(),/not a capture of the Android APK/);
+  for(const img of await homeGallery.locator("img").all()){
+    await img.scrollIntoViewIfNeeded();
+    await img.evaluate(img=>img.decode());
+    assert(await img.evaluate(img=>img.naturalWidth>=710 && img.naturalHeight>img.naturalWidth));
+    assert.equal(await img.locator("..").getAttribute("href"),await img.getAttribute("src"));
+  }
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.goto(site+"/platforms/");
   await page.waitForFunction(()=>document.querySelector('[data-release-status]').textContent.includes('Live GitHub catalog'));
@@ -65,6 +75,19 @@ try{
   await capture.scrollIntoViewIfNeeded();
   await capture.evaluate(img=>img.decode());
   assert.equal(await capture.evaluate(img=>img.naturalWidth),1920);
+  const gallery=page.locator("#mobile-screenshots [data-mobile-gallery]");
+  assert.equal(await gallery.locator("img").count(),5);
+  assert.match(await gallery.textContent(),/not a capture of the Android APK/);
+  const captures=["onboarding.png","discover.jpg","series.jpg","anime.jpg","login.png"];
+  for(const [i,img] of (await gallery.locator("img").all()).entries()){
+    await img.scrollIntoViewIfNeeded();
+    await img.evaluate(img=>img.decode());
+    assert.equal(await img.getAttribute("src"),"/images/mobile/"+captures[i]);
+    assert.equal(await img.locator("..").getAttribute("href"),"/images/mobile/"+captures[i]);
+    assert.equal(await img.evaluate(img=>img.naturalWidth),captures[i].endsWith(".png")?946:710);
+    assert.equal(await img.evaluate(img=>img.naturalHeight),captures[i].endsWith(".png")?2048:1536);
+    assert(fs.readFileSync(resolve(root,"images/mobile",captures[i])).equals(fs.readFileSync(resolve("docs/screenshots/mobile",captures[i]))));
+  }
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.goto(site+"/releases/");await page.waitForFunction(()=>document.querySelector('[data-release-status]').textContent.includes('Live GitHub catalog'));
   assert.equal(await page.locator('[data-release-history] summary').count(),2);
@@ -80,6 +103,7 @@ try{
   await page.goto(site+"/platforms/");
   if(javascript)await page.waitForFunction(()=>document.querySelector('[data-release-status]').textContent.includes('Live catalog unavailable'));
   for (const slot of ["android","android-tv"]) assert.equal(await page.locator(`[data-release-slot="${slot}"] a`).getAttribute("href"),"/downloads/#android-devices");
+  assert.equal(await page.locator("#mobile-screenshots img").count(),5);
   await browser.close(); console.log(javascript?"403 rate-limit fallback passed":"no-JS fallback passed");
  }
 }finally{await browser?.close();}

@@ -1,0 +1,42 @@
+---
+interface Props { compact?: boolean }
+const { compact = false } = Astro.props;
+const images = [
+  { name: "Onboarding", file: "onboarding.png", width: 946, height: 2048 },
+  { name: "Discover", file: "discover.jpg", width: 710, height: 1536 },
+  { name: "Series", file: "series.jpg", width: 710, height: 1536 },
+  { name: "Anime", file: "anime.jpg", width: 710, height: 1536 },
+  { name: "Sign-in", file: "login.png", width: 946, height: 2048 },
+];
+const shown = compact ? images.slice(0, 2) : images;
+---
+<div class:list={["mobile-gallery", { compact }]} data-mobile-gallery>
+  <div class="mobile-gallery-grid">
+    {shown.map(({name, file, width, height}) => (
+      <figure>
+        <a class="mobile-capture" href={`/images/mobile/${file}`} aria-label={`Open full-size Movirune iPhone ${name} screenshot`}>
+          <img src={`/images/mobile/${file}`} alt={`Real Movirune iPhone development preview — ${name}`} width={width} height={height} loading="lazy" decoding="async" />
+        </a>
+        <figcaption>{name}</figcaption>
+      </figure>
+    ))}
+  </div>
+  <p class="capture-note">Real iPhone development captures · December 29, 2026. Shared mobile UI preview, not a capture of the Android APK.</p>
+</div>
+<style>
+  .mobile-gallery { width:100%; min-width:0 }
+  .mobile-gallery-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:clamp(12px,2vw,22px); align-items:start }
+  figure { min-width:0; margin:0; text-align:center }
+  .mobile-capture { display:block; border:1px solid #4a3f60; border-radius:15px; overflow:hidden; background:#0b0914; box-shadow:0 10px 35px #0004 }
+  .mobile-capture:hover { border-color:#a78bfa }
+  .mobile-capture:focus-visible { outline:2px solid #c4b5fd; outline-offset:3px }
+  img { display:block; width:100%; height:auto; aspect-ratio:946/2048; object-fit:contain }
+  figcaption { padding-top:9px; font-size:.8rem; color:#e2d9f5; font-weight:600; overflow-wrap:anywhere }
+  .capture-note { margin:12px 0 0; color:#b8b2cc; font-size:.76rem; line-height:1.5 }
+  .compact .mobile-gallery-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+  .compact .mobile-capture { border-radius:9px }
+  .compact figcaption { font-size:.69rem; padding-top:5px }
+  .compact .capture-note { font-size:.68rem; margin-top:7px }
+  @media(max-width:850px) { .mobile-gallery-grid { grid-template-columns:repeat(3,minmax(0,1fr)) } }
+  @media(max-width:520px) { .mobile-gallery-grid { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+</style>
