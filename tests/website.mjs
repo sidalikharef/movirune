@@ -58,7 +58,15 @@ try {
       for (let a of await p
         .locator("a")
         .evaluateAll((as) => as.map((a) => a.getAttribute("href")))) {
-        if (a.startsWith("/")) assert(fs.existsSync(root + a), a);
+        if (a.startsWith("/")) {
+          const target = new URL(a, url);
+          const path = root + target.pathname;
+          assert(fs.existsSync(path), a);
+          if (target.hash && target.pathname.endsWith("/")) {
+            const html = fs.readFileSync(path + "index.html", "utf8");
+            assert(html.includes('id="' + decodeURIComponent(target.hash.slice(1)) + '"'), a);
+          }
+        }
       }
       if (url === urls[0]) {
         if (process.env.CAPTURE)

@@ -1,6 +1,6 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
-import { site, platforms, statusLabel, repo } from "../data";
+import { platforms, statusLabel } from "../data";
 ---
 <BaseLayout
   title="Platforms"
@@ -13,8 +13,39 @@ import { site, platforms, statusLabel, repo } from "../data";
       <div class="page-head">
         <span class="section-label">Platforms</span>
         <h1 class="section-title">Platform compatibility</h1>
-        <p class="section-sub">v0.1.0 release-candidate targets. Statuses distinguish packaging/build work from verified runtime/signing; no unverified platform is claimed as supported.</p>
+        <p class="section-sub">Explore the Windows and Linux previews, native Android mobile app and dedicated Android TV experience. Preview availability is separate from stable support or device certification.</p>
       </div>
+      <div class="android-showcase" aria-label="Android apps">
+        <article class="card android-card" id="android">
+          <span class="section-label">On the go</span>
+          <div class="phone-brand"><img src="/monogram.svg" alt="" width="56" height="56" /><span>Touch-first native preview</span></div>
+          <h2>Android phone &amp; tablet</h2>
+          <p>A native touch-first interface for discovery, library, profiles and playback of authorized media.</p>
+          <ul class="phone-specs" aria-label="Android preview features">
+            <li><strong>Touch-first navigation</strong><span>Discover, Movies, Series, Anime and Search.</span></li>
+            <li><strong>Your own profiles</strong><span>Personal library and watch history.</span></li>
+            <li><strong>Preview compatibility</strong><span>0.1.2 build: Android 7.0+, 64-bit ARM or x86.</span></li>
+          </ul>
+          <p class="small">Android APK preview · not a Google Play release.</p>
+          <div class="android-download" data-release-slot="android">
+            <a class="button" href="/downloads/#android-devices">Check Android APK availability</a>
+          </div>
+        </article>
+        <article class="card android-card" id="android-tv">
+          <span class="section-label">In the living room</span>
+          <h2>Android TV &amp; Google TV</h2>
+          <figure class="platform-capture">
+            <img src="/images/platforms/android-tv-discover.webp" alt="Actual Movirune Android TV home screen featuring media discovery and remote focus" width="1920" height="1080" loading="lazy" decoding="async" />
+            <figcaption>Actual Android TV device screenshot · Discover</figcaption>
+          </figure>
+          <p>A separate native TV client with big-screen browsing, remote-focus navigation and fullscreen playback.</p>
+          <p class="small">TV APK preview · check compatible device architectures in release notes.</p>
+          <div class="android-download" data-release-slot="android-tv">
+            <a class="button" href="/downloads/#android-devices">Check Android TV APK availability</a>
+          </div>
+        </article>
+      </div>
+      <p class="small" data-release-status role="status" aria-live="polite">APK links load from official published GitHub releases that include checksums.</p>
       <div class="table-wrap">
         <table>
           <thead>
@@ -40,8 +71,28 @@ import { site, platforms, statusLabel, repo } from "../data";
         <h3 style="margin:0 0 8px;">Hisense VIDAA — an important target</h3>
         <p style="margin:0;">VIDAA is a priority TV platform for Movirune. An experimental web client exists, but physical device validation is pending. Treat VIDAA support as exploratory until a tested, documented result is available.</p>
       </div>
-      <p class="small" style="margin-top:14px;">Definitions from the roadmap: "Tested" means a documented result for a specific environment. "Supported" requires ongoing maintenance. "Released" requires an actual published build. Unsigned desktop preview availability is listed on the <a href="/downloads/">Downloads page</a>; it does not imply stable support.</p>
+      <p class="small" style="margin-top:14px;">Definitions from the roadmap: "Tested" means a documented result for a specific environment. "Supported" requires ongoing maintenance. "Released" requires an actual published build. Preview packages with same-release checksums are listed on the <a href="/downloads/">Downloads page</a>; they do not imply stable support.</p>
       <p class="small" style="margin-top:8px;">Platform names identify development targets and imply no endorsement, certification or affiliation with any device manufacturer.</p>
     </div>
   </section>
 </BaseLayout>
+
+<script>
+  import { hydrateReleaseDownloads } from "../live-release-ui";
+  void hydrateReleaseDownloads();
+</script>
+<style>
+  .android-showcase{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin:0 0 18px}
+  .android-card{min-width:0;padding:clamp(20px,4vw,34px);background:linear-gradient(145deg,#21172f,#15121f 75%);display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+  .android-card h2{font-size:clamp(1.6rem,3vw,2.3rem);margin:0}
+  .android-card p{margin:0}
+  .phone-brand{display:flex;gap:12px;align-items:center;color:#d9cfff;font-size:.9rem;font-weight:650}
+  .phone-specs{display:grid;gap:12px;padding:0;margin:8px 0;list-style:none;width:100%}
+  .phone-specs li{display:grid;gap:4px;border-top:1px solid #3c304e;padding-top:12px;color:#c8bddb;font-size:.9rem}
+  .phone-specs strong{color:#f2edff;font-size:.95rem}
+  .platform-capture{margin:0;width:100%;border:1px solid #4a3f60;border-radius:12px;overflow:hidden;background:#0b0914}
+  .platform-capture img{display:block;width:100%;height:auto}
+  .platform-capture figcaption{padding:9px 11px;font-size:.76rem;color:#bfb5d4}
+  .android-download{margin-top:auto;padding-top:12px;max-width:100%;overflow-wrap:anywhere}
+  @media(max-width:760px){.android-showcase{grid-template-columns:1fr}}
+</style>

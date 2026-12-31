@@ -86,10 +86,10 @@ const goals = [
 ];
 
 const screens = [
-  { name: "Television", note: "The living-room experience, designed for distance and comfort.", status: "In development" },
-  { name: "Desktop", note: "A focused space for discovery, organization and playback.", status: "In development" },
-  { name: "Tablet", note: "A personal screen for relaxed browsing and watching.", status: "Planned" },
-  { name: "Mobile", note: "Your media companion, wherever you are.", status: "Planned" },
+  { name: "Android TV", note: "Dedicated living-room experience designed for remote control.", status: "Preview" },
+  { name: "Desktop", note: "Windows and Linux preview builds for discovery and playback.", status: "Preview" },
+  { name: "Android phone & tablet", note: "Touch-first media companion wherever you are.", status: "Preview" },
+  { name: "Other devices", note: "More platforms as development and testing progress.", status: "Planned" },
 ];
 ---
 <BaseLayout
@@ -267,40 +267,31 @@ const screens = [
   <section class="section cine-section cine-screens">
     <div class="container cine-screens-grid">
       <div class="cine-screens-visual" data-reveal>
-        <div class="screens-composition" aria-hidden="true">
-          <div class="screen-frame screen-tv">
-            <div class="screen-ui">
-              <div class="screen-ui-bar"></div>
-              <div class="screen-ui-hero"></div>
-              <div class="screen-ui-row">
-                <span></span><span></span><span></span><span></span>
-              </div>
-            </div>
-            <span class="screen-label">Television</span>
+        <div class="device-showcase">
+          <figure class="device-feature tv-feature">
+            <img src="/images/platforms/android-tv-discover.webp" alt="Actual Movirune Android TV Discover screen, with remote-focused View title button and trending movie posters" width="1920" height="1080" loading="lazy" decoding="async" />
+            <figcaption><span>Android TV</span><span data-release-slot="android-tv" data-release-compact><a href="/platforms/#android-tv">TV APK availability</a></span></figcaption>
+          </figure>
+          <div class="device-secondary">
+            <figure class="device-feature desktop-feature">
+              <img src="/images/discovery.webp" alt="Movirune desktop discovery screenshot" width="1150" height="807" loading="lazy" decoding="async" />
+              <figcaption><span>Desktop</span><a href="/downloads/#windows">Desktop downloads</a></figcaption>
+            </figure>
+            <article class="device-feature phone-feature">
+              <img src="/monogram.svg" alt="" width="45" height="45" loading="lazy" />
+              <span class="section-label">Android</span>
+              <h3>Take cinema with you.</h3>
+              <p>Native touch-first phone &amp; tablet preview.</p>
+              <span data-release-slot="android" data-release-compact><a class="button" href="/platforms/#android">Phone APK availability</a></span>
+            </article>
           </div>
-          <div class="screen-frame screen-desktop">
-            <div class="screen-ui">
-              <div class="screen-ui-bar"></div>
-              <div class="screen-ui-hero"></div>
-              <div class="screen-ui-row">
-                <span></span><span></span><span></span>
-              </div>
-            </div>
-            <span class="screen-label">Desktop</span>
-          </div>
-          <div class="screen-frame screen-mobile">
-            <div class="screen-ui">
-              <div class="screen-ui-hero"></div>
-              <div class="screen-ui-row vertical"><span></span><span></span></div>
-            </div>
-            <span class="screen-label">Mobile</span>
-          </div>
+          <p class="small device-caption">Actual Android TV and desktop app screenshots. Movie artwork is displayed for media discovery.</p>
         </div>
       </div>
       <div class="cine-screens-copy" data-reveal data-delay="2">
         <span class="section-label">Every screen</span>
         <h2 class="cine-heading">One vision.<br /><span class="text-accent">Every room.</span></h2>
-        <p class="cine-body">From the living room television to the desktop, tablet and phone — Movirune is being shaped to feel at home wherever you watch.</p>
+        <p class="cine-body">From the living-room television to desktop, tablet and phone, Movirune offers distinct preview apps designed for each screen.</p>
         <ul class="screen-list">
           {screens.map((s) => (
             <li>
@@ -310,7 +301,7 @@ const screens = [
             </li>
           ))}
         </ul>
-        <p class="small" style="margin-top:18px;max-width:52ch;">Platform details and current validation status are listed on the <a href="/platforms/" class="inline-link">Platforms page</a>.</p>
+        <p class="small" style="margin-top:18px;max-width:52ch;"><a href="/platforms/" class="inline-link">Explore each platform</a> or <a href="/downloads/#android-devices" class="inline-link">check Android and Android TV downloads</a>.</p>
       </div>
     </div>
   </section>
