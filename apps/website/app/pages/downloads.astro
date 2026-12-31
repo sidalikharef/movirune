@@ -16,24 +16,25 @@ const arch = otherLinux.find((asset) => asset.filename.includes(".pkg.tar."));
 const quote = (filename: string) => '"' + filename + '"';
 const unavailable = "No matching package — see GitHub Releases.";
 ---
-<BaseLayout title="Download Movirune" description="Get the Movirune Windows and Linux desktop preview, with exact package links, checksums and installation guides." pathname="/downloads/" image="/og.png">
+<BaseLayout title="Download Movirune" description="Get the Movirune preview for Windows, Linux and Android devices, with exact published package links, checksums and installation guides." pathname="/downloads/" image="/og.png">
   <section class="download-hero">
     <div class="download-atmosphere" aria-hidden="true"><span></span><span></span></div>
     <div class="container download-intro">
-      <div class="download-brand"><img src="/monogram.svg" alt="" width="72" height="72" /><span>Movirune desktop</span></div>
-      <div class="download-kicker"><i aria-hidden="true"></i><span data-release-fallback-only>{desktopRelease ? desktopRelease.tag + " · Saved public preview" : "Desktop release candidate"}</span><span data-release-live-only hidden>Live desktop release catalog</span></div>
+      <div class="download-brand"><img src="/monogram.svg" alt="" width="72" height="72" /><span>Movirune downloads</span></div>
+      <div class="download-kicker"><i aria-hidden="true"></i><span data-release-fallback-only>{desktopRelease ? desktopRelease.tag + " · Saved public preview" : "Desktop release candidate"}</span><span data-release-live-only hidden>Live release catalog</span></div>
       <h1>Make it <em>yours.</em></h1>
-      <p class="download-lead">One cinematic media experience. Install on Windows or Linux, bring your own authorized media, and start exploring.</p>
+      <p class="download-lead">One cinematic media experience. Choose your device, install a verified published package, and explore your authorized media.</p>
       <div class="download-hero-actions">
         <a class="button primary" href="#windows">Windows</a>
         <a class="button" href="#fedora">Fedora / Linux</a>
+        <a class="button" href="#android-devices">Android / TV</a>
         <a class="quiet-link" href="#verify">How to verify ↓</a>
       </div>
-      <p class="download-caption">x86-64 desktop · GPL-3.0-or-later · no mandatory subscription</p>
+      <p class="download-caption">Desktop and Android previews · GPL-3.0-or-later · no mandatory subscription</p>
     </div>
   </section>
 
-  <section class="download-packages" aria-label="Desktop installers">
+  <section class="download-packages" aria-label="Published installers">
     <div class="container">
       <div class="release-notice" role="note">
         <span class="release-notice-icon" aria-hidden="true">!</span>
@@ -93,6 +94,21 @@ const unavailable = "No matching package — see GitHub Releases.";
           </details>
         </article>
       </div>
+
+      <article class="other-linux" id="android-devices">
+        <div class="other-linux-head">
+          <div><span class="section-label">Mobile &amp; big screen</span><h2>Choose your Android device.</h2></div>
+          <p>Direct APK previews, not Google Play releases. Install only a verified APK from its official GitHub release.</p>
+        </div>
+        <div class="download-grid">
+          <div class="platform-card"><h3>Android phone &amp; tablet</h3><p>Mobile interface with touch controls.</p>
+            <div data-release-slot="android"><span class="asset-pending">Public APK not in the saved snapshot. Check the live catalog or GitHub Releases.</span></div>
+          </div>
+          <div class="platform-card"><h3>Android TV &amp; Google TV</h3><p>TV interface with remote control navigation. Check release notes for compatible architectures and OS versions.</p>
+            <div data-release-slot="android-tv"><span class="asset-pending">Public APK not in the saved snapshot. Check the live catalog or GitHub Releases.</span></div>
+          </div>
+        </div>
+      </article>
 
       <article class="other-linux" id="linux">
         <div class="other-linux-head">

@@ -9,7 +9,7 @@ const root = resolve("apps/website/out");
 const malicious='<img src=x onerror="window.releaseXss=true">';
 const asset=(tag,name,url=`${github}/download/${tag}/${name}`)=>({name,browser_download_url:url,state:"uploaded",size:100});
 const release=(tag,assets,body)=>({tag_name:tag,name:`Version ${tag}`,html_url:`${github}/tag/${tag}`,published_at:"2026-12-29T12:00:00Z",prerelease:tag.includes("-"),draft:false,body,assets:[...assets,asset(tag,"SHA256SUMS")]});
-const fixture=[release("v0.2.0-rc.2",[asset("v0.2.0-rc.2","Movirune_0.2.0_x64-setup.exe"),asset("v0.2.0-rc.2","Movirune_0.2.0_amd64.AppImage","https://evil.example/payload")],malicious),release("v0.1.1",[asset("v0.1.1","Movirune-0.1.1-1.x86_64.rpm")],null)];
+const fixture=[release("v0.2.0-rc.2",[asset("v0.2.0-rc.2","Movirune_0.2.0_x64-setup.exe"),asset("v0.2.0-rc.2","Movirune_0.2.0_amd64.AppImage","https://evil.example/payload"),asset("v0.2.0-rc.2","Movirune-0.2.0-android.apk"),asset("v0.2.0-rc.2","Movirune-0.2.0-android-tv.apk")],malicious),release("v0.1.1",[asset("v0.1.1","Movirune-0.1.1-1.x86_64.rpm")],null)];
 const browser=await chromium.launch(process.env.WEBSITE_CHROMIUM_EXECUTABLE?{executablePath:process.env.WEBSITE_CHROMIUM_EXECUTABLE}:{});
 async function pageFor(status, payload, width=390, javascript=true){
  const context=await browser.newContext({viewport:{width,height:900},reducedMotion:"reduce",javaScriptEnabled:javascript});
@@ -35,6 +35,8 @@ try{
   assert((await page.locator('[data-release-command="rpm-install"]').textContent()).includes('Movirune-0.1.1-1.x86_64.rpm'));
   assert((await page.locator('[data-release-command="msi-install"]').textContent()).includes("No matching package"));
   assert.equal(await page.locator('[data-release-slot="appimage"] a.button').count(),0);
+  assert.equal(await page.locator('[data-release-slot="android"] a.button').getAttribute("href"),`${github}/download/v0.2.0-rc.2/Movirune-0.2.0-android.apk`);
+  assert.equal(await page.locator('[data-release-slot="android-tv"] a.button').getAttribute("href"),`${github}/download/v0.2.0-rc.2/Movirune-0.2.0-android-tv.apk`);
   assert.equal(await page.locator('a[href*="evil.example"]').count(),0);
   assert.equal(await page.locator('[data-release-fallback-only]:visible').count(),0);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -55,6 +57,8 @@ try{
   const {context,page,calls}=await pageFor(403,{},390,javascript);await page.goto(site+"/downloads/");
   if(javascript)await page.waitForFunction(()=>document.querySelector('[data-release-status]').textContent.includes('Live catalog unavailable'));
   assert((await page.locator('[data-release-slot="exe"] a').first().getAttribute('href')).includes('/v0.1.0-rc.1/'));
+  assert.equal(await page.locator('[data-release-slot="android"] a.button').count(),0);
+  assert.equal(await page.locator('[data-release-slot="android-tv"] a.button').count(),0);
   assert(await page.locator('[data-release-fallback-only]').first().isVisible());assert.equal(calls(),javascript?1:0);
   await context.close(); console.log(javascript?"403 rate-limit fallback passed":"no-JS fallback passed");
  }
