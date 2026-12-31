@@ -2,7 +2,7 @@
   "expo": {
     "name": "Movirune TV",
     "slug": "movirune-android-tv",
-    "version": "0.1.0",
+    "version": "0.1.2",
     "orientation": "landscape",
     "userInterfaceStyle": "dark",
     "platforms": [
@@ -12,7 +12,7 @@
     "android": {
       "package": "cc.sidalikharef.movirune.tv",
       "allowBackup": false,
-      "versionCode": 1,
+      "versionCode": 3,
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
