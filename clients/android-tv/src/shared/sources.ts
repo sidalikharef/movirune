@@ -332,7 +332,7 @@ export function providerSources(
 
 export function transportLabel(play: Transport) {
   if (play.kind === "torrent")
-    return "BitTorrent · public peers · consent required";
+    return "BitTorrent";
   const path = new URL(play.target).pathname.toLowerCase();
   if (/\.m3u8?$/.test(path)) return "HLS · adaptive";
   if (path.endsWith(".mpd")) return "MPEG-DASH · adaptive";

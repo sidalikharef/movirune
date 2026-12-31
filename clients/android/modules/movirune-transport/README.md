@@ -14,7 +14,7 @@ ID and installation URL. No provider URLs belong in Expo build variables.
 | HLS and DASH | Supported clear playlists and segments rewritten by the shared Rust adaptive proxy, including nested HTTPS resources |
 | Signed and debrid URLs | Existing user entitlement and compatible HTTPS media. Up to three checked redirects. No custom cookies or header injection |
 | Torrentio and other compatible add-ons | Same rules as each returned stream. No provider is bundled or enabled by default |
-| Public BitTorrent v1 | Per-session consent, DHT discovery, up to 32 public IPv4 peers, unambiguous file or explicit file index, up to 4096 files and 8 GiB total with 512 MiB free reserve |
+| Public BitTorrent v1 | Revocable, profile-scoped local opt-in, DHT discovery, up to 32 public IPv4 peers, unambiguous file or explicit file index, up to 4096 files and 8 GiB total with 512 MiB free reserve |
 | Unsupported | Private or tracker-only swarms, external links, YouTube, DRM licenses, arbitrary player headers, sidecar subtitle URLs and codecs absent on the device |
 
 The Kotlin view reuses the Media3 1.9.1 components included with Expo Video.
