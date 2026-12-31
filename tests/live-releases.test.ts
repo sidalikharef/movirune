@@ -33,3 +33,9 @@ test("request is public, bounded and fails closed on 403 or malformed catalog",a
   await assert.rejects(fetchDownloads(async()=>new Response('{"message":"bad"}')),/Invalid release catalog/);
   assert.deepEqual(await fetchDownloads(async()=>new Response("[]")),{downloads:{},releases:[]});
 });
+
+test("APK slots are distinct, match version, and require official uploaded release checksums",()=>{
+  const tag="v0.1.2-rc.2"; const result=selectDownloads([release(tag,["Movirune-0.1.2-android.apk","Movirune-0.1.2-android-tv.apk","SHA256SUMS"]),release("v0.2.0",["Movirune-0.1.0-android.apk","Movirune-0.2.0-android-tv.apk"]),release("v0.3.0",["Movirune-0.1.2-android.apk","movirune-0.3.0-other.apk","SHA256SUMS"])]);
+  assert.equal(result.android?.filename,"Movirune-0.1.2-android.apk"); assert.equal(result["android-tv"]?.filename,"Movirune-0.1.2-android-tv.apk");
+  assert.equal(result.android?.tag,tag); assert.equal(result["android-tv"]?.checksumsUrl,`${releasesPage}/download/${tag}/SHA256SUMS`);
+});

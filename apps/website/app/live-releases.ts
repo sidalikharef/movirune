@@ -1,10 +1,10 @@
-// Only public, published releases and uploaded desktop assets from the official
+// Only public, published releases and uploaded installer assets from the official
 // repository may become install links. No GitHub credentials or release HTML.
 export const releasesPage = "https://github.com/sidalikharef/movirune/releases";
 export const releasesApi = "https://api.github.com/repos/sidalikharef/movirune/releases?per_page=100";
-export const slots = ["exe", "msi", "rpm", "deb", "appimage", "arch"] as const;
+export const slots = ["exe", "msi", "rpm", "deb", "appimage", "arch", "android", "android-tv"] as const;
 export type Slot = typeof slots[number];
-export const labels: Record<Slot, string> = { exe: "Download Windows EXE", msi: "Download Windows MSI", rpm: "Download Fedora RPM", deb: "Download DEB", appimage: "Download AppImage", arch: "Download Arch package" };
+export const labels: Record<Slot, string> = { exe: "Download Windows EXE", msi: "Download Windows MSI", rpm: "Download Fedora RPM", deb: "Download DEB", appimage: "Download AppImage", arch: "Download Arch package", android: "Download Android APK", "android-tv": "Download Android TV APK" };
 export interface Download { slot: Slot; tag: string; prerelease: boolean; filename: string; url: string; releaseUrl: string; checksumsUrl: string; }
 export type Catalog = Partial<Record<Slot, Download>>;
 export interface ReleaseNotes { tag: string; title: string; date: string; prerelease: boolean; url: string; body: string; truncated: boolean; }
@@ -32,11 +32,15 @@ function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 function exactUrl(value: unknown, expected: string): value is string { return typeof value === "string" && value === expected; }
-function packageSlot(name: string): Slot | null {
+function packageSlot(name: string, releaseVersion: Version): Slot | null {
   // Keep supported architectures explicit, and filenames safe for quoted shell
   // instructions. Sidecars, installers for other architectures and arbitrary
   // files never qualify. Actual workflow package names use these conventions.
   if (!/^movirune[-_][A-Za-z0-9._-]{1,150}$/i.test(name)) return null;
+  // Public APK names must match the release version exactly, with a distinct TV identity.
+  const apkVersion = releaseVersion.numbers.join(".");
+  if (name === `Movirune-${apkVersion}-android.apk`) return "android";
+  if (name === `Movirune-${apkVersion}-android-tv.apk`) return "android-tv";
   if (/[-_]x64(?:-setup)\.exe$/i.test(name)) return "exe";
   if (/[-_]x64(?:_[A-Za-z]{2}-[A-Za-z]{2})?\.msi$/i.test(name)) return "msi";
   if (/\.x86_64\.rpm$/i.test(name)) return "rpm";
@@ -66,12 +70,12 @@ export function selectReleaseCatalog(payload: unknown): ReleaseCatalog {
   }
   found.sort((a, b) => compare(b.version, a.version) || b.published - a.published);
   const catalog: Catalog = {};
-  for (const {release, tag} of found) {
+  for (const {release, tag, version: releaseVersion} of found) {
     const assets = (release.assets as unknown[]).map(asset => validatedAsset(asset, tag)).filter(asset => asset !== null);
     const checksums = assets.find(asset => asset.filename === "SHA256SUMS");
     if (!checksums) continue;
     for (const asset of assets) {
-      const slot = packageSlot(asset.filename); if (!slot || catalog[slot]) continue;
+      const slot = packageSlot(asset.filename, releaseVersion); if (!slot || catalog[slot]) continue;
       catalog[slot] = {slot, tag, prerelease: Boolean(release.prerelease || version(tag)?.pre.length), filename: asset.filename, url: asset.url, releaseUrl: `${releasesPage}/tag/${tag}`, checksumsUrl: checksums.url};
     }
   }

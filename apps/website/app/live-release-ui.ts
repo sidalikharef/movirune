@@ -26,7 +26,7 @@ function applyCatalog(result: ReleaseCatalog) {
   }
   for (const element of document.querySelectorAll<HTMLElement>("[data-release-fallback-only]")) element.hidden = true;
   for (const element of document.querySelectorAll<HTMLElement>("[data-release-live-only]")) element.hidden = false;
-  for (const element of document.querySelectorAll<HTMLElement>("[data-release-status]")) element.textContent = Object.keys(catalog).length ? "Live GitHub catalog · newest matching packages; verify each release before installing." : "No matching published desktop packages with checksums. See GitHub Releases.";
+  for (const element of document.querySelectorAll<HTMLElement>("[data-release-status]")) element.textContent = Object.keys(catalog).length ? "Live GitHub catalog · newest matching packages; verify each release before installing." : "No matching published packages with checksums. See GitHub Releases.";
   for (const element of document.querySelectorAll<HTMLElement>("[data-release-history]")) {
     if (!result.releases.length) { element.replaceChildren(link(releasesPage, "Browse releases ↗")); continue; }
     const fragment = document.createDocumentFragment();
