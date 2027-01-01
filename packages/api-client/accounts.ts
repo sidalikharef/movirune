@@ -329,6 +329,34 @@ export class Accounts {
     const suffix = query.toString();
     return this.request<HomeShelvesPayload>("profiles/" + encodeURIComponent(id) + "/upcoming" + (suffix ? "?" + suffix : ""), undefined, "GET", true, signal);
   }
+  calendar(id: string, options: { from?: string; to?: string; language?: string; locale?: string } = {}, signal?: AbortSignal) {
+    const query = new URLSearchParams();
+    if (options.from) query.set("from", options.from);
+    if (options.to) query.set("to", options.to);
+    if (options.language) query.set("language", options.language);
+    if (options.locale) query.set("locale", options.locale);
+    const suffix = query.toString();
+    return this.request<CalendarPayload>("profiles/" + encodeURIComponent(id) + "/calendar" + (suffix ? "?" + suffix : ""), undefined, "GET", true, signal);
+  }
+  notifications(id: string, options: { language?: string; locale?: string } = {}, signal?: AbortSignal) {
+    const query = new URLSearchParams();
+    if (options.language) query.set("language", options.language);
+    if (options.locale) query.set("locale", options.locale);
+    const suffix = query.toString();
+    return this.request<NotificationsPayload>("profiles/" + encodeURIComponent(id) + "/notifications" + (suffix ? "?" + suffix : ""), undefined, "GET", true, signal);
+  }
+  notificationPreferences(id: string, signal?: AbortSignal) {
+    return this.request<{ preferences: NotificationPreferences; revision: number }>("profiles/" + encodeURIComponent(id) + "/notifications/preferences", undefined, "GET", true, signal);
+  }
+  setNotificationPreferences(id: string, preferences: NotificationPreferences, signal?: AbortSignal) {
+    return this.request<{ preferences: NotificationPreferences; revision: number }>("profiles/" + encodeURIComponent(id) + "/notifications/preferences", preferences, "PUT", true, signal);
+  }
+  notificationAction(id: string, notificationId: string, action: "read" | "unread" | "dismiss", signal?: AbortSignal) {
+    return this.request<{ ok: boolean }>("profiles/" + encodeURIComponent(id) + "/notifications/" + encodeURIComponent(notificationId), { action }, "POST", true, signal);
+  }
+  notificationReadAll(id: string, signal?: AbortSignal) {
+    return this.request<{ ok: boolean; read: number }>("profiles/" + encodeURIComponent(id) + "/notifications/read-all", {}, "POST", true, signal);
+  }
   discoverCollections(id: string, options: { locale?: string } = {}, signal?: AbortSignal) {
     const query = new URLSearchParams();
     if (options.locale) query.set("locale", options.locale);
@@ -671,5 +699,72 @@ export type FranchisePayload = {
   backdrop?: string;
   order: "release";
   parts: MediaRecord[];
+  generatedAt: string;
+};
+
+export type CalendarEpisode = {
+  Season: number;
+  Number: number;
+  Name?: string;
+  Date?: string;
+  Still?: string;
+  Runtime?: number;
+};
+export type CalendarEvent = {
+  id: string;
+  kind: "new_episode" | "season_premiere" | "movie" | string;
+  source: "series" | "watchlist" | string;
+  date?: string;
+  released: boolean;
+  daysRemaining?: number;
+  media: MediaRecord;
+  episode?: CalendarEpisode;
+};
+export type CalendarPayload = {
+  from: string;
+  to: string;
+  events: CalendarEvent[];
+  profileRevision: number;
+  generatedAt: string;
+};
+export type NotificationPreferences = {
+  enabled: boolean;
+  newEpisodes: boolean;
+  upcomingMovies: boolean;
+  quietStart: number | null;
+  quietEnd: number | null;
+  utcOffsetMinutes: number;
+};
+export type NotificationPayload = {
+  mediaId?: string;
+  name?: string;
+  mediaType?: string;
+  poster?: string;
+  backdrop?: string;
+  season?: number;
+  episode?: number;
+  episodeName?: string;
+  date?: string;
+  device?: string;
+  session?: string;
+  title?: string;
+};
+export type NotificationItem = {
+  id: string;
+  kind: "new_episode" | "season_premiere" | "upcoming_movie" | "watchlist_release" | "security" | "app_update" | string;
+  item: string;
+  mediaId: string | null;
+  releaseDate: string;
+  payload: NotificationPayload;
+  createdAt: string;
+  read: boolean;
+};
+export type NotificationsPayload = {
+  notifications: NotificationItem[];
+  unread: number;
+  preferences: NotificationPreferences;
+  quiet: boolean;
+  profileRevision: number;
+  locale: string;
   generatedAt: string;
 };
