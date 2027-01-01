@@ -140,10 +140,16 @@ try {
   await page.getByRole("heading", { name: "Discover", exact: true }).waitFor();
   await page.getByRole("button", { name: "Feel Good", exact: true }).waitFor();
   await page.getByRole("button", { name: "Best of the 1990s", exact: true }).waitFor();
-  await page.getByRole("button", { name: /More filters/ }).click();
+  await page.getByRole("button", { name: "Genre", exact: true }).click();
+  await page.getByRole("group", { name: "Genres" }).getByRole("button", { name: "Thriller", exact: true }).click();
+  await page.getByRole("button", { name: "Language", exact: true }).click();
   await page.getByRole("group", { name: "Original language" }).getByRole("button", { name: "Korean", exact: true }).click();
-  await page.getByRole("button", { name: "Thriller", exact: true }).click();
+  await page.getByRole("button", { name: "Year", exact: true }).click();
   await page.getByRole("group", { name: "Decade" }).getByRole("button", { name: "2020s", exact: true }).click();
+  await page.getByRole("button", { name: /More filters/ }).click();
+  await page.getByRole("group", { name: "Release status" }).getByRole("button", { name: "Released / ended", exact: true }).click();
+  await page.getByRole("button", { name: /Fewer filters/ }).click();
+  await page.locator(".mv-active-filter").first().waitFor();
   await page.waitForFunction(() => true);
   await pause(400);
   const combo = [...requests.discovery].reverse().find((body) => body?.originalLanguage === "ko");
@@ -195,6 +201,66 @@ try {
   await field.fill("zzzz no match");
   await page.getByText(/No results for/).waitFor();
   assert.equal(await page.locator(".mv-search-section").count(), 0, "empty sections are not rendered");
+
+  // Shared smart filters drive Movies, Series, Anime and Search without native selects.
+  const sidebar = page.locator(".mv-sidebar");
+  await sidebar.getByRole("button", { name: "Movies", exact: true }).click();
+  await page.getByRole("heading", { name: "Movies", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Trending Movies", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Genre", exact: true }).click();
+  await page.getByRole("group", { name: "Genres" }).getByRole("button", { name: "Science Fiction", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.locator(".mv-active-filter").filter({ hasText: "Science Fiction" }).waitFor();
+  await pause(450);
+  const movieFiltered = [...requests.discovery].reverse().find((body) => body?.kind === "movie" && body?.feed === "filter" && body?.genres?.includes(878));
+  assert.ok(movieFiltered, "Movies shared filter sends combined discovery query");
+  assert.equal(movieFiltered.sort, "recommended");
+  await page.locator(".mv-discover-grid, .mv-smart-results .mv-grid").first().waitFor();
+  if (shots) await page.screenshot({ path: shots + "/catalog-movies-filtered.png", fullPage: false });
+  await page.locator(".mv-smart-filter").getByRole("button", { name: "Reset filters", exact: true }).click();
+  await page.getByRole("heading", { name: "Trending Movies", exact: true }).waitFor();
+
+  await sidebar.getByRole("button", { name: "Series", exact: true }).click();
+  await page.getByRole("heading", { name: "TV Series", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Trending Series", exact: true }).waitFor();
+  await page.getByRole("button", { name: /More filters/ }).click();
+  await page.getByRole("group", { name: "Release status" }).getByRole("button", { name: "Returning series / rumored", exact: true }).click();
+  await pause(450);
+  const seriesFiltered = [...requests.discovery].reverse().find((body) => body?.kind === "tv" && body?.feed === "filter" && body?.status === 0);
+  assert.ok(seriesFiltered, "Series advanced status filter is sent");
+  await page.locator(".mv-smart-filter").getByRole("button", { name: "Reset filters", exact: true }).click();
+  await page.getByRole("heading", { name: "Trending Series", exact: true }).waitFor();
+
+  await sidebar.getByRole("button", { name: "Anime", exact: true }).click();
+  await page.getByRole("heading", { name: "Anime", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Trending Anime", exact: true }).waitFor();
+  await page.getByRole("group", { name: "Format" }).getByRole("button", { name: "Anime Movies", exact: true }).click();
+  await page.locator(".mv-active-filter").filter({ hasText: "Anime Movies" }).waitFor();
+  await pause(450);
+  const animeMovies = [...requests.discovery].reverse().find((body) => body?.kind === "movie" && body?.feed === "filter" && body?.genres?.includes(16) && body?.originalLanguage === "ja");
+  assert.ok(animeMovies, "Anime movies format filters to movie anime only");
+  await page.locator(".mv-smart-filter").getByRole("button", { name: "Reset filters", exact: true }).click();
+  await page.getByRole("heading", { name: "Trending Anime", exact: true }).waitFor();
+  assert.equal(await page.locator(".mv-catalog-page select").count(), 0, "catalog pages expose no native selects");
+
+  await sidebar.getByRole("button", { name: "Search", exact: true }).click();
+  await field.fill("Steins;Gate");
+  await page.locator(".mv-search-section").first().waitFor();
+  await page.getByRole("button", { name: "Language", exact: true }).click();
+  await page.getByRole("group", { name: "Original language" }).getByRole("button", { name: "English", exact: true }).click();
+  await page.getByText(/No results for/).waitFor();
+  await page.locator(".mv-smart-filter").getByRole("button", { name: "Reset filters", exact: true }).click();
+  await page.locator(".mv-search-section").first().waitFor();
+  await page.locator(".mv-search-filterbar .mv-filter-menu").first().waitFor();
+  assert.equal(await page.locator(".mv-search-filterbar select").count(), 0, "search filters expose no native selects");
+
+  await sidebar.getByRole("button", { name: "My Library", exact: true }).click();
+  await page.getByRole("tab", { name: /Watchlist/ }).click();
+  await page.locator(".mv-watchlist-toolbar").waitFor();
+  assert.equal(await page.locator(".mv-watchlist-toolbar select").count(), 0, "watchlist uses custom filter controls");
+  await page.locator(".mv-watchlist-toolbar").getByRole("button", { name: "Sort", exact: true }).click();
+  await page.getByRole("group", { name: "Sort" }).getByRole("button", { name: "Title", exact: true }).click();
+  await page.locator(".mv-watchlist-toolbar").getByRole("button", { name: "Sort", exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log("Desktop Home V2, Smart Discover V2 and grouped Search checks passed");
 } finally {

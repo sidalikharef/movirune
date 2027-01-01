@@ -73,8 +73,8 @@ try {
     const before=await session.send("Performance.getMetrics");
     const nav=performance.now();
     await page.getByRole("button",{name:"Movies",exact:true}).click();
-    await page.getByRole("heading",{name:"Films",exact:true}).waitFor();
-    await page.locator(".mv-grid .mv-poster").first().waitFor();
+    await page.getByRole("heading",{name:"Movies",exact:true}).waitFor();
+    await page.locator(".mv-catalog-page .mv-poster").first().waitFor();
     const moviesMs=performance.now()-nav;
     const main=page.locator("#movirune-main");
     await main.evaluate(el=>{el.scrollTop=600;});
@@ -83,11 +83,11 @@ try {
     await page.getByRole("button",{name:"Home",exact:true}).click();
     await page.getByRole("button",{name:"View details",exact:true}).waitFor();
     await page.keyboard.press("Alt+ArrowLeft");
-    await page.getByRole("heading",{name:"Films",exact:true}).waitFor();
-    await page.locator(".mv-grid .mv-poster").first().waitFor();
+    await page.getByRole("heading",{name:"Movies",exact:true}).waitFor();
+    await page.locator(".mv-catalog-page .mv-poster").first().waitFor();
     let restored=false;
     try{await page.waitForFunction(expected=>Math.abs(document.querySelector("#movirune-main").scrollTop-expected)<5,offset,{timeout:1500});restored=true;}catch{}
-    await page.locator(".mv-grid .mv-poster-open").first().click();
+    await page.locator(".mv-catalog-page .mv-poster-open").first().click();
     await page.keyboard.press("Control+k");
     let shortcut=false;
     try {await page.getByLabel("Search movies, series and people").waitFor({timeout:1200});shortcut=true;}catch{}

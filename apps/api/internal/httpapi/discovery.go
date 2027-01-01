@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -137,11 +138,21 @@ func (q lookup) path() (string, error) {
 			values.Set(key, strconv.Itoa(q.Year))
 		}
 		if q.Sort != "" {
-			allowed := map[string]bool{"popularity.desc": true, "popularity.asc": true, "vote_average.desc": true, "primary_release_date.desc": true, "first_air_date.desc": true, "release_date.desc": true}
+			allowed := map[string]bool{
+				"recommended": true, "popularity.desc": true, "popularity.asc": true,
+				"vote_average.desc": true, "vote_average.asc": true,
+				"primary_release_date.desc": true, "primary_release_date.asc": true,
+				"first_air_date.desc": true, "first_air_date.asc": true,
+				"release_date.desc": true,
+			}
 			if !allowed[q.Sort] {
 				return "", bad
 			}
-			values.Set("sort_by", q.Sort)
+			sortValue := q.Sort
+			if sortValue == "recommended" {
+				sortValue = "popularity.desc"
+			}
+			values.Set("sort_by", sortValue)
 		}
 		if q.Status != nil {
 			if *q.Status < 0 || *q.Status > 5 {
@@ -1219,10 +1230,34 @@ func (a *api) discovery(r *http.Request, u db.AuthenticateRow) (any, error) {
 	if !a.allow("tmdb:"+u.Account, 60) || !a.allow("tmdb", 180) {
 		return nil, busy
 	}
+	var page resultPage
 	if kids {
-		return c.fetchKidsPage(ctx, q)
+		page, err = c.fetchKidsPage(ctx, q)
+	} else {
+		page, err = c.fetch(ctx, path, q)
 	}
-	return c.fetch(ctx, path, q)
+	if err != nil {
+		return nil, err
+	}
+	if q.Sort == "recommended" {
+		signals, signalErr := a.loadProfileSignals(ctx, u, r.PathValue("profile"))
+		if signalErr == nil {
+			taste := buildTaste(signals, nil)
+			settleAnchors(&taste, nil)
+			scored := make([]scoredCandidate, len(page.Items))
+			for i, item := range page.Items {
+				score, reason, _ := scoreRecommendation(item, taste, a.recWeights, signals.Feedback)
+				scored[i] = scoredCandidate{Media: item, Score: score, Reason: reason}
+			}
+			sort.SliceStable(scored, func(i, j int) bool {
+				return scored[i].Score > scored[j].Score
+			})
+			for i := range scored {
+				page.Items[i] = scored[i].Media
+			}
+		}
+	}
+	return page, nil
 }
 func (c *catalogue) fetch(ctx context.Context, path string, q lookup) (resultPage, error) {
 	var empty resultPage

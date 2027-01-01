@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applyClientFilters,
   buildDiscoverQueries,
   buildDiscoverQuery,
   countActiveFilters,
@@ -136,4 +137,49 @@ test("localization catalogs cover English, French and Arabic keys with RTL-safe 
   assert.equal(t("en", "reason.because_watched", { value: "Orbit" }), "Because you watched Orbit");
   assert.equal(t("ar", "upcoming.daysRemaining", { count: 3 }), "يصدر خلال 3 يوم");
   assert.equal(t("fr", "home.feedback.menu", { title: "Orbit" }), "Options de recommandation pour Orbit");
+});
+
+test("unified smart filters build year, range, anime format and sort queries", () => {
+  const year = buildDiscoverQuery(filters({ type: "movie", year: 2025, sort: "oldest" }), "movie", "en");
+  assert.equal(year.year, 2025);
+  assert.equal(year.sort, "primary_release_date.asc");
+  const range = buildDiscoverQuery(filters({ type: "tv", yearFrom: 1995, yearTo: 2004, sort: "primary_release_date.desc" }), "tv", "en");
+  assert.equal(range.from, "1995-01-01");
+  assert.equal(range.to, "2004-12-31");
+  assert.equal(range.sort, "first_air_date.desc");
+  const animeSeries = buildDiscoverQueries(filters({ type: "anime-series" }), "en");
+  assert.equal(animeSeries.length, 1);
+  assert.equal(animeSeries[0]!.kind, "tv");
+  assert.ok(animeSeries[0]!.genres?.includes(16));
+  assert.equal(animeSeries[0]!.originalLanguage, "ja");
+  const animeMovies = buildDiscoverQueries(filters({ type: "anime-movies", originalLanguage: "zh" }), "en");
+  assert.equal(animeMovies[0]!.kind, "movie");
+  assert.equal(animeMovies[0]!.originalLanguage, "zh");
+  const animeSpecials = buildDiscoverQueries(filters({ type: "anime-specials" }), "en");
+  assert.equal(animeSpecials[0]!.kind, "tv");
+  const upcoming = buildDiscoverQuery(filters({ type: "movie", sort: "upcoming" }), "movie", "en");
+  assert.ok(upcoming.from);
+  assert.equal(upcoming.sort, "popularity.desc");
+  const recommended = buildDiscoverQuery(filters({ type: "movie", sort: "recommended" }), "movie", "en");
+  assert.equal(recommended.sort, "recommended");
+});
+
+test("client filters combine metadata, format, anime specials and watch state", () => {
+  const items = [
+    item("tmdb:tv:1", "One Piece", { Language: "ja", Genres: ["Animation", "Action"], Anime: true, Date: "1999-10-20", Rating: 8.7, Votes: 500, Runtime: 24 }),
+    item("tmdb:tv:2", "One Piece OVA", { Language: "ja", Genres: ["Animation"], Anime: true, Date: "2000-01-01", Rating: 7.5, Votes: 50, Runtime: 30 }),
+    item("tmdb:movie:3", "Anime Film", { Language: "ja", Genres: ["Animation"], Anime: true, Date: "2024-01-01", Rating: 8.0, Votes: 100, Runtime: 110 }),
+    item("tmdb:movie:4", "English Film", { Language: "en", Genres: ["Drama"], Date: "2024-01-01", Rating: 7.0, Votes: 100, Runtime: 100 }),
+  ];
+  const filtered = applyClientFilters(items, filters({ type: "anime-series" }), [], new Set());
+  assert.deepEqual(filtered.map((entry) => entry.id), ["tmdb:tv:1"]);
+  const specials = applyClientFilters(items, filters({ type: "anime-specials" }), [], new Set());
+  assert.deepEqual(specials.map((entry) => entry.id), ["tmdb:tv:2"]);
+  const action = applyClientFilters(items, filters({ type: "anime", genres: [28], year: 1999, ratingMin: 8 }), [], new Set());
+  assert.deepEqual(action.map((entry) => entry.id), ["tmdb:tv:1"]);
+  const watch = applyClientFilters(items, filters({ type: "all", watchlistOnly: true, watched: "unwatched" }), ["tmdb:movie:4"], new Set(["tmdb:tv:1"]));
+  assert.deepEqual(watch.map((entry) => entry.id), ["tmdb:movie:4"]);
+  const baseline = { ...defaultDiscoverFilters, type: "movie" as const };
+  assert.equal(countActiveFilters(filters({ type: "movie" }), baseline), 0);
+  assert.equal(countActiveFilters(filters({ type: "movie", genres: [28] }), baseline), 1);
 });

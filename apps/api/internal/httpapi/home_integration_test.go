@@ -259,6 +259,11 @@ func TestHomeAPIIntegration(t *testing.T) {
 	}
 	call("GET", "/v1/profiles/"+profile+"/recommendations?cursor=5", access, "", 200)
 	call("GET", "/v1/profiles/"+profile+"/recommendations?cursor=bad", access, "", 400)
+	for _, kind := range []string{"movie", "tv", "anime"} {
+		call("GET", "/v1/profiles/"+profile+"/recommendations?language=en&kind="+kind, access, "", 200)
+	}
+	call("GET", "/v1/profiles/"+profile+"/recommendations?kind=invalid", access, "", 400)
+	call("POST", "/v1/profiles/"+profile+"/discovery", access, `{"kind":"movie","feed":"filter","sort":"recommended","page":1,"language":"en"}`, 200)
 	upcoming := call("GET", "/v1/profiles/"+profile+"/upcoming", access, "", 200)
 	if len(upcoming["shelves"].([]any)) == 0 {
 		t.Fatalf("upcoming endpoint empty: %#v", upcoming)

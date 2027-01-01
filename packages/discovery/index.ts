@@ -155,7 +155,7 @@ export type DiscoveryQuery = {
   ratingMax?: number;
   voteMin?: number;
   voteCountMax?: number;
-  sort?: "popularity.desc" | "popularity.asc" | "vote_average.desc" | "primary_release_date.desc" | "first_air_date.desc" | "release_date.desc";
+  sort?: "recommended" | "popularity.desc" | "popularity.asc" | "vote_average.desc" | "primary_release_date.desc" | "primary_release_date.asc" | "first_air_date.desc" | "first_air_date.asc" | "release_date.desc";
   status?: number;
   originCountry?: string;
   region?: string;
