@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Cinematic Ambience, Movirune Nights and Franchise Details
+
+- Added desktop ambient artwork color extraction with restrained cached palettes, seamless ambient canvas and smoother screen transitions (existing gradient fallback on phone/TV).
+- Added Movirune Nights / Surprise Me backend endpoint and desktop dialog with mood, genre, language, strict available-time, context, reroll exclusion, explicit relax-time permission, family certification filtering and explainable reasons.
+- Added verified TMDB collection metadata to movie details and franchise release-order endpoints/sections for profile and public clients; no guessed watch orders.
+- Fixed concurrent map writes in Kids certification filtering.
+- Added OpenAPI, shared contracts, English/French/Arabic translations, unit/integration tests and screenshots.
+
 ## Unreleased — Intelligent Home & Smart Discover V2
 
 - Added a deterministic, explainable Go recommendation engine with configurable weights, diversity, cold-start ranking, profile-isolated feedback persistence (`recommendation_feedback`, migration 008), per-profile/home caching and new `/home`, `/recommendations`, `/recommendations/feedback`, `/discover/collections`, `/upcoming` and `/people` profile endpoints. Extended existing discovery filters and profile preferences additively.
