@@ -288,6 +288,12 @@ type rawTitle struct {
 		IMDB string `json:"imdb_id"`
 	} `json:"external_ids"`
 	Genres            []struct{ Name string }
+	BelongsCollection *struct {
+		ID           int    `json:"id"`
+		Name         string `json:"name"`
+		PosterPath   string `json:"poster_path"`
+		BackdropPath string `json:"backdrop_path"`
+	} `json:"belongs_to_collection"`
 	Seasons, Episodes []part
 	Credits           struct{ Cast, Crew []person }
 	Recommendations   struct{ Results []rawTitle }
@@ -317,6 +323,13 @@ type trailer struct {
 	Language string `json:"Language,omitempty"`
 	Official bool   `json:"Official,omitempty"`
 }
+type collectionRef struct {
+	ID       int    `json:"id"`
+	Name     string `json:"name"`
+	Poster   string `json:"poster,omitempty"`
+	Backdrop string `json:"backdrop,omitempty"`
+}
+
 type media struct {
 	ID                                               string `json:"id"`
 	Name, Date, Language, Overview, Poster, Backdrop string
@@ -338,6 +351,7 @@ type media struct {
 	Trailers                                         []trailer `json:"Trailers,omitempty"`
 	Seasons, Episodes                                []part
 	Related                                          []media
+	Collection                                       *collectionRef `json:"Collection,omitempty"`
 }
 type resultPage struct {
 	Items []media
@@ -474,6 +488,7 @@ func (c *catalogue) kidsFilter(ctx context.Context, items []media) []media {
 	}
 	add(items)
 	allowed := make(map[string]bool, len(ids))
+	var allowedMu sync.Mutex
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
 	for id := range ids {
@@ -487,7 +502,10 @@ func (c *catalogue) kidsFilter(ctx context.Context, items []media) []media {
 			case <-ctx.Done():
 				return
 			}
-			allowed[id] = c.kidsAllowed(ctx, id)
+			result := c.kidsAllowed(ctx, id)
+			allowedMu.Lock()
+			allowed[id] = result
+			allowedMu.Unlock()
 		}()
 	}
 	wg.Wait()
@@ -760,6 +778,19 @@ func normalize(t rawTitle, kind string, detail bool, preferred string) (media, b
 		}
 		v := item.video
 		m.Trailers = append(m.Trailers, trailer{Name: clean(v.Name, 120), Key: v.Key, Site: v.Site, Language: clean(v.Lang, 8), Official: v.Official})
+	}
+	if t.BelongsCollection != nil && t.BelongsCollection.ID > 0 && t.BelongsCollection.ID <= 2147483647 {
+		name := clean(t.BelongsCollection.Name, 200)
+		if name != "" {
+			ref := &collectionRef{ID: t.BelongsCollection.ID, Name: name}
+			if imagePath.MatchString(t.BelongsCollection.PosterPath) {
+				ref.Poster = t.BelongsCollection.PosterPath
+			}
+			if imagePath.MatchString(t.BelongsCollection.BackdropPath) {
+				ref.Backdrop = t.BelongsCollection.BackdropPath
+			}
+			m.Collection = ref
+		}
 	}
 	m.Logo = pickLogo(t.Images.Logos, preferred, t.Language)
 	m.Related = normalizeList(t.Recommendations.Results, kind)

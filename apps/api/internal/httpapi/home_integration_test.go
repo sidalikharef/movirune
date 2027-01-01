@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,9 @@ func fixtureTMDBTransport(t *testing.T) fixtureTransport {
 		reply := func(body string) (*http.Response, error) {
 			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 		}
+		if strings.HasPrefix(path, "/3/collection/55") {
+			return reply(`{"id":55,"name":"Test Collection","poster_path":"/col55.jpg","backdrop_path":"/col55b.jpg","parts":[{"id":300,"title":"Watch Film","release_date":"2025-02-01","poster_path":"/m300.jpg","vote_average":8.6,"vote_count":1200,"popularity":500,"original_language":"fr","genre_ids":[35]},{"id":301,"title":"Saved Unique","release_date":"2022-02-02","poster_path":"/m301.jpg","vote_average":7.9,"vote_count":400,"popularity":150,"original_language":"en","genre_ids":[9648]}]}`)
+		}
 		if strings.HasPrefix(path, "/3/movie/") && q.Get("append_to_response") == "release_dates" {
 			return reply(`{"release_dates":{"results":[{"iso_3166_1":"US","release_dates":[{"certification":"PG"}]}]}}`)
 		}
@@ -49,11 +53,15 @@ func fixtureTMDBTransport(t *testing.T) fixtureTransport {
 			case "301":
 				return reply(`{"id":301,"title":"Saved Unique","original_title":"Saved Unique","original_language":"en","release_date":"2022-02-02","overview":"A unique saved film.","poster_path":"/m301.jpg","backdrop_path":"/m301b.jpg","vote_average":7.9,"vote_count":400,"popularity":150,"genres":[{"name":"Mystery"}],"recommendations":{"results":[]},"credits":{"cast":[],"crew":[]},"images":{"logos":[]},"videos":{"results":[]}}`)
 			case "300":
-				return reply(`{"id":300,"title":"Watch Film","original_title":"Watch Film","original_language":"fr","release_date":"2025-02-01","overview":"A saved film.","poster_path":"/m300.jpg","backdrop_path":"/m300b.jpg","vote_average":8.6,"vote_count":1200,"popularity":500,"genres":[{"name":"Comedy"},{"name":"Drama"}],"recommendations":{"results":[]},"credits":{"cast":[],"crew":[]},"images":{"logos":[]},"videos":{"results":[]}}`)
+				return reply(`{"id":300,"title":"Watch Film","original_title":"Watch Film","original_language":"fr","release_date":"2025-02-01","overview":"A saved film.","poster_path":"/m300.jpg","backdrop_path":"/m300b.jpg","vote_average":8.6,"vote_count":1200,"popularity":500,"runtime":110,"genres":[{"name":"Comedy"},{"name":"Drama"}],"belongs_to_collection":{"id":55,"name":"Test Collection","poster_path":"/col55.jpg","backdrop_path":"/col55b.jpg"},"recommendations":{"results":[]},"credits":{"cast":[],"crew":[]},"images":{"logos":[]},"videos":{"results":[]}}`)
 			case "400":
 				return reply(`{"id":400,"title":"Related Film","original_language":"en","release_date":"2024-05-01","overview":"Related.","poster_path":"/m400.jpg","backdrop_path":"/m400b.jpg","vote_average":8.0,"vote_count":700,"popularity":300,"genres":[{"name":"Science Fiction"}],"recommendations":{"results":[]},"credits":{"cast":[],"crew":[]},"images":{"logos":[]},"videos":{"results":[]}}`)
 			default:
-				return reply(`{"id":0,"title":"Unknown"}`)
+				id, _ := strconv.Atoi(parts[1])
+				if parts[0] == "tv" {
+					return reply(fmt.Sprintf(`{"id":%d,"name":"Series %d","original_name":"Series %d","original_language":"en","first_air_date":"2025-01-01","overview":"Series fixture.","poster_path":"/tv%d.jpg","backdrop_path":"/tv%db.jpg","vote_average":7.8,"vote_count":400,"popularity":200,"runtime":45,"genres":[{"name":"Drama"},{"name":"Comedy"}],"recommendations":{"results":[]},"credits":{"cast":[],"crew":[]},"images":{"logos":[]},"videos":{"results":[]},"seasons":[{"season_number":1,"name":"Season 1","poster_path":"/s1.jpg","episode_count":10,"air_date":"2025-01-01"}]}`, id, id, id, id, id))
+				}
+				return reply(fmt.Sprintf(`{"id":%d,"title":"Film %d","original_title":"Film %d","original_language":"en","release_date":"2025-01-01","overview":"Movie fixture.","poster_path":"/m%d.jpg","backdrop_path":"/m%db.jpg","vote_average":7.9,"vote_count":500,"popularity":300,"runtime":110,"genres":[{"name":"Comedy"},{"name":"Drama"}],"recommendations":{"results":[]},"credits":{"cast":[],"crew":[]},"images":{"logos":[]},"videos":{"results":[]}}`, id, id, id, id, id))
 			}
 		}
 		if strings.Contains(path, "/person/popular") || strings.Contains(path, "/search/person") {
@@ -282,6 +290,71 @@ func TestHomeAPIIntegration(t *testing.T) {
 	afterReset := call("GET", "/v1/profiles/"+profile+"/recommendations/feedback", access, "", 200)
 	if len(afterReset["feedback"].(map[string]any)) != 0 {
 		t.Fatalf("reset did not clear feedback: %#v", afterReset)
+	}
+	// Verified franchise collections expose release-ordered metadata and Kids filtering.
+	franchise := call("GET", "/v1/profiles/"+profile+"/franchise/55?language=en", access, "", 200)
+	if franchise["name"] != "Test Collection" || franchise["order"] != "release" {
+		t.Fatalf("franchise metadata: %#v", franchise)
+	}
+	parts := franchise["parts"].([]any)
+	if len(parts) != 2 || parts[0].(map[string]any)["Name"] != "Saved Unique" || parts[1].(map[string]any)["Name"] != "Watch Film" {
+		t.Fatalf("franchise release order: %#v", parts)
+	}
+	call("GET", "/v1/profiles/"+profile+"/franchise/55", foreign, "", 404)
+	call("GET", "/v1/public/franchise/55?language=en", "", "", 200)
+	call("GET", "/v1/public/franchise/bad", "", "", 400)
+	detail := call("POST", "/v1/profiles/"+profile+"/discovery", access, `{"kind":"movie","feed":"details","id":300,"page":1,"language":"en"}`, 200)
+	if detail["Items"].([]any)[0].(map[string]any)["Collection"] == nil {
+		t.Fatalf("collection metadata missing from details: %#v", detail)
+	}
+	// Movirune Nights: criteria, strict runtime, reroll exclusion, relax-time permission and Kids/family policy.
+	call("POST", "/v1/profiles/"+profile+"/nights", "", `{"mood":"feel-good"}`, 401)
+	call("POST", "/v1/profiles/"+profile+"/nights", foreign, `{"mood":"feel-good"}`, 404)
+	for _, badBody := range []string{`{"mood":"no-such-mood"}`, `{"context":"party"}`, `{"maxRuntime":20}`, `{"limit":9}`, `{"exclude":["bad-id"]}`, `{"unknown":true}`} {
+		call("POST", "/v1/profiles/"+profile+"/nights", access, badBody, 400)
+	}
+	nights := call("POST", "/v1/profiles/"+profile+"/nights?language=en&locale=en", access, `{"mood":"feel-good","genre":35,"originalLanguage":"en","maxRuntime":120,"context":"alone","limit":3}`, 200)
+	suggestions := nights["suggestions"].([]any)
+	if len(suggestions) == 0 {
+		t.Fatalf("nights returned no suggestions: %#v", nights)
+	}
+	firstNight := suggestions[0].(map[string]any)
+	if runtimeValue, ok := firstNight["Runtime"].(float64); !ok || runtimeValue <= 0 || runtimeValue > 120 {
+		t.Fatalf("night suggestion runtime missing or over window: %#v", firstNight)
+	}
+	if firstNight["Language"] != "en" {
+		t.Fatalf("night language filter ignored: %#v", firstNight)
+	}
+	genresFound := false
+	for _, genre := range firstNight["Genres"].([]any) {
+		if genre == "Comedy" {
+			genresFound = true
+		}
+	}
+	if !genresFound {
+		t.Fatalf("night genre filter ignored: %#v", firstNight)
+	}
+	if len(nights["reasons"].(map[string]any)) == 0 {
+		t.Fatalf("night reasons missing: %#v", nights)
+	}
+	firstID := firstNight["id"].(string)
+	reroll := call("POST", "/v1/profiles/"+profile+"/nights?language=en", access, `{"mood":"feel-good","genre":35,"originalLanguage":"en","maxRuntime":120,"context":"alone","limit":3,"exclude":["`+firstID+`"]}`, 200)
+	for _, raw := range reroll["suggestions"].([]any) {
+		if raw.(map[string]any)["id"] == firstID {
+			t.Fatalf("reroll returned excluded title %s", firstID)
+		}
+	}
+	strict := call("POST", "/v1/profiles/"+profile+"/nights?language=en", access, `{"maxRuntime":30,"context":"alone","limit":3}`, 200)
+	if len(strict["suggestions"].([]any)) != 0 || strict["relaxed"] != false {
+		t.Fatalf("strict runtime should not accept unknown/over-window titles: %#v", strict)
+	}
+	relaxed := call("POST", "/v1/profiles/"+profile+"/nights?language=en", access, `{"maxRuntime":30,"context":"alone","limit":3,"allowRelaxTime":true}`, 200)
+	if len(relaxed["suggestions"].([]any)) == 0 || relaxed["relaxed"] != true || relaxed["relaxedReason"] != "time" {
+		t.Fatalf("explicit relax-time permission failed: %#v", relaxed)
+	}
+	family := call("POST", "/v1/profiles/"+restricted+"/nights?language=en", access, `{"context":"family","limit":2}`, 200)
+	if len(family["suggestions"].([]any)) == 0 {
+		t.Fatalf("family night suggestions empty: %#v", family)
 	}
 	// Disabling the provider blocks personalization surfaces.
 	call("POST", "/v1/profiles/"+profile+"/providers", access, `{"provider":"tmdb","enabled":false}`, 200)

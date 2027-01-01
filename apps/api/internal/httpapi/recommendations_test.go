@@ -252,3 +252,51 @@ func TestKidsHomeDescriptorsStayWithinAllowedShelves(t *testing.T) {
 		}
 	}
 }
+
+func TestNightHelpers(t *testing.T) {
+	if !nightRuntimeFits(0, 0) || !nightRuntimeFits(95, 120) || nightRuntimeFits(120, 120) == false || nightRuntimeFits(121, 120) || nightRuntimeFits(0, 120) {
+		t.Fatal("strict runtime matching")
+	}
+	if !nightContextValid("") || !nightContextValid("alone") || !nightContextValid("together") || !nightContextValid("family") || nightContextValid("party") {
+		t.Fatal("night context validation")
+	}
+	if _, ok := moodDefinition("feel-good"); !ok {
+		t.Fatal("valid mood missing")
+	}
+	if _, ok := moodDefinition("not-a-mood"); ok {
+		t.Fatal("invalid mood accepted")
+	}
+	criteria := nightsCriteria{Mood: "feel-good", MoodTitle: "Feel Good", Genre: 35, OriginalLanguage: "en", MaxRuntime: 120, Context: "family"}
+	media := struct {
+		Runtime int
+	}{Runtime: 96}
+	reason := nightReasonFor(mediaFromRuntime(media.Runtime), recommendationReason{Key: "popular"}, criteria, criteria.MoodTitle, "Comedy")
+	if reason.Key != "night_mood" || reason.Value != "Feel Good" {
+		t.Fatalf("mood explanation: %#v", reason)
+	}
+	criteria.Mood = ""
+	criteria.MoodTitle = ""
+	reason = nightReasonFor(mediaFromRuntime(media.Runtime), recommendationReason{Key: "popular"}, criteria, "", "Comedy")
+	if reason.Key != "genre_interest" || reason.Value != "Comedy" {
+		t.Fatalf("genre explanation: %#v", reason)
+	}
+	criteria.Genre = 0
+	reason = nightReasonFor(mediaFromRuntime(media.Runtime), recommendationReason{Key: "popular"}, criteria, "", "")
+	if reason.Key != "night_language" || reason.Value != "EN" {
+		t.Fatalf("language explanation: %#v", reason)
+	}
+	criteria.OriginalLanguage = ""
+	reason = nightReasonFor(mediaFromRuntime(media.Runtime), recommendationReason{Key: "popular"}, criteria, "", "")
+	if reason.Key != "night_family" {
+		t.Fatalf("family explanation: %#v", reason)
+	}
+	criteria.Context = "alone"
+	reason = nightReasonFor(mediaFromRuntime(media.Runtime), recommendationReason{Key: "popular"}, criteria, "", "")
+	if reason.Key != "night_time" || reason.Value != "96" {
+		t.Fatalf("time explanation: %#v", reason)
+	}
+}
+
+func mediaFromRuntime(runtime int) media {
+	return media{ID: "tmdb:movie:1", Name: "Fixture", Runtime: runtime}
+}
