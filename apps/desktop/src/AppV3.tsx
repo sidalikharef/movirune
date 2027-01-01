@@ -24,6 +24,7 @@ import { nativeAccount } from "./nativeAccount";
 import { loadGuest, persistGuest, ProfileStore, defaults, purgeAccount, type Guest, type LocalAddon, type LocalCollection, type LocalProgress } from "./local";
 import { addonPlaybackSummary, addonSourceId, addonSupports, deleteAddonSecret, fetchAddonCatalog, fetchAddonMeta, fetchManifestNative, loadAddonConfig, normalizeManifestInput, saveAddonConfig, saveAddonSecret, testAddon, validateAddonConfig, type AddonCatalogResult, type AddonConfigValues, type AddonDiagnostic, type AddonMeta, type AddonVideo } from "./addonTransport";
 import { Library } from "./Library";
+import { LibraryStats } from "./LibraryStats";
 import { WatchPage, type WatchEpisode, type WatchTarget } from "./WatchPage";
 import { canonicalMediaIdentity, isLiveChannelId } from "./mediaIdentity";
 import { LoadingScreen } from "./LoadingScreen";
@@ -4022,7 +4023,7 @@ export default function AppV3() {
   const [pin, setPin] = useState("");
   const [showNewProfile, setShowNewProfile] = useState(false);
   const [manageProfiles, setManageProfiles] = useState(false);
-  const [libraryTab, setLibraryTab] = useState<"continue" | "watchlist" | "favorites" | "history" | "collections" | "local">("continue");
+  const [libraryTab, setLibraryTab] = useState<"continue" | "watchlist" | "favorites" | "history" | "collections" | "statistics" | "local">("continue");
   const [accountAddons, setAccountAddons] = useState<CommunityEntry[]>([]);
   const [addonsTick, setAddonsTick] = useState(0);
   const refreshAddons = useCallback(() => setAddonsTick((value) => value + 1), []);
@@ -5404,7 +5405,7 @@ export default function AppV3() {
               </div>
             </section>
             <div className="mv-tabs mv-library-tabs" role="tablist" aria-label="Library sections">
-              {([["continue", "Continue Watching", "Play"], ["watchlist", "Watchlist", "Plus"], ["favorites", "Favorites", "Heart"], ["history", "History", "Clock"], ["collections", "Collections", "My Library"], ["local", "Local Media", "Movies"]] as const).map(([key, label, icon]) => <button type="button" role="tab" aria-selected={libraryTab === key} key={key} className={libraryTab === key ? "active" : ""} onClick={() => setLibraryTab(key)}><Icon name={icon} size={16} /><span>{key === "watchlist" ? label + " (" + saved.length + ")" : key === "favorites" ? label + " (" + favorites.length + ")" : key === "collections" ? label + " (" + collections.length + ")" : label}</span></button>)}
+              {([["continue", "Continue Watching", "Play"], ["watchlist", "Watchlist", "Plus"], ["favorites", "Favorites", "Heart"], ["history", "History", "Clock"], ["collections", "Collections", "My Library"], ["statistics", "Statistics", "Bolt"], ["local", "Local Media", "Movies"]] as const).map(([key, label, icon]) => <button type="button" role="tab" aria-selected={libraryTab === key} key={key} className={libraryTab === key ? "active" : ""} onClick={() => setLibraryTab(key)}><Icon name={icon} size={16} /><span>{key === "watchlist" ? label + " (" + saved.length + ")" : key === "favorites" ? label + " (" + favorites.length + ")" : key === "collections" ? label + " (" + collections.length + ")" : label}</span></button>)}
             </div>
             {!profileId && <div className="mv-inline-signin"><span>Local media works without an account. Sign in to sync your watchlist and profiles.</span><button className="mv-btn" onClick={() => setStage("auth")}>Sign in</button></div>}
             {libraryTab === "continue" && <div role="tabpanel"><ContinueWatching showEmpty store={store} guest={guest} api={discoveryApi} profile={profileId} mediaCache={mediaCache} language={preferredLanguage} saved={saved} onToggleSaved={toggleSaved} onCache={rememberMedia} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onMarkUnwatched={(id, name, duration) => handleProgress(id, { name, position: 0, duration: Math.max(1, duration), completed: false })} onRemove={(id) => handleProgress(id, null)} /></div>}
@@ -5490,6 +5491,7 @@ export default function AppV3() {
               <div className="mv-section-head"><h2>Collections</h2></div>
               <CollectionsPanel collections={collections} mediaCache={mediaCache} availableIds={libraryIds} onOpen={openById} onSave={(collection, deleteId) => saveCollection(collection, deleteId)} />
             </section></div>}
+            {libraryTab === "statistics" && <div role="tabpanel"><LibraryStats entries={historyEntries} mediaCache={mediaCache} savedCount={saved.length} favoritesCount={favorites.length} collectionsCount={collections.length} onOpen={(id) => openById(canonicalMediaIdentity(id).parentId)} onBrowse={() => navigatePage("Movies")} /></div>}
             {libraryTab === "local" && <div role="tabpanel"><LocalMediaPanel onPlay={(file) => setPlaying({ id: file.id, title: file.name, local: { id: file.id, start: file.completed ? 0 : Math.max(0, Math.floor(file.position)), external: localStorage.getItem("movirune:external") === "yes" } })} /></div>}
           </div>
         ) : page === "Live TV" ? (
