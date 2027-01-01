@@ -11,7 +11,7 @@ function pad(value: number): string { return String(value).padStart(2, "0"); }
 function dateKey(date: Date): string { return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`; }
 function parseDateKey(value: string): Date {
   const [year, month, day] = value.split("-").map(Number);
-  return new Date(year || 1970, (month || 1) - 1, day || 1);
+  return new Date(Date.UTC(year || 1970, (month || 1) - 1, day || 1));
 }
 function addDays(date: Date, days: number): Date {
   const next = new Date(date);
@@ -36,9 +36,6 @@ function formatDateTime(locale: string, value: string): string {
   try { return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(date); } catch { return value; }
 }
 
-function CalendarIcon() {
-  return <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3" /><path d="M8 3v4M16 3v4M3 10h18" /></svg>;
-}
 function BellIcon() {
   return <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg>;
 }
@@ -256,9 +253,8 @@ export function NotificationsPage({ api, profile, language, locale, onOpenMediaI
         if (next === "dismiss") {
           return { ...current, notifications: current.notifications.filter((item) => item.id !== notification.id), unread: Math.max(0, current.unread - (notification.read ? 0 : 1)) };
         }
-        const wasUnread = !notification.read;
         const nowRead = next === "read";
-        if (wasUnread === nowRead) return current;
+        if (notification.read === nowRead) return current;
         return { ...current, notifications: current.notifications.map((item) => item.id === notification.id ? { ...item, read: nowRead } : item), unread: Math.max(0, current.unread + (nowRead ? -1 : 1)) };
       });
     } catch { setError(text(locale, "notifications.error", "Notifications are unavailable right now.")); }

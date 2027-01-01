@@ -45,6 +45,7 @@ jobs:
           node tests/desktop-search-motion.mjs
           node tests/desktop-registration.mjs
           node tests/desktop-ui-refinement.mjs
+          node tests/desktop-calendar-notifications.mjs
           node tests/desktop-browse-budget.mjs
           node tests/addon-dialog.mjs
           node tests/native-guest-addon.mjs
