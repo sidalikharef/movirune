@@ -36,6 +36,8 @@ import { FloatingTrailer } from "./Trailer";
 import { formatClock, remainingLabel, type TrailerRecord } from "./cinematic";
 import { clearRecommendationCache, defaultControls, getRecommendations, historySignature, loadControls, saveControls, type RecommendationControls, type RecommendationShelves } from "./recommendations";
 import { t } from "@movirune/i18n";
+import type { FranchisePayload, NightRequestPayload, NightsPayload } from "@movirune/api-client";
+import { applyAmbientPalette, clearAmbientPalette, getAmbientPalette } from "./ambient";
 import {
   applyClientFilters,
   buildDiscoverQueries,
@@ -104,6 +106,7 @@ const iconPaths: Record<string, string> = {
   Trash: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13",
   Info: "M12 8h.01M11 12h1v5h1M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
   More: "M5 12h.01M12 12h.01M19 12h.01",
+  Nights: "M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z",
 };
 function Icon({ name, size = 20 }: { name: string; size?: number }) {
   return (
@@ -129,6 +132,22 @@ function reasonLabel(locale: string, reason?: RecommendationReason | null): stri
   if (!reason.value && template.includes("{value}")) return template.replace(/\s*\{value\}/g, "").trim();
   return template;
 }
+function useAmbientBackdrop(url?: string) {
+  useEffect(() => {
+    if (!url) return;
+    const control = new AbortController();
+    let active = true;
+    void getAmbientPalette(url, control.signal).then((palette) => {
+      if (active && palette) applyAmbientPalette(url, palette);
+    });
+    return () => {
+      active = false;
+      control.abort();
+      clearAmbientPalette(url);
+    };
+  }, [url]);
+}
+
 function shelfTitle(locale: string, titleKey: string, fallback: string, reason?: RecommendationReason): string {
   if (titleKey === "home.shelf.becauseWatched" && reason?.value) return t(locale, titleKey) + " " + reason.value;
   const translated = t(locale, titleKey);
@@ -771,6 +790,7 @@ const MediaRow = React.memo(function MediaRow({ title, query, api, profile, onOp
 function Hero({ media, onDetails, onPlay, saved, onWatchlist }: {
   media?: MediaRecord; onDetails: () => void; onPlay: () => void; saved: boolean; onWatchlist: () => void;
 }) {
+  useAmbientBackdrop(media ? artwork(media.Poster || media.Backdrop, "poster") || undefined : undefined);
   if (!media) return <div className="mv-hero mv-hero-loading" aria-busy="true"><div className="mv-hero-skeleton"><span /><span /><span /></div></div>;
   const backdrop = artwork(media.Backdrop, "backdrop");
   return (
@@ -902,6 +922,8 @@ function HomeHero({ items, saved, locale, onDetails, onPlay, onToggleSaved, reas
     const preload = new Image();
     preload.src = url;
   }, [count, index, items]);
+  const ambientArtwork = count ? artwork(items[index].Poster || items[index].Backdrop, "poster") || undefined : undefined;
+  useAmbientBackdrop(ambientArtwork);
   if (!item) return <HomeHeroSkeleton />;
   const backdrop = artwork(item.Backdrop, "backdrop");
   const logo = artwork(item.Logo, "logo");
@@ -1061,7 +1083,7 @@ function HomeServerShelf({ api, profile, descriptor, language, locale, saved, on
   );
 }
 
-function ProfileHome({ api, profile, language, locale, saved, onOpen, onPlay, onToggleSaved, onFeedback, onResetFeedback, onSavePreferences, continueSection, fallback, onUnavailable }: {
+function ProfileHome({ api, profile, language, locale, saved, onOpen, onPlay, onToggleSaved, onFeedback, onResetFeedback, onSavePreferences, continueSection, fallback, onUnavailable, banner }: {
   api: Accounts; profile: string; language: string; locale: string; saved: string[];
   onOpen: (media: MediaRecord) => void; onPlay: (media: MediaRecord) => void; onToggleSaved: (id: string, media?: MediaRecord) => void;
   onFeedback: (id: string, signal: "like" | "dislike" | "not_interested" | "hide") => Promise<void>;
@@ -1069,6 +1091,7 @@ function ProfileHome({ api, profile, language, locale, saved, onOpen, onPlay, on
   onSavePreferences: (prefs: { preferredGenres: string[]; preferredLanguages: string[] }) => Promise<void>;
   continueSection: React.ReactNode;
   fallback: React.ReactNode;
+  banner?: React.ReactNode;
   onUnavailable?: () => void;
 }) {
   const [home, setHome] = useState<DiscoveryHome>();
@@ -1113,6 +1136,7 @@ function ProfileHome({ api, profile, language, locale, saved, onOpen, onPlay, on
         invalidateHomeCaches(api, profile);
         setHome(undefined); setRetry((value) => value + 1);
       }} />}
+      {banner}
       {continueSection}
       {home.shelves.filter((descriptor) => descriptor.id !== "continue-watching").map((descriptor) => (
         <HomeServerShelf key={descriptor.id + ":" + descriptor.titleKey} api={api} profile={profile} descriptor={descriptor} language={language} locale={locale} saved={saved} onOpen={onOpen} onPlay={onPlay} onToggleSaved={onToggleSaved} onFeedback={onFeedback} onResetFeedback={onResetFeedback} />
@@ -1152,18 +1176,24 @@ function EpisodeCard({ media, episode, progress, onWatch, onToggleWatched }: {
   );
 }
 
-function DetailsView({ api, profile, id, initial, history, saved, favorites, onToggleSaved, onToggleFavorite, onEpisodeProgress, onWatch, onClose, onBack, onPerson, onOpenRelated, onPlayTrailer, language = "en" }: {
+function DetailsView({ api, profile, id, initial, history, saved, favorites, onToggleSaved, onToggleFavorite, onEpisodeProgress, onWatch, onClose, onBack, onPerson, onOpenRelated, onPlayTrailer, language = "en", locale = "en" }: {
   api: Accounts; profile?: string; id: string; initial?: MediaRecord; history: Map<string, { position: number; duration: number; completed: boolean; series?: string }>;
   saved: string[]; onToggleSaved: (id: string, media?: MediaRecord) => void; favorites: string[]; onToggleFavorite: (id: string, media?: MediaRecord) => void; onEpisodeProgress?: (id: string, entry: LocalProgress | null) => void; onWatch?: (target: WatchTarget) => void; onClose: () => void; onBack?: () => void;
   onOpenRelated?: (id: string) => void; onPlayTrailer?: (trailer: TrailerRecord, trailers: TrailerRecord[], title: string) => void;
   onPerson?: (id: string, name?: string, profile?: string) => void;
   language?: string;
+  locale?: string;
 }) {
   const kind = mediaKind(id);
   const detailsQuery: Browse = { kind, feed: "details", id: mediaNumber(id), page: 1, language };
   const discover = (query: Browse, signal: AbortSignal) => profile ? api.discovery(profile, query, signal) : api.publicDiscovery(query, signal);
   const { data, loading, error } = useDiscovery(api, profile, detailsQuery);
   const media = data?.Items[0] ?? (loading ? initial : undefined);
+  useAmbientBackdrop(media ? artwork(media.Poster || media.Backdrop, "poster") || undefined : undefined);
+  const [franchise, setFranchise] = useState<FranchisePayload | null>(null);
+  const [franchiseLoading, setFranchiseLoading] = useState(false);
+  const [franchiseError, setFranchiseError] = useState("");
+  const [franchiseRetry, setFranchiseRetry] = useState(0);
   const [season, setSeason] = useState<number>();
   const [seasonItems, setSeasonItems] = useState<MediaRecord[]>([]);
   const [seasonLoading, setSeasonLoading] = useState(false);
@@ -1180,6 +1210,25 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
     setExpanded(false);
     setEpisodeView("shelf");
   }, [id]);
+  const collectionId = media?.Collection?.id;
+  useEffect(() => {
+    setFranchise(null);
+    setFranchiseError("");
+    if (!collectionId) { setFranchiseLoading(false); return; }
+    const control = new AbortController();
+    setFranchiseLoading(true);
+    const request = profile ? api.franchise(profile, collectionId, { language }, control.signal) : api.publicFranchise(collectionId, { language }, control.signal);
+    request.then((value) => {
+      if (control.signal.aborted) return;
+      setFranchise(value);
+      setFranchiseLoading(false);
+    }, (failure) => {
+      if (control.signal.aborted) return;
+      setFranchiseError(errorMessage(failure));
+      setFranchiseLoading(false);
+    });
+    return () => control.abort();
+  }, [api, profile, collectionId, language, franchiseRetry]);
   useEffect(() => {
     const seasons = media?.Seasons ?? [];
     if (!media || kind !== "tv" || !seasons.length || season !== undefined) return;
@@ -1385,6 +1434,37 @@ function DetailsView({ api, profile, id, initial, history, saved, favorites, onT
             {browseEpisodes.length > episodeLimit && <div className="mv-pagination"><button type="button" className="mv-btn" onClick={() => setEpisodeLimit((value) => value + 24)}>Show more episodes ({browseEpisodes.length - episodeLimit} remaining)</button></div>}
           </section>
         </>
+      ) : null}
+      {(media.Collection || franchise || franchiseLoading) ? (
+        <section className="mv-section mv-franchise-section" aria-label={t(locale, "details.franchise.title")}>
+          <div className="mv-section-head">
+            <div>
+              <h2>{media.Collection?.name || franchise?.name || t(locale, "details.franchise.title")} · {t(locale, "details.franchise.releaseOrder")}</h2>
+              <p className="mv-muted">{t(locale, "details.franchise.note")}</p>
+            </div>
+            {franchise && <span className="mv-muted">{t(locale, "details.franchise.parts", { count: franchise.parts.length })}</span>}
+          </div>
+          {franchiseLoading ? <div className="mv-franchise-loading"><span className="mv-spinner" aria-hidden="true" /> {t(locale, "details.franchise.loading")}</div> : franchiseError ? (
+            <div className="mv-inline-error" role="alert">{t(locale, "details.franchise.unavailable")} <button type="button" className="mv-btn compact" onClick={() => setFranchiseRetry((value) => value + 1)}>{t(locale, "details.franchise.retry")}</button></div>
+          ) : franchise && franchise.parts.length ? (
+            <div className="mv-franchise-list">
+              {franchise.parts.map((part, index) => {
+                const poster = artwork(part.Poster, "poster");
+                const current = part.id === id;
+                return (
+                  <button type="button" key={part.id} className={"mv-franchise-item" + (current ? " current" : "")} disabled={current} onClick={() => onOpenRelated?.(part.id)} aria-current={current ? "true" : undefined} aria-label={(current ? t(locale, "details.franchise.current") + ": " : "") + part.Name}>
+                    <span className="mv-franchise-index">{index + 1}</span>
+                    <span className="mv-franchise-poster">{poster ? <img loading="lazy" decoding="async" referrerPolicy="no-referrer" src={poster} alt="" /> : <span className="mv-art-fallback"><Icon name="Movies" size={18} /></span>}</span>
+                    <span className="mv-franchise-copy">
+                      <b>{part.Name}</b>
+                      <small>{[part.Date?.slice(0, 4), part.Rating != null ? "★ " + part.Rating.toFixed(1) : "", current ? t(locale, "details.franchise.current") : ""].filter(Boolean).join(" · ")}</small>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </section>
       ) : null}
       {media.Cast?.length ? (
         <section className="mv-section mv-cast-section">
@@ -1935,7 +2015,7 @@ function writeDefinitionCache(api: Accounts, key: string, data: { collections: D
   while (map.size > 8) map.delete(map.keys().next().value!);
 }
 
-function SmartDiscoverExplore({ api, profile, language, locale, filters, onFilters, moodId, collectionId, onMood, onCollection, saved, watchedIds, onOpen, onPlay, onToggleSaved, onFeedback, onResetFeedback, onOpenPerson, addonShelves }: {
+function SmartDiscoverExplore({ api, profile, language, locale, filters, onFilters, moodId, collectionId, onMood, onCollection, saved, watchedIds, onOpen, onPlay, onToggleSaved, onFeedback, onResetFeedback, onOpenPerson, addonShelves, onNights }: {
   api: Accounts; profile?: string; language: string; locale: string; filters: DiscoverViewFilters;
   onFilters: (filters: DiscoverViewFilters) => void; moodId?: string; collectionId?: string;
   onMood: (id?: string) => void; onCollection: (id?: string) => void;
@@ -1945,6 +2025,7 @@ function SmartDiscoverExplore({ api, profile, language, locale, filters, onFilte
   onResetFeedback?: () => void;
   onOpenPerson: (id: string, name: string, profile?: string) => void;
   addonShelves?: React.ReactNode;
+  onNights?: (mode: "surprise" | "tonight") => void;
 }) {
   const definitionKey = profile ? profile + "|" + locale : "";
   const cachedDefinitions = profile ? readDefinitionCache(api, definitionKey) : undefined;
@@ -1999,6 +2080,7 @@ function SmartDiscoverExplore({ api, profile, language, locale, filters, onFilte
           <div><h2>{t(locale, "discover.filters.title")}</h2><p className="mv-muted">{t(locale, "discover.exploreMoods.caption")}</p></div>
           <div className="mv-actions">
             {activeCount > 0 && <span className="mv-filter-count">{t(locale, "discover.filters.active", { count: activeCount })}</span>}
+            {onNights && <button type="button" className="mv-btn primary compact" onClick={() => onNights("surprise")}><Icon name="Nights" size={15} /> {t(locale, "nights.surprise")}</button>}
             <button type="button" className="mv-btn compact" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((value) => !value)}>{filtersOpen ? t(locale, "discover.filters.less") : t(locale, "discover.filters.more")}</button>
             {(activeCount > 0 || activeDefinition) && <button type="button" className="mv-btn compact ghost" onClick={resetFilters}>{t(locale, "discover.filters.reset")}</button>}
           </div>
@@ -2051,7 +2133,7 @@ function SmartDiscoverExplore({ api, profile, language, locale, filters, onFilte
   );
 }
 
-function DiscoverView({ api, profile, saved, watchedIds, language, locale, filters, onFilters, moodId, collectionId, onMood, onCollection, onOpen, onToggleSaved, onPlay, onFeedback, onResetFeedback, onOpenPerson, onViewAll, addonShelves }: {
+function DiscoverView({ api, profile, saved, watchedIds, language, locale, filters, onFilters, moodId, collectionId, onMood, onCollection, onOpen, onToggleSaved, onPlay, onFeedback, onResetFeedback, onOpenPerson, onViewAll, addonShelves, onNights }: {
   api: Accounts; profile?: string; saved: string[];
   watchedIds: ReadonlySet<string>;
   language: string; locale: string;
@@ -2064,6 +2146,7 @@ function DiscoverView({ api, profile, saved, watchedIds, language, locale, filte
   onOpenPerson: (id: string, name: string, profile?: string) => void;
   onViewAll: (title: string, query: Browse) => void;
   addonShelves?: React.ReactNode;
+  onNights?: (mode: "surprise" | "tonight") => void;
 }) {
   const { tab } = filters;
   const setTab = (next: DiscoverTab) => onFilters({ ...filters, tab: next });
@@ -2074,7 +2157,7 @@ function DiscoverView({ api, profile, saved, watchedIds, language, locale, filte
       <div className="mv-page-head"><div><h1>{t(locale, "discover.title")}</h1><p>{t(locale, "discover.subtitle")}</p></div></div>
       <div className="mv-tabs mv-discover-tabs" aria-label={t(locale, "discover.title")}>{(["for-you", "movies", "series", "anime", "upcoming"] as const).map((item) => <button type="button" aria-pressed={tab === item} key={item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item === "for-you" ? t(locale, "discover.filters.all") : item === "movies" ? t(locale, "discover.filters.movies") : item === "series" ? t(locale, "discover.filters.series") : item === "anime" ? t(locale, "discover.filters.anime") : t(locale, "discover.sections.upcoming")}</button>)}</div>
       {tab === "for-you" ? (
-        <SmartDiscoverExplore api={api} profile={profile} language={language} locale={locale} filters={filters} onFilters={onFilters} moodId={moodId} collectionId={collectionId} onMood={onMood} onCollection={onCollection} saved={saved} watchedIds={watchedIds} onOpen={onOpen} onPlay={onPlay} onToggleSaved={onToggleSaved ?? (() => undefined)} onFeedback={onFeedback} onResetFeedback={onResetFeedback} onOpenPerson={onOpenPerson} addonShelves={addonShelves} />
+        <SmartDiscoverExplore api={api} profile={profile} language={language} locale={locale} filters={filters} onFilters={onFilters} moodId={moodId} collectionId={collectionId} onMood={onMood} onCollection={onCollection} saved={saved} watchedIds={watchedIds} onOpen={onOpen} onPlay={onPlay} onToggleSaved={onToggleSaved ?? (() => undefined)} onFeedback={onFeedback} onResetFeedback={onResetFeedback} onOpenPerson={onOpenPerson} addonShelves={addonShelves} onNights={onNights} />
       ) : (
         <>
           {tab === "movies" && <>{row(t(locale, "discover.sections.trendingMovies"), { kind: "movie", feed: "trending", page: 1 })}{row(t(locale, "discover.filters.mostPopular"), { kind: "movie", feed: "popular", page: 1 })}{row(t(locale, "discover.filters.highestRated"), { kind: "movie", feed: "filter", sort: "vote_average.desc", voteMin: 200, page: 1 })}{row(t(locale, "discover.sections.newReleases"), { kind: "movie", feed: "recent", page: 1 })}{row(t(locale, "discover.sections.upcoming"), { kind: "movie", feed: "upcoming", page: 1 })}</>}
@@ -2085,6 +2168,141 @@ function DiscoverView({ api, profile, saved, watchedIds, language, locale, filte
         </>
       )}
     </div>
+  );
+}
+
+function NightsDialog({ api, profile, language, locale, saved, initialMode, onClose, onOpenMedia, onPlay, onToggleSaved }: {
+  api: Accounts; profile: string; language: string; locale: string; saved: string[];
+  initialMode: "surprise" | "tonight";
+  onClose: () => void;
+  onOpenMedia: (media: MediaRecord) => void;
+  onPlay: (media: MediaRecord) => void;
+  onToggleSaved: (id: string, media?: MediaRecord) => void;
+}) {
+  const [mood, setMood] = useState("");
+  const [genre, setGenre] = useState(0);
+  const [originalLanguage, setOriginalLanguage] = useState("");
+  const [maxRuntime, setMaxRuntime] = useState("");
+  const [context, setContext] = useState<"alone" | "together" | "family">("alone");
+  const [mode, setMode] = useState<"surprise" | "tonight">(initialMode);
+  const [result, setResult] = useState<NightsPayload | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [showAlternatives, setShowAlternatives] = useState(false);
+  const controllerRef = useRef<AbortController | null>(null);
+  const shownRef = useRef<Set<string>>(new Set());
+  const lastAllowRelaxRef = useRef(false);
+  const lastRequestRef = useRef<{ mode: "surprise" | "tonight"; allowRelaxTime: boolean }>({ mode: initialMode, allowRelaxTime: false });
+  useEffect(() => () => controllerRef.current?.abort(), []);
+  useEffect(() => {
+    shownRef.current = new Set();
+    lastAllowRelaxRef.current = false;
+    setResult(null);
+    setError("");
+  }, [mood, genre, originalLanguage, maxRuntime, context]);
+  const request = useCallback(async (options: { mode?: "surprise" | "tonight"; allowRelaxTime?: boolean } = {}) => {
+    controllerRef.current?.abort();
+    const control = new AbortController();
+    controllerRef.current = control;
+    const targetMode = options.mode ?? mode;
+    setMode(targetMode);
+    lastRequestRef.current = { mode: targetMode, allowRelaxTime: Boolean(options.allowRelaxTime) };
+    lastAllowRelaxRef.current = Boolean(options.allowRelaxTime);
+    setLoading(true); setError("");
+    const runtimeValue = Number(maxRuntime);
+    const body: NightRequestPayload = {
+      context,
+      limit: 5,
+      ...(mood ? { mood } : {}),
+      ...(genre ? { genre } : {}),
+      ...(originalLanguage ? { originalLanguage } : {}),
+      ...(Number.isFinite(runtimeValue) && runtimeValue > 0 ? { maxRuntime: Math.max(30, Math.min(600, Math.round(runtimeValue))) } : {}),
+      ...(shownRef.current.size ? { exclude: Array.from(shownRef.current).slice(-20) } : {}),
+      ...(options.allowRelaxTime ? { allowRelaxTime: true } : {}),
+    };
+    try {
+      const response = await api.nights(profile, body, { language, locale }, control.signal);
+      if (control.signal.aborted) return;
+      setResult(response);
+      if (response.suggestions.length) {
+        const next = new Set(shownRef.current);
+        for (const item of response.suggestions) next.add(item.id);
+        shownRef.current = next;
+      }
+      setShowAlternatives(false);
+    } catch (failure) {
+      if (!control.signal.aborted) setError(errorMessage(failure));
+    } finally {
+      if (!control.signal.aborted) setLoading(false);
+    }
+  }, [api, profile, language, locale, mood, genre, originalLanguage, maxRuntime, context, mode]);
+  const main = result?.suggestions[0];
+  const alternatives = result?.suggestions.slice(1) ?? [];
+  const pickCard = (media: MediaRecord, prominent = false) => {
+    const reason = result?.reasons?.[media.id];
+    const poster = artwork(media.Poster, "poster");
+    const isSaved = saved.includes(media.id);
+    return (
+      <article className={"mv-night-pick" + (prominent ? " prominent" : "")} key={media.id}>
+        <div className="mv-night-pick-art">{poster ? <img loading="lazy" decoding="async" referrerPolicy="no-referrer" src={poster} alt="" /> : <span className="mv-art-fallback"><Icon name="Movies" size={24} /></span>}</div>
+        <div className="mv-night-pick-copy">
+          <h3>{media.Name}</h3>
+          <div className="mv-meta">
+            {media.Date && <span>{media.Date.slice(0, 4)}</span>}
+            <span>{media.Runtime > 0 ? media.Runtime + " min" : t(locale, "nights.runtimeUnknown")}</span>
+            {media.Rating != null && <span className="mv-rating">★ {media.Rating.toFixed(1)}</span>}
+            {(media.Genres ?? []).slice(0, 3).map((item) => <span key={item}>{item}</span>)}
+          </div>
+          {reason && <p className="mv-night-reason"><span>{t(locale, "nights.reasonLabel")}:</span> {reasonLabel(locale, reason)}</p>}
+          <div className="mv-actions">
+            <button type="button" className="mv-btn primary" onClick={() => onPlay(media)}><Icon name="Play" size={16} /> {t(locale, "nights.watchNow")}</button>
+            <button type="button" className="mv-btn" onClick={() => onOpenMedia(media)}>{t(locale, "nights.details")}</button>
+            <button type="button" className={"mv-btn" + (isSaved ? " active" : "")} aria-pressed={isSaved} onClick={() => onToggleSaved(media.id, media)}><Icon name={isSaved ? "Check" : "Plus"} size={16} /> {isSaved ? t(locale, "nights.saved") : t(locale, "nights.save")}</button>
+          </div>
+        </div>
+      </article>
+    );
+  };
+  return (
+    <Modal title={t(locale, "nights.title")} onClose={onClose} wide>
+      <div className="mv-nights-dialog">
+        <p className="mv-muted">{t(locale, "nights.subtitle")}</p>
+        <div className="mv-nights-controls">
+          <label className="mv-field">{t(locale, "nights.mood")}<select value={mood} onChange={(event) => setMood(event.currentTarget.value)}><option value="">{t(locale, "nights.anyMood")}</option>{fallbackMoods.map((item) => <option key={item.id} value={item.id}>{t(locale, item.titleKey) === item.titleKey ? item.title : t(locale, item.titleKey)}</option>)}</select></label>
+          <label className="mv-field">{t(locale, "nights.genre")}<select value={genre} onChange={(event) => setGenre(Number(event.currentTarget.value))}><option value={0}>{t(locale, "nights.anyGenre")}</option>{genreOptions.map((item) => <option key={item.id} value={item.id}>{t(locale, item.labelKey) === item.labelKey ? item.label : t(locale, item.labelKey)}</option>)}</select></label>
+          <label className="mv-field">{t(locale, "nights.language")}<select value={originalLanguage} onChange={(event) => setOriginalLanguage(event.currentTarget.value)}><option value="">{t(locale, "nights.anyLanguage")}</option>{languageOptions.map((item) => <option key={item.code} value={item.code}>{t(locale, item.labelKey) === item.labelKey ? item.label : t(locale, item.labelKey)}</option>)}</select></label>
+          <label className="mv-field">{t(locale, "nights.time")}<input type="number" inputMode="numeric" min={0} max={600} step={5} value={maxRuntime} placeholder={t(locale, "nights.anyTime")} onChange={(event) => setMaxRuntime(event.currentTarget.value)} /></label>
+        </div>
+        <div className="mv-night-context" role="group" aria-label={t(locale, "nights.context")}>
+          <span>{t(locale, "nights.context")}</span>
+          {(["alone", "together", "family"] as const).map((value) => <button type="button" key={value} className={"mv-chip" + (context === value ? " active" : "")} aria-pressed={context === value} onClick={() => setContext(value)}>{t(locale, value === "alone" ? "nights.alone" : value === "together" ? "nights.together" : "nights.family")}</button>)}
+        </div>
+        <p className="mv-muted mv-night-context-note">{t(locale, "nights.context.note")}</p>
+        <div className="mv-actions mv-night-actions">
+          <button type="button" className="mv-btn primary" disabled={loading} onClick={() => void request({ mode: "surprise" })}><Icon name="Nights" size={17} /> {t(locale, "nights.surprise")}</button>
+          <button type="button" className="mv-btn" disabled={loading} onClick={() => void request({ mode: "tonight" })}>{t(locale, "nights.find")}</button>
+          {result && <button type="button" className="mv-btn ghost" disabled={loading} onClick={() => void request({ allowRelaxTime: lastAllowRelaxRef.current })}>{t(locale, "nights.reroll")}</button>}
+        </div>
+        {result?.relaxed && <div className="mv-night-notice" role="status">{t(locale, "nights.relaxed")}</div>}
+        {loading && <div className="mv-night-loading" role="status"><span className="mv-spinner" aria-hidden="true" /> {t(locale, "nights.loading")}</div>}
+        {error && !loading && <div className="mv-inline-error" role="alert">{t(locale, "nights.error")} <button type="button" className="mv-btn compact" onClick={() => void request(lastRequestRef.current)}>{t(locale, "nights.retry")}</button></div>}
+        {!loading && result && !result.suggestions.length && (
+          <div className="mv-night-empty">
+            <p>{t(locale, "nights.empty")}</p>
+            {Number(maxRuntime) > 0 && context !== "family" && <button type="button" className="mv-btn primary" onClick={() => void request({ allowRelaxTime: true })}>{t(locale, "nights.relaxTime")}</button>}
+          </div>
+        )}
+        {!loading && result && result.suggestions.length > 0 && (
+          mode === "surprise" ? (
+            <>
+              {main && pickCard(main, true)}
+              {alternatives.length > 0 && <div className="mv-actions center"><button type="button" className="mv-btn compact" onClick={() => setShowAlternatives((value) => !value)}>{showAlternatives ? t(locale, "nights.hideAlternatives") : t(locale, "nights.alternatives") + " (" + alternatives.length + ")"}</button></div>}
+              {showAlternatives && <div className="mv-night-grid">{alternatives.map((media) => pickCard(media))}</div>}
+            </>
+          ) : <div className="mv-night-grid">{result.suggestions.map((media) => pickCard(media))}</div>
+        )}
+      </div>
+    </Modal>
   );
 }
 
@@ -3413,6 +3631,8 @@ export default function AppV3() {
   const [toast, setToast] = useState("");
   const [page, setPage] = useState<Page>("Home");
   const [homeUnavailable, setHomeUnavailable] = useState(false);
+  const [nightsOpen, setNightsOpen] = useState(false);
+  const [nightsMode, setNightsMode] = useState<"surprise" | "tonight">("surprise");
   const [discoverState, setDiscoverState] = useState<{ scope: string; filters: DiscoverViewFilters; moodId?: string; collectionId?: string }>();
   const [catalogueView, setCatalogueView] = useState<{ title: string; query: Browse }>();
   const [detailId, setDetailId] = useState<string>();
@@ -4490,11 +4710,20 @@ export default function AppV3() {
         ) : personId && discoveryApi ? (
           <PersonDetailsPage api={discoveryApi} profile={profileId} personId={personId} initial={personInitial} onBack={goBack} onOpenMedia={(id) => { pushView(); setPersonId(undefined); setPersonInitial(undefined); setDetailSummary(undefined); setDetailId(id); }} />
         ) : detailId && discoveryApi ? (
-          <DetailsView key={detailId} api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={toggleSaved} onToggleFavorite={toggleFavorite} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onWatch={setWatchTarget} onClose={goBack} language={preferredLanguage} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
+          <DetailsView key={detailId} api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={toggleSaved} onToggleFavorite={toggleFavorite} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onWatch={setWatchTarget} onClose={goBack} language={preferredLanguage} locale={interfaceLanguage} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
         ) : catalogueView && discoveryApi ? (
           <CatalogueView key={mainViewKey} api={discoveryApi} profile={profileId} title={catalogueView.title} query={catalogueView.query} saved={saved} onOpen={openDetails} onToggleSaved={toggleSaved} onBack={goBack} />
         ) : page === "Home" ? (() => {
           const continueSection = <ContinueWatching store={store} guest={guest} api={discoveryApi} profile={profileId} mediaCache={mediaCache} language={preferredLanguage} onCache={rememberMedia} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onRemove={(id) => handleProgress(id, null)} />;
+          const nightsBanner = profileId && discoveryApi ? (
+            <section className="mv-nights-banner" aria-label={t(interfaceLanguage, "nights.title")}>
+              <div className="mv-nights-banner-copy"><span className="mv-eyebrow">{t(interfaceLanguage, "nights.entry.title")}</span><h2>{t(interfaceLanguage, "nights.surprise")}</h2><p>{t(interfaceLanguage, "nights.entry.description")}</p></div>
+              <div className="mv-actions">
+                <button type="button" className="mv-btn primary" onClick={() => { setNightsMode("surprise"); setNightsOpen(true); }}><Icon name="Nights" size={17} /> {t(interfaceLanguage, "nights.surprise")}</button>
+                <button type="button" className="mv-btn" onClick={() => { setNightsMode("tonight"); setNightsOpen(true); }}>{t(interfaceLanguage, "nights.find")}</button>
+              </div>
+            </section>
+          ) : null;
           const legacyHome = (
             <>
               {!profileId && <div className="mv-inline-signin"><span>Browsing live metadata as a guest. Sign in to sync watchlists, profiles and progress across devices.</span><button className="mv-btn" onClick={() => { setStage("auth"); setGuestMode(false); }}>Sign in</button></div>}
@@ -4503,6 +4732,7 @@ export default function AppV3() {
                 return <Hero media={hero} saved={hero ? saved.includes(hero.id) : false} onDetails={() => hero && openDetails(hero)} onPlay={() => hero && playMedia(hero)} onWatchlist={() => hero && void toggleSaved(hero.id, hero)} />;
               })()}
               {trending.error && !recShelves.shelves.length && <div className="mv-inline-error">{trending.error}</div>}
+              {nightsBanner}
               {continueSection}
               {recControls.enabled && recLoading && !recShelves.shelves.length && <section className="mv-row"><div className="mv-shelf-head standalone"><h2>{t(interfaceLanguage, "home.shelf.recommended")}</h2><p className="mv-muted mv-shelf-reason">Personalizing this profile…</p></div><SkeletonCards count={6} shelf /></section>}
               {recControls.enabled && recError && !recShelves.shelves.length && <div className="mv-inline-error">{recError}</div>}
@@ -4516,11 +4746,11 @@ export default function AppV3() {
             </>
           );
           if (profileId && discoveryApi) {
-            return <ProfileHome api={discoveryApi} profile={profileId} language={preferredLanguage} locale={interfaceLanguage} saved={saved} onOpen={openDetails} onPlay={playMedia} onToggleSaved={toggleSaved} onFeedback={sendFeedback} onResetFeedback={resetRecommendations} onSavePreferences={async (prefs) => { await updatePrefs(prefs); }} continueSection={continueSection} fallback={legacyHome} onUnavailable={() => setHomeUnavailable(true)} />;
+            return <ProfileHome api={discoveryApi} profile={profileId} language={preferredLanguage} locale={interfaceLanguage} saved={saved} onOpen={openDetails} onPlay={playMedia} onToggleSaved={toggleSaved} onFeedback={sendFeedback} onResetFeedback={resetRecommendations} onSavePreferences={async (prefs) => { await updatePrefs(prefs); }} continueSection={continueSection} fallback={legacyHome} onUnavailable={() => setHomeUnavailable(true)} banner={nightsBanner} />;
           }
           return legacyHome;
         })() : page === "Discover" ? (
-          !discoveryApi ? <AuthRequired title="Discover films and series" description="Connect to the Movirune service to browse live metadata." onSignIn={() => setStage("auth")} /> : <DiscoverView filters={discoverFilters} onFilters={changeDiscoverFilters} moodId={discoverMoodId} collectionId={discoverCollectionId} onMood={setDiscoverMood} onCollection={setDiscoverCollection} api={discoveryApi} profile={profileId} saved={saved} watchedIds={watchedParentIds} language={preferredLanguage} locale={interfaceLanguage} onOpen={openDetails} onToggleSaved={toggleSaved} onPlay={playMedia} onFeedback={sendFeedback} onResetFeedback={resetRecommendations} onOpenPerson={(id, name, avatar) => { pushView(); setPersonInitial({ name: name ?? "Person", profile: avatar }); setPersonId(id); }} onViewAll={openCatalogue} addonShelves={addonCatalogShelves.map(({ addon, catalog }) => <AddonCatalogShelf key={addon.manifest.id + ":" + catalog.type + ":" + catalog.id} addon={addon} catalog={catalog} account={session?.account} onOpen={openAddonMeta} onViewAll={openAddonCatalogue} />)} />
+          !discoveryApi ? <AuthRequired title="Discover films and series" description="Connect to the Movirune service to browse live metadata." onSignIn={() => setStage("auth")} /> : <DiscoverView filters={discoverFilters} onFilters={changeDiscoverFilters} moodId={discoverMoodId} collectionId={discoverCollectionId} onMood={setDiscoverMood} onCollection={setDiscoverCollection} api={discoveryApi} profile={profileId} saved={saved} watchedIds={watchedParentIds} language={preferredLanguage} locale={interfaceLanguage} onOpen={openDetails} onToggleSaved={toggleSaved} onPlay={playMedia} onFeedback={sendFeedback} onResetFeedback={resetRecommendations} onOpenPerson={(id, name, avatar) => { pushView(); setPersonInitial({ name: name ?? "Person", profile: avatar }); setPersonId(id); }} onViewAll={openCatalogue} onNights={(mode) => { setNightsMode(mode); setNightsOpen(true); }} addonShelves={addonCatalogShelves.map(({ addon, catalog }) => <AddonCatalogShelf key={addon.manifest.id + ":" + catalog.type + ":" + catalog.id} addon={addon} catalog={catalog} account={session?.account} onOpen={openAddonMeta} onViewAll={openAddonCatalogue} />)} />
         ) : page === "Search" ? (
           <div className={"mv-search-page" + (search.trim() ? " has-query" : "") + (documentHidden ? " is-paused" : "")}>
             {!discoveryApi && <div className="mv-search-inner"><AuthRequired title="Search movies and series" description="Connect to the Movirune service to search live metadata." onSignIn={() => setStage("auth")} /></div>}
@@ -4782,6 +5012,13 @@ export default function AppV3() {
             {parentalError && <div className="mv-inline-error" role="alert">{parentalError}</div>}
           </form>
         </Modal>
+      )}
+      {nightsOpen && profileId && discoveryApi && (
+        <NightsDialog api={discoveryApi} profile={profileId} language={preferredLanguage} locale={interfaceLanguage} saved={saved} initialMode={nightsMode}
+          onClose={() => setNightsOpen(false)}
+          onOpenMedia={(media) => { setNightsOpen(false); openDetails(media); }}
+          onPlay={(media) => { setNightsOpen(false); playMedia(media); }}
+          onToggleSaved={toggleSaved} />
       )}
       {trailerPlayback && <FloatingTrailer trailer={trailerPlayback.current} trailers={trailerPlayback.list} title={trailerPlayback.title} onSelect={(t) => setTrailerPlayback((current) => current ? { ...current, current: t } : current)} onClose={() => setTrailerPlayback(undefined)} />}
     </div>
