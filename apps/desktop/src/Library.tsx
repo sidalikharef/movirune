@@ -51,6 +51,7 @@ type Playback = {
   audio_rate?: number | null;
   audio_layout?: string | null;
   tracks?: Track[];
+  chapters?: Array<{ title: string; time: number }>;
   audio_devices?: Array<{ name: string; description: string }>;
   subtitle_delay: number | null;
   audio_delay: number | null;
@@ -183,6 +184,7 @@ const icons = {
   info: "M12 8h.01M11 12h1v5h1M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
   back10: "M4 10a8 8 0 1 1 1 5M4 5v5h5",
   forward10: "M20 10a8 8 0 1 0-1 5M20 5v5h-5",
+  chapters: "M4 6h16M4 12h16M4 18h16M8 4v4M16 4v4M12 16v4",
 };
 
 function Icon({ path }: { path: string }) {
@@ -274,9 +276,10 @@ export function Library({
   const [seeking, seek] = useState<number>();
   const [subtitleError, subtitleMessage] = useState("");
   const [p2pStatus, setP2pStatus] = useState<P2pStatus>();
-  const [menu, setMenu] = useState<"audio" | "subtitles" | "settings" | "episodes" | null>(null);
+  const [menu, setMenu] = useState<"audio" | "subtitles" | "settings" | "episodes" | "chapters" | null>(null);
   const [episodeSeason, setEpisodeSeason] = useState<number | undefined>(undefined);
   const [nextUpDismissed, setNextUpDismissed] = useState(false);
+  const [autoNext, setAutoNext] = useState<{ seconds: number; next: () => void } | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const settingsKey = "movirune:player:" + (profile || "guest");
   const [settings, setSettings] = useState<{
@@ -308,6 +311,39 @@ export function Library({
     () => localStorage.getItem("movirune:external") === "yes",
   );
   const [current, setCurrent] = useState<string | undefined>(stream?.id);
+  type TrackOverride = { audio?: number; subtitle?: number };
+  const overrideKey = "movirune:player:overrides:" + (profile || "guest");
+  function readOverrides(): Record<string, TrackOverride> {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(overrideKey) || "{}");
+      return parsed && typeof parsed === "object" ? parsed as Record<string, TrackOverride> : {};
+    } catch { return {}; }
+  }
+  function saveOverride(id: string | undefined, patch: TrackOverride) {
+    if (!id) return;
+    try {
+      const all = readOverrides();
+      all[id] = { ...(all[id] ?? {}), ...patch };
+      const keys = Object.keys(all);
+      const bounded: Record<string, TrackOverride> = {};
+      for (const key of keys.slice(-120)) bounded[key] = all[key];
+      localStorage.setItem(overrideKey, JSON.stringify(bounded));
+    } catch { /* optional storage */ }
+  }
+  useEffect(() => { setAutoNext(null); }, [stream?.id]);
+  useEffect(() => {
+    if (!autoNext) return;
+    const timer = window.setTimeout(() => {
+      if (autoNext.seconds <= 1) {
+        const next = autoNext.next;
+        setAutoNext(null);
+        next();
+      } else {
+        setAutoNext({ ...autoNext, seconds: autoNext.seconds - 1 });
+      }
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [autoNext]);
   const stateRef = useRef<Playback | null>(null);
   const visibilityRef = useRef(visibility);
   const timerRef = useRef<number>();
@@ -481,9 +517,16 @@ export function Library({
     if (stream?.nextEpisode && autoplay && !autoAdvanced.current) {
       autoAdvanced.current = true;
       const advance = stream.nextEpisode;
-      stream.close();
-      resetPlayback();
-      window.setTimeout(() => advance(), 0);
+      const close = stream.close;
+      setNextUpDismissed(true);
+      setAutoNext({
+        seconds: 8,
+        next: () => {
+          close();
+          resetPlayback();
+          window.setTimeout(() => advance(), 0);
+        },
+      });
     } else {
       resetPlayback();
       stream?.close();
@@ -571,6 +614,8 @@ export function Library({
     setP2pStatus(undefined);
     setMenu(null);
     setInfoOpen(false);
+    setAutoNext(null);
+    setNextUpDismissed(false);
   }
   function applySnapshot(next: Playback, seq: number, fromSeek = false) {
     if (seq < appliedSeq.current) return false;
@@ -1645,13 +1690,24 @@ export function Library({
     if (!state || !videoReady || preferencesApplied.current || !state.tracks?.length) return;
     preferencesApplied.current = true;
     const audio = state.tracks.filter((track) => track.kind === "audio");
-    if (preferredAudio && !audio.some((track) => track.selected)) {
+    const subtitles = state.tracks.filter((track) => track.kind === "sub");
+    const override = readOverrides()[stream?.id ?? current ?? ""];
+    if (override?.audio !== undefined) {
+      const match = audio.find((track) => track.id === override.audio);
+      if (match && !match.selected) void command({ audioTrack: match.id });
+    } else if (preferredAudio && !audio.some((track) => track.selected)) {
       const key = preferredAudio.toLowerCase();
       const match = audio.find((track) => track.language.toLowerCase() === key || track.language.toLowerCase().split("-")[0] === key);
       if (match) void command({ audioTrack: match.id });
     }
-    const subtitles = state.tracks.filter((track) => track.kind === "sub");
-    if (preferredSubtitles) {
+    if (override?.subtitle !== undefined) {
+      if (override.subtitle === 0) {
+        if (subtitles.some((track) => track.selected)) void command({ subtitleTrack: 0 });
+      } else {
+        const match = subtitles.find((track) => track.id === override.subtitle);
+        if (match && !match.selected) void command({ subtitleTrack: match.id });
+      }
+    } else if (preferredSubtitles) {
       const key = preferredSubtitles.toLowerCase();
       if (key === "off" || key === "none") { if (subtitles.some((track) => track.selected)) void command({ subtitleTrack: 0 }); }
       else if (!subtitles.some((track) => track.selected)) {
@@ -2103,6 +2159,11 @@ export function Library({
                       <Icon path={icons.next} />
                     </button>
                   ) : null}
+                  {(state.chapters?.length ?? 0) > 0 ? (
+                    <button type="button" className={"player-icon" + (menu === "chapters" ? " active" : "")} aria-label="Chapters" aria-haspopup="dialog" aria-expanded={menu === "chapters"} title="Chapters" onClick={() => setMenu(menu === "chapters" ? null : "chapters")}>
+                      <Icon path={icons.chapters} />
+                    </button>
+                  ) : null}
                   <button type="button" className="player-icon" aria-label="Change source" title="Change source" onClick={() => { const sample = lastNativeSnapshot.current ?? stateRef.current; if (sample) saveProgress({ ...sample, position: lastKnownPosition.current ?? sample.position }, current, true); leaveTo(stream?.changeSource, false); }}>
                     <Icon path={icons.source} />
                   </button>
@@ -2135,12 +2196,42 @@ export function Library({
               </aside>
             );
           })()}
+          {autoNext ? (
+            <aside className="player-autonext" role="status" aria-live="polite">
+              <span>Up next</span>
+              <b>Starting next episode in {autoNext.seconds}s</b>
+              <small>Playback advances automatically. Cancel to stay on this title.</small>
+              <div className="player-nextup-actions">
+                <button type="button" className="mv-btn primary compact" onClick={() => { const pending = autoNext; setAutoNext(null); pending.next(); }}>Play next now</button>
+                <button type="button" className="mv-btn compact" onClick={() => { setAutoNext(null); stream?.close(); resetPlayback(); say("Playback ended."); }}>Cancel</button>
+              </div>
+            </aside>
+          ) : null}
+          {menu === "chapters" ? (
+            <div className="player-popover" role="dialog" aria-label="Chapters" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setMenu(null); } }}>
+              <div className="player-popover-head"><strong>Chapters</strong><button type="button" className="player-popover-close" aria-label="Close chapters panel" onClick={() => setMenu(null)}><Icon path={icons.stop}/></button></div>
+              <div className="player-popover-scroll">
+                {(state.chapters ?? []).map((chapter, index) => {
+                  const chapters = state.chapters ?? [];
+                  const next = chapters[index + 1]?.time;
+                  const currentPosition = displayPosition ?? 0;
+                  const active = currentPosition >= chapter.time && (next === undefined || currentPosition < next);
+                  return (
+                    <button type="button" key={index + ":" + chapter.time} className={"player-option" + (active ? " selected" : "")} aria-pressed={active} onClick={() => { setMenu(null); requestSeek(chapter.time); }}>
+                      <span className="player-option-copy"><b>{chapter.title || "Chapter " + (index + 1)}</b><small>{formatClock(chapter.time)}</small></span>
+                      {active ? <span className="player-option-check">✓</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
           {menu === "audio" ? (
             <div className="player-popover" role="dialog" aria-label="Audio tracks" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setMenu(null); } }}>
               <div className="player-popover-head"><strong>Audio</strong><button type="button" className="player-popover-close" aria-label="Close audio panel" onClick={() => setMenu(null)}><Icon path={icons.stop}/></button></div>
               <div className="player-popover-scroll">
                 {(state.tracks ?? []).filter((track) => track.kind === "audio").map((track) => (
-                  <button type="button" key={track.id} className={"player-option" + (track.selected ? " selected" : "")} aria-pressed={track.selected} onClick={() => void command({ audioTrack: track.id })}>
+                  <button type="button" key={track.id} className={"player-option" + (track.selected ? " selected" : "")} aria-pressed={track.selected} onClick={() => { saveOverride(stream?.id ?? current, { audio: track.id }); void command({ audioTrack: track.id }); }}>
                     <span className="player-option-copy"><b>{[track.language || "Unknown language", track.title].filter(Boolean).join(" · ")}</b><small>{[stream?.originalLanguage && track.language.toLowerCase().startsWith(stream.originalLanguage.toLowerCase().slice(0, 2)) ? "Original language" : "", track.codec, track.layout || (track.channels ? track.channels + " channels" : ""), track.default ? "Default" : ""].filter(Boolean).join(" · ") || "Audio track " + track.id}</small></span>
                     {track.selected ? <span className="player-option-check">✓</span> : null}
                   </button>
@@ -2170,9 +2261,9 @@ export function Library({
             <div className="player-popover" role="dialog" aria-label="Subtitles" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setMenu(null); } }}>
               <div className="player-popover-head"><strong>Subtitles</strong><button type="button" className="player-popover-close" aria-label="Close subtitles panel" onClick={() => setMenu(null)}><Icon path={icons.stop}/></button></div>
               <div className="player-popover-scroll">
-                <button type="button" className={"player-option" + (!(state.tracks ?? []).some((track) => track.kind === "sub" && track.selected) ? " selected" : "")} aria-pressed={!(state.tracks ?? []).some((track) => track.kind === "sub" && track.selected)} onClick={() => void command({ subtitleTrack: 0 })}><span className="player-option-copy"><b>Off</b><small>Hide all subtitles</small></span>{!(state.tracks ?? []).some((track) => track.kind === "sub" && track.selected) ? <span className="player-option-check">✓</span> : null}</button>
+                <button type="button" className={"player-option" + (!(state.tracks ?? []).some((track) => track.kind === "sub" && track.selected) ? " selected" : "")} aria-pressed={!(state.tracks ?? []).some((track) => track.kind === "sub" && track.selected)} onClick={() => { saveOverride(stream?.id ?? current, { subtitle: 0 }); void command({ subtitleTrack: 0 }); }}><span className="player-option-copy"><b>Off</b><small>Hide all subtitles</small></span>{!(state.tracks ?? []).some((track) => track.kind === "sub" && track.selected) ? <span className="player-option-check">✓</span> : null}</button>
                 {(state.tracks ?? []).filter((track) => track.kind === "sub").map((track) => (
-                  <button type="button" key={track.id} className={"player-option" + (track.selected ? " selected" : "")} aria-pressed={track.selected} onClick={() => void command({ subtitleTrack: track.id })}>
+                  <button type="button" key={track.id} className={"player-option" + (track.selected ? " selected" : "")} aria-pressed={track.selected} onClick={() => { saveOverride(stream?.id ?? current, { subtitle: track.id }); void command({ subtitleTrack: track.id }); }}>
                     <span className="player-option-copy"><b>{[track.language || "Unknown language", track.title].filter(Boolean).join(" · ")}</b><small>{[track.external ? "External" : "Embedded", track.forced ? "Forced" : "", /sdh|cc/i.test(track.title) ? "SDH/CC" : "", track.codec, track.default ? "Default" : ""].filter(Boolean).join(" · ") || "Subtitle track " + track.id}</small></span>
                     {track.selected ? <span className="player-option-check">✓</span> : null}
                   </button>

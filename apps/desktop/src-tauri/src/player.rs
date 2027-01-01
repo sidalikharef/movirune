@@ -319,6 +319,12 @@ pub struct Track {
 }
 
 #[derive(Clone, Serialize)]
+pub struct Chapter {
+    pub title: String,
+    pub time: f64,
+}
+
+#[derive(Clone, Serialize)]
 pub struct AudioDevice {
     pub name: String,
     pub description: String,
@@ -339,6 +345,7 @@ pub struct Snapshot {
     pub audio_rate: Option<u64>,
     pub audio_layout: String,
     pub tracks: Vec<Track>,
+    pub chapters: Vec<Chapter>,
     pub subtitle_delay: Option<f64>,
     pub audio_delay: Option<f64>,
     pub buffered: Option<f64>,
@@ -886,6 +893,31 @@ fn has_video_track(handle: Handle) -> bool {
         .is_some_and(|list| list.iter().any(|track| track["type"] == "video"))
 }
 
+fn chapters(handle: Handle) -> Vec<Chapter> {
+    let value = unsafe { get_node(handle, "chapter-list") };
+    let Some(list) = value.as_ref().and_then(|value| value.as_array()) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|chapter| {
+            let time = chapter["time"].as_f64()?;
+            if !time.is_finite() || time < 0.0 {
+                return None;
+            }
+            let title = clean(&chapter["title"], 120);
+            Some(Chapter {
+                title: if title.is_empty() {
+                    "Chapter".into()
+                } else {
+                    title
+                },
+                time,
+            })
+        })
+        .take(200)
+        .collect()
+}
+
 fn audio_devices(handle: Handle) -> Vec<AudioDevice> {
     let value = unsafe { get_node(handle, "audio-device-list") };
     let Some(list) = value.as_ref().and_then(|value| value.as_array()) else {
@@ -1322,6 +1354,7 @@ impl Engine {
             audio_rate: number_u64("audio-params/samplerate"),
             audio_layout: value("audio-params/channel-layout"),
             tracks: tracks(handle),
+            chapters: chapters(handle),
             subtitle_delay: unsafe { get_double(handle, "sub-delay") },
             audio_delay: unsafe { get_double(handle, "audio-delay") },
             buffered: unsafe { get_double(handle, "demuxer-cache-time") },

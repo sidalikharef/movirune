@@ -519,7 +519,7 @@ pub fn capabilities() -> Capabilities {
         hwdec_auto_safe: true,
         hwdec_software: true,
         fullscreen: true,
-        chapters: false,
+        chapters: true,
         picture_in_picture: false,
         hdr_metadata: true,
         wayland_embedded: true,
