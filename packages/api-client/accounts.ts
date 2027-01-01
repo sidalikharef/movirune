@@ -304,11 +304,12 @@ export class Accounts {
     if (options.page && options.page > 1) query.set("page", String(options.page));
     return this.request<ShelfPayloadResponse>("profiles/" + encodeURIComponent(id) + "/home?" + query.toString(), undefined, "GET", true, signal);
   }
-  recommendations(id: string, options: { language?: string; locale?: string; cursor?: string } = {}, signal?: AbortSignal) {
+  recommendations(id: string, options: { language?: string; locale?: string; cursor?: string; kind?: "movie" | "tv" | "anime" } = {}, signal?: AbortSignal) {
     const query = new URLSearchParams();
     if (options.language) query.set("language", options.language);
     if (options.locale) query.set("locale", options.locale);
     if (options.cursor) query.set("cursor", options.cursor);
+    if (options.kind) query.set("kind", options.kind);
     const suffix = query.toString();
     return this.request<RecommendationsPayload>("profiles/" + encodeURIComponent(id) + "/recommendations" + (suffix ? "?" + suffix : ""), undefined, "GET", true, signal);
   }
@@ -386,7 +387,7 @@ export type Browse = {
   year?: number;
   language?: string;
   originalLanguage?: string;
-  sort?: "popularity.desc" | "popularity.asc" | "vote_average.desc" | "primary_release_date.desc" | "first_air_date.desc" | "release_date.desc";
+  sort?: "recommended" | "popularity.desc" | "popularity.asc" | "vote_average.desc" | "primary_release_date.desc" | "primary_release_date.asc" | "first_air_date.desc" | "first_air_date.asc" | "release_date.desc";
   status?: number;
   voteMin?: number;
   voteCountMax?: number;

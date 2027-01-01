@@ -31,6 +31,7 @@ import { cachedDiscovery, discoveryKey, requestDiscovery, type DiscoveryData } f
 import { railEdges, railStep, railTarget, reducedMotion } from "./railMotion";
 import { FrameBudgetQueue } from "./frameBudget";
 import { LiveTvPage } from "./LiveTvPage";
+import { SmartFilterBar, FilterSegmented, FilterMenu } from "./SmartFilters";
 import { matchEpgChannel, nowNext, type EpgData, type LiveChannel } from "./liveTv";
 import { FloatingTrailer } from "./Trailer";
 import { formatClock, remainingLabel, type TrailerRecord } from "./cinematic";
@@ -40,20 +41,24 @@ import type { FranchisePayload, NightRequestPayload, NightsPayload } from "@movi
 import { applyAmbientPalette, clearAmbientPalette, getAmbientPalette } from "./ambient";
 import {
   applyClientFilters,
+  animeFormatOptions,
   buildDiscoverQueries,
   countActiveFilters,
-  countryOptions,
   defaultDiscoverFilters as sharedDiscoverFilters,
   fallbackCollections,
   fallbackMoods,
   filterSearchSections,
+  formatOptions,
   genreOptions,
   groupSearchPeople,
   groupSearchResults,
   languageOptions,
-  statusOptions,
+  sortOptions,
   type DiscoverFilters,
+  type DiscoverType,
   type DiscoveryDefinition,
+  type GroupedPeopleSection,
+  type GroupedSection,
   type HomeResponse as DiscoveryHome,
   type RecommendationReason,
   type Shelf as DiscoveryShelf,
@@ -61,6 +66,7 @@ import {
 } from "@movirune/discovery";
 import "./discovery.css";
 import "./v3.css";
+import "./smart-filters.css";
 
 const browserEndpoint =
   import.meta.env.VITE_MOVIRUNE_API ||
@@ -2055,7 +2061,6 @@ function SmartDiscoverExplore({ api, profile, language, locale, filters, onFilte
   const definitionKey = profile ? profile + "|" + locale : "";
   const cachedDefinitions = profile ? readDefinitionCache(api, definitionKey) : undefined;
   const [definitions, setDefinitions] = useState<{ collections: DiscoveryDefinition[]; moods: DiscoveryDefinition[] }>(() => cachedDefinitions ?? { collections: fallbackCollections, moods: fallbackMoods });
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const featured = useDiscovery(api, profile, { kind: "movie", feed: "trending_day", page: 1, language });
   useEffect(() => {
     if (!profile) { setDefinitions({ collections: fallbackCollections, moods: fallbackMoods }); return; }
@@ -2092,85 +2097,24 @@ function SmartDiscoverExplore({ api, profile, language, locale, filters, onFilte
       ? t(locale, "discover.results.fromCollection", { title: localizedDefinitionTitle(activeCollection) })
       : t(locale, "discover.results.title");
   const resetFilters = () => { onMood(undefined); onCollection(undefined); onFilters({ ...sharedDiscoverFilters, tab: "for-you" }); };
-  const changed = (patch: Partial<DiscoverFilters>) => { onMood(undefined); onCollection(undefined); onFilters({ ...filters, ...patch, tab: "for-you" }); };
-  const toggleGenre = (id: number) => changed({ genres: filters.genres.includes(id) ? filters.genres.filter((value) => value !== id) : [...filters.genres, id].slice(0, 6) });
-  const activeCount = countActiveFilters(filters);
+  const applyFilters = (next: DiscoverFilters) => { onMood(undefined); onCollection(undefined); onFilters({ ...next, tab: "for-you" }); };
+  const activeCount = countActiveFilters(filters, sharedDiscoverFilters);
   const hero = featured.data?.Items?.[0];
   const row = (title: string, query: Browse) => <MediaRow key={title} title={title} query={{ ...query, language }} api={api} profile={profile} onOpen={onOpen} onPlay={onPlay} saved={saved} onToggleSaved={onToggleSaved} locale={locale} onFeedback={onFeedback} onResetFeedback={onResetFeedback} />;
   return (
     <div className="mv-smart-explore">
       {hero ? <Hero media={hero} saved={saved.includes(hero.id)} onDetails={() => onOpen(hero)} onPlay={() => onPlay(hero)} onWatchlist={() => onToggleSaved(hero.id, hero)} /> : <div className="mv-hero mv-hero-loading" aria-busy="true"><div className="mv-hero-skeleton"><span /><span /><span /></div></div>}
-      <section className="mv-section mv-smart-filter-panel mv-filter-shell">
-        <div className="mv-filter-head">
-          <div><h2>{t(locale, "discover.filters.title")}</h2><p className="mv-muted">{t(locale, "discover.filters.caption")}</p></div>
-          <div className="mv-filter-actions">
-            {activeCount > 0 && <span className="mv-filter-count">{t(locale, "discover.filters.active", { count: activeCount })}</span>}
-            {onNights && <button type="button" className="mv-btn primary compact" onClick={() => onNights("surprise")}><Icon name="Nights" size={15} /> {t(locale, "nights.surprise")}</button>}
-            {(activeCount > 0 || activeDefinition) && <button type="button" className="mv-btn compact ghost" onClick={resetFilters}>{t(locale, "discover.filters.reset")}</button>}
-          </div>
-        </div>
-        <div className="mv-filter-toolbar">
-          <div className="mv-result-tabs mv-filter-type" role="group" aria-label={t(locale, "discover.filters.type")}>
-            {(["all", "movie", "tv", "anime"] as const).map((type) => <button type="button" key={type} className={filters.type === type ? "active" : ""} aria-pressed={filters.type === type} onClick={() => changed({ type })}>{type === "all" ? t(locale, "discover.filters.all") : type === "movie" ? t(locale, "discover.filters.movies") : type === "tv" ? t(locale, "discover.filters.series") : t(locale, "discover.filters.anime")}</button>)}
-          </div>
-          <button type="button" className="mv-filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((value) => !value)}><Icon name="Sliders" size={16} /> {filtersOpen ? t(locale, "discover.filters.less") : t(locale, "discover.filters.more")} <Icon name="Chevron" size={15} /></button>
-        </div>
-        <div className="mv-filter-genres" role="group" aria-label={t(locale, "discover.filters.genres")}>
-          {genreOptions.map((genre) => <button type="button" key={genre.id} className={"mv-genre-chip" + (filters.genres.includes(genre.id) ? " active" : "")} aria-pressed={filters.genres.includes(genre.id)} onClick={() => toggleGenre(genre.id)}>{t(locale, genre.labelKey) === genre.labelKey ? genre.label : t(locale, genre.labelKey)}</button>)}
-        </div>
-        {filtersOpen && (
-          <div className="mv-filter-advanced">
-            <div className="mv-filter-advanced-grid">
-              <div className="mv-filter-group" role="group" aria-label={t(locale, "discover.filters.originalLanguage")}>
-                <span className="mv-filter-group-label">{t(locale, "discover.filters.originalLanguage")}</span>
-                <div className="mv-filter-chip-row">
-                  <button type="button" className={"mv-filter-chip" + (!filters.originalLanguage ? " active" : "")} aria-pressed={!filters.originalLanguage} onClick={() => changed({ originalLanguage: "" })}>{t(locale, "discover.filters.anyLanguage")}</button>
-                  {languageOptions.map((option) => <button type="button" key={option.code} className={"mv-filter-chip" + (filters.originalLanguage === option.code ? " active" : "")} aria-pressed={filters.originalLanguage === option.code} onClick={() => changed({ originalLanguage: option.code })}>{t(locale, option.labelKey) === option.labelKey ? option.label : t(locale, option.labelKey)}</button>)}
-                </div>
-              </div>
-              <div className="mv-filter-group" role="group" aria-label={t(locale, "discover.filters.decade")}>
-                <span className="mv-filter-group-label">{t(locale, "discover.filters.decade")}</span>
-                <div className="mv-filter-chip-row">
-                  <button type="button" className={"mv-filter-chip" + (!filters.decade ? " active" : "")} aria-pressed={!filters.decade} onClick={() => changed({ decade: 0 })}>{t(locale, "discover.filters.anyDecade")}</button>
-                  {[2020, 2010, 2000, 1990, 1980, 1970, 1960, 1950].map((year) => <button type="button" key={year} className={"mv-filter-chip" + (filters.decade === year ? " active" : "")} aria-pressed={filters.decade === year} onClick={() => changed({ decade: year })}>{year}s</button>)}
-                </div>
-              </div>
-              <div className="mv-filter-group" role="group" aria-label={t(locale, "discover.filters.sort")}>
-                <span className="mv-filter-group-label">{t(locale, "discover.filters.sort")}</span>
-                <div className="mv-filter-chip-row">
-                  {([["popularity.desc", "discover.filters.mostPopular"], ["vote_average.desc", "discover.filters.highestRated"], ["primary_release_date.desc", "discover.filters.newest"]] as const).map(([value, key]) => <button type="button" key={value} className={"mv-filter-chip" + (filters.sort === value ? " active" : "")} aria-pressed={filters.sort === value} onClick={() => changed({ sort: value as DiscoverFilters["sort"] })}>{t(locale, key)}</button>)}
-                </div>
-              </div>
-            </div>
-            <div className="mv-filter-advanced-grid">
-              <label className="mv-field">{t(locale, "discover.filters.runtime")}<div className="mv-range"><input type="number" min={0} max={2000} value={filters.runtimeMin || ""} placeholder={t(locale, "discover.filters.runtimeMin")} aria-label={t(locale, "discover.filters.runtimeMin")} onChange={(event) => changed({ runtimeMin: Math.max(0, Math.min(2000, Number(event.currentTarget.value) || 0)) })} /><span>–</span><input type="number" min={0} max={2000} value={filters.runtimeMax || ""} placeholder={t(locale, "discover.filters.runtimeMax")} aria-label={t(locale, "discover.filters.runtimeMax")} onChange={(event) => changed({ runtimeMax: Math.max(0, Math.min(2000, Number(event.currentTarget.value) || 0)) })} /></div></label>
-              <label className="mv-field">{t(locale, "discover.filters.rating")}<div className="mv-range"><input type="number" min={0} max={10} step={0.1} value={filters.ratingMin || ""} placeholder={t(locale, "discover.filters.ratingMin")} aria-label={t(locale, "discover.filters.ratingMin")} onChange={(event) => changed({ ratingMin: Math.max(0, Math.min(10, Number(event.currentTarget.value) || 0)) })} /><span>–</span><input type="number" min={0} max={10} step={0.1} value={filters.ratingMax || ""} placeholder={t(locale, "discover.filters.ratingMax")} aria-label={t(locale, "discover.filters.ratingMax")} onChange={(event) => changed({ ratingMax: Math.max(0, Math.min(10, Number(event.currentTarget.value) || 0)) })} /></div></label>
-            </div>
-            <div className="mv-filter-group" role="group" aria-label={t(locale, "discover.filters.status")}>
-              <span className="mv-filter-group-label">{t(locale, "discover.filters.status")}</span>
-              <div className="mv-filter-chip-row">
-                <button type="button" className={"mv-filter-chip" + (filters.status === null ? " active" : "")} aria-pressed={filters.status === null} onClick={() => changed({ status: null })}>{t(locale, "discover.filters.anyStatus")}</button>
-                {statusOptions.map((option) => <button type="button" key={option.code} className={"mv-filter-chip" + (filters.status === option.code ? " active" : "")} aria-pressed={filters.status === option.code} onClick={() => changed({ status: option.code })}>{t(locale, option.labelKey) === option.labelKey ? option.label : t(locale, option.labelKey)}</button>)}
-              </div>
-            </div>
-            <div className="mv-filter-group" role="group" aria-label={t(locale, "discover.filters.region")}>
-              <span className="mv-filter-group-label">{t(locale, "discover.filters.region")}</span>
-              <div className="mv-filter-chip-row">
-                {countryOptions.map((option) => <button type="button" key={option.code || "any"} className={"mv-filter-chip" + (filters.originCountry === option.code ? " active" : "")} aria-pressed={filters.originCountry === option.code} onClick={() => changed({ originCountry: option.code })}>{t(locale, option.labelKey) === option.labelKey ? option.label : t(locale, option.labelKey)}</button>)}
-              </div>
-            </div>
-            <div className="mv-filter-group" role="group" aria-label={t(locale, "discover.filters.watched")}>
-              <span className="mv-filter-group-label">{t(locale, "discover.filters.watched")}</span>
-              <div className="mv-filter-chip-row">
-                {(["any", "watched", "unwatched"] as const).map((value) => <button type="button" key={value} className={"mv-filter-chip" + (filters.watched === value ? " active" : "")} aria-pressed={filters.watched === value} onClick={() => changed({ watched: value })}>{t(locale, value === "any" ? "discover.filters.any" : value === "watched" ? "discover.filters.watchedOnly" : "discover.filters.unwatched")}</button>)}
-              </div>
-            </div>
-            <div className="mv-filter-toggles">
-              {([["animation", "discover.filters.animation"], ["documentary", "discover.filters.documentary"], ["family", "discover.filters.family"], ["watchlistOnly", "discover.filters.watchlistOnly"], ["excludeWatched", "discover.filters.excludeWatched"]] as const).map(([key, label]) => <button type="button" key={key} className={"mv-chip" + (filters[key] ? " active" : "")} aria-pressed={filters[key]} onClick={() => changed({ [key]: !filters[key] })}>{t(locale, label)}</button>)}
-            </div>
-          </div>
-        )}
-      </section>
+      <SmartFilterBar
+        filters={filters}
+        onChange={applyFilters}
+        locale={locale}
+        formats={formatOptions}
+        sorts={sortOptions}
+        baseline={sharedDiscoverFilters}
+        onReset={resetFilters}
+        className="mv-discover-filterbar"
+        extraActions={onNights ? <button type="button" className="mv-btn primary compact" onClick={() => onNights("surprise")}><Icon name="Nights" size={15} /> {t(locale, "nights.surprise")}</button> : undefined}
+      />
       <section className="mv-section mv-moods">
         <div className="mv-section-head"><div><h2>{t(locale, "discover.exploreMoods")}</h2><p className="mv-muted">{t(locale, "discover.exploreMoods.caption")}</p></div></div>
         <div className="mv-mood-grid">{definitions.moods.map((mood, index) => <button type="button" key={mood.id} className={"mv-mood-card mood-" + (index % 7) + (mood.id === moodId ? " active" : "")} aria-pressed={mood.id === moodId} onClick={() => { onCollection(undefined); onMood(mood.id === moodId ? undefined : mood.id); onFilters({ ...sharedDiscoverFilters, tab: "for-you" }); }}><span className="mv-mood-icon" aria-hidden="true"><Icon name={moodIcons[mood.id] ?? "Discover"} size={18} /></span><b>{localizedDefinitionTitle(mood)}</b></button>)}</div>
@@ -3054,45 +2998,165 @@ function AddonDetailsPage({ addon, initial, account, history, onWatch, onBack }:
     </div>
   );
 }
-function AnimeView({ api, profile, saved, language, onOpen, onToggleSaved, onViewAll }: {
-  api: Accounts; profile?: string; saved: string[]; language: string; onOpen: (m: MediaRecord) => void; onToggleSaved: (id: string, media?: MediaRecord) => void; onViewAll: (title: string, query: Browse) => void;
+type CatalogKey = "movies" | "series" | "anime";
+
+const CATALOG_DEFAULTS: Record<CatalogKey, DiscoverFilters> = {
+  movies: { ...sharedDiscoverFilters, type: "movie" },
+  series: { ...sharedDiscoverFilters, type: "tv" },
+  anime: { ...sharedDiscoverFilters, type: "anime", originalLanguage: "ja" },
+};
+
+function catalogDefaultFilters(kind: CatalogKey): DiscoverFilters {
+  return CATALOG_DEFAULTS[kind];
+}
+
+function RecommendationRow({ api, profile, kind, language, locale, saved, onOpen, onPlay, onToggleSaved, onFeedback, onResetFeedback, title }: {
+  api: Accounts; profile?: string; kind: "movie" | "tv" | "anime"; language: string; locale: string; saved: string[];
+  onOpen: (media: MediaRecord) => void; onPlay?: (media: MediaRecord) => void; onToggleSaved?: (id: string, media?: MediaRecord) => void;
+  onFeedback?: (id: string, signal: "like" | "dislike" | "not_interested" | "hide") => Promise<void>; onResetFeedback?: () => void;
+  title: string;
 }) {
+  const [items, setItems] = useState<MediaRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!profile) { setLoading(false); return; }
+    const control = new AbortController();
+    setLoading(true); setError("");
+    api.recommendations(profile, { language, locale, kind }, control.signal).then((response) => {
+      if (control.signal.aborted) return;
+      setItems(Array.isArray(response?.items) ? response.items : []);
+      setLoading(false);
+    }).catch((failure) => {
+      if (control.signal.aborted) return;
+      setError(errorMessage(failure)); setLoading(false);
+    });
+    return () => control.abort();
+  }, [api, profile, language, locale, kind]);
+  if (!profile) return null;
+  if (loading) return <section className="mv-row"><div className="mv-shelf-head standalone"><h2>{title}</h2></div><SkeletonCards count={6} shelf /></section>;
+  if (error) return <section className="mv-row"><div className="mv-shelf-head standalone"><h2>{title}</h2></div><div className="mv-inline-error" role="alert">{error}</div></section>;
+  if (!items.length) return null;
+  return <MediaRow title={title} items={items} api={api} profile={profile} onOpen={onOpen} onPlay={onPlay} saved={saved} onToggleSaved={onToggleSaved} locale={locale} onFeedback={onFeedback} onResetFeedback={onResetFeedback} />;
+}
+
+function RecentlyAiredRow({ api, profile, language, locale, saved, onOpen, onPlay, onToggleSaved, onFeedback, onResetFeedback }: {
+  api: Accounts; profile?: string; language: string; locale: string; saved: string[];
+  onOpen: (media: MediaRecord) => void; onPlay?: (media: MediaRecord) => void; onToggleSaved?: (id: string, media?: MediaRecord) => void;
+  onFeedback?: (id: string, signal: "like" | "dislike" | "not_interested" | "hide") => Promise<void>; onResetFeedback?: () => void;
+}) {
+  const [items, setItems] = useState<MediaRecord[]>([]);
+  useEffect(() => {
+    if (!profile) return;
+    const control = new AbortController();
+    api.upcoming(profile, { language, locale }, control.signal).then((response) => {
+      if (control.signal.aborted) return;
+      const shelf = (response?.shelves ?? []).find((entry) => entry.id === "recent-episodes") ?? (response?.shelves ?? []).find((entry) => entry.id === "next-episodes");
+      setItems(shelf?.items ?? []);
+    }).catch(() => undefined);
+    return () => control.abort();
+  }, [api, profile, language, locale]);
+  if (!profile || !items.length) return null;
+  return <MediaRow title={t(locale, "catalog.sections.recentlyAired")} items={items} api={api} profile={profile} onOpen={onOpen} onPlay={onPlay} saved={saved} onToggleSaved={onToggleSaved} locale={locale} onFeedback={onFeedback} onResetFeedback={onResetFeedback} />;
+}
+
+function CatalogPage({ kind, api, profile, language, locale, saved, watchedIds, filters, onFilters, onOpen, onPlay, onToggleSaved, onViewAll, onFeedback, onResetFeedback }: {
+  kind: CatalogKey; api: Accounts; profile?: string; language: string; locale: string; saved: string[];
+  watchedIds: ReadonlySet<string>; filters: DiscoverFilters; onFilters: (filters: DiscoverFilters) => void;
+  onOpen: (media: MediaRecord) => void; onPlay: (media: MediaRecord) => void; onToggleSaved: (id: string, media?: MediaRecord) => void;
+  onViewAll?: (title: string, query: Browse) => void;
+  onFeedback?: (id: string, signal: "like" | "dislike" | "not_interested" | "hide") => Promise<void>; onResetFeedback?: () => void;
+}) {
+  const baseline = useMemo(() => catalogDefaultFilters(kind), [kind]);
+  const active = countActiveFilters(filters, baseline) > 0;
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
-  const [kind, setKind] = useState<"tv" | "movie">("tv");
-  const [genre, setGenre] = useState(0);
-  const [year, setYear] = useState(0);
-  const [page, setPage] = useState(1);
-  const feature = useDiscovery(api, profile, { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "popularity.desc", voteMin: 20, page: 1 });
-  const browse = useDiscovery(api, profile, { kind, feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "popularity.desc", page, ...(genre ? { extraGenre: genre } : {}), ...(year ? { year } : {}) });
-  const featured = feature.data?.Items[0];
-  const years = useMemo(() => Array.from({ length: 27 }, (_, i) => new Date().getFullYear() - i), []);
-  const chooseKind = (next: "tv" | "movie") => { setKind(next); setPage(1); };
-  const chooseGenre = (next: number) => { setGenre(next); setPage(1); };
-  const chooseYear = (next: number) => { setYear(next); setPage(1); };
-  const row = (title: string, query: Browse) => <MediaRow title={title} query={query} api={api} profile={profile} onOpen={onOpen} onViewAll={onViewAll} saved={saved} onToggleSaved={onToggleSaved} />;
+  const featureQuery: Browse | undefined = kind === "anime" ? { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", sort: "popularity.desc", voteMin: 20, page: 1, language } : undefined;
+  const feature = useDiscovery(api, profile, featureQuery);
+  const formats: { value: DiscoverType; labelKey: string; label: string }[] = kind === "movies"
+    ? [{ value: "movie", labelKey: "discover.filters.movies", label: "Movies" }]
+    : kind === "series"
+      ? [{ value: "tv", labelKey: "discover.filters.series", label: "Series" }]
+      : [...animeFormatOptions];
+  const queries = useMemo(() => buildDiscoverQueries(filters, language, 1) as Browse[], [filters, language]);
+  const didMount = useRef(false);
+  const filterKey = JSON.stringify(filters);
+  useEffect(() => {
+    if (!didMount.current) { didMount.current = true; return; }
+    document.getElementById("movirune-main")?.scrollTo({ top: 0 });
+  }, [filterKey]);
+  const label = useCallback((key: string, fallback: string) => {
+    const value = t(locale, key);
+    return value === key ? fallback : value;
+  }, [locale]);
+  const genreName = (id: number) => {
+    const option = genreOptions.find((item) => item.id === id);
+    return option ? label(option.labelKey, option.label) : String(id);
+  };
+  const row = (title: string, query: Omit<Browse, "page" | "language"> & { page?: number }) => <MediaRow key={title} title={title} query={{ ...query, page: query.page ?? 1, language } as Browse} api={api} profile={profile} onOpen={onOpen} onPlay={onPlay} onViewAll={onViewAll} saved={saved} onToggleSaved={onToggleSaved} locale={locale} onFeedback={onFeedback} onResetFeedback={onResetFeedback} />;
+  const featureMedia = feature.data?.Items?.[0];
+  const title = kind === "movies" ? label("catalog.movies.title", "Movies") : kind === "series" ? label("catalog.series.title", "TV Series") : label("catalog.anime.title", "Anime");
+  const description = kind === "movies" ? label("catalog.movies.description", "Trending films, new releases and international cinema from live metadata.") : kind === "series" ? label("catalog.series.description", "Trending, returning and completed series with real release status.") : label("catalog.anime.description", "Japanese animation films and series, separated by format.");
+  const groupHeading = (heading: string) => <div className="mv-catalog-group-title"><h2>{heading}</h2></div>;
   return (
-    <div className="mv-anime-page">
-      <Hero media={featured} saved={featured ? saved.includes(featured.id) : false} onDetails={() => featured && onOpen(featured)} onPlay={() => featured && onOpen(featured)} onWatchlist={() => featured && onToggleSaved(featured.id)} />
-      <div className="mv-page">
-        <div className="mv-page-head"><div><span className="mv-eyebrow">Explore</span><h1>Anime</h1><p>Japanese animation films and series from live TMDB metadata.</p></div></div>
-        <section className="mv-section">
-          <div className="mv-filter-row mv-anime-filters">
-            <div className="mv-result-tabs"><button className={kind === "tv" ? "active" : ""} onClick={() => chooseKind("tv")}>Series</button><button className={kind === "movie" ? "active" : ""} onClick={() => chooseKind("movie")}>Movies</button></div>
-            <label className="mv-field inline">Genre<select value={genre} onChange={(e) => chooseGenre(Number(e.currentTarget.value))}><option value={0}>All anime genres</option><option value={28}>Action</option><option value={12}>Adventure</option><option value={35}>Comedy</option><option value={18}>Drama</option><option value={14}>Fantasy</option><option value={878}>Science Fiction</option><option value={10749}>Romance</option><option value={9648}>Mystery</option><option value={53}>Thriller</option></select></label>
-            <label className="mv-field inline">Year<select value={year} onChange={(e) => chooseYear(Number(e.currentTarget.value))}><option value={0}>Any year</option>{years.map((y) => <option key={y} value={y}>{y}</option>)}</select></label>
-            <label className="mv-field inline">Original language<select value="ja" disabled aria-label="Anime original language"><option value="ja">Japanese</option></select></label>
-          </div>
-          {browse.loading && !browse.data ? <SkeletonCards count={12} /> : browse.error ? <div className="mv-inline-error">{browse.error}</div> : <div className="mv-grid">{browse.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={onOpen} saved={saved.includes(m.id)} onToggleSaved={onToggleSaved} />)}</div>}
-          <div className="mv-pagination"><button className="mv-btn" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button><span>Page {page}</span><button className="mv-btn" disabled={!browse.data?.More} onClick={() => setPage((p) => p + 1)}>Next</button></div>
-        </section>
-        {row("Trending anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "popularity.desc", voteMin: 20, page: 1 })}
-        {row("Popular anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "popularity.desc", voteMin: 300, page: 1 })}
-        {row("Top rated anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "vote_average.desc", voteMin: 150, page: 1 })}
-        {row("Recently released anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "first_air_date.desc", page: 1 })}
-        {row("Currently airing anime", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", language, status: 0, to: today, sort: "popularity.desc", page: 1 })}
-        {row("Anime movies", { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "popularity.desc", voteMin: 20, page: 1 })}
-        {row("Anime series", { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", language, sort: "popularity.desc", voteMin: 50, page: 1 })}
-        {row("Upcoming anime", { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", language, from: today, sort: "popularity.desc", page: 1 })}
+    <div className="mv-catalog-page">
+      {kind === "anime" && <Hero media={featureMedia} saved={featureMedia ? saved.includes(featureMedia.id) : false} onDetails={() => featureMedia && onOpen(featureMedia)} onPlay={() => featureMedia && onPlay(featureMedia)} onWatchlist={() => featureMedia && onToggleSaved(featureMedia.id, featureMedia)} />}
+      <div className="mv-page mv-catalog-page-inner">
+        <div className="mv-page-head"><div><span className="mv-eyebrow">{kind === "movies" ? "Cinema" : kind === "series" ? "Television" : "Animation"}</span><h1>{title}</h1><p>{description}</p></div></div>
+        <SmartFilterBar
+          filters={filters}
+          onChange={onFilters}
+          locale={locale}
+          formats={formats}
+          sorts={sortOptions}
+          baseline={baseline}
+          onReset={() => onFilters(baseline)}
+          className="mv-catalog-filterbar"
+        />
+        {active ? (
+          <DiscoverGrid api={api} profile={profile} queries={queries} language={language} locale={locale} clientFilters={filters} savedIds={saved} watchedIds={watchedIds} resultTitle={label("catalog.results.title", "Matching titles")} onOpen={onOpen} onPlay={onPlay} onToggleSaved={onToggleSaved} onFeedback={onFeedback} onResetFeedback={onResetFeedback} onResetFilters={() => onFilters(baseline)} hasActiveDefinition={false} forceLoad />
+        ) : kind === "movies" ? (
+          <>
+            {row(label("discover.sections.trendingMovies", "Trending Movies"), { kind: "movie", feed: "trending_day" })}
+            {row(label("catalog.sections.popularMovies", "Popular Movies"), { kind: "movie", feed: "popular" })}
+            {row(label("discover.sections.newReleases", "New Releases"), { kind: "movie", feed: "recent" })}
+            {row(label("catalog.sections.topRated", "Top Rated"), { kind: "movie", feed: "filter", sort: "vote_average.desc", voteMin: 200 })}
+            {row(label("catalog.sections.upcomingMovies", "Upcoming Movies"), { kind: "movie", feed: "upcoming" })}
+            <RecommendationRow api={api} profile={profile} kind="movie" language={language} locale={locale} saved={saved} onOpen={onOpen} onPlay={onPlay} onToggleSaved={onToggleSaved} onFeedback={onFeedback} onResetFeedback={onResetFeedback} title={label("home.shelf.recommended", "Recommended for You")} />
+            {groupHeading(label("catalog.sections.byGenre", "Movies by genre"))}
+            {[28, 35, 18, 27, 878, 16].map((genre) => row(genreName(genre), { kind: "movie", feed: "filter", genre, sort: "popularity.desc", voteMin: 100 }))}
+            {groupHeading(label("catalog.sections.byDecade", "Movies by decade"))}
+            {[2020, 2010, 1990, 1980].map((decade) => row(decade + "s", { kind: "movie", feed: "filter", from: decade + "-01-01", to: decade + 9 + "-12-31", sort: "popularity.desc", voteMin: 100 }))}
+            {groupHeading(label("catalog.sections.international", "International Cinema"))}
+            {(["ko", "fr", "ja", "ar"] as const).map((code) => {
+              const languageOption = languageOptions.find((item) => item.code === code);
+              return row(languageOption ? label(languageOption.labelKey, languageOption.label) : code.toUpperCase(), { kind: "movie", feed: "filter", originalLanguage: code, sort: "popularity.desc", voteMin: 50 });
+            })}
+          </>
+        ) : kind === "series" ? (
+          <>
+            {row(label("discover.sections.trendingSeries", "Trending Series"), { kind: "tv", feed: "trending_day" })}
+            {row(label("catalog.sections.popularSeries", "Popular Series"), { kind: "tv", feed: "popular" })}
+            {row(label("catalog.sections.newSeries", "New Series"), { kind: "tv", feed: "filter", sort: "first_air_date.desc", voteMin: 20 })}
+            {row(label("catalog.sections.topRated", "Top Rated"), { kind: "tv", feed: "filter", sort: "vote_average.desc", voteMin: 100 })}
+            <RecentlyAiredRow api={api} profile={profile} language={language} locale={locale} saved={saved} onOpen={onOpen} onPlay={onPlay} onToggleSaved={onToggleSaved} onFeedback={onFeedback} onResetFeedback={onResetFeedback} />
+            {row(label("catalog.sections.returningSeries", "Returning Series"), { kind: "tv", feed: "filter", status: 0, to: today, sort: "popularity.desc", voteMin: 50 })}
+            {row(label("catalog.sections.upcomingSeasons", "Upcoming Seasons"), { kind: "tv", feed: "filter", from: today, sort: "first_air_date.desc", voteMin: 10 })}
+            {row(label("catalog.sections.completedSeries", "Completed Series"), { kind: "tv", feed: "filter", status: 3, sort: "popularity.desc", voteMin: 50 })}
+            <RecommendationRow api={api} profile={profile} kind="tv" language={language} locale={locale} saved={saved} onOpen={onOpen} onPlay={onPlay} onToggleSaved={onToggleSaved} onFeedback={onFeedback} onResetFeedback={onResetFeedback} title={label("home.shelf.recommended", "Recommended for You")} />
+          </>
+        ) : (
+          <>
+            {row(label("discover.sections.trendingAnime", "Trending Anime"), { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", sort: "popularity.desc", voteMin: 20 })}
+            {row(label("catalog.sections.popularAnime", "Popular Anime"), { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", sort: "popularity.desc", voteMin: 300 })}
+            {row(label("catalog.sections.topRated", "Top Rated"), { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", sort: "vote_average.desc", voteMin: 150 })}
+            {row(label("catalog.sections.recentlyReleasedAnime", "Recently Released Anime"), { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", sort: "first_air_date.desc", voteMin: 10 })}
+            {row(label("catalog.sections.currentlyAiringAnime", "Currently Airing Anime"), { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", status: 0, to: today, sort: "popularity.desc", voteMin: 20 })}
+            {row(label("catalog.format.animeMovies", "Anime Movies"), { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", sort: "popularity.desc", voteMin: 20 })}
+            {row(label("catalog.format.animeSeries", "Anime Series"), { kind: "tv", feed: "filter", genre: 16, originalLanguage: "ja", sort: "popularity.desc", voteMin: 50 })}
+            {row(label("catalog.sections.upcomingAnime", "Upcoming Anime"), { kind: "movie", feed: "filter", genre: 16, originalLanguage: "ja", from: today, sort: "popularity.desc" })}
+            <RecommendationRow api={api} profile={profile} kind="anime" language={language} locale={locale} saved={saved} onOpen={onOpen} onPlay={onPlay} onToggleSaved={onToggleSaved} onFeedback={onFeedback} onResetFeedback={onResetFeedback} title={label("home.shelf.animePicks", "Anime Picks")} />
+          </>
+        )}
       </div>
     </div>
   );
@@ -3841,6 +3905,7 @@ export default function AppV3() {
   const [nightsOpen, setNightsOpen] = useState(false);
   const [nightsMode, setNightsMode] = useState<"surprise" | "tonight">("surprise");
   const [discoverState, setDiscoverState] = useState<{ scope: string; filters: DiscoverViewFilters; moodId?: string; collectionId?: string }>();
+  const [catalogState, setCatalogState] = useState<{ scope: string; filters: Partial<Record<CatalogKey, DiscoverFilters>> }>();
   const [catalogueView, setCatalogueView] = useState<{ title: string; query: Browse }>();
   const [detailId, setDetailId] = useState<string>();
   const [detailSummary, setDetailSummary] = useState<MediaRecord>();
@@ -3895,6 +3960,7 @@ export default function AppV3() {
   const [search, setSearch] = useState("");
   const debounced = search.trim();
   const [searchType, setSearchType] = useState<"all" | "movie" | "tv" | "anime" | "people">("all");
+  const [searchFilters, setSearchFilters] = useState<DiscoverFilters>(sharedDiscoverFilters);
   const [searchResults, setSearchResults] = useState<MediaRecord[]>([]);
   const [searchPeople, setSearchPeople] = useState<PersonSearchResult[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -3915,6 +3981,11 @@ export default function AppV3() {
   const lastScroll = useRef(0);
   const previousView = useRef<string>();
   const discoverScope = (session?.account ?? "guest") + ":" + (profile?.id ?? "local");
+  const currentCatalogFilters = (kind: CatalogKey): DiscoverFilters => (catalogState?.scope === discoverScope && catalogState.filters[kind]) || catalogDefaultFilters(kind);
+  const changeCatalogFilters = useCallback((kind: CatalogKey, filters: DiscoverFilters) => setCatalogState((previous) => ({
+    scope: discoverScope,
+    filters: { ...(previous?.scope === discoverScope ? previous.filters : {}), [kind]: filters },
+  })), [discoverScope]);
   const currentDiscover = discoverState?.scope === discoverScope ? discoverState : { scope: discoverScope, filters: defaultDiscoverFilters, moodId: undefined as string | undefined, collectionId: undefined as string | undefined };
   const discoverFilters = currentDiscover.filters;
   const discoverMoodId = currentDiscover.moodId;
@@ -4429,16 +4500,36 @@ export default function AppV3() {
     } catch { /* keep current results on load-more failure */ }
     finally { setSearchLoadingMore(false); }
   }, [discoveryApi, debounced, searchLoadingMore, searchHasMore, searchType, searchPage, profileId, preferredLanguage, searchResults]);
+  const filteredSearchResults = useMemo(
+    () => applyClientFilters(searchResults, searchFilters, saved, watchedParentIds),
+    [searchResults, searchFilters, saved, watchedParentIds],
+  );
   const groupedSearch = useMemo(() => {
-    if (!debounced) { const empty: Array<ReturnType<typeof groupSearchResults>["sections"][number] | NonNullable<ReturnType<typeof groupSearchPeople>>> = []; return { all: empty, visible: empty }; }
-    const mediaGroups = groupSearchResults(searchResults, debounced);
+    if (!debounced) { const empty: Array<GroupedSection<MediaRecord> | GroupedPeopleSection> = []; return { all: empty, visible: empty }; }
+    const mediaGroups = groupSearchResults(filteredSearchResults, debounced);
+    const sections: Array<GroupedSection<MediaRecord>> = mediaGroups.sections.filter((section): section is GroupedSection<MediaRecord> => section.id !== "people").map((section) => {
+      if (searchFilters.sort === "recommended") return section;
+      const items = [...section.items].sort((left, right) => {
+        const a = left.item as unknown as MediaRecord;
+        const b = right.item as unknown as MediaRecord;
+        switch (searchFilters.sort) {
+          case "popularity.desc": return (b.Popularity ?? 0) - (a.Popularity ?? 0);
+          case "vote_average.desc": return (b.Rating ?? 0) - (a.Rating ?? 0);
+          case "primary_release_date.desc": return (b.Date ?? "").localeCompare(a.Date ?? "");
+          case "oldest": return (a.Date ?? "").localeCompare(b.Date ?? "");
+          case "upcoming": return (a.Date ?? "").localeCompare(b.Date ?? "");
+          default: return 0;
+        }
+      });
+      return { ...section, items };
+    });
     const peopleGroup = (searchType === "all" || searchType === "people") ? groupSearchPeople(searchPeople, debounced) : null;
-    const all: Array<ReturnType<typeof groupSearchResults>["sections"][number] | NonNullable<ReturnType<typeof groupSearchPeople>>> = [...mediaGroups.sections];
+    const all: Array<GroupedSection<MediaRecord> | GroupedPeopleSection> = [...sections];
     if (peopleGroup) all.push(peopleGroup);
-    all.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+    if (searchFilters.sort === "recommended") all.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
     const visible = searchType === "all" ? all : filterSearchSections(all, searchType);
     return { all, visible };
-  }, [debounced, searchResults, searchPeople, searchType]);
+  }, [debounced, filteredSearchResults, searchPeople, searchType, searchFilters.sort]);
   const strongestBackdrop = useMemo(() => {
     const strongest = groupedSearch.all[0];
     if (!strongest || strongest.id === "people") return "";
@@ -4453,8 +4544,6 @@ export default function AppV3() {
   const legacyHomeNeeded = !profileId || homeUnavailable;
   useEffect(() => { setHomeUnavailable(false); }, [profileId, discoveryApi]);
   const trending = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Home" && discoveryApi && legacyHomeNeeded ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
-  const movies = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Movies" && discoveryApi ? { kind: "movie", feed: "popular", page: 1, language: preferredLanguage } : undefined);
-  const series = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Series" && discoveryApi ? { kind: "tv", feed: "trending", page: 1, language: preferredLanguage } : undefined);
   useEffect(() => {
     // Authentication/sync is mandatory; metadata is not. Reveal the shell once
     // the authorized profile is available, and let visible shelves load in place.
@@ -4971,7 +5060,16 @@ export default function AppV3() {
                 {localStorage.getItem("movirune:recent-searches") ? <div className="mv-search-recent"><span>{t(interfaceLanguage, "search.recent")}</span><div className="mv-chip-row">{JSON.parse(localStorage.getItem("movirune:recent-searches") || "[]").slice(0, 5).map((q: string) => <button key={q} className="mv-chip" onClick={() => setSearch(q)}>{q}</button>)}</div></div> : null}
               </div> : (
                 <div className="mv-results">
-                  <div className="mv-result-tabs" aria-label={t(interfaceLanguage, "search.title")}>{(["all", "movie", "tv", "anime", "people"] as const).map((type) => <button type="button" aria-pressed={searchType === type} key={type} className={searchType === type ? "active" : ""} onClick={() => { setSearchType(type); setExpandedSearchSections(new Set()); }}>{type === "all" ? t(interfaceLanguage, "search.filter.all") : type === "movie" ? t(interfaceLanguage, "search.filter.movie") : type === "tv" ? t(interfaceLanguage, "search.filter.tv") : type === "anime" ? t(interfaceLanguage, "search.filter.anime") : t(interfaceLanguage, "search.filter.people")}</button>)}</div>
+                  <div className="mv-search-filterbar">
+                    <FilterSegmented
+                      label={t(interfaceLanguage, "search.title")}
+                      value={searchType}
+                      options={(["all", "movie", "tv", "anime", "people"] as const).map((type) => ({ value: type, label: type === "all" ? t(interfaceLanguage, "search.filter.all") : type === "movie" ? t(interfaceLanguage, "search.filter.movie") : type === "tv" ? t(interfaceLanguage, "search.filter.tv") : type === "anime" ? t(interfaceLanguage, "search.filter.anime") : t(interfaceLanguage, "search.filter.people") }))}
+                      onChange={(type) => { setSearchType(type); setExpandedSearchSections(new Set()); }}
+                      className="mv-search-format-tabs"
+                    />
+                    <SmartFilterBar filters={searchFilters} onChange={setSearchFilters} locale={interfaceLanguage} sorts={sortOptions} baseline={sharedDiscoverFilters} onReset={() => setSearchFilters(sharedDiscoverFilters)} sticky={false} compact className="mv-search-smart-filters" />
+                  </div>
                   {searchError && !searchResults.length && !searchPeople.length && <div className="mv-inline-error" role="alert">{t(interfaceLanguage, "search.error")} <button type="button" className="mv-btn compact" onClick={() => setSearchRetry((value) => value + 1)}>{t(interfaceLanguage, "search.retry")}</button></div>}
                   {searchLoading && !searchResults.length && !searchPeople.length ? <SkeletonCards count={10} /> : null}
                   {groupedSearch.visible.length > 0 ? groupedSearch.visible.map((section) => {
@@ -5023,11 +5121,11 @@ export default function AppV3() {
             </div>}
           </div>
         ) : page === "Movies" ? (
-          !discoveryApi ? <AuthRequired title="Browse movies" description="Connect to the Movirune service to browse live movie metadata." onSignIn={() => setStage("auth")} /> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Movies</span><h1>Films</h1><p>Popular and trending movies from enabled metadata providers.</p></div></div>{movies.loading ? <SkeletonCards count={12} /> : movies.error ? <div className="mv-inline-error">{movies.error}</div> : <div className="mv-grid">{movies.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Upcoming" query={{ kind: "movie", feed: "upcoming", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={toggleSaved} /></div>
+          !discoveryApi ? <AuthRequired title="Browse movies" description="Connect to the Movirune service to browse live movie metadata." onSignIn={() => setStage("auth")} /> : <CatalogPage kind="movies" api={discoveryApi} profile={profileId} language={preferredLanguage} locale={interfaceLanguage} saved={saved} watchedIds={watchedParentIds} filters={currentCatalogFilters("movies")} onFilters={(filters) => changeCatalogFilters("movies", filters)} onOpen={openDetails} onPlay={playMedia} onToggleSaved={toggleSaved} onViewAll={openCatalogue} onFeedback={sendFeedback} onResetFeedback={resetRecommendations} />
         ) : page === "Series" ? (
-          !discoveryApi ? <AuthRequired title="Browse series" description="Connect to the Movirune service to browse live series metadata." onSignIn={() => setStage("auth")} /> : <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">Series</span><h1>Television</h1><p>Trending and popular series from enabled metadata providers.</p></div></div>{series.loading ? <SkeletonCards count={12} /> : series.error ? <div className="mv-inline-error">{series.error}</div> : <div className="mv-grid">{series.data?.Items.map((m) => <Poster key={m.id} media={m} onOpen={openDetails} />)}</div>}<MediaRow title="Popular series" query={{ kind: "tv", feed: "popular", page: 1, language: preferredLanguage }} api={discoveryApi} profile={profileId} onOpen={openDetails} onViewAll={openCatalogue} saved={saved} onToggleSaved={toggleSaved} /></div>
+          !discoveryApi ? <AuthRequired title="Browse series" description="Connect to the Movirune service to browse live series metadata." onSignIn={() => setStage("auth")} /> : <CatalogPage kind="series" api={discoveryApi} profile={profileId} language={preferredLanguage} locale={interfaceLanguage} saved={saved} watchedIds={watchedParentIds} filters={currentCatalogFilters("series")} onFilters={(filters) => changeCatalogFilters("series", filters)} onOpen={openDetails} onPlay={playMedia} onToggleSaved={toggleSaved} onViewAll={openCatalogue} onFeedback={sendFeedback} onResetFeedback={resetRecommendations} />
         ) : page === "Anime" ? (
-          discoveryApi ? <AnimeView api={discoveryApi} profile={profileId} saved={saved} language={preferredLanguage} onOpen={openDetails} onToggleSaved={toggleSaved} onViewAll={openCatalogue} /> : <AuthRequired title="Explore anime" description="Connect to the Movirune service to browse live anime metadata." onSignIn={() => setStage("auth")} />
+          discoveryApi ? <CatalogPage kind="anime" api={discoveryApi} profile={profileId} language={preferredLanguage} locale={interfaceLanguage} saved={saved} watchedIds={watchedParentIds} filters={currentCatalogFilters("anime")} onFilters={(filters) => changeCatalogFilters("anime", filters)} onOpen={openDetails} onPlay={playMedia} onToggleSaved={toggleSaved} onViewAll={openCatalogue} onFeedback={sendFeedback} onResetFeedback={resetRecommendations} /> : <AuthRequired title="Explore anime" description="Connect to the Movirune service to browse live anime metadata." onSignIn={() => setStage("auth")} />
         ) : page === "My Library" ? (
           <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">My Library</span><h1>Your library</h1><p>Continue Watching, Watchlist and local media on this device.</p></div></div>
             <div className="mv-tabs mv-library-tabs" role="tablist" aria-label="Library sections">
@@ -5039,8 +5137,16 @@ export default function AppV3() {
               <div className="mv-section-head"><h2>Watchlist</h2></div>
               <div className="mv-watchlist-toolbar">
                 <label className="mv-search-inline"><Icon name="Search" size={17} /><input type="search" value={watchlistQuery} placeholder="Search watchlist" aria-label="Search watchlist" onChange={(e) => setWatchlistQuery(e.currentTarget.value)} /></label>
-                <div className="mv-result-tabs">{(["all", "movie", "tv"] as const).map((type) => <button key={type} className={watchlistType === type ? "active" : ""} onClick={() => setWatchlistType(type)}>{type === "all" ? "All" : type === "movie" ? "Movies" : "Series"}</button>)}</div>
-                <label className="mv-field inline">Sort<select value={watchlistSort} onChange={(e) => setWatchlistSort(e.currentTarget.value as typeof watchlistSort)}><option value="recent">Recently added</option><option value="title">Title</option><option value="year">Release year</option></select></label>
+                <FilterSegmented label="Format" value={watchlistType} options={[{ value: "all", label: "All" }, { value: "movie", label: "Movies" }, { value: "tv", label: "Series" }]} onChange={setWatchlistType} />
+                <FilterMenu label="Sort" summary={watchlistSort === "recent" ? "Recently added" : watchlistSort === "title" ? "Title" : "Release year"} active={watchlistSort !== "recent"}>
+                  {(close) => (
+                    <div className="mv-filter-option-list" role="group" aria-label="Sort">
+                      {([["recent", "Recently added"], ["title", "Title"], ["year", "Release year"]] as const).map(([value, label]) => (
+                        <button key={value} type="button" className={"mv-filter-option" + (watchlistSort === value ? " active" : "")} aria-pressed={watchlistSort === value} onClick={() => { setWatchlistSort(value); close(); }}>{label}</button>
+                      ))}
+                    </div>
+                  )}
+                </FilterMenu>
               </div>
               {saved.length === 0 ? <div className="mv-empty-compact"><div><h3>No saved titles yet</h3><p>Add movies and series to watch later.</p><button className="mv-btn primary" onClick={() => navigatePage("Movies")}>Browse movies</button></div></div> : watchlistItems.length === 0 ? <div className="mv-empty-compact"><div><h3>No matching saved titles</h3><p>Try another search or filter.</p><button className="mv-btn" onClick={() => { setWatchlistQuery(""); setWatchlistType("all"); }}>Clear filters</button></div></div> : <div className="mv-grid">{watchlistItems.map(({ id, media, failure }) => media ? (
                 <Poster key={id} media={media} onOpen={openDetails} saved onToggleSaved={toggleSaved} favorite={favorites.includes(id)} onToggleFavorite={toggleFavorite} onPlay={(item) => openDetails(item)} />

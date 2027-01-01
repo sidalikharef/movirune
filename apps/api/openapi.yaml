@@ -255,6 +255,7 @@ paths:
       parameters:
         - {$ref: '#/components/parameters/Profile'}
         - {name: cursor, in: query, schema: {type: integer, minimum: 0, maximum: 200}}
+        - {name: kind, in: query, schema: {type: string, enum: [movie, tv, anime]}}
         - {name: language, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
         - {name: locale, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
       responses:
@@ -370,10 +371,11 @@ paths:
               required: [kind,feed,page]
               properties:
                 kind: {type: string, enum: [movie,tv]}
-                feed: {type: string, enum: [popular,trending,recent,upcoming,search,filter,details]}
+                feed: {type: string, enum: [popular,trending,trending_day,recent,upcoming,search,filter,details]}
                 page: {type: integer, minimum: 1, maximum: 500}
                 genre: {type: integer}
                 language: {type: string, pattern: '^[a-z]{2}$'}
+                originalLanguage: {type: string, pattern: '^[a-z]{2}$'}
                 year: {type: integer}
                 query: {type: string, maxLength: 120}
                 id: {type: integer}
@@ -386,7 +388,7 @@ paths:
                 voteCountMax: {type: integer, minimum: 0, maximum: 1000000}
                 originCountry: {type: string, pattern: '^[A-Z]{2}(\|[A-Z]{2}){0,7}$'}
                 region: {type: string, pattern: '^[A-Z]{2}$'}
-                sort: {type: string, enum: [popularity.desc, popularity.asc, vote_average.desc, primary_release_date.desc, first_air_date.desc, release_date.desc]}
+                sort: {type: string, enum: [recommended, popularity.desc, popularity.asc, vote_average.desc, vote_average.asc, primary_release_date.desc, primary_release_date.asc, first_air_date.desc, first_air_date.asc, release_date.desc]}
                 status: {type: integer, minimum: 0, maximum: 5}
                 voteMin: {type: integer, minimum: 0, maximum: 100000}
                 from: {type: string, pattern: '^\d{4}-\d{2}-\d{2}$'}

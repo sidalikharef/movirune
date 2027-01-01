@@ -132,3 +132,21 @@ func TestSearchDoesNotFilterByMetadataLanguage(t *testing.T) {
 		}
 	}
 }
+
+func TestRecommendedAndAscendingSortPaths(t *testing.T) {
+	recommended, err := (lookup{Kind: "movie", Feed: "filter", Sort: "recommended", Page: 1, Language: "en"}).path()
+	if err != nil || !strings.Contains(recommended, "sort_by=popularity.desc") {
+		t.Fatalf("recommended sort should use bounded popularity request: %q %v", recommended, err)
+	}
+	oldestMovie, err := (lookup{Kind: "movie", Feed: "filter", Sort: "primary_release_date.asc", Page: 1, Language: "en"}).path()
+	if err != nil || !strings.Contains(oldestMovie, "sort_by=primary_release_date.asc") {
+		t.Fatalf("movie oldest sort: %q %v", oldestMovie, err)
+	}
+	oldestTV, err := (lookup{Kind: "tv", Feed: "filter", Sort: "first_air_date.asc", Page: 1, Language: "en"}).path()
+	if err != nil || !strings.Contains(oldestTV, "sort_by=first_air_date.asc") {
+		t.Fatalf("tv oldest sort: %q %v", oldestTV, err)
+	}
+	if _, err := (lookup{Kind: "movie", Feed: "filter", Sort: "title.asc", Page: 1, Language: "en"}).path(); err == nil {
+		t.Fatal("unsupported provider sort must be rejected")
+	}
+}

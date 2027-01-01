@@ -429,17 +429,44 @@ func (a *api) recommendations(r *http.Request, u db.AuthenticateRow) (any, error
 	if err != nil {
 		return nil, err
 	}
+	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
+	if kind != "" && kind != "movie" && kind != "tv" && kind != "anime" {
+		return nil, bad
+	}
+	candidates := hc.Candidates
+	if kind != "" {
+		candidates = make([]scoredCandidate, 0, len(hc.Candidates))
+		for _, candidate := range hc.Candidates {
+			media := candidate.Media
+			isTV := strings.HasPrefix(media.ID, "tmdb:tv:")
+			switch kind {
+			case "movie":
+				if isTV || media.Anime {
+					continue
+				}
+			case "tv":
+				if !isTV || media.Anime {
+					continue
+				}
+			case "anime":
+				if !media.Anime {
+					continue
+				}
+			}
+			candidates = append(candidates, candidate)
+		}
+	}
 	items := []media{}
 	reasons := map[string]recommendationReason{}
-	end := min(len(hc.Candidates), offset+shelfPageSize)
-	if offset < len(hc.Candidates) {
-		for _, candidate := range hc.Candidates[offset:end] {
+	end := min(len(candidates), offset+shelfPageSize)
+	if offset < len(candidates) {
+		for _, candidate := range candidates[offset:end] {
 			items = append(items, candidate.Media)
 			reasons[candidate.Media.ID] = candidate.Reason
 		}
 	}
 	next := ""
-	if end < len(hc.Candidates) {
+	if end < len(candidates) {
 		next = strconv.Itoa(end)
 	}
 	return recommendationsResponse{Items: items, ItemReasons: reasons, NextCursor: next, ProfileRevision: hc.Revision, Locale: hc.Locale, GeneratedAt: time.Now().UTC()}, nil
