@@ -359,6 +359,55 @@ paths:
           description: Personalized upcoming and recently released episode shelves for watched or followed series
           content: {application/json: {schema: {type: object, properties: {shelves: {type: array, items: {$ref: '#/components/schemas/Shelf'}}, profileRevision: {type: integer}, locale: {type: string}, generatedAt: {type: string, format: date-time}}}}}
         default: {$ref: '#/components/responses/Error'}
+  /v1/profiles/{profile}/calendar:
+    get:
+      parameters:
+        - {$ref: '#/components/parameters/Profile'}
+        - {name: from, in: query, schema: {type: string, format: date}, description: Inclusive start date; defaults to 14 days ago}
+        - {name: to, in: query, schema: {type: string, format: date}, description: Inclusive end date; defaults to 60 days ahead, maximum 366 days}
+        - {name: language, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+        - {name: locale, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+      responses:
+        200:
+          description: Profile-scoped real upcoming/recent episodes and saved movie release dates from live metadata
+          content: {application/json: {schema: {type: object, required: [from,to,events,profileRevision,generatedAt], properties: {from: {type: string, format: date}, to: {type: string, format: date}, events: {type: array, items: {type: object}}, profileRevision: {type: integer}, generatedAt: {type: string, format: date-time}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/profiles/{profile}/notifications:
+    get:
+      parameters:
+        - {$ref: '#/components/parameters/Profile'}
+        - {name: language, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+        - {name: locale, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+      responses:
+        200:
+          description: Profile-isolated deduplicated notification inbox and unread count, respecting preferences and quiet hours
+          content: {application/json: {schema: {type: object, required: [notifications,unread,preferences,quiet,profileRevision,generatedAt], properties: {notifications: {type: array, items: {type: object}}, unread: {type: integer}, preferences: {type: object}, quiet: {type: boolean}, profileRevision: {type: integer}, locale: {type: string}, generatedAt: {type: string, format: date-time}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/profiles/{profile}/notifications/preferences:
+    get:
+      parameters: [{$ref: '#/components/parameters/Profile'}]
+      responses: {200: {description: Notification preferences}, default: {$ref: '#/components/responses/Error'}}
+    put:
+      parameters: [{$ref: '#/components/parameters/Profile'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [enabled,newEpisodes,upcomingMovies,utcOffsetMinutes], additionalProperties: false, properties: {enabled: {type: boolean}, newEpisodes: {type: boolean}, upcomingMovies: {type: boolean}, quietStart: {type: integer, minimum: 0, maximum: 23, nullable: true}, quietEnd: {type: integer, minimum: 0, maximum: 23, nullable: true}, utcOffsetMinutes: {type: integer, minimum: -840, maximum: 840}}}
+      responses: {200: {description: Updated notification preferences}, default: {$ref: '#/components/responses/Error'}}
+  /v1/profiles/{profile}/notifications/read-all:
+    post:
+      parameters: [{$ref: '#/components/parameters/Profile'}]
+      responses: {200: {description: Mark all active notifications read}, default: {$ref: '#/components/responses/Error'}}
+  /v1/profiles/{profile}/notifications/{id}:
+    post:
+      parameters:
+        - {$ref: '#/components/parameters/Profile'}
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [action], additionalProperties: false, properties: {action: {type: string, enum: [read, unread, dismiss]}}}}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
   /v1/profiles/{profile}/people:
     post:
       parameters: [{$ref: '#/components/parameters/Profile'}]

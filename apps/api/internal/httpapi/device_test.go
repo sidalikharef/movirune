@@ -222,6 +222,10 @@ func TestDeviceIntegration(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &identity); err != nil || w.Code != 200 || identity["email"] != email {
 		t.Fatal("wrong account identity")
 	}
+	var securityNotifications int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM notifications n JOIN profiles p ON p.id=n.profile_id JOIN accounts a ON a.id=p.account_id WHERE a.email=$1 AND n.kind='security' AND p.system_kind<>'kids'`, email).Scan(&securityNotifications); err != nil || securityNotifications != 1 {
+		t.Fatalf("security notification after device approval = %d, %v", securityNotifications, err)
+	}
 	// An approved TV cannot obtain an existing profile unlock or parental grant.
 	var grants int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM profile_access pa JOIN sessions s ON s.id=pa.session_id WHERE s.access_hash=$1", hash(access)).Scan(&grants); err != nil || grants != 0 {

@@ -32,6 +32,7 @@ import { railEdges, railStep, railTarget, reducedMotion } from "./railMotion";
 import { FrameBudgetQueue } from "./frameBudget";
 import { LiveTvPage } from "./LiveTvPage";
 import { SmartFilterBar, FilterSegmented, FilterMenu } from "./SmartFilters";
+import { CalendarPage, NotificationsPage } from "./CalendarNotifications";
 import { matchEpgChannel, nowNext, type EpgData, type LiveChannel } from "./liveTv";
 import { FloatingTrailer } from "./Trailer";
 import { formatClock, remainingLabel, type TrailerRecord } from "./cinematic";
@@ -87,7 +88,7 @@ function avatarLabel(id: string) { return id.split("-").map((part) => part.charA
 type DiscoverTab = "for-you" | "movies" | "series" | "anime" | "upcoming";
 type DiscoverViewFilters = DiscoverFilters & { tab: DiscoverTab };
 const defaultDiscoverFilters: DiscoverViewFilters = { ...sharedDiscoverFilters, tab: "for-you" };
-type Page = "Home" | "Discover" | "Search" | "Movies" | "Series" | "Anime" | "Live TV" | "My Library" | "Add-ons" | "Settings";
+type Page = "Home" | "Discover" | "Search" | "Movies" | "Series" | "Anime" | "Calendar" | "Live TV" | "My Library" | "Add-ons" | "Notifications" | "Settings";
 type LivePlayback = { channel: LiveChannel; channels: LiveChannel[]; sourceName: string; epg: EpgData | null; epgId: string | null };
 const iconPaths: Record<string, string> = {
   Home: "M3 10L12 3l9 7v11h-6v-7H9v7H3z",
@@ -101,6 +102,8 @@ const iconPaths: Record<string, string> = {
   "My Library": "M4 5h3v14H4zM9 5h3v14H9zM14.5 5.5l3.8-.8 2.2 13.2-3.8 1z",
   "Add-ons": "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6m-3-3h6",
   Settings: "M3 7h5m4 0h9M3 17h10m4 0h4M8 4h4v6H8zM13 14h4v6h-4z",
+  Calendar: "M5 5h14v15H5zM8 3v4M16 3v4M5 10h14M9 14h2M13 14h2M9 17h2",
+  Bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
   Play: "M7 5v14l12-7z",
   Heart: "M12 21s-7-4.5-9-9a5.5 5.5 0 0 1 9-6 5.5 5.5 0 0 1 9 6c-2 4.5-9 9-9 9z",
   Back: "M9 6l-6 6 6 6M3 12h13a5 5 0 0 1 5 5",
@@ -4006,6 +4009,7 @@ export default function AppV3() {
   const [page, setPage] = useState<Page>("Home");
   const [homeUnavailable, setHomeUnavailable] = useState(false);
   const [nightsOpen, setNightsOpen] = useState(false);
+  const [notificationUnread, setNotificationUnread] = useState(0);
   const [nightsMode, setNightsMode] = useState<"surprise" | "tonight">("surprise");
   const [discoverState, setDiscoverState] = useState<{ scope: string; filters: DiscoverViewFilters; moodId?: string; collectionId?: string }>();
   const [catalogState, setCatalogState] = useState<{ scope: string; filters: Partial<Record<CatalogKey, DiscoverFilters>> }>();
@@ -4234,6 +4238,7 @@ export default function AppV3() {
   const saved = store ? store.view.saved : guest.saved;
   const api = session?.api;
   const profileId = profile?.id;
+  useEffect(() => { setNotificationUnread(0); }, [profileId]);
   const publicApi = useMemo(() => {
     if (!endpoint) return undefined;
     return isTauri() ? nativeAccount(endpoint, false).api : new Accounts(endpoint);
@@ -4911,7 +4916,8 @@ export default function AppV3() {
   const openById = useCallback((id: string) => { pushView(); setAddonDetail(undefined); setAddonCatalogueView(undefined); setDetailSummary(undefined); setDetailId(id); setPersonId(undefined); }, [pushView]);
   const featured = trending.data?.Items?.[0];
   const kidsMode = profile?.system_kind === "kids";
-  const navItems: Page[] = kidsMode ? ["Home", "Discover", "Movies", "Series", "Anime"] : ["Home", "Discover", "Search", "Movies", "Series", "Anime", "Live TV", "My Library", "Add-ons"];
+  const navItems: Page[] = kidsMode ? ["Home", "Discover", "Movies", "Series", "Anime"] : ["Home", "Discover", "Search", "Movies", "Series", "Anime", "Calendar", "Live TV", "My Library", "Add-ons"];
+  const pageLabel = (item: Page) => item === "Calendar" ? t(interfaceLanguage, "calendar.title") : item === "Notifications" ? t(interfaceLanguage, "notifications.title") : item;
   const episodeIndex = watchTarget?.episodes && watchTarget.episode
     ? watchTarget.episodes.findIndex((item) => item.season === watchTarget.episode?.season && item.number === watchTarget.episode?.number)
     : -1;
@@ -5200,9 +5206,10 @@ export default function AppV3() {
           <IconButton label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"} title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"} className="mv-sidebar-toggle" expanded={sidebarOpen} onClick={toggleSidebar}><Icon name="Panel" size={18} /></IconButton>
         </div>
         <nav>
-          {navItems.map((item) => <button key={item} aria-label={item} aria-current={page === item && mainPageVisible ? "page" : undefined} title={sidebarOpen ? undefined : item} className={page === item && !detailId && !personId ? "active" : ""} onClick={() => navigatePage(item)}><Icon name={item} /><span>{item}</span></button>)}
+          {navItems.map((item) => <button key={item} aria-label={pageLabel(item)} aria-current={page === item && mainPageVisible ? "page" : undefined} title={sidebarOpen ? undefined : pageLabel(item)} className={page === item && !detailId && !personId ? "active" : ""} onClick={() => navigatePage(item)}><Icon name={item} /><span>{pageLabel(item)}</span></button>)}
         </nav>
         <div className="mv-sidebar-bottom">
+          {!kidsMode && <button className="mv-sidebar-notifications" aria-label={t(interfaceLanguage, "notifications.title")} aria-current={page === "Notifications" && mainPageVisible ? "page" : undefined} title={sidebarOpen ? undefined : t(interfaceLanguage, "notifications.title")} onClick={() => navigatePage("Notifications")}><Icon name="Bell" /><span>{t(interfaceLanguage, "notifications.title")}</span>{notificationUnread > 0 && <span className="mv-nav-badge" aria-label={t(interfaceLanguage, "notifications.unread", { count: notificationUnread })}>{notificationUnread > 99 ? "99+" : notificationUnread}</span>}</button>}
           {!kidsMode && <button aria-label="Settings" aria-current={page === "Settings" && mainPageVisible ? "page" : undefined} title={sidebarOpen ? undefined : "Settings"} className={page === "Settings" && !detailId && !personId ? "active" : ""} onClick={() => { setSettingsStartSection("General"); navigatePage("Settings"); }}><Icon name="Settings" /><span>Settings</span></button>}
           {kidsMode ? (
             <button className="mv-avatar-menu" aria-label="Exit Kids mode" title={sidebarOpen ? undefined : "Exit Kids mode"} onClick={() => { setParentalOpen(true); setParentalPassword(""); setParentalError(""); }}><span className={"mv-avatar avatar-" + (profile?.avatar ?? avatars[0])}>{(profile?.name ?? "K").slice(0, 1).toUpperCase()}</span><span>Exit Kids</span></button>
@@ -5228,6 +5235,10 @@ export default function AppV3() {
           <DetailsView key={detailId} api={discoveryApi} profile={profileId} id={detailId} initial={detailSummary && detailSummary.id === detailId ? detailSummary : undefined} history={store?.view.history ?? new Map()} saved={saved} favorites={favorites} onToggleSaved={toggleSaved} onToggleFavorite={toggleFavorite} onEpisodeProgress={(id, entry) => handleProgress(id, entry)} onWatch={setWatchTarget} onClose={goBack} language={preferredLanguage} locale={interfaceLanguage} onPerson={(id, name, profile) => { pushView(); setPersonInitial({ name: name ?? "Person", profile }); setPersonId(id); }} onOpenRelated={(id) => { pushView(); setDetailSummary(undefined); setDetailId(id); }} onPlayTrailer={(t, list, title) => setTrailerPlayback({ current: t, list, title })} />
         ) : catalogueView && discoveryApi ? (
           <CatalogueView key={mainViewKey} api={discoveryApi} profile={profileId} title={catalogueView.title} query={catalogueView.query} saved={saved} onOpen={openDetails} onToggleSaved={toggleSaved} onBack={goBack} />
+        ) : page === "Calendar" ? (
+          !discoveryApi || !profileId ? <AuthRequired title="Personal cinema calendar" description="Sign in and choose a profile to see release dates for your watchlist and followed series." onSignIn={() => setStage("auth")} /> : <CalendarPage api={discoveryApi} profile={profileId} language={preferredLanguage} locale={interfaceLanguage} onOpenMedia={(media) => openDetails(media)} />
+        ) : page === "Notifications" ? (
+          !discoveryApi || !profileId ? <AuthRequired title="Notifications" description="Sign in and choose a profile to see its notification inbox." onSignIn={() => setStage("auth")} /> : <NotificationsPage api={discoveryApi} profile={profileId} language={preferredLanguage} locale={interfaceLanguage} onOpenMediaId={(id) => openById(id)} onOpenDevices={() => { setSettingsStartSection("Devices"); navigatePage("Settings"); }} onUnreadChange={setNotificationUnread} />
         ) : page === "Home" ? (() => {
           const continueSection = <ContinueWatching store={store} guest={guest} api={discoveryApi} profile={profileId} mediaCache={mediaCache} language={preferredLanguage} saved={saved} onToggleSaved={toggleSaved} onCache={rememberMedia} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onMarkUnwatched={(id, name, duration) => handleProgress(id, { name, position: 0, duration: Math.max(1, duration), completed: false })} onRemove={(id) => handleProgress(id, null)} />;
           const nightsBanner = profileId && discoveryApi ? (

@@ -3,11 +3,13 @@ package httpapi
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -165,8 +167,37 @@ func (a *api) pollDevice(r *http.Request, _ db.AuthenticateRow) (any, error) {
 			return err
 		}
 		p := pair{token(), token()}
-		if err = mintAccountSession(ctx, tx, account, device, p); err != nil {
+		sessionID, err := mintAccountSession(ctx, tx, account, device, p)
+		if err != nil {
 			return err
+		}
+		profileRows, err := tx.Query(ctx, "SELECT id::text FROM profiles WHERE account_id=$1 AND system_kind<>'kids' ORDER BY name,id", account)
+		if err != nil {
+			return err
+		}
+		profileIDs := []string{}
+		for profileRows.Next() {
+			var id string
+			if err = profileRows.Scan(&id); err != nil {
+				profileRows.Close()
+				return err
+			}
+			profileIDs = append(profileIDs, id)
+		}
+		if err = profileRows.Err(); err != nil {
+			profileRows.Close()
+			return err
+		}
+		profileRows.Close()
+		if len(profileIDs) > 0 {
+			payload, _ := json.Marshal(map[string]any{"device": device, "session": sessionID, "title": "New device signed in"})
+			today := time.Now().UTC().Format("2006-01-02")
+			for _, profileID := range profileIDs {
+				if _, err = tx.Exec(ctx, `INSERT INTO notifications(profile_id,kind,item,media_id,release_date,payload)
+VALUES($1,'security',$2,NULL,$3::date,$4::jsonb) ON CONFLICT(profile_id,kind,item,release_date) DO NOTHING`, profileID, "device:"+sessionID, today, string(payload)); err != nil {
+					return err
+				}
+			}
 		}
 		result.Status = "approved"
 		result.Access, result.Refresh = p.Access, p.Refresh

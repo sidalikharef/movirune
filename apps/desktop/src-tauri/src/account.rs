@@ -156,11 +156,24 @@ fn valid_route(method: &str, path: &str) -> bool {
         | ("GET" | "POST", ["profiles", id, "providers"])
         | ("GET" | "PUT" | "DELETE", ["profiles", id, "addons", "tvmaze"])
         | ("POST", ["profiles", id, "addons", "tvmaze", "search"]) => uuid(id) && query.is_none(),
-        ("GET", ["profiles", id, "home" | "recommendations" | "upcoming"])
+        (
+            "GET",
+            [
+                "profiles",
+                id,
+                "home" | "recommendations" | "upcoming" | "calendar" | "notifications",
+            ],
+        )
         | ("GET", ["profiles", id, "discover", "collections"]) => uuid(id) && valid_query(query),
         ("GET", ["profiles", id, "recommendations", "feedback"]) => uuid(id) && query.is_none(),
         ("POST", ["profiles", id, "recommendations", "feedback"]) => uuid(id) && query.is_none(),
         ("POST", ["profiles", id, "nights"]) => uuid(id) && valid_query(query),
+        ("GET" | "PUT", ["profiles", id, "notifications", "preferences"]) => {
+            uuid(id) && query.is_none()
+        }
+        ("POST", ["profiles", id, "notifications", action]) => {
+            uuid(id) && (*action == "read-all" || uuid(action)) && query.is_none()
+        }
         ("GET", ["profiles", id, "franchise", collection]) => {
             uuid(id) && digits(collection) && valid_query(query)
         }
@@ -512,6 +525,34 @@ fn boundaries() {
     assert!(valid_route(
         "GET",
         &format!("profiles/{profile}/upcoming?language=en")
+    ));
+    assert!(valid_route(
+        "GET",
+        &format!("profiles/{profile}/calendar?from=2027-01-01&to=2027-01-31")
+    ));
+    assert!(valid_route(
+        "GET",
+        &format!("profiles/{profile}/notifications?language=en")
+    ));
+    assert!(valid_route(
+        "GET",
+        &format!("profiles/{profile}/notifications/preferences")
+    ));
+    assert!(valid_route(
+        "PUT",
+        &format!("profiles/{profile}/notifications/preferences")
+    ));
+    assert!(valid_route(
+        "POST",
+        &format!("profiles/{profile}/notifications/read-all")
+    ));
+    assert!(valid_route(
+        "POST",
+        &format!("profiles/{profile}/notifications/12345678-1234-1234-1234-123456789abc")
+    ));
+    assert!(!valid_route(
+        "POST",
+        &format!("profiles/{profile}/notifications/bad")
     ));
     assert!(valid_route("POST", &format!("profiles/{profile}/people")));
     assert!(valid_route("DELETE", "account"));
