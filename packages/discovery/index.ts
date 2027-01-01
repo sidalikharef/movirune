@@ -34,7 +34,26 @@ export type DiscoveryMedia = {
   Status?: string;
   NextEpisode?: Chapter | null;
   LastEpisode?: Chapter | null;
+  Collection?: CollectionRef | null;
   [key: string]: unknown;
+};
+
+export type CollectionRef = {
+  id: number;
+  name: string;
+  poster?: string;
+  backdrop?: string;
+};
+
+export type FranchisePart = DiscoveryMedia;
+export type FranchiseResponse = {
+  id: string;
+  name: string;
+  poster?: string;
+  backdrop?: string;
+  order: "release";
+  parts: FranchisePart[];
+  generatedAt: string;
 };
 
 export type RecommendationReason = { key: string; value?: string };
@@ -173,3 +192,35 @@ export type PersonSummary = {
 export * from "./filters";
 export * from "./definitions";
 export * from "./search";
+
+export type NightContext = "alone" | "together" | "family";
+export type NightRequest = {
+  mood?: string;
+  genre?: number;
+  originalLanguage?: string;
+  maxRuntime?: number;
+  context?: NightContext;
+  exclude?: string[];
+  limit?: number;
+  allowRelaxTime?: boolean;
+};
+export type NightCriteria = {
+  mood?: string;
+  moodTitle?: string;
+  genre?: number;
+  genreLabel?: string;
+  originalLanguage?: string;
+  maxRuntime?: number;
+  context: NightContext;
+  limit: number;
+};
+export type NightResponse = {
+  suggestions: DiscoveryMedia[];
+  reasons?: Record<string, RecommendationReason>;
+  criteria: NightCriteria;
+  relaxed: boolean;
+  relaxedReason?: string;
+  profileRevision: number;
+  locale: string;
+  generatedAt: string;
+};

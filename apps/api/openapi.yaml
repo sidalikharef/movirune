@@ -286,6 +286,44 @@ paths:
       responses:
         200: {$ref: '#/components/responses/OK'}
         default: {$ref: '#/components/responses/Error'}
+  /v1/public/franchise/{id}:
+    get:
+      security: []
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, minimum: 1, maximum: 2147483647}}
+        - {name: language, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+      responses:
+        200:
+          description: Verified TMDB movie collection ordered by release date
+          content: {application/json: {schema: {$ref: '#/components/schemas/Franchise'}}}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/profiles/{profile}/franchise/{id}:
+    get:
+      parameters:
+        - {$ref: '#/components/parameters/Profile'}
+        - {name: id, in: path, required: true, schema: {type: integer, minimum: 1, maximum: 2147483647}}
+        - {name: language, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+      responses:
+        200:
+          description: Verified movie collection ordered by release date; Kids profiles filter parts
+          content: {application/json: {schema: {$ref: '#/components/schemas/Franchise'}}}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/profiles/{profile}/nights:
+    post:
+      parameters:
+        - {$ref: '#/components/parameters/Profile'}
+        - {name: language, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+        - {name: locale, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, properties: {mood: {type: string}, genre: {type: integer, minimum: 0, maximum: 99999}, originalLanguage: {type: string, pattern: '^[a-z]{2}$'}, maxRuntime: {type: integer, minimum: 0, maximum: 600}, context: {type: string, enum: [alone, together, family]}, exclude: {type: array, maxItems: 20, items: {type: string}}, limit: {type: integer, minimum: 1, maximum: 8}, allowRelaxTime: {type: boolean}}}
+      responses:
+        200:
+          description: Explainable Movirune Nights suggestions for this profile
+          content: {application/json: {schema: {$ref: '#/components/schemas/NightsResponse'}}}
+        default: {$ref: '#/components/responses/Error'}
   /v1/profiles/{profile}/discover/collections:
     get:
       parameters:
@@ -502,6 +540,29 @@ components:
         items: {type: array, items: {type: object}}
         itemReasons: {type: object, additionalProperties: {$ref: '#/components/schemas/RecommendationReason'}}
         nextCursor: {type: string}
+        profileRevision: {type: integer}
+        locale: {type: string}
+        generatedAt: {type: string, format: date-time}
+    Franchise:
+      type: object
+      required: [id, name, order, parts]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        poster: {type: string}
+        backdrop: {type: string}
+        order: {type: string, enum: [release]}
+        parts: {type: array, items: {type: object}}
+        generatedAt: {type: string, format: date-time}
+    NightsResponse:
+      type: object
+      required: [suggestions, criteria, relaxed]
+      properties:
+        suggestions: {type: array, items: {type: object}}
+        reasons: {type: object, additionalProperties: {$ref: '#/components/schemas/RecommendationReason'}}
+        criteria: {type: object}
+        relaxed: {type: boolean}
+        relaxedReason: {type: string}
         profileRevision: {type: integer}
         locale: {type: string}
         generatedAt: {type: string, format: date-time}

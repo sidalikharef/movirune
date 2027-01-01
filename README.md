@@ -81,6 +81,7 @@ Movirune does not claim to be faster than every alternative; comparative claims 
 
 Implemented/available in current `develop` (feature freeze for v0.1.0 stabilization):
 
+- **Cinematic ambience, Movirune Nights & franchise details:** desktop extracts restrained ambient colors from artwork with caching and safe fallbacks; Home/Discover open a Nights/Surprise Me flow with mood, genre, language, runtime, context, reroll and explicit relax-time permission; movie details show verified TMDB collection release order where available. See [this milestone](docs/development/cinematic-ambient-nights-details.md).
 - **Personal Home & Smart Discover V2:** dedicated personalized Home with explainable shelves and recommendation feedback; separate Smart Discover with deterministic mood cards, editorial collections, multi-select smart filters, people discovery and infinite results. See [Intelligent Home & Smart Discover V2](docs/development/intelligent-home-discover-v2.md).
 - **Discovery & search:** trending/popular/recent/upcoming movies, series, anime; localized/original-title search with automatic Movies / TV / Anime Series / Anime Movies / Anime Specials / People grouping and exact-match-first ordering; people pages; genre/language/runtime/rating/status/region filters.
 - **Title details:** cinematic artwork, cast/crew, seasons/episodes, trailers where available.
