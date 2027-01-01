@@ -263,6 +263,47 @@ func TestHomeAPIIntegration(t *testing.T) {
 		call("GET", "/v1/profiles/"+profile+"/recommendations?language=en&kind="+kind, access, "", 200)
 	}
 	call("GET", "/v1/profiles/"+profile+"/recommendations?kind=invalid", access, "", 400)
+	calendar := call("GET", "/v1/profiles/"+profile+"/calendar?from=2027-01-01&to=2027-03-01&language=en", access, "", 200)
+	if calendar["from"] != "2027-01-01" || calendar["to"] != "2027-03-01" || calendar["events"] == nil {
+		t.Fatalf("calendar response: %#v", calendar)
+	}
+	call("GET", "/v1/profiles/"+profile+"/calendar?from=2027-01-01&to=2027-03-01", foreign, "", 404)
+	call("GET", "/v1/profiles/"+profile+"/calendar?from=bad", access, "", 400)
+	call("GET", "/v1/profiles/"+profile+"/calendar?from=2027-03-01&to=2027-01-01", access, "", 400)
+	call("GET", "/v1/profiles/"+profile+"/notifications?language=en", foreign, "", 404)
+	call("PUT", "/v1/profiles/"+profile+"/notifications/preferences", access, `{"enabled":true,"newEpisodes":true,"upcomingMovies":true,"quietStart":8,"quietEnd":8,"utcOffsetMinutes":0}`, 400)
+	call("PUT", "/v1/profiles/"+profile+"/notifications/preferences", access, `{"enabled":true,"newEpisodes":true,"upcomingMovies":false,"quietStart":22,"quietEnd":7,"utcOffsetMinutes":60}`, 200)
+	prefs := call("GET", "/v1/profiles/"+profile+"/notifications/preferences", access, "", 200)
+	if prefs["preferences"].(map[string]any)["quietStart"].(float64) != 22 {
+		t.Fatalf("notification preferences: %#v", prefs)
+	}
+	var notificationID string
+	if err := pool.QueryRow(ctx, `INSERT INTO notifications(profile_id,kind,item,media_id,release_date,payload)
+VALUES($1::uuid,'new_episode','episode:tmdb:tv:200:s1:e1','tmdb:tv:200',current_date+1,'{"name":"Signal Show"}') RETURNING id::text`, profile).Scan(&notificationID); err != nil {
+		t.Fatal(err)
+	}
+	inbox := call("GET", "/v1/profiles/"+profile+"/notifications?language=en", access, "", 200)
+	if inbox["unread"].(float64) < 1 || len(inbox["notifications"].([]any)) == 0 {
+		t.Fatalf("notification inbox: %#v", inbox)
+	}
+	call("POST", "/v1/profiles/"+profile+"/notifications/"+notificationID, access, `{"action":"read"}`, 200)
+	call("POST", "/v1/profiles/"+profile+"/notifications/"+notificationID, foreign, `{"action":"read"}`, 404)
+	call("POST", "/v1/profiles/"+profile+"/notifications/bad", access, `{"action":"read"}`, 400)
+	call("POST", "/v1/profiles/"+profile+"/notifications/"+notificationID, access, `{"action":"unread"}`, 200)
+	call("POST", "/v1/profiles/"+profile+"/notifications/"+notificationID, access, `{"action":"dismiss"}`, 200)
+	if _, err := pool.Exec(ctx, `INSERT INTO notifications(profile_id,kind,item,media_id,release_date,payload)
+VALUES($1::uuid,'upcoming_movie','movie:tmdb:movie:999','tmdb:movie:999',current_date+2,'{"name":"Upcoming Fixture"}')`, profile); err != nil {
+		t.Fatal(err)
+	}
+	secondNotification := call("GET", "/v1/profiles/"+profile+"/notifications", access, "", 200)
+	if secondNotification["unread"].(float64) < 1 {
+		t.Fatalf("expected unread notification item: %#v", secondNotification)
+	}
+	call("POST", "/v1/profiles/"+profile+"/notifications/read-all", access, `{}`, 200)
+	readAll := call("GET", "/v1/profiles/"+profile+"/notifications", access, "", 200)
+	if readAll["unread"].(float64) != 0 {
+		t.Fatalf("read-all did not clear unread count: %#v", readAll)
+	}
 	call("POST", "/v1/profiles/"+profile+"/discovery", access, `{"kind":"movie","feed":"filter","sort":"recommended","page":1,"language":"en"}`, 200)
 	upcoming := call("GET", "/v1/profiles/"+profile+"/upcoming", access, "", 200)
 	if len(upcoming["shelves"].([]any)) == 0 {

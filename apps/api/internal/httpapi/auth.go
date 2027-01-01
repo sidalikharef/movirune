@@ -101,13 +101,13 @@ func ensureAccount(ctx context.Context, tx pgx.Tx, u *db.PasswordRow, email stri
 	return ensureBuiltinProviders(ctx, tx, profileID)
 }
 
-func mintAccountSession(ctx context.Context, tx pgx.Tx, account, device string, p pair) error {
+func mintAccountSession(ctx context.Context, tx pgx.Tx, account, device string, p pair) (string, error) {
 	var sid string
 	if err := tx.QueryRow(ctx, "INSERT INTO sessions(account_id,device,access_hash) VALUES($1,$2,$3) RETURNING id::text", account, device, hash(p.Access)).Scan(&sid); err != nil {
-		return err
+		return "", err
 	}
 	_, err := tx.Exec(ctx, "INSERT INTO refresh_tokens(digest,session_id) VALUES($1,$2)", hash(p.Refresh), sid)
-	return err
+	return sid, err
 }
 
 func (a *api) credentials(r *http.Request, _ db.AuthenticateRow) (any, error) {
@@ -137,7 +137,8 @@ func (a *api) credentials(r *http.Request, _ db.AuthenticateRow) (any, error) {
 		if err := ensureAccount(ctx, tx, &u, email, register, b.Name); err != nil {
 			return err
 		}
-		return mintAccountSession(ctx, tx, u.ID, b.Device, p)
+		_, err := mintAccountSession(ctx, tx, u.ID, b.Device, p)
+		return err
 	})
 	return p, err
 }
