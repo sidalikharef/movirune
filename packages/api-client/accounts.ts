@@ -269,6 +269,25 @@ export class Accounts {
       { action: "streams", type, id: item },
     );
   }
+  nights(id: string, body: NightRequestPayload, options: { language?: string; locale?: string } = {}, signal?: AbortSignal) {
+    const query = new URLSearchParams();
+    if (options.language) query.set("language", options.language);
+    if (options.locale) query.set("locale", options.locale);
+    const suffix = query.toString();
+    return this.request<NightsPayload>("profiles/" + encodeURIComponent(id) + "/nights" + (suffix ? "?" + suffix : ""), body, "POST", true, signal);
+  }
+  franchise(id: string, collectionId: number | string, options: { language?: string } = {}, signal?: AbortSignal) {
+    const query = new URLSearchParams();
+    if (options.language) query.set("language", options.language);
+    const suffix = query.toString();
+    return this.request<FranchisePayload>("profiles/" + encodeURIComponent(id) + "/franchise/" + encodeURIComponent(String(collectionId)) + (suffix ? "?" + suffix : ""), undefined, "GET", true, signal);
+  }
+  publicFranchise(collectionId: number | string, options: { language?: string } = {}, signal?: AbortSignal) {
+    const query = new URLSearchParams();
+    if (options.language) query.set("language", options.language);
+    const suffix = query.toString();
+    return this.request<FranchisePayload>("public/franchise/" + encodeURIComponent(String(collectionId)) + (suffix ? "?" + suffix : ""), undefined, "GET", true, signal);
+  }
   home(id: string, options: { language?: string; locale?: string; shelf?: string; page?: number } = {}, signal?: AbortSignal) {
     const query = new URLSearchParams();
     if (options.language) query.set("language", options.language);
@@ -509,6 +528,7 @@ export type MediaRecord = {
   Status?: string;
   NextEpisode?: Chapter | null;
   LastEpisode?: Chapter | null;
+  Collection?: { id: number; name: string; poster?: string; backdrop?: string } | null;
   Genres: string[] | null;
   Cast: Credit[] | null;
   Crew: string[] | null;
@@ -603,3 +623,43 @@ export type ProviderState = {
 export type ProviderCategory = { id: string; label: string };
 export type ProviderRegistry = { providers: ProviderState[]; categories: ProviderCategory[] };
 
+
+export type NightRequestPayload = {
+  mood?: string;
+  genre?: number;
+  originalLanguage?: string;
+  maxRuntime?: number;
+  context?: "alone" | "together" | "family";
+  exclude?: string[];
+  limit?: number;
+  allowRelaxTime?: boolean;
+};
+export type NightCriteriaPayload = {
+  mood?: string;
+  moodTitle?: string;
+  genre?: number;
+  genreLabel?: string;
+  originalLanguage?: string;
+  maxRuntime?: number;
+  context: "alone" | "together" | "family";
+  limit: number;
+};
+export type NightsPayload = {
+  suggestions: MediaRecord[];
+  reasons?: Record<string, RecommendationReasonPayload>;
+  criteria: NightCriteriaPayload;
+  relaxed: boolean;
+  relaxedReason?: string;
+  profileRevision: number;
+  locale: string;
+  generatedAt: string;
+};
+export type FranchisePayload = {
+  id: string;
+  name: string;
+  poster?: string;
+  backdrop?: string;
+  order: "release";
+  parts: MediaRecord[];
+  generatedAt: string;
+};
