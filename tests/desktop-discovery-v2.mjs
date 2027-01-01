@@ -141,9 +141,9 @@ try {
   await page.getByRole("button", { name: "Feel Good", exact: true }).waitFor();
   await page.getByRole("button", { name: "Best of the 1990s", exact: true }).waitFor();
   await page.getByRole("button", { name: /More filters/ }).click();
-  await page.getByLabel("Original language").selectOption("ko");
+  await page.getByRole("group", { name: "Original language" }).getByRole("button", { name: "Korean", exact: true }).click();
   await page.getByRole("button", { name: "Thriller", exact: true }).click();
-  await page.getByLabel("Decade").selectOption("2020");
+  await page.getByRole("group", { name: "Decade" }).getByRole("button", { name: "2020s", exact: true }).click();
   await page.waitForFunction(() => true);
   await pause(400);
   const combo = [...requests.discovery].reverse().find((body) => body?.originalLanguage === "ko");

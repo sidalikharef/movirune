@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sort"
 	"strconv"
@@ -207,11 +208,42 @@ func (a *api) nights(r *http.Request, u db.AuthenticateRow) (any, error) {
 	}, nil
 }
 
+func tvGenreSupported(id int) bool {
+	switch id {
+	case 16, 18, 35, 37, 80, 99, 10751, 10759, 10762, 10763, 10764, 10765, 10766, 10767, 10768, 10770:
+		return true
+	default:
+		return false
+	}
+}
+
+// Keep upstream timeouts distinguishable from other provider failures so the
+// desktop can explain whether to retry, wait, or change criteria.
+func nightProviderError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return failure{504, "metadata_timeout"}
+	}
+	var upstream failure
+	if errors.As(err, &upstream) {
+		return upstream
+	}
+	if errors.Is(err, context.Canceled) {
+		return failure{503, "unavailable"}
+	}
+	return unavailable
+}
+
 func (a *api) suggestNights(ctx context.Context, hc *homeContext, criteria nightsCriteria, mood *discoveryDefinition, exclude map[string]bool, family bool, maxRuntime int) ([]media, map[string]recommendationReason, error) {
 	language := hc.Language
 	queries := []lookup{}
 	if mood != nil {
 		query := lookupFromDiscovery(mood.Query, language)
+		if criteria.OriginalLanguage != "" {
+			query.OriginalLanguage = criteria.OriginalLanguage
+		}
 		if maxRuntime > 0 {
 			query.Kind = "movie"
 			query.Feed = "filter"
@@ -221,46 +253,40 @@ func (a *api) suggestNights(ctx context.Context, hc *homeContext, criteria night
 			}
 		}
 		queries = append(queries, query)
+	} else if criteria.Genre != 0 || criteria.OriginalLanguage != "" {
+		// Combine genre and language in one upstream query instead of
+		// over-fetching unrelated pools. Movies remain the runtime-safe kind.
+		query := lookup{
+			Kind: "movie", Feed: "filter", Genre: criteria.Genre,
+			OriginalLanguage: criteria.OriginalLanguage, Sort: "popularity.desc",
+			Page: 1, Language: language, VoteMin: intPtr(20),
+		}
+		if maxRuntime > 0 {
+			query.RuntimeMax = intPtr(maxRuntime)
+			queries = append(queries, query)
+		} else {
+			queries = append(queries, query)
+			// TMDB TV genre IDs differ; skip unsupported TV genre filters.
+			if criteria.Genre == 0 || tvGenreSupported(criteria.Genre) {
+				tvQuery := query
+				tvQuery.Kind = "tv"
+				queries = append(queries, tvQuery)
+			}
+		}
 	} else {
-		if criteria.Genre != 0 {
-			query := lookup{Kind: "movie", Feed: "filter", Genre: criteria.Genre, Sort: "popularity.desc", Page: 1, Language: language, VoteMin: intPtr(20)}
-			if maxRuntime > 0 {
-				query.RuntimeMax = intPtr(maxRuntime)
-				queries = append(queries, query)
-			} else {
-				queries = append(queries, query)
-				tvQuery := query
-				tvQuery.Kind = "tv"
-				queries = append(queries, tvQuery)
-			}
+		query := lookup{Kind: "movie", Feed: "filter", Sort: "popularity.desc", Page: 1, Language: language, VoteMin: intPtr(50)}
+		if family {
+			query.Genre = 10751
 		}
-		if criteria.OriginalLanguage != "" {
-			query := lookup{Kind: "movie", Feed: "filter", OriginalLanguage: criteria.OriginalLanguage, Sort: "popularity.desc", Page: 1, Language: language, VoteMin: intPtr(20)}
-			if maxRuntime > 0 {
-				query.RuntimeMax = intPtr(maxRuntime)
-				queries = append(queries, query)
-			} else {
-				queries = append(queries, query)
-				tvQuery := query
-				tvQuery.Kind = "tv"
-				queries = append(queries, tvQuery)
-			}
-		}
-		if len(queries) == 0 {
-			query := lookup{Kind: "movie", Feed: "filter", Sort: "popularity.desc", Page: 1, Language: language, VoteMin: intPtr(50)}
-			if family {
-				query.Genre = 10751
-			}
-			if maxRuntime > 0 {
-				query.RuntimeMax = intPtr(maxRuntime)
-				queries = append(queries, query)
-			} else {
-				queries = append(queries, query)
-				tvQuery := query
-				tvQuery.Kind = "tv"
-				tvQuery.VoteMin = intPtr(30)
-				queries = append(queries, tvQuery)
-			}
+		if maxRuntime > 0 {
+			query.RuntimeMax = intPtr(maxRuntime)
+			queries = append(queries, query)
+		} else {
+			queries = append(queries, query)
+			tvQuery := query
+			tvQuery.Kind = "tv"
+			tvQuery.VoteMin = intPtr(30)
+			queries = append(queries, tvQuery)
 		}
 	}
 	if len(queries) > 5 {
@@ -268,7 +294,7 @@ func (a *api) suggestNights(ctx context.Context, hc *homeContext, criteria night
 	}
 	results, queryErr := runLookups(ctx, a.tmdb, queries, family)
 	if queryErr != nil && len(results) == 0 {
-		return nil, nil, queryErr
+		return nil, nil, nightProviderError(queryErr)
 	}
 	seen := map[string]bool{}
 	pool := []media{}
@@ -334,7 +360,7 @@ func (a *api) suggestNights(ctx context.Context, hc *homeContext, criteria night
 		}
 		return scored[i].Media.ID < scored[j].Media.ID
 	})
-	shortlist := diverseSelection(scored, min(24, max(criteria.Limit*4, 12)))
+	shortlist := diverseSelection(scored, min(16, max(criteria.Limit*2, 8)))
 	if len(shortlist) == 0 {
 		return []media{}, map[string]recommendationReason{}, nil
 	}
@@ -349,7 +375,7 @@ func (a *api) suggestNights(ctx context.Context, hc *homeContext, criteria night
 	}
 	details, detailErr := runLookups(ctx, a.tmdb, detailQueries, family)
 	if detailErr != nil && len(details) == 0 {
-		return nil, nil, detailErr
+		return nil, nil, nightProviderError(detailErr)
 	}
 	finalCandidates := []scoredCandidate{}
 	for i, detail := range details {
