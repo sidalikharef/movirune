@@ -36,6 +36,7 @@ function TVApp(){
  const [config]=useState(connection),client=config.client;
  const [page,setPage]=useState<Page>("login"),[tab,setTab]=useState<Tab>("home"),[profile,setProfile]=useState<Profile|null>(null),[profiles,setProfiles]=useState<Profile[]>([]);
  const [passwordMode,setPasswordMode]=useState(false);
+ const [pairingMode,setPairingMode]=useState<"choose"|"signin"|"register">("choose");
  const [loading,setLoading]=useState(!!client),[busy,setBusy]=useState(false),[error,setError]=useState(""),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[remember,setRemember]=useState(false),[pinFor,setPinFor]=useState<Profile|null>(null),[pin,setPin]=useState("");
  const [detail,setDetail]=useState<Media|null>(null),[target,setTarget]=useState<PlaybackTarget|null>(null),[source,setSource]=useState<string|number|Transport|null>(null),[demo,setDemo]=useState(false),[sourceBack,setSourceBack]=useState<Page>("detail");
  const relatedHistory=useRef<Media[]>([]);
@@ -51,7 +52,7 @@ function TVApp(){
  async function signIn(){if(!client||lock.current||!email.trim()||!password)return;lock.current=true;setBusy(true);setError("");const gen=++scope.current;const secret=password;setPassword("");
   try{await client.login(email.trim(),secret,remember);if(alive(gen))await openProfiles(gen);}catch{if(alive(gen)){await client.clear().catch(()=>{});setError("Sign-in could not be confirmed. Check credentials and your connection.");setPage("login");}}finally{lock.current=false;if(active.current)setBusy(false);}
  }
- async function signOut(){if(!client||lock.current)return;lock.current=true;setBusy(true);clearView();profileRef.current=null;setProfile(null);setProfiles([]);setRemember(false);try{await client.logout();}catch{await client.clear().catch(()=>{});}finally{if(active.current){setPage("login");setPasswordMode(false);setBusy(false);lock.current=false;}}}
+ async function signOut(){if(!client||lock.current)return;lock.current=true;setBusy(true);clearView();profileRef.current=null;setProfile(null);setProfiles([]);setRemember(false);try{await client.logout();}catch{await client.clear().catch(()=>{});}finally{if(active.current){setPage("login");setPasswordMode(false);setPairingMode("choose");setBusy(false);lock.current=false;}}}
  async function switchProfile(){if(profile?.system_kind==="kids"||!adultPlayback(profile)){void signOut();return;}if(!client||lock.current)return;clearView();setProfile(null);profileRef.current=null;setProfiles([]);setPage("profiles");setLoading(true);const gen=scope.current;try{await openProfiles(gen);}catch{if(alive(gen))setError("Could not refresh the account profiles.");}finally{if(alive(gen))setLoading(false);}}
  function chooseProfile(p:Profile){if(busy)return;if(p.locked){setPinFor(p);setPin("");setError("");return;}void activate(p);}
  async function activate(p:Profile){if(!client||lock.current||p.locked&&pinFor?.id!==p.id)return;lock.current=true;setBusy(true);setError("");const gen=scope.current;
@@ -97,15 +98,26 @@ function TVApp(){
     <Text style={{fontSize:px(13),color:color.muted}}>Navigate with your remote · OK to select</Text>
    </View>
    <View style={{flex:1,gap:px(10),padding:px(18),borderRadius:px(16),backgroundColor:color.panel,borderWidth:1,borderColor:color.line}}>
-    {passwordMode?<Heading title="Sign in" sub="Use your existing Movirune account."/>:<Heading title="Sign in with your phone" sub="Scan the QR code and confirm this TV."/>}
-    {!passwordMode?<><Pairing client={client} remember={remember} onPassword={()=>setPasswordMode(true)} onApproved={async()=>{const gen=++scope.current;try{await openProfiles(gen);}catch{await client.clear().catch(()=>{});throw Error("Account profiles unavailable.");}}}/><FocusButton label={remember?"✓ Remember this TV":"Remember this TV (optional)"} active={remember} onPress={()=>setRemember(v=>!v)}/></>:<>
+    {passwordMode?<Heading title="Sign in with password" sub="Use your existing Movirune account."/>:pairingMode==="choose"?<Heading title="Welcome to Movirune TV" sub="Use your phone to sign in or create a free account."/>:<Heading title={pairingMode==="register"?"Create a free account":"Sign in with your phone"} sub={pairingMode==="register"?"Scan with your phone to create a free account and confirm this TV.":"Scan with your phone to sign in and confirm this TV."}/>}
+    {passwordMode?<>
     <Field placeholder="Email address" value={email} onChangeText={setEmail} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" maxLength={254} editable={!busy}/>
     <Field placeholder="Password" value={password} onChangeText={setPassword} secureTextEntry editable={!busy} onSubmitEditing={()=>void signIn()}/>
     <FocusButton label={remember?"✓ Remember this TV":"Remember this TV (optional)"} active={remember} onPress={()=>setRemember(v=>!v)} disabled={busy}/>
     <Message text={error}/>
     <FocusButton label={busy?"Signing in…":"Sign in"} onPress={()=>void signIn()} disabled={busy||!email.trim()||!password} preferred style={{backgroundColor:color.purple}}/>
-    <FocusButton label="Use phone QR instead" onPress={()=>{setPassword("");setError("");setPasswordMode(false);}} disabled={busy}/></>}
-    <Text style={{fontSize:px(12),lineHeight:px(17),color:color.muted}}>Registration and technical settings stay on desktop.</Text>
+    <FocusButton label="Use phone QR instead" onPress={()=>{setPassword("");setError("");setPasswordMode(false);setPairingMode("choose");}} disabled={busy}/></>:pairingMode==="choose"?<>
+    <FocusButton label="Sign in with phone" preferred onPress={()=>{setError("");setPairingMode("signin");}} style={{backgroundColor:color.purple}}/>
+    <FocusButton label="Create free account" onPress={()=>{setError("");setPairingMode("register");}}/>
+    <FocusButton label="Sign in with password" onPress={()=>{setError("");setPasswordMode(true);}}/>
+    <Message text={error}/>
+    <Text style={{fontSize:px(13),lineHeight:px(18),color:color.muted}}>Movirune is free and open source. No subscription or payment is required.</Text>
+    <Text style={{fontSize:px(12),lineHeight:px(17),color:color.muted}}>Both phone actions use the official first-party QR pairing page. No Movirune phone app is required.</Text>
+    </>:<>
+    <Pairing intent={pairingMode} client={client} remember={remember} onPassword={()=>{setError("");setPasswordMode(true);}} onApproved={async()=>{const gen=++scope.current;try{await openProfiles(gen);}catch{await client.clear().catch(()=>{});throw Error("Account profiles unavailable.");}}}/>
+    <FocusButton label={remember?"✓ Remember this TV":"Remember this TV (optional)"} active={remember} onPress={()=>setRemember(v=>!v)}/>
+    <FocusButton label="Back" onPress={()=>{setPassword("");setError("");setPairingMode("choose");}}/>
+    </>}
+    {!passwordMode&&pairingMode==="choose"&&<Text style={{fontSize:px(12),lineHeight:px(17),color:color.muted}}>Already have an account? Password sign-in remains available for registered users.</Text>}
    </View>
   </View>
  </ScrollView>;

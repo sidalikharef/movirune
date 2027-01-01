@@ -41,8 +41,12 @@ try {
   const text = (name) => page.getByText(name, { exact: true }).waitFor();
   const login = async (action) => {
     await click("Profiles");
-    await page.getByLabel("Email").fill(email);
-    await page.getByLabel("Password").fill(password);
+    if (action === "Register") {
+      await page.getByLabel("Display name").fill("Account Viewer");
+      await page.getByLabel(/Accept the/).check();
+    }
+    await page.getByLabel("Email", { exact: true }).fill(email);
+    await page.getByLabel("Password", { exact: true }).fill(password);
     await click(action);
     await text("Create a profile");
   };

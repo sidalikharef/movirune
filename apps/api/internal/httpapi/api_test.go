@@ -81,6 +81,8 @@ func TestIntegration(t *testing.T) {
 	call("GET", "/v1/me", "", "", 401)
 	call("POST", "/v1/login", "", strings.Repeat(" ", 66000)+"{}", 400)
 	call("POST", "/v1/register", "", `{"email":"bad","password":"secret"}`, 400)
+	call("POST", "/v1/register", "", `{"email":"missing-terms@example.org","password":"secret-long-local-password","name":"Viewer"}`, 400)
+	call("POST", "/v1/register", "", `{"email":"missing-name@example.org","password":"secret-long-local-password","acceptTerms":true}`, 400)
 	for _, origin := range []string{"http://localhost:5173", "https://elsewhere.invalid"} {
 		r := httptest.NewRequest("OPTIONS", "/v1/me", nil)
 		r.Header.Set("Origin", origin)
@@ -91,7 +93,7 @@ func TestIntegration(t *testing.T) {
 		}
 	}
 	credentials := func() string {
-		return fmt.Sprintf(`{"email":"%s@example.org","password":"secret-long-local-password","device":"test"}`, token())
+		return fmt.Sprintf(`{"email":"%s@example.org","password":"secret-long-local-password","device":"test","name":"Test Viewer","acceptTerms":true}`, token())
 	}
 	body := credentials()
 	one := call("POST", "/v1/register", "", body, 200)
@@ -283,6 +285,12 @@ func TestIntegration(t *testing.T) {
 	call("PUT", "/v1/password", second, `{"current":"secret-long-local-password","password":"new-long-local-password"}`, 200)
 	call("GET", "/v1/me", second, "", 401)
 	call("POST", "/v1/login", "", body, 401)
+	fresh := call("POST", "/v1/login", "", strings.Replace(body, "secret-long-local-password", "new-long-local-password", 1), 200)["access"].(string)
+	call("DELETE", "/v1/account", fresh, `{"password":"wrong-password","confirm":"DELETE"}`, 401)
+	call("DELETE", "/v1/account", fresh, `{"password":"new-long-local-password","confirm":"delete"}`, 400)
+	call("DELETE", "/v1/account", fresh, `{"password":"new-long-local-password","confirm":"DELETE"}`, 200)
+	call("GET", "/v1/me", fresh, "", 401)
+	call("POST", "/v1/login", "", strings.Replace(body, "secret-long-local-password", "new-long-local-password", 1), 401)
 	call("POST", "/v1/logout", foreign, "", 200)
 	call("GET", "/v1/me", foreign, "", 401)
 }

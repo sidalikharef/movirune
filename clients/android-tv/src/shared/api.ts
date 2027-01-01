@@ -33,6 +33,7 @@ export class Client {
  }
  private async storePair(pair:Tokens,gen:number){if(this.generation!==gen)throw new Error("Session changed");await this.persist(async()=>{if(this.generation!==gen)throw new Error('Session changed');if(this.remember)await this.store.set(pair.refresh);});if(this.generation!==gen)throw new Error("Session changed");this.tokens=pair;}
  async login(email:string,password:string,remember:boolean){await this.clear();const gen=this.generation;this.remember=remember;try{await this.storePair(tokenPair(await this.request("/v1/login","POST",{email,password,device:this.device},false,false)),gen);}catch(e){await this.clear();throw e;}}
+ async register(email:string,password:string,remember:boolean,name:string){await this.clear();const gen=this.generation;this.remember=remember;try{await this.storePair(tokenPair(await this.request("/v1/register","POST",{email,password,device:this.device,name:name.trim(),acceptTerms:true},false,false)),gen);}catch(e){await this.clear();throw e;}}
  /** Adopt only an approved first-party pairing response. Never persist a device token. */
  async acceptPairing(value:unknown,remember:boolean,signal:AbortSignal){
   const pair=tokenPair(value);if(signal.aborted)throw Error("Pairing cancelled.");

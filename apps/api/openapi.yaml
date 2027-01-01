@@ -164,6 +164,19 @@ paths:
           application/json:
             schema: {type: object, required: [current,password], properties: {current: {type: string}, password: {type: string, minLength: 12}}}
       responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/account:
+    delete:
+      description: Permanently delete the authenticated account, profiles, sessions and synchronized data after explicit password confirmation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [password, confirm], properties: {password: {type: string, minLength: 12, maxLength: 256}, confirm: {type: string, enum: [DELETE]}}}
+      responses:
+        200: {description: Account deleted}
+        400: {$ref: '#/components/responses/Error'}
+        401: {$ref: '#/components/responses/Error'}
+        429: {$ref: '#/components/responses/Error'}
   /v1/sessions:
     get:
       responses:
@@ -609,7 +622,7 @@ components:
       required: true
       content:
         application/json:
-          schema: {type: object, required: [email,password], properties: {email: {type: string, format: email}, password: {type: string, minLength: 12, maxLength: 256}, device: {type: string}}}
+          schema: {type: object, required: [email,password], properties: {email: {type: string, format: email}, password: {type: string, minLength: 12, maxLength: 256}, device: {type: string}, name: {type: string, minLength: 1, maxLength: 80, description: Required on /v1/register to create the first profile}, acceptTerms: {type: boolean, description: Must be true on /v1/register}}}
     Profile:
       required: true
       content:
