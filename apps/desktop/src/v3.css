@@ -415,7 +415,8 @@ body { font-family: var(--mvs-font); font-size: 15px; line-height: 1.55; letter-
 .mv-sidebar-toggle { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border: 1px solid var(--mvs-border); border-radius: 9px; background: #ffffff06; color: #ada9c1; transition: background .16s, color .16s, transform .2s; }.mv-sidebar-toggle:hover { }
 .mv-sidebar-toggle svg { transition: transform .2s ease; }
 .mv-sidebar:not(.expanded) .mv-sidebar-toggle svg { transform: rotate(180deg); }
-.mv-sidebar nav { display: flex; flex-direction: column; gap: 3px; flex: 1; min-height: 0; }
+.mv-sidebar nav { display: flex; flex-direction: column; gap: 3px; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; overscroll-behavior: contain; }
+.mv-sidebar nav::-webkit-scrollbar { display: none; }
 .mv-sidebar button:not(.mv-sidebar-brand):not(.mv-avatar-menu):not(.mv-sidebar-toggle) {
   position: relative;
   display: flex;
