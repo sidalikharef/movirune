@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import React,{useEffect,useRef,useState} from "react";
-import {AccessibilityInfo,ActivityIndicator,Animated,AppState,Easing,Image,KeyboardAvoidingView,Platform,Pressable,ScrollView,StyleSheet,Switch,Text,TextInput,View,useWindowDimensions} from "react-native";
+import {AccessibilityInfo,ActivityIndicator,Animated,AppState,Easing,Image,KeyboardAvoidingView,Linking,Platform,Pressable,ScrollView,StyleSheet,Switch,Text,TextInput,View,useWindowDimensions} from "react-native";
 
 const c={bg:"#07070c",surface:"#12131a",ink:"#f5f3ff",muted:"#a8a6b8",brand:"#8b5cf6",soft:"#c4b5fd",line:"#ffffff20",error:"#fda4af"};
 
@@ -70,35 +70,75 @@ export function IntroScreens({done}:{done:()=>void}){
 export function LoadingState({message}:{message:string}){
  return <View accessibilityLiveRegion="polite" style={s.loading}><View style={s.loadingMark}><Image source={mark} style={s.loadingIcon}/><ActivityIndicator color={c.soft}/></View><Text style={s.muted}>{message}</Text></View>;
 }
-type LoginProps={email:string;password:string;remember:boolean;busy:boolean;error:string;setEmail:(s:string)=>void;setPassword:(s:string)=>void;setRemember:(v:boolean)=>void;signIn:()=>void;showIntro:()=>void};
+type LoginProps={email:string;password:string;remember:boolean;busy:boolean;error:string;setEmail:(s:string)=>void;setPassword:(s:string)=>void;setRemember:(v:boolean)=>void;signIn:()=>void;register:(name:string,email:string,password:string)=>void;showIntro:()=>void};
 export function LoginScreen(p:LoginProps){
-  const [visible,setVisible]=useState(false),[focused,setFocused]=useState<"email"|"password"|null>(null);
+  const [mode,setMode]=useState<"login"|"register">("login");
+  const [visible,setVisible]=useState(false),[focused,setFocused]=useState<string|null>(null);
+  const [name,setName]=useState(""),[confirm,setConfirm]=useState(""),[acceptTerms,setAcceptTerms]=useState(false);
+  const [localError,setLocalError]=useState(""),[info,setInfo]=useState("");
+  useEffect(()=>{setLocalError("");},[p.email,p.password,name,confirm,acceptTerms]);
+  const emailRef=useRef<React.ComponentRef<typeof TextInput>>(null);
   const passwordRef=useRef<React.ComponentRef<typeof TextInput>>(null);
-  const ready=!!p.email.trim()&&!!p.password&&!p.busy;
+  const confirmRef=useRef<React.ComponentRef<typeof TextInput>>(null);
+  const register= mode==="register";
+  const ready=!!p.email.trim()&&!!p.password&&!p.busy&&(!register||(!!name.trim()&&p.password.length>=12&&p.password===confirm&&acceptTerms));
+  function switchMode(next:"login"|"register"){
+    setMode(next);setLocalError("");setInfo("");setConfirm("");setAcceptTerms(false);p.setPassword("");setVisible(false);
+  }
+  function submit(){
+    if(p.busy)return;
+    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email.trim())){setLocalError("Enter a valid email address.");return;}
+    if(!p.password){setLocalError("Enter your password.");return;}
+    if(register){
+      if(!name.trim()){setLocalError("Enter a display name.");return;}
+      if(name.trim().length>80){setLocalError("Display name must be 80 characters or fewer.");return;}
+      if(p.password.length<12){setLocalError("Password must be at least 12 characters.");return;}
+      if(p.password!==confirm){setLocalError("Passwords do not match.");return;}
+      if(!acceptTerms){setLocalError("Accept the Terms of Service and Privacy Policy to create an account.");return;}
+      setLocalError("");
+      p.register(name.trim(),p.email.trim(),p.password);
+      return;
+    }
+    setLocalError("");
+    p.signIn();
+  }
+  const shownError=localError||p.error;
   return <View style={s.scene}>
     <CinemaBackground/>
     <KeyboardAvoidingView style={s.fill} behavior={Platform.OS==="ios"?"padding":undefined}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.loginContent} showsVerticalScrollIndicator={false}>
         <View style={s.loginHeader}><Image source={mark} style={s.smallMark} accessibilityLabel="Movirune"/><Text style={s.wordmark}>movirune</Text></View>
         <Text style={s.eyebrow}>YOUR PERSONAL CINEMA</Text>
-        <Text style={s.title}>Welcome back.</Text>
-        <Text style={s.muted}>Sign in to continue watching.</Text>
+        <Text style={s.title}>{register?"Create your free account":"Welcome back."}</Text>
+        <Text style={s.muted}>{register?"Movirune is free and open source. No subscription or payment is required.":"Sign in to continue watching."}</Text>
+        <View style={s.modeRow} accessibilityRole="tablist">
+          <Pressable accessibilityRole="tab" accessibilityState={{selected:mode==="login"}} onPress={()=>switchMode("login")} style={[s.modeButton,mode==="login"&&s.modeActive]}><Text style={[s.modeText,mode==="login"&&s.modeTextActive]}>Sign in</Text></Pressable>
+          <Pressable accessibilityRole="tab" accessibilityState={{selected:mode==="register"}} onPress={()=>switchMode("register")} style={[s.modeButton,mode==="register"&&s.modeActive]}><Text style={[s.modeText,mode==="register"&&s.modeTextActive]}>Create free account</Text></Pressable>
+        </View>
         <View style={s.form}>
+          {register&&<><Text style={s.fieldLabel}>Display name</Text><View style={[s.field,focused==="name"&&s.focused]}><TextInput accessibilityLabel="Display name" value={name} onChangeText={setName} onFocus={()=>setFocused("name")} onBlur={()=>setFocused(null)} placeholder="How your first profile appears" placeholderTextColor={c.muted} maxLength={80} autoComplete="name" textContentType="name" returnKeyType="next" onSubmitEditing={()=>emailRef.current?.focus()} style={s.input}/></View></>}
           <Text style={s.fieldLabel}>Email address</Text>
-          <View style={[s.field,focused==="email"&&s.focused]}><TextInput accessibilityLabel="Email address" value={p.email} onChangeText={p.setEmail} onFocus={()=>setFocused("email")} onBlur={()=>setFocused(null)} placeholder="you@example.com" placeholderTextColor={c.muted} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} textContentType="emailAddress" autoComplete="email" returnKeyType="next" onSubmitEditing={()=>passwordRef.current?.focus()} style={s.input}/></View>
+          <View style={[s.field,focused==="email"&&s.focused]}><TextInput ref={emailRef} accessibilityLabel="Email address" value={p.email} onChangeText={p.setEmail} onFocus={()=>setFocused("email")} onBlur={()=>setFocused(null)} placeholder="you@example.com" placeholderTextColor={c.muted} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} textContentType="emailAddress" autoComplete="email" returnKeyType="next" onSubmitEditing={()=>passwordRef.current?.focus()} style={s.input}/></View>
           <Text style={s.fieldLabel}>Password</Text>
-          <View style={[s.field,focused==="password"&&s.focused]}><TextInput ref={passwordRef} accessibilityLabel="Password" value={p.password} onChangeText={p.setPassword} onFocus={()=>setFocused("password")} onBlur={()=>setFocused(null)} placeholder="Enter your password" placeholderTextColor={c.muted} secureTextEntry={!visible} autoCapitalize="none" autoCorrect={false} textContentType="password" autoComplete="current-password" returnKeyType="go" onSubmitEditing={()=>{if(ready)p.signIn();}} style={s.input}/><Pressable accessibilityRole="button" accessibilityLabel={visible?"Hide password":"Show password"} onPress={()=>setVisible(v=>!v)} style={s.reveal}><Text style={s.revealText}>{visible?"Hide":"Show"}</Text></Pressable></View>
+          <View style={[s.field,focused==="password"&&s.focused]}><TextInput ref={passwordRef} accessibilityLabel="Password" value={p.password} onChangeText={p.setPassword} onFocus={()=>setFocused("password")} onBlur={()=>setFocused(null)} placeholder={register?"At least 12 characters":"Enter your password"} placeholderTextColor={c.muted} secureTextEntry={!visible} autoCapitalize="none" autoCorrect={false} textContentType={register?"newPassword":"password"} autoComplete={register?"new-password":"current-password"} returnKeyType={register?"next":"go"} onSubmitEditing={()=>{if(register)confirmRef.current?.focus();else if(ready)submit();}} style={s.input}/><Pressable accessibilityRole="button" accessibilityLabel={visible?"Hide password":"Show password"} onPress={()=>setVisible(v=>!v)} style={s.reveal}><Text style={s.revealText}>{visible?"Hide":"Show"}</Text></Pressable></View>
+          {register&&<><Text style={s.hint}>Use 12–256 characters. A password manager passphrase is ideal.</Text><Text style={s.fieldLabel}>Confirm password</Text><View style={[s.field,focused==="confirm"&&s.focused]}><TextInput ref={confirmRef} accessibilityLabel="Confirm password" value={confirm} onChangeText={setConfirm} onFocus={()=>setFocused("confirm")} onBlur={()=>setFocused(null)} placeholder="Repeat your password" placeholderTextColor={c.muted} secureTextEntry={!visible} autoCapitalize="none" autoCorrect={false} textContentType="newPassword" autoComplete="new-password" returnKeyType="go" onSubmitEditing={()=>{if(ready)submit();}} style={s.input}/></View>
+          <Pressable accessibilityRole="checkbox" accessibilityState={{checked:acceptTerms}} accessibilityLabel="Accept Terms of Service and Privacy Policy" onPress={()=>setAcceptTerms(v=>!v)} style={s.termsRow}><View style={[s.checkbox,acceptTerms&&s.checkboxChecked]}>{acceptTerms&&<Text style={s.checkboxMark}>✓</Text>}</View><Text style={s.termsText}>I accept the Terms of Service and Privacy Policy when creating a new account.</Text></Pressable>
+          <View style={s.linkRow}><Pressable accessibilityRole="link" onPress={()=>void Linking.openURL("https://movirune.sidalikharef.cc/terms")} style={s.reveal}><Text style={s.revealText}>Terms of Service</Text></Pressable><Text style={s.muted}>·</Text><Pressable accessibilityRole="link" onPress={()=>void Linking.openURL("https://movirune.sidalikharef.cc/privacy")} style={s.reveal}><Text style={s.revealText}>Privacy Policy</Text></Pressable></View>
+          <Text style={s.hint}>Email verification is not configured on this alpha service yet; your account is created and usable immediately.</Text></>}
           <View style={s.remember}><View style={s.fill}><Text style={s.fieldLabel}>Remember this device</Text><Text style={s.small}>Secure sign-in, never stored passwords.</Text></View><Switch accessibilityLabel="Remember this device" value={p.remember} onValueChange={p.setRemember} trackColor={{true:c.brand,false:"#383747"}} thumbColor="#f5f3ff"/></View>
-          {!!p.error&&<Text accessibilityRole="alert" style={s.error}>{p.error}</Text>}
-          <Pressable accessibilityRole="button" accessibilityState={{disabled:!ready,busy:p.busy}} disabled={!ready} onPress={p.signIn} style={[s.primary,!ready&&s.disabled]}>
-            {p.busy?<ActivityIndicator color={c.ink}/>:<Text style={s.primaryText}>Sign in</Text>}
+          {shownError?<Text accessibilityRole="alert" style={s.error}>{shownError}</Text>:null}
+          {info?<Text accessibilityRole="status" style={s.info}>{info}</Text>:null}
+          <Pressable accessibilityRole="button" accessibilityState={{disabled:!ready,busy:p.busy}} disabled={!ready} onPress={submit} style={[s.primary,!ready&&s.disabled]}>
+            {p.busy?<ActivityIndicator color={c.ink}/>:<Text style={s.primaryText}>{register?"Create free account":"Sign in"}</Text>}
           </Pressable>
         </View>
-        <Text style={s.footer}>Your account and profiles stay in sync with Movirune.</Text><Pressable accessibilityRole="button" onPress={p.showIntro} style={s.reveal}><Text style={s.revealText}>App tour</Text></Pressable>
+        {!register&&<Pressable accessibilityRole="button" onPress={()=>setInfo("Password recovery is not configured on this alpha service. Contact the administrator if you need help restoring access.")} style={s.reveal}><Text style={s.revealText}>Forgot password?</Text></Pressable>}
+        <Text style={s.footer}>{register?"Create an account and choose a profile to start watching.":"Your account and profiles stay in sync with Movirune."}</Text><Pressable accessibilityRole="button" onPress={p.showIntro} style={s.reveal}><Text style={s.revealText}>App tour</Text></Pressable>
       </ScrollView>
     </KeyboardAvoidingView>
   </View>;
 }
+
 const s=StyleSheet.create({
   scene:{flex:1,backgroundColor:c.bg,overflow:"hidden"},fill:{flex:1},
   background:{position:"absolute",top:0,bottom:0,left:0,right:0,overflow:"hidden",backgroundColor:c.bg},
@@ -124,6 +164,17 @@ const s=StyleSheet.create({
   introPage:{paddingHorizontal:26,justifyContent:"center",gap:13,paddingVertical:18},introArt:{height:194,flexDirection:"row",alignItems:"center",justifyContent:"center",marginBottom:18,gap:9},
   introTile:{width:78,height:114,backgroundColor:"#18152e",borderWidth:1,borderColor:"#8b5cf644",borderRadius:20,alignItems:"center",justifyContent:"center"},introTileCenter:{height:146,width:102,backgroundColor:"#241b49",borderColor:"#8b5cf6"},
   introIcon:{width:42,height:42,tintColor:c.soft},introTitle:{fontSize:36,lineHeight:41,fontWeight:"900",letterSpacing:-1,color:c.ink},introCopy:{color:c.muted,fontSize:16,lineHeight:24},
-  introFooter:{paddingHorizontal:26,paddingBottom:20,gap:15},dots:{flexDirection:"row",gap:6,justifyContent:"center"},dot:{width:7,height:7,borderRadius:6,backgroundColor:"#545064"},activeDot:{width:24,backgroundColor:c.brand},loading:{minHeight:92,alignItems:"center",justifyContent:"center",gap:10},loadingMark:{flexDirection:"row",alignItems:"center",gap:10},loadingIcon:{width:34,height:34,borderRadius:10}
-
+  introFooter:{paddingHorizontal:26,paddingBottom:20,gap:15},dots:{flexDirection:"row",gap:6,justifyContent:"center"},dot:{width:7,height:7,borderRadius:6,backgroundColor:"#545064"},activeDot:{width:24,backgroundColor:c.brand},loading:{minHeight:92,alignItems:"center",justifyContent:"center",gap:10},loadingMark:{flexDirection:"row",alignItems:"center",gap:10},loadingIcon:{width:34,height:34,borderRadius:10},
+  modeRow:{flexDirection:"row",gap:6,padding:4,borderRadius:14,backgroundColor:"#ffffff0a",borderWidth:1,borderColor:c.line,marginTop:16},
+  modeButton:{flex:1,minHeight:44,borderRadius:11,alignItems:"center",justifyContent:"center",paddingHorizontal:8},
+  modeActive:{backgroundColor:"#ffffff18"},
+  modeText:{color:c.muted,fontSize:13,fontWeight:"700"},modeTextActive:{color:c.ink},
+  hint:{color:c.muted,fontSize:12,lineHeight:18},
+  termsRow:{flexDirection:"row",alignItems:"flex-start",gap:10,paddingVertical:6},
+  checkbox:{width:22,height:22,borderRadius:7,borderWidth:1,borderColor:c.line,alignItems:"center",justifyContent:"center",backgroundColor:"#0b0c13",marginTop:1},
+  checkboxChecked:{backgroundColor:c.brand,borderColor:c.brand},
+  checkboxMark:{color:c.ink,fontSize:15,fontWeight:"900",lineHeight:18},
+  termsText:{flex:1,color:c.muted,fontSize:12,lineHeight:18},
+  linkRow:{flexDirection:"row",alignItems:"center",gap:6},
+  info:{color:c.soft,fontSize:12,lineHeight:18,padding:10,borderRadius:10,borderWidth:1,borderColor:c.line,backgroundColor:"#8b5cf614"}
 });

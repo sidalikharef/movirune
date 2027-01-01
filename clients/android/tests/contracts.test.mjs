@@ -92,3 +92,13 @@ test("absent checkpoint is null only after a complete read, incomplete or malfor
  mode="failure";await assert.rejects(api.checkpoint("profile","tmdb:movie:42"));
  mode="incomplete";calls=0;await assert.rejects(api.checkpoint("profile","tmdb:movie:42"),/incomplete/);assert.equal(calls,20);
 });
+test("free registration sends the same display-name and terms policy as desktop",async()=>{
+ let sent;
+ const storage=memory();
+ const api=new Client(origin,storage,async(url,opts)=>{sent={path:new URL(url).pathname,body:JSON.parse(opts.body),auth:opts.headers.Authorization};return json({access:"new-access",refresh:"new-refresh"});});
+ await api.register("viewer@example.invalid","correct-horse-battery",true," Viewer Name ");
+ assert.equal(sent.path,"/v1/register");
+ assert.deepEqual(sent.body,{email:"viewer@example.invalid",password:"correct-horse-battery",device:"Android",name:"Viewer Name",acceptTerms:true});
+ assert.equal(sent.auth,undefined);
+ assert.equal(await storage.get(),"new-refresh");
+});

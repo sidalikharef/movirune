@@ -21,7 +21,7 @@ import {
 import markUrl from "./mark.svg";
 import portraitUrl from "./assets/sid-ali-kharef.webp";
 import { nativeAccount } from "./nativeAccount";
-import { loadGuest, persistGuest, ProfileStore, defaults, type Guest, type LocalAddon, type LocalCollection, type LocalProgress } from "./local";
+import { loadGuest, persistGuest, ProfileStore, defaults, purgeAccount, type Guest, type LocalAddon, type LocalCollection, type LocalProgress } from "./local";
 import { addonPlaybackSummary, addonSourceId, addonSupports, deleteAddonSecret, fetchAddonCatalog, fetchAddonMeta, fetchManifestNative, loadAddonConfig, normalizeManifestInput, saveAddonConfig, saveAddonSecret, testAddon, validateAddonConfig, type AddonCatalogResult, type AddonConfigValues, type AddonDiagnostic, type AddonMeta, type AddonVideo } from "./addonTransport";
 import { Library } from "./Library";
 import { WatchPage, type WatchEpisode, type WatchTarget } from "./WatchPage";
@@ -3540,9 +3540,9 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
   );
 }
 
-function SettingsView({ api, session, profile, store, environment, endpoint, onProfileSwitch, onSignOut, onGuest, onToast, updatePrefs, interfaceLanguage, onLanguageChange, onPasswordChanged, initialSection, recControls, onToggleRecommendations, onResetRecommendations }: {
+function SettingsView({ api, session, profile, store, environment, endpoint, onProfileSwitch, onSignOut, onAccountDeleted, onGuest, onToast, updatePrefs, interfaceLanguage, onLanguageChange, onPasswordChanged, initialSection, recControls, onToggleRecommendations, onResetRecommendations }: {
   api?: Accounts; session?: SessionState; profile?: Profile; store: ProfileStore | null; environment: string; endpoint: string;
-  onProfileSwitch: () => void; onSignOut: () => void; onGuest: () => void;
+  onProfileSwitch: () => void; onSignOut: () => void; onAccountDeleted: () => Promise<void> | void; onGuest: () => void;
   onToast: (m: string) => void; updatePrefs: (next: Partial<typeof defaults>) => Promise<void> | void;
   interfaceLanguage: string; onLanguageChange: (language: string) => void; onPasswordChanged: () => void;
   initialSection?: string;
@@ -3558,6 +3558,10 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
   const [passwordConfirm, setPasswordConfirm] = useState("");
   const [passwordError, setPasswordError] = useState("");
   const [passwordBusy, setPasswordBusy] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleteConfirm, setDeleteConfirm] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const [externalPlayer, setExternalPlayer] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem("movirune:external") === "yes");
   const [desktopConfig, setDesktopConfig] = useState<{ autostart: boolean } | null>(null);
   const [desktopConfigBusy, setDesktopConfigBusy] = useState(false);
@@ -3567,6 +3571,31 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
       .then(setDesktopConfig)
       .catch(() => setDesktopConfig(null));
   }, []);
+  async function deleteAccount(e: React.FormEvent) {
+    e.preventDefault();
+    if (!api || deleteBusy) return;
+    if (deleteConfirm.trim() !== "DELETE") {
+      setDeleteError(t(interfaceLanguage, "account.deleteMismatch"));
+      return;
+    }
+    setDeleteBusy(true); setDeleteError("");
+    try {
+      await api.deleteAccount(deletePassword, "DELETE");
+      setDeletePassword(""); setDeleteConfirm("");
+      await onAccountDeleted();
+    } catch {
+      setDeleteError(t(interfaceLanguage, "account.deleteFailed"));
+    } finally { setDeleteBusy(false); }
+  }
+  async function revokeOtherSessions() {
+    if (!api || !session) return;
+    try {
+      const active = await api.sessions();
+      await Promise.all(active.filter((item) => item.id !== session.current).map((item) => api.revoke(item.id)));
+      setSessions(await api.sessions());
+      onToast(t(interfaceLanguage, "account.revokeOthersDone"));
+    } catch { setMessage("Unable to revoke other sessions."); }
+  }
   async function updateDesktopConfig(patch: Partial<{ autostart: boolean }>) {
     if (!isTauri() || !desktopConfig) return;
     const next = { ...desktopConfig, ...patch };
@@ -3743,7 +3772,18 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
               <button className="mv-btn primary" disabled={passwordBusy}>{passwordBusy ? "Updating…" : "Update password"}</button>
             </form>
             <p className="mv-muted">Changing your password signs out all sessions, including this device.</p>
-            <button className="mv-btn" onClick={onSignOut}>Sign out</button></> : <><p>You are browsing as a guest. Sign in to synchronize profiles, watchlists and progress.</p><button className="mv-btn" onClick={onGuest}>Back to welcome</button></>}</section>
+            <p className="mv-muted">{t(interfaceLanguage, "account.emailUnverified")}</p>
+            <button className="mv-btn" onClick={onSignOut}>Sign out</button>
+            <div className="mv-account-danger">
+              <h3>{t(interfaceLanguage, "account.deleteTitle")}</h3>
+              <p className="mv-muted">{t(interfaceLanguage, "account.deleteDescription")}</p>
+              <form className="mv-form mv-delete-account" onSubmit={(e) => void deleteAccount(e)} noValidate>
+                <label className="mv-field">{t(interfaceLanguage, "account.deletePassword")}<input type="password" autoComplete="current-password" value={deletePassword} onChange={(e) => setDeletePassword(e.currentTarget.value)} /></label>
+                <label className="mv-field">{t(interfaceLanguage, "account.deleteConfirm")}<input type="text" value={deleteConfirm} onChange={(e) => setDeleteConfirm(e.currentTarget.value)} placeholder="DELETE" /></label>
+                {deleteError && <div className="mv-inline-error" role="alert">{deleteError}</div>}
+                <button className="mv-btn danger" disabled={deleteBusy || !deletePassword || !deleteConfirm}>{deleteBusy ? "Deleting…" : t(interfaceLanguage, "account.deleteButton")}</button>
+              </form>
+            </div></> : <><p>You are browsing as a guest. Sign in to synchronize profiles, watchlists and progress.</p><button className="mv-btn" onClick={onGuest}>Back to welcome</button></>}</section>
         )}
         {section === "Profiles" && (
           <section className="mv-settings-section"><h2>Profiles</h2><p>Current profile: <b>{profile?.name ?? "Guest"}</b></p><button className="mv-btn primary" onClick={onProfileSwitch}>Switch or manage profiles</button></section>
@@ -3831,7 +3871,7 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
           </section>
         )}
         {section === "Devices" && (
-          <section className="mv-settings-section"><h2>Connected devices</h2>{session ? <>{sessionsLoading && <p className="mv-muted">Loading sessions…</p>}{sessions.length === 0 && !sessionsLoading ? <p className="mv-muted">No active sessions were returned.</p> : null}{sessions.map((d) => <article className="mv-card" key={d.id}><b>{d.device}</b><small>{session.current === d.id ? "This device" : d.id} · expires {new Date(d.expires_at).toLocaleString()}</small>{session.current !== d.id && <button className="mv-btn" onClick={() => void api?.revoke(d.id).then(() => { setSessions(sessions.filter((x) => x.id !== d.id)); onToast("Session revoked."); }, () => setMessage("Unable to revoke that session."))}>Revoke</button>}</article>)}<p role="status">{message}</p><button className="mv-btn" onClick={() => { setSessionsLoading(true); api?.sessions().then(setSessions, () => setMessage("Unable to load sessions.")).finally(() => setSessionsLoading(false)); }}>Refresh sessions</button></> : <p>Sign in to manage device sessions.</p>}</section>
+          <section className="mv-settings-section"><h2>Connected devices</h2>{session ? <>{sessionsLoading && <p className="mv-muted">Loading sessions…</p>}{sessions.length === 0 && !sessionsLoading ? <p className="mv-muted">No active sessions were returned.</p> : null}{sessions.map((d) => <article className="mv-card" key={d.id}><b>{d.device}</b><small>{session.current === d.id ? "This device" : d.id} · expires {new Date(d.expires_at).toLocaleString()}</small>{session.current !== d.id && <button className="mv-btn" onClick={() => void api?.revoke(d.id).then(() => { setSessions(sessions.filter((x) => x.id !== d.id)); onToast("Session revoked."); }, () => setMessage("Unable to revoke that session."))}>Revoke</button>}</article>)}<p role="status">{message}</p><div className="mv-actions"><button className="mv-btn" onClick={() => { setSessionsLoading(true); api?.sessions().then(setSessions, () => setMessage("Unable to load sessions.")).finally(() => setSessionsLoading(false)); }}>Refresh sessions</button><button className="mv-btn ghost" disabled={sessionsLoading || sessions.filter((entry) => entry.id !== session.current).length === 0} onClick={() => void revokeOtherSessions()}>{t(interfaceLanguage, "account.revokeOthers")}</button></div></> : <p>Sign in to manage device sessions.</p>}</section>
         )}
         {section === "Advanced" && (
           <section className="mv-settings-section"><h2>Advanced</h2><dl className="mv-details"><div><dt>Account environment</dt><dd>{environment}</dd></div><div><dt>Account service</dt><dd>{endpoint || "Not configured"}</dd></div>{Object.entries(diagnostics).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
@@ -3883,7 +3923,7 @@ export default function AppV3() {
   const [buildInfo, setBuildInfo] = useState<{ version?: string; revision?: string }>({});
   const [bootError, setBootError] = useState("");
   const [bootRetry, setBootRetry] = useState(0);
-  const [stage, setStage] = useState<"auth" | "profiles" | "main">("auth");
+  const [stage, setStage] = useState<"auth" | "profiles" | "onboarding" | "main">("auth");
   const [endpoint, setEndpoint] = useState(isTauri() ? "" : browserEndpoint);
   const [environment, setEnvironment] = useState(isTauri() ? "" : "browser");
   const [session, setSession] = useState<SessionState>();
@@ -3892,10 +3932,17 @@ export default function AppV3() {
   const [guest, setGuest] = useState<Guest>({ saved: [], favorites: [], collections: [], addons: [], hidden: [], progress: {}, providers: [], error: false });
   const [guestMode, setGuestMode] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [authInfo, setAuthInfo] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [onboarding, setOnboarding] = useState<{ profile: Profile; avatar: string; genres: string[]; languages: string[] } | null>(null);
+  useEffect(() => {
+    setError("");
+  }, [authMode, displayName, email, password, confirm, acceptTerms]);
   const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -4241,19 +4288,76 @@ export default function AppV3() {
     return rows;
   }, [saved.join(","), mediaCache, savedFailures, watchlistQuery, watchlistType, watchlistSort]);
 
+  const authText = useCallback((key: string, fallback: string): string => {
+    const value = t(interfaceLanguage, key);
+    return value === key ? fallback : value;
+  }, [interfaceLanguage]);
   async function signIn() {
     if (!endpoint) return;
-    if (authMode === "register" && password !== confirm) { setError("Passwords do not match."); return; }
-    setBusy(true); setError("");
+    const trimmedEmail = email.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmedEmail)) { setError(authText("auth.emailInvalid", "Enter a valid email address.")); return; }
+    if (!password) { setError(authText("auth.passwordShort", "Password must be at least 12 characters.")); return; }
+    if (authMode === "register") {
+      if (!displayName.trim()) { setError(authText("auth.nameRequired", "Enter a display name.")); return; }
+      if (displayName.trim().length > 80) { setError(authText("auth.nameRequired", "Enter a display name.")); return; }
+      if (password.length < 12) { setError(authText("auth.passwordShort", "Password must be at least 12 characters.")); return; }
+      if (password !== confirm) { setError(authText("auth.passwordMatch", "Passwords do not match.")); return; }
+      if (!acceptTerms) { setError(authText("auth.termsRequired", "Accept the Terms of Service and Privacy Policy to create an account.")); return; }
+    }
+    setBusy(true); setError(""); setAuthInfo("");
     try {
       const account = isTauri() ? nativeAccount(endpoint, remember).api : new Accounts(endpoint);
-      await account.signIn(authMode, email.trim(), password);
+      await account.signIn(authMode, trimmedEmail, password, authMode === "register" ? { name: displayName.trim(), acceptTerms } : undefined);
       const me = await account.me();
       const profiles = await account.profiles();
       setSession({ api: account, account: me.account, current: me.session, profiles });
-      setPassword(""); setConfirm(""); setStage("profiles");
-    } catch (e) { setError(errorMessage(e)); }
+      setPassword(""); setConfirm(""); setShowPassword(false);
+      if (authMode === "register") {
+        const created = profiles.find((item) => item.system_kind !== "kids") ?? profiles[0];
+        setDisplayName(""); setAcceptTerms(false);
+        if (created) {
+          setOnboarding({ profile: created, avatar: created.avatar, genres: [], languages: [] });
+          setStage("onboarding");
+        } else {
+          setStage("profiles");
+        }
+      } else {
+        setStage("profiles");
+      }
+    } catch (e) {
+      if (e instanceof AccountError && e.status === 409) setError(authText("auth.duplicate", "An account with this email already exists. Sign in instead."));
+      else if (e instanceof AccountError && e.status === 400) setError(authText("auth.registrationFailed", "Check your details and try again."));
+      else setError(errorMessage(e));
+    }
     finally { setBusy(false); }
+  }
+  async function finishOnboarding(skip = false) {
+    if (!session || !onboarding || busy) return;
+    setBusy(true); setError("");
+    let target = onboarding.profile;
+    try {
+      const profile = onboarding.profile;
+      if (!skip) {
+        if (onboarding.avatar && onboarding.avatar !== profile.avatar) {
+          await session.api.edit(profile, profile.name, undefined, onboarding.avatar, profile.max_age);
+        }
+        if (onboarding.genres.length || onboarding.languages.length) {
+          await session.api.push(profile.id, [{
+            key: crypto.randomUUID(), base: 0, kind: "preferences", item: "home",
+            preferences: { ...defaults, hidden: [], preferredGenres: onboarding.genres, preferredLanguages: onboarding.languages },
+          }]);
+        }
+      }
+      const profiles = await session.api.profiles();
+      target = profiles.find((item) => item.id === profile.id) ?? profile;
+      setSession((current) => current ? { ...current, profiles } : current);
+      setOnboarding(null);
+      setBusy(false);
+      await enterProfile(target);
+    } catch {
+      setError(authText("onboarding.error", "Could not save your onboarding choices. You can update them later in Settings."));
+      setBusy(false);
+    }
   }
   async function continueGuest() {
     setPreparingProfile({ name: "Guest", avatar: avatars[0] });
@@ -4348,7 +4452,7 @@ export default function AppV3() {
   }
   function passwordChanged() {
     store?.stop();
-    setSession(undefined); setProfile(undefined); setStore(null); setSelectedProfile(undefined); setGuestMode(false); setStage("auth"); setEmail(""); setPassword("");
+    setSession(undefined); setProfile(undefined); setStore(null); setSelectedProfile(undefined); setGuestMode(false); setAuthMode("login"); setDisplayName(""); setAcceptTerms(false); setAuthInfo(""); setOnboarding(null); setStage("auth"); setEmail(""); setPassword("");
   }
   const toggleFavorite = useCallback(async (id: string, known?: MediaRecord) => {
     if (known) setMediaCache((previous) => previous[id] ? previous : { ...previous, [id]: known });
@@ -4389,7 +4493,7 @@ export default function AppV3() {
     setBusy(true); setError("");
     try { await session?.api.logout().catch(() => undefined); } finally {
       store?.stop();
-      setSession(undefined); setProfile(undefined); setStore(null); setSelectedProfile(undefined); setGuestMode(false); setStage("auth"); setBusy(false);
+      setSession(undefined); setProfile(undefined); setStore(null); setSelectedProfile(undefined); setGuestMode(false); setAuthMode("login"); setDisplayName(""); setAcceptTerms(false); setAuthInfo(""); setOnboarding(null); setStage("auth"); setBusy(false);
     }
   }
   const toggleSaved = useCallback(async (id: string, known?: MediaRecord) => {
@@ -4833,31 +4937,91 @@ export default function AppV3() {
 
   if (stage === "auth") return (
     <div className="mv-auth">
-      <div className="mv-auth-art"><div className="mv-auth-glow" /><div className="mv-auth-copy"><Logo /><h1>Your cinema, everywhere.</h1><p>Discover films and series, keep your watchlist in sync and continue watching from any device.</p></div></div>
+      <div className="mv-auth-art"><div className="mv-auth-glow" /><div className="mv-auth-copy"><Logo /><h1>Your cinema, everywhere.</h1><p>Discover films and series, keep your watchlist in sync and continue watching from any device.</p><p>Movirune is free and open source — create an account without a subscription or payment.</p></div></div>
       <main className="mv-auth-panel">
         <div className="mv-auth-card">
-          <div className="mv-auth-head"><Logo compact /><h2>{authMode === "login" ? "Welcome back" : "Create your account"}</h2><p>{authMode === "login" ? "Sign in to continue to your profiles." : "Join the Movirune alpha to sync your library."}</p></div>
+          <div className="mv-auth-head"><Logo compact /><h2>{authMode === "login" ? authText("auth.welcomeBack", "Welcome back") : authText("auth.createTitle", "Create your free account")}</h2><p>{authMode === "login" ? authText("auth.signInSubtitle", "Sign in to continue to your profiles.") : authText("auth.createSubtitle", "Movirune is free and open source. No subscription or payment is required.")}</p></div>
           <label className="mv-field mv-auth-language">Interface language<select value={interfaceLanguage} onChange={(e) => chooseInterfaceLanguage(e.currentTarget.value)}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
           {!endpoint ? <div className="mv-inline-error">No account service is configured for this build or launch. You can continue as a guest for local playback.{environment === "guest" ? " This launch is in guest-only mode." : ""}</div> : null}
           {endpoint && (
-            <form onSubmit={(e) => { e.preventDefault(); void signIn(); }} className="mv-form">
-              <label className="mv-field">Email<input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /></label>
-              <label className="mv-field">Password<div className="mv-password"><input type={showPassword ? "text" : "password"} autoComplete={authMode === "login" ? "current-password" : "new-password"} minLength={12} required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 12 characters" /><button type="button" className="mv-link" onClick={() => setShowPassword(!showPassword)}>{showPassword ? "Hide" : "Show"}</button></div></label>
-              {authMode === "register" && <label className="mv-field">Confirm password<input type={showPassword ? "text" : "password"} minLength={12} required value={confirm} onChange={(e) => setConfirm(e.target.value)} /></label>}
-              {isTauri() && <label className="mv-switch-row"><span>Remember this session with secure system storage</span><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.currentTarget.checked)} /></label>}
+            <form onSubmit={(e) => { e.preventDefault(); void signIn(); }} className="mv-form" noValidate>
+              {authMode === "register" && <label className="mv-field">{authText("auth.displayName", "Display name")}<input type="text" autoComplete="name" required maxLength={80} value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder={authText("auth.displayNamePlaceholder", "How your first profile appears")} /></label>}
+              <label className="mv-field">{authText("auth.email", "Email")}<input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /></label>
+              <label className="mv-field">{authText("auth.password", "Password")}<div className="mv-password"><input type={showPassword ? "text" : "password"} aria-label={authText("auth.password", "Password")} autoComplete={authMode === "login" ? "current-password" : "new-password"} minLength={12} required value={password} onChange={(e) => setPassword(e.target.value)} placeholder={authText("auth.passwordPlaceholder", "At least 12 characters")} /><button type="button" className="mv-link" aria-label={showPassword ? authText("auth.hidePassword", "Hide") : authText("auth.showPassword", "Show")} onClick={() => setShowPassword(!showPassword)}>{showPassword ? authText("auth.hidePassword", "Hide") : authText("auth.showPassword", "Show")}</button></div></label>
+              {authMode === "register" && <p className="mv-password-note">{authText("auth.passwordRequirements", "Use 12–256 characters. A password manager passphrase is ideal.")}</p>}
+              {authMode === "register" && <label className="mv-field">{authText("auth.confirmPassword", "Confirm password")}<input type={showPassword ? "text" : "password"} aria-label={authText("auth.confirmPassword", "Confirm password")} autoComplete="new-password" minLength={12} required value={confirm} onChange={(e) => setConfirm(e.target.value)} /></label>}
+              {authMode === "register" && (
+                <label className="mv-auth-terms">
+                  <input type="checkbox" required checked={acceptTerms} onChange={(e) => setAcceptTerms(e.currentTarget.checked)} />
+                  <span>{authText("auth.acceptTermsPrefix", "I accept the")} <a href="https://movirune.sidalikharef.cc/terms" target="_blank" rel="noreferrer">{authText("auth.termsOfService", "Terms of Service")}</a> {authText("auth.termsAnd", "and")} <a href="https://movirune.sidalikharef.cc/privacy" target="_blank" rel="noreferrer">{authText("auth.privacyPolicy", "Privacy Policy")}</a>.</span>
+                </label>
+              )}
+              {isTauri() && <label className="mv-switch-row"><span>{authText("auth.remember", "Remember this session with secure system storage")}</span><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.currentTarget.checked)} /></label>}
               {error && <div className="mv-inline-error" role="alert">{error}</div>}
-              <button className="mv-btn primary wide" disabled={busy || !endpoint}>{busy ? "Please wait…" : authMode === "login" ? "Sign in" : "Create account"}</button>
-              {isTauri() && authMode === "login" && endpoint && <button type="button" className="mv-btn wide" disabled={busy} onClick={() => void (async () => { setBusy(true); setError(""); try { const client = nativeAccount(endpoint, true); await client.restore(); const me = await client.api.me(); setSession({ api: client.api, account: me.account, current: me.session, profiles: await client.api.profiles() }); setStage("profiles"); } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); } })()}>Restore saved session</button>}
-              <div className="mv-auth-links"><button type="button" className="mv-link" onClick={() => { setAuthMode(authMode === "login" ? "register" : "login"); setError(""); }}>{authMode === "login" ? "Create an account" : "Already have an account? Sign in"}</button>{authMode === "login" && <span className="mv-muted">Password recovery is not configured for this alpha service.</span>}</div>
+              <button className="mv-btn primary wide" disabled={busy || !endpoint}>{busy ? authText("auth.pleaseWait", "Please wait…") : authMode === "login" ? authText("auth.signIn", "Sign in") : authText("auth.createAccount", "Create free account")}</button>
+              {isTauri() && authMode === "login" && endpoint && <button type="button" className="mv-btn wide" disabled={busy} onClick={() => void (async () => { setBusy(true); setError(""); try { const client = nativeAccount(endpoint, true); await client.restore(); const me = await client.api.me(); setSession({ api: client.api, account: me.account, current: me.session, profiles: await client.api.profiles() }); setStage("profiles"); } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); } })()}>{authText("auth.restoreSaved", "Restore saved session")}</button>}
+              <div className="mv-auth-links">
+                <button type="button" className="mv-link" onClick={() => { setAuthMode(authMode === "login" ? "register" : "login"); setError(""); setAuthInfo(""); setShowPassword(false); }}>{authMode === "login" ? authText("auth.createAccountLink", "Create a free account") : authText("auth.alreadyHaveAccount", "Already have an account? Sign in")}</button>
+                {authMode === "login" && <button type="button" className="mv-link" onClick={() => setAuthInfo(authText("auth.passwordRecoveryUnavailable", "Password recovery is not configured on this alpha service. Contact the administrator if you need help restoring access."))}>{authText("auth.forgotPassword", "Forgot password?")}</button>}
+              </div>
+              {authInfo && <p className="mv-auth-info" role="status">{authInfo}</p>}
+              {authMode === "register" && <p className="mv-auth-note">{authText("auth.emailVerificationUnavailable", "Email verification is not configured on this alpha service yet; your account is created and usable immediately.")}</p>}
             </form>
           )}
-          <div className="mv-divider"><span>or</span></div>
-          <button className="mv-btn wide" onClick={() => void continueGuest()}><Icon name="Play" /> Continue as guest</button>
-          <p className="mv-auth-note">Guest mode keeps watch history local on this device. Sign in to sync profiles and watchlists. {endpoint ? "Account service: " + endpoint : ""}</p>
+          <div className="mv-divider"><span>{authText("auth.or", "or")}</span></div>
+          <button className="mv-btn wide" onClick={() => void continueGuest()}><Icon name="Play" /> {authText("auth.continueGuest", "Continue as guest")}</button>
+          <p className="mv-auth-note">{authText("auth.guestNote", "Guest mode keeps watch history local on this device. Sign in to sync profiles and watchlists.")} {endpoint ? "Account service: " + endpoint : ""}</p>
         </div>
       </main>
     </div>
   );
+
+  if (stage === "onboarding" && onboarding) {
+    const label = (key: string, fallback: string) => authText(key, fallback);
+    return (
+      <div className="mv-onboarding">
+        <header className="mv-profiles-head"><Logo /><div><span className="mv-muted">{onboarding.profile.name}</span></div></header>
+        <main className="mv-onboarding-main">
+          <span className="mv-eyebrow">{label("onboarding.eyebrow", "Your cinema is ready")}</span>
+          <h1>{label("onboarding.title", "Welcome, {name}").replace("{name}", () => onboarding.profile.name)}</h1>
+          <p>{label("onboarding.subtitle", "Choose an avatar and optional taste preferences for your first profile.")}</p>
+          {error && <div className="mv-inline-error" role="alert">{error}</div>}
+          <section className="mv-onboarding-section">
+            <h2>{label("onboarding.avatar", "Choose an avatar")}</h2>
+            <div className="mv-onboarding-avatar-grid" role="group" aria-label={label("onboarding.avatar", "Choose an avatar")}>
+              {avatarEntries.map((entry) => (
+                <button key={entry.id} type="button" className={"mv-onboarding-avatar" + (onboarding.avatar === entry.id ? " active" : "")} aria-pressed={onboarding.avatar === entry.id} aria-label={avatarLabel(entry.id)} onClick={() => setOnboarding((current) => current ? { ...current, avatar: entry.id } : current)}>
+                  <img loading="lazy" decoding="async" src={entry.url} alt="" /><span>{avatarLabel(entry.id)}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+          <section className="mv-onboarding-section">
+            <h2>{label("onboarding.genres", "Favorite genres (optional)")}</h2>
+            <div className="mv-chip-row" role="group" aria-label={label("onboarding.genres", "Favorite genres (optional)")}>
+              {genreOptions.map((genre) => {
+                const active = onboarding.genres.includes(genre.label);
+                return <button key={genre.id} type="button" className={"mv-chip" + (active ? " active" : "")} aria-pressed={active} onClick={() => setOnboarding((current) => current ? { ...current, genres: active ? current.genres.filter((value) => value !== genre.label) : [...current.genres, genre.label] } : current)}>{t(interfaceLanguage, genre.labelKey) === genre.labelKey ? genre.label : t(interfaceLanguage, genre.labelKey)}</button>;
+              })}
+            </div>
+          </section>
+          <section className="mv-onboarding-section">
+            <h2>{label("onboarding.languages", "Preferred languages (optional)")}</h2>
+            <div className="mv-chip-row" role="group" aria-label={label("onboarding.languages", "Preferred languages (optional)")}>
+              {languageOptions.map((option) => {
+                const active = onboarding.languages.includes(option.code);
+                return <button key={option.code} type="button" className={"mv-chip" + (active ? " active" : "")} aria-pressed={active} onClick={() => setOnboarding((current) => current ? { ...current, languages: active ? current.languages.filter((value) => value !== option.code) : [...current.languages, option.code] } : current)}>{t(interfaceLanguage, option.labelKey) === option.labelKey ? option.label : t(interfaceLanguage, option.labelKey)}</button>;
+              })}
+            </div>
+          </section>
+          <div className="mv-actions mv-onboarding-actions">
+            <button type="button" className="mv-btn primary" disabled={busy} onClick={() => void finishOnboarding(false)}>{busy ? label("onboarding.saving", "Preparing your Home…") : label("onboarding.finish", "Open my Home")}</button>
+            <button type="button" className="mv-btn ghost" disabled={busy} onClick={() => void finishOnboarding(true)}>{label("onboarding.skip", "Skip for now")}</button>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   if (stage === "profiles" && selectedProfile) return (
     <div className="mv-unlock-screen">
@@ -5212,7 +5376,7 @@ export default function AppV3() {
         ) : page === "Add-ons" ? (
           <AddonsView api={api} profile={profileId} guest={guest} onGuestChange={saveGuest} account={session?.account} onToast={setToast} onChanged={refreshAddons} />
         ) : page === "Settings" ? (
-          <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} initialSection={settingsStartSection} recControls={recControls} onToggleRecommendations={toggleRecommendations} onResetRecommendations={resetRecommendations} />
+          <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onAccountDeleted={async () => { if (session) { await purgeAccount(session.api, session.account).catch(() => undefined); } await logout(); }} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} initialSection={settingsStartSection} recControls={recControls} onToggleRecommendations={toggleRecommendations} onResetRecommendations={resetRecommendations} />
         ) : null}
       </main>
       </ShelfViewContext.Provider>

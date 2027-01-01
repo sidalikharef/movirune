@@ -112,6 +112,9 @@ export function Account({
       action,
       String(data.get("email")),
       String(data.get("password")),
+      action === "register"
+        ? { name: String(data.get("name") ?? ""), acceptTerms: data.get("acceptTerms") === "on" }
+        : undefined,
     );
     await enter(api);
   }
@@ -151,6 +154,15 @@ export function Account({
               void perform(() => authenticate(form, action));
             }}
           >
+            <label>
+              Display name{" "}
+              <input
+                name="name"
+                type="text"
+                autoComplete="name"
+                maxLength={80}
+              />
+            </label>
             <label>
               Email{" "}
               <input
@@ -200,6 +212,11 @@ export function Account({
                 </button>
               </>
             )}
+            <label>
+              <input name="acceptTerms" type="checkbox" /> Accept the{" "}
+              <a href="https://movirune.sidalikharef.cc/terms" target="_blank" rel="noreferrer">Terms of Service</a> and{" "}
+              <a href="https://movirune.sidalikharef.cc/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>
+            </label>
             <div className="actions">
               <button disabled={busy} value="login">
                 Sign in

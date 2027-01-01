@@ -43,3 +43,8 @@ Production smoke only after founder-controlled deployment: open official
 verification page on own phone, scan TV QR, authenticate test account, verify
 profile/PIN screen and revoke test device in sessions. No live user credentials,
 OTP, or physical-TV acceptance included in this change.
+
+
+## Free account registration update
+
+The `/device` phone page now includes a display name field and required Terms of Service / Privacy Policy acceptance when creating an account. Registration creates the initial adult profile plus the mandatory Kids profile. The TV welcome screen exposes separate QR entry points for existing-account sign-in and free-account creation; password sign-in remains an explicit fallback for existing users only. See [free account registration](free-account-registration.md).

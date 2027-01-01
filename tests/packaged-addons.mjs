@@ -129,7 +129,7 @@ async function accountFlow() {
   if (!apiOrigin) throw new Error("MOVIRUNE_E2E_API_ORIGIN is required for account mode");
   const nonce = Date.now();
   const loginValue = randomBytes(18).toString("hex") + "Aa1!";
-  const credentials = { email: "packaged-" + nonce + "@example.org", password: loginValue };
+  const credentials = { email: "packaged-" + nonce + "@example.org", password: loginValue, name: "Packaged Viewer", acceptTerms: true };
   const auth = await api("/v1/register", { method: "POST", body: { ...credentials, device: "Packaged E2E" } });
   const token = auth.access;
   const profileA = (await api("/v1/profiles", { method: "POST", token, body: { name: "Packaged A", avatar: "orbit", maxAge: 21 } })).id;

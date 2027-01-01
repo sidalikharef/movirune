@@ -2205,3 +2205,29 @@ button.mv-person:not(:disabled):focus-visible,
   .mv-night-mood-card, .mv-night-context-card, .mv-night-duration-chip, .mv-night-more-toggle svg:last-child,
   .mv-filter-toggle svg:last-child, .mv-mood-card, .mv-editorial-card, .mv-genre-chip, .mv-filter-chip { transition: none !important; }
 }
+
+/* Account registration, onboarding and security */
+.mv-password-note { margin: -6px 0 0; color: #9f9ab7; font-size: .76rem; line-height: 1.45; }
+.mv-auth-terms { display: flex; align-items: flex-start; gap: 10px; color: #d6d2e6; font-size: .8rem; line-height: 1.45; }
+.mv-auth-terms input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: #8b5cf6; }
+.mv-auth-terms a { color: var(--mvs-violet-soft); text-decoration: underline; text-underline-offset: 2px; }
+.mv-auth-info { margin: 0; padding: 10px 12px; border: 1px solid #c4b5fd33; border-radius: 10px; background: #8b5cf614; color: #dcd2ff; font-size: .78rem; line-height: 1.45; }
+.mv-onboarding { min-height: 100vh; background: radial-gradient(circle at 50% 0%, #21163f 0%, #090911 46%, #060609 100%); padding-bottom: 56px; }
+.mv-onboarding-main { width: min(100%, 940px); margin: 0 auto; padding: 26px clamp(18px, 4vw, 42px) 0; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.mv-onboarding-main h1 { margin: 2px 0 0; font-size: clamp(2rem, 4vw, 3.4rem); letter-spacing: -0.05em; }
+.mv-onboarding-main > p { margin: 0 0 8px; color: var(--mvs-muted); max-width: 62ch; }
+.mv-onboarding-section { width: 100%; margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.mv-onboarding-section h2 { margin: 0; font-size: .86rem; color: #cfc9e2; font-weight: 650; letter-spacing: .02em; }
+.mv-onboarding-avatar-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 10px; max-height: 252px; overflow: auto; padding: 2px 4px 8px 2px; scrollbar-width: thin; }
+.mv-onboarding-avatar { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 9px 6px; border: 1px solid #ffffff14; border-radius: 16px; background: #11121c; color: #cfcbe0; font-size: .68rem; text-align: center; }
+.mv-onboarding-avatar:hover { border-color: #ffffff33; }
+.mv-onboarding-avatar.active { border-color: #c4b5fd; background: #241b45; color: #fff; box-shadow: 0 0 0 1px #c4b5fd55; }
+.mv-onboarding-avatar img { width: 58px; height: 58px; border-radius: 16px; object-fit: cover; }
+.mv-onboarding-avatar span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-onboarding-actions { margin-top: 22px; width: 100%; }
+.mv-account-danger { margin-top: 28px; padding: 18px; border: 1px solid #fda4af3d; border-radius: 16px; background: #2a141b33; }
+.mv-account-danger h3 { margin: 0 0 6px; color: #ffd7dd; }
+.mv-account-danger .mv-delete-account { margin-top: 12px; max-width: 520px; }
+@media (prefers-reduced-motion: reduce) {
+  .mv-onboarding-avatar { transition: none !important; }
+}
