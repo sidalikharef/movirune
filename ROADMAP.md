@@ -18,6 +18,10 @@ Tested means a documented result for a specific environment. Supported requires 
 
 New platform expansion is frozen pending explicit owner approval. Preserve existing VIDAA/mobile/web source and contracts, but concentrate development on backend reliability, the Tauri/Rust/React desktop client, continuous owner testing against the live alpha service, Linux and Windows desktop beta readiness and stable desktop release preparation. The optional Go/PostgreSQL backend handles only accounts and synchronization; media transport and artwork remain client-side.
 
+## Intelligent Home & Smart Discover V2
+
+Implemented on `feat/intelligent-home-discover-v2`: explanation-based profile ranking in the Go API, profile-isolated feedback persistence, progressive Home shelves, separate Smart Discover exploration with deterministic moods/collections/filters/people/infinite results, automatic grouped Search with exact-match-first ordering, and desktop/Android phone/Android TV UI adaptations with localization and RTL support. Physical Android/TV and live-TMDB acceptance remain required. See [the milestone report](docs/development/intelligent-home-discover-v2.md).
+
 ## Integration
 
 Each milestone enters `develop` through review. Only the founder may authorize and personally merge a stable promotion from `develop` into `main`. See the [development workflow](docs/development/workflow.md).

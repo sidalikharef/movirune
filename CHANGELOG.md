@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Intelligent Home & Smart Discover V2
+
+- Added a deterministic, explainable Go recommendation engine with configurable weights, diversity, cold-start ranking, profile-isolated feedback persistence (`recommendation_feedback`, migration 008), per-profile/home caching and new `/home`, `/recommendations`, `/recommendations/feedback`, `/discover/collections`, `/upcoming` and `/people` profile endpoints. Extended existing discovery filters and profile preferences additively.
+- Added shared `@movirune/discovery` contracts, mood/collection definitions, filter query building and automatic Search classification/relevance logic; extended `@movirune/i18n` with English, French and Arabic catalogs.
+- Desktop: new cinematic Home V2 with progressive personalized shelves, hero carousel, upcoming episode shelf and recommendation feedback; separate Smart Discover V2 with moods, editorial collections, advanced filters, people and infinite results; Search now groups results into Movies/TV/Anime Series/Anime Movies/Anime Specials/People with exact matches first, empty sections hidden, a cinematic blurred backdrop and no rectangular results panel.
+- Android phone and Android TV: distinct Home and Discover navigation, server-backed progressive Home shelves, Discover moods/collections/filters/infinite grid, and shared automatic Search grouping with platform-appropriate focus and virtualized layouts. Expo Android bundle exports pass; physical-device acceptance remains required.
+- Documentation, OpenAPI, screenshots and before/after browser performance measurements added in `docs/development/intelligent-home-discover-v2.md`.
+
 ## v0.1.2-rc.1 — desktop validation candidate
 
 - Fixed Windows native add-on manifest review and source metadata lookup, preserving HTTPS, public DNS, response-size and redirect restrictions.
