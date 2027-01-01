@@ -4037,6 +4037,10 @@ export default function AppV3() {
   const [watchlistQuery, setWatchlistQuery] = useState("");
   const [watchlistType, setWatchlistType] = useState<"all" | "movie" | "tv">("all");
   const [watchlistSort, setWatchlistSort] = useState<"recent" | "title" | "year">("recent");
+  const [favoritesQuery, setFavoritesQuery] = useState("");
+  const [favoritesSort, setFavoritesSort] = useState<"recent" | "title" | "year">("recent");
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [historyFilter, setHistoryFilter] = useState<"all" | "watched" | "in-progress">("all");
   const [newName, setNewName] = useState("");
   const [newPin, setNewPin] = useState("");
   const [newPinConfirm, setNewPinConfirm] = useState("");
@@ -4348,6 +4352,29 @@ export default function AppV3() {
     else if (watchlistSort === "year") rows.sort((a, b) => (b.media?.Date ?? "").localeCompare(a.media?.Date ?? ""));
     return rows;
   }, [saved.join(","), mediaCache, savedFailures, watchlistQuery, watchlistType, watchlistSort]);
+  const favoriteItems = useMemo(() => {
+    const needle = favoritesQuery.trim().toLowerCase();
+    const rows = favorites.map((id) => ({ id, media: mediaCache[id], failure: savedFailures[id] })).filter(({ media }) => !needle || (media?.Name ?? "").toLowerCase().includes(needle));
+    if (favoritesSort === "title") rows.sort((a, b) => (a.media?.Name ?? "").localeCompare(b.media?.Name ?? ""));
+    else if (favoritesSort === "year") rows.sort((a, b) => (b.media?.Date ?? "").localeCompare(a.media?.Date ?? ""));
+    return rows;
+  }, [favorites.join(","), mediaCache, savedFailures, favoritesQuery, favoritesSort]);
+  const historyVisible = useMemo(() => {
+    const needle = historyQuery.trim().toLowerCase();
+    const rows = historyEntries.filter((entry) => {
+      if (historyFilter === "watched" && !entry.completed) return false;
+      if (historyFilter === "in-progress" && entry.completed) return false;
+      if (!needle) return true;
+      const media = mediaCache[entry.id];
+      const titles = [media?.Name, "name" in entry && typeof entry.name === "string" ? entry.name : "", "series" in entry && typeof entry.series === "string" ? entry.series : ""];
+      return titles.filter(Boolean).join(" ").toLowerCase().includes(needle);
+    });
+    return [...rows].sort((a, b) => Number(b.completed) - Number(a.completed));
+  }, [historyEntries, historyFilter, historyQuery, mediaCache]);
+  const historyCounts = useMemo(() => ({
+    inProgress: historyEntries.filter((entry) => !entry.completed && entry.position > 0 && !isLiveChannelId(entry.id)).length,
+    watched: historyEntries.filter((entry) => entry.completed && !isLiveChannelId(entry.id)).length,
+  }), [historyEntries]);
 
   const authText = useCallback((key: string, fallback: string): string => {
     const value = t(interfaceLanguage, key);
@@ -5358,9 +5385,26 @@ export default function AppV3() {
         ) : page === "Anime" ? (
           discoveryApi ? <CatalogPage kind="anime" api={discoveryApi} profile={profileId} language={preferredLanguage} locale={interfaceLanguage} saved={saved} watchedIds={watchedParentIds} filters={currentCatalogFilters("anime")} onFilters={(filters) => changeCatalogFilters("anime", filters)} onOpen={openDetails} onPlay={playMedia} onToggleSaved={toggleSaved} onViewAll={openCatalogue} onFeedback={sendFeedback} onResetFeedback={resetRecommendations} /> : <AuthRequired title="Explore anime" description="Connect to the Movirune service to browse live anime metadata." onSignIn={() => setStage("auth")} />
         ) : page === "My Library" ? (
-          <div className="mv-page"><div className="mv-page-head"><div><span className="mv-eyebrow">My Library</span><h1>Your library</h1><p>Continue Watching, Watchlist and local media on this device.</p></div></div>
+          <div className="mv-page mv-library-page">
+            <section className="mv-library-hero" aria-label="Library overview">
+              <div className="mv-library-hero-copy">
+                <span className="mv-eyebrow">My Library</span>
+                <h1>Your library</h1>
+                <p>Continue Watching, Watchlist and local media on this device.</p>
+                <div className="mv-library-hero-actions">
+                  <span className={"mv-library-sync" + (profileId ? " synced" : " local")}><Icon name={profileId ? "Check" : "Lock"} size={14} />{profileId ? "Synced to " + (profile?.name ?? "your profile") : "Local device library"}</span>
+                  <button type="button" className="mv-btn compact" onClick={() => navigatePage("Movies")}>Discover something new</button>
+                </div>
+              </div>
+              <div className="mv-library-stats">
+                <button type="button" className="mv-library-stat" aria-label={"Open continue watching section, " + historyCounts.inProgress + " in progress"} onClick={() => setLibraryTab("continue")}><span className="mv-library-stat-icon"><Icon name="Play" size={17} /></span><strong>{historyCounts.inProgress}</strong><small>In progress</small></button>
+                <button type="button" className="mv-library-stat" aria-label={"Open watchlist section, " + saved.length + " saved titles"} onClick={() => setLibraryTab("watchlist")}><span className="mv-library-stat-icon"><Icon name="Plus" size={17} /></span><strong>{saved.length}</strong><small>Saved titles</small></button>
+                <button type="button" className="mv-library-stat" aria-label={"Open favorites section, " + favorites.length + " favorite titles"} onClick={() => setLibraryTab("favorites")}><span className="mv-library-stat-icon"><Icon name="Heart" size={17} /></span><strong>{favorites.length}</strong><small>Favorites</small></button>
+                <button type="button" className="mv-library-stat" aria-label={"Open viewing history section, " + historyCounts.watched + " watched titles"} onClick={() => setLibraryTab("history")}><span className="mv-library-stat-icon"><Icon name="Check" size={17} /></span><strong>{historyCounts.watched}</strong><small>Finished</small></button>
+              </div>
+            </section>
             <div className="mv-tabs mv-library-tabs" role="tablist" aria-label="Library sections">
-              {([["continue", "Continue Watching"], ["watchlist", "Watchlist"], ["favorites", "Favorites"], ["history", "History"], ["collections", "Collections"], ["local", "Local Media"]] as const).map(([key, label]) => <button type="button" role="tab" aria-selected={libraryTab === key} key={key} className={libraryTab === key ? "active" : ""} onClick={() => setLibraryTab(key)}>{key === "watchlist" ? label + " (" + saved.length + ")" : key === "favorites" ? label + " (" + favorites.length + ")" : key === "collections" ? label + " (" + collections.length + ")" : label}</button>)}
+              {([["continue", "Continue Watching", "Play"], ["watchlist", "Watchlist", "Plus"], ["favorites", "Favorites", "Heart"], ["history", "History", "Clock"], ["collections", "Collections", "My Library"], ["local", "Local Media", "Movies"]] as const).map(([key, label, icon]) => <button type="button" role="tab" aria-selected={libraryTab === key} key={key} className={libraryTab === key ? "active" : ""} onClick={() => setLibraryTab(key)}><Icon name={icon} size={16} /><span>{key === "watchlist" ? label + " (" + saved.length + ")" : key === "favorites" ? label + " (" + favorites.length + ")" : key === "collections" ? label + " (" + collections.length + ")" : label}</span></button>)}
             </div>
             {!profileId && <div className="mv-inline-signin"><span>Local media works without an account. Sign in to sync your watchlist and profiles.</span><button className="mv-btn" onClick={() => setStage("auth")}>Sign in</button></div>}
             {libraryTab === "continue" && <div role="tabpanel"><ContinueWatching showEmpty store={store} guest={guest} api={discoveryApi} profile={profileId} mediaCache={mediaCache} language={preferredLanguage} saved={saved} onToggleSaved={toggleSaved} onCache={rememberMedia} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onMarkUnwatched={(id, name, duration) => handleProgress(id, { name, position: 0, duration: Math.max(1, duration), completed: false })} onRemove={(id) => handleProgress(id, null)} /></div>}
@@ -5391,20 +5435,38 @@ export default function AppV3() {
               ))}</div>}
             </section></div>}
             {libraryTab === "favorites" && <div role="tabpanel"><section className="mv-section">
-              <div className="mv-section-head"><h2>Favorites</h2></div>
-              {favorites.length === 0 ? <div className="mv-empty-compact"><div><h3>No favorite titles yet</h3><p>Mark movies and series you love from their details page or quick actions.</p><button className="mv-btn primary" onClick={() => navigatePage("Movies")}>Browse movies</button></div></div> : <div className="mv-grid">{favorites.map((id) => {
-                const media = mediaCache[id];
-                return media ? <Poster key={id} media={media} onOpen={openDetails} favorite onToggleFavorite={toggleFavorite} onPlay={(item) => openDetails(item)} /> : (
+              <div className="mv-section-head"><h2>Favorites</h2><small className="mv-muted">{favorites.length} titles</small></div>
+              {favorites.length === 0 ? <div className="mv-empty-compact"><div><h3>No favorite titles yet</h3><p>Mark movies and series you love from their details page or quick actions.</p><button className="mv-btn primary" onClick={() => navigatePage("Movies")}>Browse movies</button></div></div> : <>
+                <div className="mv-watchlist-toolbar">
+                  <label className="mv-search-inline"><Icon name="Search" size={17} /><input type="search" value={favoritesQuery} placeholder="Search favorites" aria-label="Search favorites" onChange={(e) => setFavoritesQuery(e.currentTarget.value)} /></label>
+                  <FilterMenu label="Sort" summary={favoritesSort === "recent" ? "Recently added" : favoritesSort === "title" ? "Title" : "Release year"} active={favoritesSort !== "recent"}>
+                    {(close) => (
+                      <div className="mv-filter-option-list" role="group" aria-label="Sort favorites">
+                        {([["recent", "Recently added"], ["title", "Title"], ["year", "Release year"]] as const).map(([value, label]) => (
+                          <button key={value} type="button" className={"mv-filter-option" + (favoritesSort === value ? " active" : "")} aria-pressed={favoritesSort === value} onClick={() => { setFavoritesSort(value); close(); }}>{label}</button>
+                        ))}
+                      </div>
+                    )}
+                  </FilterMenu>
+                </div>
+                {favoriteItems.length === 0 ? <div className="mv-empty-compact"><div><h3>No matching favorite titles</h3><p>Try another search.</p><button className="mv-btn" onClick={() => setFavoritesQuery("")}>Clear search</button></div></div> : <div className="mv-grid">{favoriteItems.map(({ id, media, failure }) => media ? (
+                  <Poster key={id} media={media} onOpen={openDetails} favorite onToggleFavorite={toggleFavorite} onPlay={(item) => openDetails(item)} />
+                ) : (
                   <article className="mv-poster mv-poster-unavailable" key={id}>
-                    <div className="mv-poster-art mv-art-fallback"><Icon name="Heart" size={28} /></div><b>{savedFailures[id] ? "Title unavailable" : "Loading title…"}</b><small>{savedFailures[id] ? "Metadata could not be loaded." : "Resolving favorite…"}</small>
+                    <div className="mv-poster-art mv-art-fallback"><Icon name="Heart" size={28} /></div><b>{failure ? "Title unavailable" : "Loading title…"}</b><small>{failure ? "Metadata could not be loaded." : "Resolving favorite…"}</small>
                     <div className="mv-actions"><button type="button" className="mv-btn compact" onClick={() => setSavedRetryTick((tick) => tick + 1)}>Retry</button><button type="button" className="mv-btn compact ghost" onClick={() => void toggleFavorite(id)}>Remove</button></div>
                   </article>
-                );
-              })}</div>}
+                ))}</div>}
+              </>}
             </section></div>}
             {libraryTab === "history" && <div role="tabpanel"><section className="mv-section">
               <div className="mv-section-head"><h2>Viewing history</h2>{historyEntries.length > 0 && <button type="button" className="mv-btn ghost" onClick={() => void clearHistory()}>Clear history</button>}</div>
-              {historyEntries.length === 0 ? <div className="mv-empty-compact"><div><h3>No viewing history yet</h3><p>Playback progress from movies, episodes and local media will appear here.</p><button className="mv-btn primary" onClick={() => navigatePage("Movies")}>Browse movies</button></div></div> : <div className="mv-history-list">{[...historyEntries].sort((a, b) => Number(b.completed) - Number(a.completed)).map((entry) => {
+              {historyEntries.length === 0 ? <div className="mv-empty-compact"><div><h3>No viewing history yet</h3><p>Playback progress from movies, episodes and local media will appear here.</p><button className="mv-btn primary" onClick={() => navigatePage("Movies")}>Browse movies</button></div></div> : <>
+                <div className="mv-watchlist-toolbar">
+                  <label className="mv-search-inline"><Icon name="Search" size={17} /><input type="search" value={historyQuery} placeholder="Search history" aria-label="Search history" onChange={(e) => setHistoryQuery(e.currentTarget.value)} /></label>
+                  <FilterSegmented label="Status" value={historyFilter} options={[{ value: "all", label: "All" }, { value: "in-progress", label: "In progress" }, { value: "watched", label: "Watched" }]} onChange={setHistoryFilter} />
+                </div>
+                {historyVisible.length === 0 ? <div className="mv-empty-compact"><div><h3>No matching history</h3><p>Try another search or status filter.</p><button className="mv-btn" onClick={() => { setHistoryQuery(""); setHistoryFilter("all"); }}>Clear filters</button></div></div> : <div className="mv-history-list">{historyVisible.map((entry) => {
                 const media = mediaCache[entry.id];
                 if (isLiveChannelId(entry.id)) {
                   const name = media?.Name || ("name" in entry && typeof entry.name === "string" ? entry.name : "");
@@ -5422,6 +5484,7 @@ export default function AppV3() {
                   <div className="mv-actions"><button type="button" className="mv-btn primary" onClick={() => openById(entry.id)}>{entry.completed ? "View details" : "Resume watching"}</button><button type="button" className="mv-btn" onClick={() => openById(entry.id)}>Details</button><button type="button" className="mv-btn ghost" onClick={() => handleProgress(entry.id, null)}>Remove</button></div>
                 </article>;
               })}</div>}
+              </>}
             </section></div>}
             {libraryTab === "collections" && <div role="tabpanel"><section className="mv-section">
               <div className="mv-section-head"><h2>Collections</h2></div>
