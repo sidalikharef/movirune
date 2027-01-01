@@ -35,6 +35,10 @@ export const defaults: Preferences = {
   hidden: [],
   sourceSort: "best",
   interfaceLanguage: "en",
+  preferredGenres: [],
+  preferredLanguages: [],
+  region: "",
+  rewatch: false,
 };
 const oldKey = "movirune:demo:v1";
 
