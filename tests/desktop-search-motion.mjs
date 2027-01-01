@@ -59,44 +59,29 @@ try {
     const focus = await field.evaluate(el => ({ focused: document.activeElement === el, ms: Math.round(performance.now() - window.__searchClick) }));
     if (!baseline) assert(focus.focused, "navigation focuses the input immediately");
     if (!focus.focused) await field.click();
-    await page.locator(".mv-poster-wall img").first().waitFor();
+    if (baseline) {
+      await page.locator(".mv-poster-wall img").first().waitFor();
+    } else {
+      await page.locator(".mv-search-idle").waitFor();
+    }
     await pause(150);
-    const wall = await page.locator(".mv-poster-wall").evaluate(el => ({
-      images: el.querySelectorAll("img").length,
-      animations: el.getAnimations({ subtree: true }).filter(a => a.playState === "running").length,
-      decodedPixels: [...el.querySelectorAll("img")].reduce((sum,img) => sum + img.naturalWidth * img.naturalHeight, 0)
-    }));
+    const canvas = baseline
+      ? await page.locator(".mv-poster-wall").evaluate(el => ({
+          images: el.querySelectorAll("img").length,
+          animations: el.getAnimations({ subtree: true }).filter(a => a.playState === "running").length,
+          decodedPixels: [...el.querySelectorAll("img")].reduce((sum, img) => sum + img.naturalWidth * img.naturalHeight, 0),
+        }))
+      : await page.locator(".mv-search-page").evaluate(el => ({
+          images: el.querySelectorAll("img").length,
+          animations: el.getAnimations({ subtree: true }).filter(a => a.playState === "running").length,
+          background: getComputedStyle(el, "::before").backgroundImage,
+        }));
     if (!baseline) {
-      assert(wall.images <= 16, "bounded decorative image count");
-      assert.equal(wall.animations, motion === "reduce" ? 0 : 1, "one idle transform layer; reduced motion is static");
-      assert.equal(await page.locator(".mv-poster-wall").evaluate(el => getComputedStyle(el).pointerEvents), "none");
-      const compatibility = await page.locator(".mv-poster-wall").evaluate(async el => {
-        el.classList.add("is-compatibility");
-        const upper = el.querySelector(".mv-wall-strip:first-child");
-        const lower = el.querySelector(".mv-wall-strip:last-child");
-        const result = { grid: getComputedStyle(el.querySelector(".mv-wall-grid")).animationName, upper: getComputedStyle(upper).animationName, lower: getComputedStyle(lower).animationName };
-        const animations = el.getAnimations({ subtree: true });
-        if (animations.length) {
-          const animation = animations[0];
-          animation.pause();
-          animation.currentTime = 0;
-          const x0 = lower.getBoundingClientRect().x;
-          animation.currentTime = 10000;
-          result.travel = Math.abs(lower.getBoundingClientRect().x - x0);
-          animation.play();
-        }
-        el.classList.add("is-paused");
-        result.paused = getComputedStyle(lower).animationPlayState;
-        el.classList.remove("is-paused", "is-compatibility");
-        return result;
-      });
-      assert.equal(compatibility.grid, "none", "native compatibility path does not animate the large wall");
-      assert.equal(compatibility.upper, "none", "upper poster strip stays static");
-      assert.equal(compatibility.lower, motion === "reduce" ? "none" : "mvWallStripDrift", "native compatibility animates one real poster strip visibly");
-      if (motion !== "reduce") {
-        assert(compatibility.travel >= 30, "visible poster tiles move on compatibility path");
-        assert.equal(compatibility.paused, "paused", "hidden document pauses the strip");
-      }
+      assert.equal(canvas.images, 0, "Search uses a pure CSS canvas with no poster wall images");
+      assert.equal(canvas.animations, 0, "Search idle canvas has no continuous animation");
+      assert.match(canvas.background, /gradient/i, "Search canvas uses a crafted gradient background");
+      assert.equal(await page.locator(".mv-poster-wall").count(), 0, "bright poster wall is removed");
+      assert.equal(await page.locator(".mv-search-page .mv-poster-wall, .mv-wall-grid, .mv-wall-strip").count(), 0, "no decorative poster strips remain");
     }
     const system = await browser.newBrowserCDPSession();
     const sampleProcesses = async () => {
@@ -143,7 +128,7 @@ try {
     await field.waitFor();
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Search movies, series and people");
     assert.deepEqual(errors, []);
-    samples.push({ motion, focus, wall, fieldShiftPx: Math.round(after.y - before.y), firstResultMs, idleCpuPct, browserRssKb: idleEnd.rssKb, searches: queries.length });
+    samples.push({ motion, focus, canvas, fieldShiftPx: Math.round(after.y - before.y), firstResultMs, idleCpuPct, browserRssKb: idleEnd.rssKb, searches: queries.length });
     await context.close();
   }
   console.log(JSON.stringify(samples, null, 2));

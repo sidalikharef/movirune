@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -299,4 +301,25 @@ func TestNightHelpers(t *testing.T) {
 
 func mediaFromRuntime(runtime int) media {
 	return media{ID: "tmdb:movie:1", Name: "Fixture", Runtime: runtime}
+}
+
+func TestNightProviderErrorsAndTVGenres(t *testing.T) {
+	if tvGenreSupported(27) || tvGenreSupported(28) || !tvGenreSupported(18) || !tvGenreSupported(35) || !tvGenreSupported(80) {
+		t.Fatal("TMDB TV genre support map is inaccurate")
+	}
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{context.DeadlineExceeded, 504, "metadata_timeout"},
+		{unavailable, 502, "provider_unavailable"},
+		{context.Canceled, 503, "unavailable"},
+		{errors.New("transport reset"), 502, "provider_unavailable"},
+	} {
+		var got failure
+		if !errors.As(nightProviderError(tc.err), &got) || got.status != tc.status || got.code != tc.code {
+			t.Fatalf("provider error %v mapped to %#v, want %d %s", tc.err, got, tc.status, tc.code)
+		}
+	}
 }

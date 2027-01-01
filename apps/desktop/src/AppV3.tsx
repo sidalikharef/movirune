@@ -107,6 +107,14 @@ const iconPaths: Record<string, string> = {
   Info: "M12 8h.01M11 12h1v5h1M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
   More: "M5 12h.01M12 12h.01M19 12h.01",
   Nights: "M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z",
+  User: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+  Users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
+  Clock: "M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
+  Globe: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2c3 3 4.5 6.5 4.5 10S15 19 12 22c-3-3-4.5-6.5-4.5-10S9 5 12 2z",
+  ArrowLeft: "M19 12H5M12 19l-7-7 7-7",
+  Bolt: "M13 2L3 14h7l-1 8 10-12h-7z",
+  Smile: "M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20zM8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01",
+  Sliders: "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6",
 };
 function Icon({ name, size = 20 }: { name: string; size?: number }) {
   return (
@@ -115,6 +123,22 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
     </svg>
   );
 }
+const moodIcons: Record<string, string> = {
+  "feel-good": "Heart",
+  "mind-bending": "Discover",
+  "dark-mysterious": "Nights",
+  "adrenaline-rush": "Bolt",
+  "emotional-stories": "Heart",
+  "romantic-night": "Heart",
+  "family-night": "Users",
+  "laugh-out-loud": "Smile",
+  "late-night-horror": "Nights",
+  "epic-adventures": "Globe",
+  "sci-fi-worlds": "Anime",
+  "relaxing-evening": "Clock",
+  "crime-investigation": "Search",
+  "short-and-sweet": "Clock",
+};
 function artwork(path: string | undefined, size: "poster" | "wall" | "backdrop" | "logo" | "still" = "poster") {
   if (!path) return "";
   if (/^https:\/\//.test(path) && path.length <= 600 && !path.includes("@")) return path;
@@ -187,25 +211,6 @@ function useGraphicsCompatibility() {
   }, [linuxNative]);
   return compatibility;
 }
-const SearchBackdrop = React.memo(function SearchBackdrop({ items, paused, compatibility }: { items?: MediaRecord[]; paused: boolean; compatibility: boolean }) {
-  const posters = useMemo(() => [...new Set((items ?? []).map(item => artwork(item.Poster, "wall")).filter(Boolean))].slice(0, 16), [items]);
-  return (
-    <div className={"mv-poster-wall" + (paused ? " is-paused" : "") + (compatibility ? " is-compatibility" : "")} aria-hidden="true">
-      <div className="mv-wall-grid">
-        {Array.from({ length: 2 }, (_, row) => (
-          <div key={row} className="mv-wall-strip">
-            {Array.from({ length: 8 }, (_, column) => {
-              const i = row * 8 + column;
-              const src = posters[i % Math.max(1, posters.length)];
-              return src ? <img key={column} src={src} alt="" decoding="async" fetchPriority="low" draggable={false} /> : <span key={column} className="mv-art-fallback" />;
-            })}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-});
-
 // Keep individual keystrokes inside this small component. Only the settled
 // query reaches the application shell and triggers provider requests.
 function SearchField({ value, onQuery, inputRef, placeholder = "Search movies, series or people…" }: { value: string; onQuery: (value: string) => void; inputRef: React.RefObject<HTMLInputElement>; placeholder?: string }) {
@@ -260,6 +265,8 @@ function errorMessage(error: unknown) {
       manifest_unreachable: "The provider manifest could not be reached by the account service. Check the URL and provider availability, then try again.",
       provider_disabled: "Enable the metadata provider for this profile first.",
       provider_unavailable: "The provider could not be reached. Check the provider URL and connection, then try again.",
+      metadata_unconfigured: "Metadata is not configured on the account service yet.",
+      metadata_timeout: "The metadata provider took too long to respond. Try again shortly.",
       unavailable: "The account service is temporarily unavailable. Try again shortly.",
       internal_error: "The account service encountered an error. Try again.",
       kids_content_blocked: "This content or action is not available in Kids mode. Ask a parent to leave Kids mode.",
@@ -280,6 +287,24 @@ function errorMessage(error: unknown) {
     } as Record<number, string>)[error.status] ?? "The request failed with status " + error.status + ". Check connectivity and try again.";
   }
   return error instanceof Error && error.message ? error.message : "Something went wrong. Check your connection and try again.";
+}
+type NightErrorInfo = { key: string; retryable: boolean };
+function nightErrorInfo(error: unknown): NightErrorInfo {
+  if (error instanceof AccountError) {
+    if (error.code === "rate_limited" || error.status === 429) return { key: "nights.error.rate", retryable: true };
+    if (error.code === "metadata_timeout" || error.status === 504) return { key: "nights.error.timeout", retryable: true };
+    if (error.code === "provider_unavailable" || error.status === 502) return { key: "nights.error.provider", retryable: true };
+    if (error.code === "metadata_unconfigured") return { key: "nights.error.unconfigured", retryable: false };
+    if (error.code === "invalid_input" || error.status === 400) return { key: "nights.error.preferences", retryable: false };
+    if (error.status === 401) return { key: "nights.error.auth", retryable: false };
+    if (error.status === 404) return { key: "nights.error.profile", retryable: false };
+    if (error.code === "kids_content_blocked" || error.code === "pin_required" || error.code === "provider_disabled" || error.status === 403) return { key: "nights.error.permission", retryable: false };
+    if (error.status === 503) return { key: "nights.error.network", retryable: true };
+    return { key: "nights.error", retryable: true };
+  }
+  if (error instanceof Error && error.name === "TimeoutError") return { key: "nights.error.timeout", retryable: true };
+  if (error instanceof TypeError) return { key: "nights.error.network", retryable: true };
+  return { key: "nights.error", retryable: true };
 }
 function useMediaQuery(query: string) {
   const [matches, set] = useState(() => typeof matchMedia === "function" && matchMedia(query).matches);
@@ -2075,35 +2100,70 @@ function SmartDiscoverExplore({ api, profile, language, locale, filters, onFilte
   return (
     <div className="mv-smart-explore">
       {hero ? <Hero media={hero} saved={saved.includes(hero.id)} onDetails={() => onOpen(hero)} onPlay={() => onPlay(hero)} onWatchlist={() => onToggleSaved(hero.id, hero)} /> : <div className="mv-hero mv-hero-loading" aria-busy="true"><div className="mv-hero-skeleton"><span /><span /><span /></div></div>}
-      <section className="mv-section mv-smart-filter-panel">
-        <div className="mv-section-head">
-          <div><h2>{t(locale, "discover.filters.title")}</h2><p className="mv-muted">{t(locale, "discover.exploreMoods.caption")}</p></div>
-          <div className="mv-actions">
+      <section className="mv-section mv-smart-filter-panel mv-filter-shell">
+        <div className="mv-filter-head">
+          <div><h2>{t(locale, "discover.filters.title")}</h2><p className="mv-muted">{t(locale, "discover.filters.caption")}</p></div>
+          <div className="mv-filter-actions">
             {activeCount > 0 && <span className="mv-filter-count">{t(locale, "discover.filters.active", { count: activeCount })}</span>}
             {onNights && <button type="button" className="mv-btn primary compact" onClick={() => onNights("surprise")}><Icon name="Nights" size={15} /> {t(locale, "nights.surprise")}</button>}
-            <button type="button" className="mv-btn compact" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((value) => !value)}>{filtersOpen ? t(locale, "discover.filters.less") : t(locale, "discover.filters.more")}</button>
             {(activeCount > 0 || activeDefinition) && <button type="button" className="mv-btn compact ghost" onClick={resetFilters}>{t(locale, "discover.filters.reset")}</button>}
           </div>
         </div>
-        <div className="mv-filter-main">
+        <div className="mv-filter-toolbar">
           <div className="mv-result-tabs mv-filter-type" role="group" aria-label={t(locale, "discover.filters.type")}>
             {(["all", "movie", "tv", "anime"] as const).map((type) => <button type="button" key={type} className={filters.type === type ? "active" : ""} aria-pressed={filters.type === type} onClick={() => changed({ type })}>{type === "all" ? t(locale, "discover.filters.all") : type === "movie" ? t(locale, "discover.filters.movies") : type === "tv" ? t(locale, "discover.filters.series") : t(locale, "discover.filters.anime")}</button>)}
           </div>
-          <label className="mv-field inline">{t(locale, "discover.filters.originalLanguage")}<select value={filters.originalLanguage} onChange={(event) => changed({ originalLanguage: event.currentTarget.value })}><option value="">{t(locale, "discover.filters.anyLanguage")}</option>{languageOptions.map((languageOption) => <option key={languageOption.code} value={languageOption.code}>{languageOption.label}</option>)}</select></label>
-          <label className="mv-field inline">{t(locale, "discover.filters.decade")}<select value={filters.decade} onChange={(event) => changed({ decade: Number(event.currentTarget.value) })}><option value={0}>{t(locale, "discover.filters.anyDecade")}</option>{[2020, 2010, 2000, 1990, 1980, 1970, 1960, 1950].map((year) => <option key={year} value={year}>{year}s</option>)}</select></label>
-          <label className="mv-field inline">{t(locale, "discover.filters.sort")}<select value={filters.sort} onChange={(event) => changed({ sort: event.currentTarget.value as DiscoverFilters["sort"] })}><option value="popularity.desc">{t(locale, "discover.filters.mostPopular")}</option><option value="vote_average.desc">{t(locale, "discover.filters.highestRated")}</option><option value="primary_release_date.desc">{t(locale, "discover.filters.newest")}</option></select></label>
+          <button type="button" className="mv-filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((value) => !value)}><Icon name="Sliders" size={16} /> {filtersOpen ? t(locale, "discover.filters.less") : t(locale, "discover.filters.more")} <Icon name="Chevron" size={15} /></button>
         </div>
         <div className="mv-filter-genres" role="group" aria-label={t(locale, "discover.filters.genres")}>
-          {genreOptions.map((genre) => <button type="button" key={genre.id} className={"mv-chip" + (filters.genres.includes(genre.id) ? " active" : "")} aria-pressed={filters.genres.includes(genre.id)} onClick={() => toggleGenre(genre.id)}>{t(locale, genre.labelKey) === genre.labelKey ? genre.label : t(locale, genre.labelKey)}</button>)}
+          {genreOptions.map((genre) => <button type="button" key={genre.id} className={"mv-genre-chip" + (filters.genres.includes(genre.id) ? " active" : "")} aria-pressed={filters.genres.includes(genre.id)} onClick={() => toggleGenre(genre.id)}>{t(locale, genre.labelKey) === genre.labelKey ? genre.label : t(locale, genre.labelKey)}</button>)}
         </div>
         {filtersOpen && (
           <div className="mv-filter-advanced">
-            <div className="mv-filter-grid">
+            <div className="mv-filter-advanced-grid">
+              <div className="mv-filter-group" role="group" aria-label={t(locale, "discover.filters.originalLanguage")}>
+                <span className="mv-filter-group-label">{t(locale, "discover.filters.originalLanguage")}</span>
+                <div className="mv-filter-chip-row">
+                  <button type="button" className={"mv-filter-chip" + (!filters.originalLanguage ? " active" : "")} aria-pressed={!filters.originalLanguage} onClick={() => changed({ originalLanguage: "" })}>{t(locale, "discover.filters.anyLanguage")}</button>
+                  {languageOptions.map((option) => <button type="button" key={option.code} className={"mv-filter-chip" + (filters.originalLanguage === option.code ? " active" : "")} aria-pressed={filters.originalLanguage === option.code} onClick={() => changed({ originalLanguage: option.code })}>{t(locale, option.labelKey) === option.labelKey ? option.label : t(locale, option.labelKey)}</button>)}
+                </div>
+              </div>
+              <div className="mv-filter-group" role="group" aria-label={t(locale, "discover.filters.decade")}>
+                <span className="mv-filter-group-label">{t(locale, "discover.filters.decade")}</span>
+                <div className="mv-filter-chip-row">
+                  <button type="button" className={"mv-filter-chip" + (!filters.decade ? " active" : "")} aria-pressed={!filters.decade} onClick={() => changed({ decade: 0 })}>{t(locale, "discover.filters.anyDecade")}</button>
+                  {[2020, 2010, 2000, 1990, 1980, 1970, 1960, 1950].map((year) => <button type="button" key={year} className={"mv-filter-chip" + (filters.decade === year ? " active" : "")} aria-pressed={filters.decade === year} onClick={() => changed({ decade: year })}>{year}s</button>)}
+                </div>
+              </div>
+              <div className="mv-filter-group" role="group" aria-label={t(locale, "discover.filters.sort")}>
+                <span className="mv-filter-group-label">{t(locale, "discover.filters.sort")}</span>
+                <div className="mv-filter-chip-row">
+                  {([["popularity.desc", "discover.filters.mostPopular"], ["vote_average.desc", "discover.filters.highestRated"], ["primary_release_date.desc", "discover.filters.newest"]] as const).map(([value, key]) => <button type="button" key={value} className={"mv-filter-chip" + (filters.sort === value ? " active" : "")} aria-pressed={filters.sort === value} onClick={() => changed({ sort: value as DiscoverFilters["sort"] })}>{t(locale, key)}</button>)}
+                </div>
+              </div>
+            </div>
+            <div className="mv-filter-advanced-grid">
               <label className="mv-field">{t(locale, "discover.filters.runtime")}<div className="mv-range"><input type="number" min={0} max={2000} value={filters.runtimeMin || ""} placeholder={t(locale, "discover.filters.runtimeMin")} aria-label={t(locale, "discover.filters.runtimeMin")} onChange={(event) => changed({ runtimeMin: Math.max(0, Math.min(2000, Number(event.currentTarget.value) || 0)) })} /><span>–</span><input type="number" min={0} max={2000} value={filters.runtimeMax || ""} placeholder={t(locale, "discover.filters.runtimeMax")} aria-label={t(locale, "discover.filters.runtimeMax")} onChange={(event) => changed({ runtimeMax: Math.max(0, Math.min(2000, Number(event.currentTarget.value) || 0)) })} /></div></label>
               <label className="mv-field">{t(locale, "discover.filters.rating")}<div className="mv-range"><input type="number" min={0} max={10} step={0.1} value={filters.ratingMin || ""} placeholder={t(locale, "discover.filters.ratingMin")} aria-label={t(locale, "discover.filters.ratingMin")} onChange={(event) => changed({ ratingMin: Math.max(0, Math.min(10, Number(event.currentTarget.value) || 0)) })} /><span>–</span><input type="number" min={0} max={10} step={0.1} value={filters.ratingMax || ""} placeholder={t(locale, "discover.filters.ratingMax")} aria-label={t(locale, "discover.filters.ratingMax")} onChange={(event) => changed({ ratingMax: Math.max(0, Math.min(10, Number(event.currentTarget.value) || 0)) })} /></div></label>
-              <label className="mv-field">{t(locale, "discover.filters.status")}<select value={filters.status === null ? "" : filters.status} onChange={(event) => changed({ status: event.currentTarget.value === "" ? null : Number(event.currentTarget.value) })}><option value="">{t(locale, "discover.filters.anyStatus")}</option>{statusOptions.map((option) => <option key={option.code} value={option.code}>{option.label}</option>)}</select></label>
-              <label className="mv-field">{t(locale, "discover.filters.region")}<select value={filters.originCountry} onChange={(event) => changed({ originCountry: event.currentTarget.value })}>{countryOptions.map((option) => <option key={option.code} value={option.code}>{option.label}</option>)}</select></label>
-              <label className="mv-field">{t(locale, "discover.filters.watched")}<select value={filters.watched} onChange={(event) => changed({ watched: event.currentTarget.value as DiscoverFilters["watched"] })}><option value="any">{t(locale, "discover.filters.any")}</option><option value="watched">{t(locale, "discover.filters.watchedOnly")}</option><option value="unwatched">{t(locale, "discover.filters.unwatched")}</option></select></label>
+            </div>
+            <div className="mv-filter-group" role="group" aria-label={t(locale, "discover.filters.status")}>
+              <span className="mv-filter-group-label">{t(locale, "discover.filters.status")}</span>
+              <div className="mv-filter-chip-row">
+                <button type="button" className={"mv-filter-chip" + (filters.status === null ? " active" : "")} aria-pressed={filters.status === null} onClick={() => changed({ status: null })}>{t(locale, "discover.filters.anyStatus")}</button>
+                {statusOptions.map((option) => <button type="button" key={option.code} className={"mv-filter-chip" + (filters.status === option.code ? " active" : "")} aria-pressed={filters.status === option.code} onClick={() => changed({ status: option.code })}>{t(locale, option.labelKey) === option.labelKey ? option.label : t(locale, option.labelKey)}</button>)}
+              </div>
+            </div>
+            <div className="mv-filter-group" role="group" aria-label={t(locale, "discover.filters.region")}>
+              <span className="mv-filter-group-label">{t(locale, "discover.filters.region")}</span>
+              <div className="mv-filter-chip-row">
+                {countryOptions.map((option) => <button type="button" key={option.code || "any"} className={"mv-filter-chip" + (filters.originCountry === option.code ? " active" : "")} aria-pressed={filters.originCountry === option.code} onClick={() => changed({ originCountry: option.code })}>{t(locale, option.labelKey) === option.labelKey ? option.label : t(locale, option.labelKey)}</button>)}
+              </div>
+            </div>
+            <div className="mv-filter-group" role="group" aria-label={t(locale, "discover.filters.watched")}>
+              <span className="mv-filter-group-label">{t(locale, "discover.filters.watched")}</span>
+              <div className="mv-filter-chip-row">
+                {(["any", "watched", "unwatched"] as const).map((value) => <button type="button" key={value} className={"mv-filter-chip" + (filters.watched === value ? " active" : "")} aria-pressed={filters.watched === value} onClick={() => changed({ watched: value })}>{t(locale, value === "any" ? "discover.filters.any" : value === "watched" ? "discover.filters.watchedOnly" : "discover.filters.unwatched")}</button>)}
+              </div>
             </div>
             <div className="mv-filter-toggles">
               {([["animation", "discover.filters.animation"], ["documentary", "discover.filters.documentary"], ["family", "discover.filters.family"], ["watchlistOnly", "discover.filters.watchlistOnly"], ["excludeWatched", "discover.filters.excludeWatched"]] as const).map(([key, label]) => <button type="button" key={key} className={"mv-chip" + (filters[key] ? " active" : "")} aria-pressed={filters[key]} onClick={() => changed({ [key]: !filters[key] })}>{t(locale, label)}</button>)}
@@ -2113,11 +2173,11 @@ function SmartDiscoverExplore({ api, profile, language, locale, filters, onFilte
       </section>
       <section className="mv-section mv-moods">
         <div className="mv-section-head"><div><h2>{t(locale, "discover.exploreMoods")}</h2><p className="mv-muted">{t(locale, "discover.exploreMoods.caption")}</p></div></div>
-        <div className="mv-mood-grid">{definitions.moods.map((mood, index) => <button type="button" key={mood.id} className={"mv-mood-card mood-" + (index % 7) + (mood.id === moodId ? " active" : "")} aria-pressed={mood.id === moodId} onClick={() => { onCollection(undefined); onMood(mood.id === moodId ? undefined : mood.id); onFilters({ ...sharedDiscoverFilters, tab: "for-you" }); }}><span>{localizedDefinitionTitle(mood)}</span></button>)}</div>
+        <div className="mv-mood-grid">{definitions.moods.map((mood, index) => <button type="button" key={mood.id} className={"mv-mood-card mood-" + (index % 7) + (mood.id === moodId ? " active" : "")} aria-pressed={mood.id === moodId} onClick={() => { onCollection(undefined); onMood(mood.id === moodId ? undefined : mood.id); onFilters({ ...sharedDiscoverFilters, tab: "for-you" }); }}><span className="mv-mood-icon" aria-hidden="true"><Icon name={moodIcons[mood.id] ?? "Discover"} size={18} /></span><b>{localizedDefinitionTitle(mood)}</b></button>)}</div>
       </section>
       <section className="mv-section mv-collections">
         <div className="mv-section-head"><div><h2>{t(locale, "discover.collections")}</h2><p className="mv-muted">{t(locale, "discover.collections.caption")}</p></div></div>
-        <div className="mv-collection-grid">{definitions.collections.map((collection, index) => <button type="button" key={collection.id} className={"mv-editorial-card editorial-" + (index % 5) + (collection.id === collectionId ? " active" : "")} aria-pressed={collection.id === collectionId} onClick={() => { onMood(undefined); onCollection(collection.id === collectionId ? undefined : collection.id); onFilters({ ...sharedDiscoverFilters, tab: "for-you" }); }}><b>{localizedDefinitionTitle(collection)}</b>{collection.descriptionKey && <small>{t(locale, collection.descriptionKey) === collection.descriptionKey ? "" : t(locale, collection.descriptionKey)}</small>}</button>)}</div>
+        <div className="mv-collection-grid">{definitions.collections.map((collection, index) => <button type="button" key={collection.id} className={"mv-editorial-card editorial-" + (index % 5) + (collection.id === collectionId ? " active" : "")} aria-pressed={collection.id === collectionId} onClick={() => { onMood(undefined); onCollection(collection.id === collectionId ? undefined : collection.id); onFilters({ ...sharedDiscoverFilters, tab: "for-you" }); }}><span className="mv-editorial-index" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span><b>{localizedDefinitionTitle(collection)}</b>{collection.descriptionKey && <small>{t(locale, collection.descriptionKey) === collection.descriptionKey ? "" : t(locale, collection.descriptionKey)}</small>}</button>)}</div>
       </section>
       <DiscoverGrid api={api} profile={profile} queries={baseQueries} language={language} locale={locale} clientFilters={activeDefinition ? undefined : filters} savedIds={saved} watchedIds={watchedIds} resultTitle={resultTitle} resultSubtitle={activeDefinition ? localizedDefinitionTitle(activeDefinition) : undefined} onOpen={onOpen} onPlay={onPlay} onToggleSaved={onToggleSaved} onFeedback={onFeedback} onResetFeedback={onResetFeedback} onResetFilters={resetFilters} hasActiveDefinition={Boolean(activeDefinition)} onClearDefinition={() => { onMood(undefined); onCollection(undefined); }} forceLoad={Boolean(activeDefinition) || activeCount > 0} />
       <DiscoverPeople api={api} profile={profile} language={language} locale={locale} onOpenPerson={onOpenPerson} />
@@ -2153,7 +2213,7 @@ function DiscoverView({ api, profile, saved, watchedIds, language, locale, filte
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const row = (title: string, query: Browse) => <MediaRow key={title} title={title} query={{ ...query, language }} api={api} profile={profile} onOpen={onOpen} onPlay={onPlay} onViewAll={onViewAll} saved={saved} onToggleSaved={onToggleSaved} locale={locale} onFeedback={onFeedback} onResetFeedback={onResetFeedback} />;
   return (
-    <div className="mv-page mv-discover-page">
+    <div className="mv-page mv-discover-page mv-discover-v2">
       <div className="mv-page-head"><div><h1>{t(locale, "discover.title")}</h1><p>{t(locale, "discover.subtitle")}</p></div></div>
       <div className="mv-tabs mv-discover-tabs" aria-label={t(locale, "discover.title")}>{(["for-you", "movies", "series", "anime", "upcoming"] as const).map((item) => <button type="button" aria-pressed={tab === item} key={item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item === "for-you" ? t(locale, "discover.filters.all") : item === "movies" ? t(locale, "discover.filters.movies") : item === "series" ? t(locale, "discover.filters.series") : item === "anime" ? t(locale, "discover.filters.anime") : t(locale, "discover.sections.upcoming")}</button>)}</div>
       {tab === "for-you" ? (
@@ -2182,23 +2242,26 @@ function NightsDialog({ api, profile, language, locale, saved, initialMode, onCl
   const [mood, setMood] = useState("");
   const [genre, setGenre] = useState(0);
   const [originalLanguage, setOriginalLanguage] = useState("");
-  const [maxRuntime, setMaxRuntime] = useState("");
+  const [maxRuntime, setMaxRuntime] = useState<number | null>(null);
   const [context, setContext] = useState<"alone" | "together" | "family">("alone");
   const [mode, setMode] = useState<"surprise" | "tonight">(initialMode);
+  const [wizardOpen, setWizardOpen] = useState(initialMode === "tonight");
+  const [step, setStep] = useState<1 | 2>(1);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [result, setResult] = useState<NightsPayload | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [showAlternatives, setShowAlternatives] = useState(false);
+  const [error, setError] = useState<NightErrorInfo | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const shownRef = useRef<Set<string>>(new Set());
   const lastAllowRelaxRef = useRef(false);
   const lastRequestRef = useRef<{ mode: "surprise" | "tonight"; allowRelaxTime: boolean }>({ mode: initialMode, allowRelaxTime: false });
+  const autoRef = useRef(false);
   useEffect(() => () => controllerRef.current?.abort(), []);
   useEffect(() => {
     shownRef.current = new Set();
     lastAllowRelaxRef.current = false;
     setResult(null);
-    setError("");
+    setError(null);
   }, [mood, genre, originalLanguage, maxRuntime, context]);
   const request = useCallback(async (options: { mode?: "surprise" | "tonight"; allowRelaxTime?: boolean } = {}) => {
     controllerRef.current?.abort();
@@ -2208,15 +2271,14 @@ function NightsDialog({ api, profile, language, locale, saved, initialMode, onCl
     setMode(targetMode);
     lastRequestRef.current = { mode: targetMode, allowRelaxTime: Boolean(options.allowRelaxTime) };
     lastAllowRelaxRef.current = Boolean(options.allowRelaxTime);
-    setLoading(true); setError("");
-    const runtimeValue = Number(maxRuntime);
+    setLoading(true); setError(null);
     const body: NightRequestPayload = {
       context,
       limit: 5,
       ...(mood ? { mood } : {}),
       ...(genre ? { genre } : {}),
       ...(originalLanguage ? { originalLanguage } : {}),
-      ...(Number.isFinite(runtimeValue) && runtimeValue > 0 ? { maxRuntime: Math.max(30, Math.min(600, Math.round(runtimeValue))) } : {}),
+      ...(maxRuntime ? { maxRuntime } : {}),
       ...(shownRef.current.size ? { exclude: Array.from(shownRef.current).slice(-20) } : {}),
       ...(options.allowRelaxTime ? { allowRelaxTime: true } : {}),
     };
@@ -2229,23 +2291,68 @@ function NightsDialog({ api, profile, language, locale, saved, initialMode, onCl
         for (const item of response.suggestions) next.add(item.id);
         shownRef.current = next;
       }
-      setShowAlternatives(false);
     } catch (failure) {
-      if (!control.signal.aborted) setError(errorMessage(failure));
+      if (!control.signal.aborted) setError(nightErrorInfo(failure));
     } finally {
       if (!control.signal.aborted) setLoading(false);
     }
   }, [api, profile, language, locale, mood, genre, originalLanguage, maxRuntime, context, mode]);
+  useEffect(() => {
+    if (initialMode !== "surprise" || autoRef.current) return;
+    autoRef.current = true;
+    void request({ mode: "surprise" });
+  }, [initialMode, request]);
+  const translate = useCallback((key: string, fallback: string) => {
+    const value = t(locale, key);
+    return value === key ? fallback : value;
+  }, [locale]);
+  const moodTitle = (item: { titleKey: string; title: string }) => translate(item.titleKey, item.title);
+  const genreTitle = (item: { labelKey: string; label: string }) => translate(item.labelKey, item.label);
+  const languageTitle = (item: { labelKey: string; label: string }) => translate(item.labelKey, item.label);
+  const selectedMoodOption = fallbackMoods.find((item) => item.id === mood);
+  const selectedGenreOption = genreOptions.find((item) => item.id === genre);
+  const selectedLanguageOption = languageOptions.find((item) => item.code === originalLanguage);
+  const contextKey = context === "alone" ? "nights.alone" : context === "together" ? "nights.together" : "nights.family";
+  const summary = [
+    selectedMoodOption ? moodTitle(selectedMoodOption) : "",
+    selectedGenreOption ? genreTitle(selectedGenreOption) : "",
+    selectedLanguageOption ? languageTitle(selectedLanguageOption) : "",
+    maxRuntime ? maxRuntime + " min" : "",
+    t(locale, contextKey),
+  ].filter(Boolean);
+  const openWizard = (targetStep: 1 | 2 = 1) => {
+    setWizardOpen(true);
+    setStep(targetStep);
+  };
   const main = result?.suggestions[0];
   const alternatives = result?.suggestions.slice(1) ?? [];
+  const mainReason = main ? result?.reasons?.[main.id] : undefined;
+  const mainBackdrop = main ? artwork(main.Backdrop, "backdrop") : "";
   const pickCard = (media: MediaRecord, prominent = false) => {
     const reason = result?.reasons?.[media.id];
     const poster = artwork(media.Poster, "poster");
     const isSaved = saved.includes(media.id);
+    if (!prominent) {
+      return (
+        <article className="mv-night-alt" key={media.id}>
+          <button type="button" className="mv-night-alt-open" onClick={() => onOpenMedia(media)} aria-label={"Open " + media.Name}>
+            <span className="mv-night-alt-art">{poster ? <img loading="lazy" decoding="async" referrerPolicy="no-referrer" src={poster} alt="" /> : <span className="mv-art-fallback"><Icon name="Movies" size={22} /></span>}</span>
+            <span className="mv-night-alt-copy">
+              <b>{media.Name}</b>
+              <small>{[media.Date?.slice(0, 4), media.Runtime > 0 ? media.Runtime + " min" : t(locale, "nights.runtimeUnknown"), media.Rating != null ? "★ " + media.Rating.toFixed(1) : ""].filter(Boolean).join(" · ")}</small>
+              {reason && <span className="mv-night-alt-reason">{reasonLabel(locale, reason)}</span>}
+            </span>
+          </button>
+          <IconButton label={"Watch now " + media.Name} title={t(locale, "nights.watchNow")} className="mv-night-alt-play" onClick={() => onPlay(media)}><Icon name="Play" size={16} /></IconButton>
+        </article>
+      );
+    }
     return (
-      <article className={"mv-night-pick" + (prominent ? " prominent" : "")} key={media.id}>
-        <div className="mv-night-pick-art">{poster ? <img loading="lazy" decoding="async" referrerPolicy="no-referrer" src={poster} alt="" /> : <span className="mv-art-fallback"><Icon name="Movies" size={24} /></span>}</div>
+      <article className="mv-night-pick prominent" key={media.id}>
+        {mainBackdrop && <div className="mv-night-pick-backdrop" aria-hidden="true"><img loading="eager" decoding="async" referrerPolicy="no-referrer" src={mainBackdrop} alt="" /></div>}
+        <div className="mv-night-pick-art">{poster ? <img loading="eager" decoding="async" referrerPolicy="no-referrer" src={poster} alt="" /> : <span className="mv-art-fallback"><Icon name="Movies" size={28} /></span>}</div>
         <div className="mv-night-pick-copy">
+          <span className="mv-eyebrow">{t(locale, "nights.reasonLabel")}</span>
           <h3>{media.Name}</h3>
           <div className="mv-meta">
             {media.Date && <span>{media.Date.slice(0, 4)}</span>}
@@ -2253,7 +2360,7 @@ function NightsDialog({ api, profile, language, locale, saved, initialMode, onCl
             {media.Rating != null && <span className="mv-rating">★ {media.Rating.toFixed(1)}</span>}
             {(media.Genres ?? []).slice(0, 3).map((item) => <span key={item}>{item}</span>)}
           </div>
-          {reason && <p className="mv-night-reason"><span>{t(locale, "nights.reasonLabel")}:</span> {reasonLabel(locale, reason)}</p>}
+          {mainReason && <p className="mv-night-reason">{reasonLabel(locale, mainReason)}</p>}
           <div className="mv-actions">
             <button type="button" className="mv-btn primary" onClick={() => onPlay(media)}><Icon name="Play" size={16} /> {t(locale, "nights.watchNow")}</button>
             <button type="button" className="mv-btn" onClick={() => onOpenMedia(media)}>{t(locale, "nights.details")}</button>
@@ -2263,43 +2370,143 @@ function NightsDialog({ api, profile, language, locale, saved, initialMode, onCl
       </article>
     );
   };
+  const wizard = (
+    <div className="mv-night-wizard">
+      <div className="mv-night-wizard-top">
+        <div><span className="mv-eyebrow">{t(locale, "nights.find")}</span><p className="mv-muted">{t(locale, "nights.subtitle")}</p></div>
+        <span className="mv-night-step-count" aria-label={step === 1 ? "Step 1 of 2" : "Step 2 of 2"}>{step} / 2</span>
+      </div>
+      {step === 1 ? (
+        <>
+          <section className="mv-night-wizard-section">
+            <h3>{t(locale, "nights.wizard.moodHeading")}</h3>
+            <div className="mv-night-mood-grid" role="group" aria-label={t(locale, "nights.mood")}>
+              <button type="button" className={"mv-night-mood-card is-any" + (!mood ? " active" : "")} aria-pressed={!mood} onClick={() => setMood("")}><span>{t(locale, "nights.anyMood")}</span></button>
+              {fallbackMoods.map((item, index) => (
+                <button type="button" key={item.id} className={"mv-night-mood-card tone-" + (index % 7) + (mood === item.id ? " active" : "")} aria-pressed={mood === item.id} onClick={() => setMood(item.id)}><span>{moodTitle(item)}</span></button>
+              ))}
+            </div>
+          </section>
+          <section className="mv-night-wizard-section">
+            <h3>{t(locale, "nights.genre")}</h3>
+            <div className="mv-night-genre-grid" role="group" aria-label={t(locale, "nights.genre")}>
+              <button type="button" className={"mv-night-genre-card is-any" + (!genre ? " active" : "")} aria-pressed={!genre} onClick={() => setGenre(0)}>{t(locale, "nights.anyGenre")}</button>
+              {genreOptions.map((item, index) => (
+                <button type="button" key={item.id} className={"mv-night-genre-card tone-" + (index % 5) + (genre === item.id ? " active" : "")} aria-pressed={genre === item.id} onClick={() => setGenre(item.id)}>{genreTitle(item)}</button>
+              ))}
+            </div>
+          </section>
+          <div className="mv-night-wizard-actions">
+            <button type="button" className="mv-btn primary" onClick={() => setStep(2)}>{t(locale, "nights.wizard.continue")} <Icon name="Chevron" size={16} /></button>
+          </div>
+        </>
+      ) : (
+        <>
+          <section className="mv-night-wizard-section">
+            <h3>{t(locale, "nights.context")}</h3>
+            <div className="mv-night-context-grid" role="group" aria-label={t(locale, "nights.context")}>
+              {([["alone", "User", "nights.alone"], ["together", "Users", "nights.together"], ["family", "Heart", "nights.family"]] as const).map(([value, icon, key]) => (
+                <button type="button" key={value} className={"mv-night-context-card" + (context === value ? " active" : "")} aria-pressed={context === value} onClick={() => setContext(value)}>
+                  <span className="mv-night-context-icon"><Icon name={icon} size={20} /></span>
+                  <b>{t(locale, key)}</b>
+                </button>
+              ))}
+            </div>
+            <p className="mv-muted mv-night-context-note">{t(locale, "nights.context.note")}</p>
+          </section>
+          <section className="mv-night-wizard-section">
+            <h3><Icon name="Clock" size={16} /> {t(locale, "nights.time")}</h3>
+            <div className="mv-night-duration-grid" role="group" aria-label={t(locale, "nights.time")}>
+              <button type="button" className={"mv-night-duration-chip" + (maxRuntime === null ? " active" : "")} aria-pressed={maxRuntime === null} onClick={() => setMaxRuntime(null)}>{t(locale, "nights.anyTime")}</button>
+              {[30, 60, 90, 120, 150, 180].map((value) => (
+                <button type="button" key={value} className={"mv-night-duration-chip" + (maxRuntime === value ? " active" : "")} aria-pressed={maxRuntime === value} onClick={() => setMaxRuntime(value)}>{value} min</button>
+              ))}
+            </div>
+          </section>
+          <section className="mv-night-more">
+            <button type="button" className="mv-night-more-toggle" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((value) => !value)}>
+              <Icon name="Globe" size={16} /><span>{t(locale, "nights.moreOptions")}</span>
+              <small>{selectedLanguageOption ? languageTitle(selectedLanguageOption) : t(locale, "nights.anyLanguage")}</small>
+              <Icon name="Chevron" size={16} />
+            </button>
+            {advancedOpen && (
+              <div className="mv-night-language-grid" role="group" aria-label={t(locale, "nights.language")}>
+                <button type="button" className={"mv-chip" + (!originalLanguage ? " active" : "")} aria-pressed={!originalLanguage} onClick={() => setOriginalLanguage("")}>{t(locale, "nights.anyLanguage")}</button>
+                {languageOptions.map((item) => (
+                  <button type="button" key={item.code} className={"mv-chip" + (originalLanguage === item.code ? " active" : "")} aria-pressed={originalLanguage === item.code} onClick={() => setOriginalLanguage(item.code)}>{languageTitle(item)}</button>
+                ))}
+              </div>
+            )}
+          </section>
+          <div className="mv-night-wizard-actions">
+            <button type="button" className="mv-btn ghost" onClick={() => setStep(1)}><Icon name="ArrowLeft" size={16} /> {t(locale, "nights.wizard.back")}</button>
+            <button type="button" className="mv-btn primary" disabled={loading} onClick={() => { setWizardOpen(false); void request({ mode: "tonight" }); }}>
+              {loading ? <span className="mv-spinner" aria-hidden="true" /> : <Icon name="Nights" size={16} />} {t(locale, "nights.wizard.show")}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
   return (
     <Modal title={t(locale, "nights.title")} onClose={onClose} wide>
       <div className="mv-nights-dialog">
-        <p className="mv-muted">{t(locale, "nights.subtitle")}</p>
-        <div className="mv-nights-controls">
-          <label className="mv-field">{t(locale, "nights.mood")}<select value={mood} onChange={(event) => setMood(event.currentTarget.value)}><option value="">{t(locale, "nights.anyMood")}</option>{fallbackMoods.map((item) => <option key={item.id} value={item.id}>{t(locale, item.titleKey) === item.titleKey ? item.title : t(locale, item.titleKey)}</option>)}</select></label>
-          <label className="mv-field">{t(locale, "nights.genre")}<select value={genre} onChange={(event) => setGenre(Number(event.currentTarget.value))}><option value={0}>{t(locale, "nights.anyGenre")}</option>{genreOptions.map((item) => <option key={item.id} value={item.id}>{t(locale, item.labelKey) === item.labelKey ? item.label : t(locale, item.labelKey)}</option>)}</select></label>
-          <label className="mv-field">{t(locale, "nights.language")}<select value={originalLanguage} onChange={(event) => setOriginalLanguage(event.currentTarget.value)}><option value="">{t(locale, "nights.anyLanguage")}</option>{languageOptions.map((item) => <option key={item.code} value={item.code}>{t(locale, item.labelKey) === item.labelKey ? item.label : t(locale, item.labelKey)}</option>)}</select></label>
-          <label className="mv-field">{t(locale, "nights.time")}<input type="number" inputMode="numeric" min={0} max={600} step={5} value={maxRuntime} placeholder={t(locale, "nights.anyTime")} onChange={(event) => setMaxRuntime(event.currentTarget.value)} /></label>
-        </div>
-        <div className="mv-night-context" role="group" aria-label={t(locale, "nights.context")}>
-          <span>{t(locale, "nights.context")}</span>
-          {(["alone", "together", "family"] as const).map((value) => <button type="button" key={value} className={"mv-chip" + (context === value ? " active" : "")} aria-pressed={context === value} onClick={() => setContext(value)}>{t(locale, value === "alone" ? "nights.alone" : value === "together" ? "nights.together" : "nights.family")}</button>)}
-        </div>
-        <p className="mv-muted mv-night-context-note">{t(locale, "nights.context.note")}</p>
-        <div className="mv-actions mv-night-actions">
-          <button type="button" className="mv-btn primary" disabled={loading} onClick={() => void request({ mode: "surprise" })}><Icon name="Nights" size={17} /> {t(locale, "nights.surprise")}</button>
-          <button type="button" className="mv-btn" disabled={loading} onClick={() => void request({ mode: "tonight" })}>{t(locale, "nights.find")}</button>
-          {result && <button type="button" className="mv-btn ghost" disabled={loading} onClick={() => void request({ allowRelaxTime: lastAllowRelaxRef.current })}>{t(locale, "nights.reroll")}</button>}
-        </div>
-        {result?.relaxed && <div className="mv-night-notice" role="status">{t(locale, "nights.relaxed")}</div>}
-        {loading && <div className="mv-night-loading" role="status"><span className="mv-spinner" aria-hidden="true" /> {t(locale, "nights.loading")}</div>}
-        {error && !loading && <div className="mv-inline-error" role="alert">{t(locale, "nights.error")} <button type="button" className="mv-btn compact" onClick={() => void request(lastRequestRef.current)}>{t(locale, "nights.retry")}</button></div>}
-        {!loading && result && !result.suggestions.length && (
-          <div className="mv-night-empty">
-            <p>{t(locale, "nights.empty")}</p>
-            {Number(maxRuntime) > 0 && context !== "family" && <button type="button" className="mv-btn primary" onClick={() => void request({ allowRelaxTime: true })}>{t(locale, "nights.relaxTime")}</button>}
+        {wizardOpen ? wizard : (
+          <div className="mv-night-stage">
+            <div className="mv-night-stage-head">
+              <div>
+                <span className="mv-eyebrow">{t(locale, mode === "surprise" ? "nights.surprise" : "nights.find")}</span>
+                <p className="mv-night-stage-lede">{mode === "surprise" ? t(locale, "nights.entry.description") : t(locale, "nights.subtitle")}</p>
+              </div>
+              {result && summary.length > 0 && <div className="mv-night-summary">{summary.map((item) => <span key={item}>{item}</span>)}</div>}
+            </div>
+            {loading && <div className="mv-night-loading" role="status"><span className="mv-spinner" aria-hidden="true" /><div><b>{t(locale, "nights.loading")}</b><p>{t(locale, "nights.entry.description")}</p></div></div>}
+            {error && !loading && (
+              <div className="mv-night-error" role="alert">
+                <span className="mv-night-error-icon"><Icon name="Info" size={18} /></span>
+                <div>
+                  <b>{t(locale, error.key)}</b>
+                  <div className="mv-actions">
+                    {error.retryable && <button type="button" className="mv-btn compact primary" onClick={() => void request(lastRequestRef.current)}>{t(locale, "nights.retry")}</button>}
+                    <button type="button" className="mv-btn compact ghost" onClick={() => openWizard(1)}>{t(locale, "nights.changeChoices")}</button>
+                  </div>
+                </div>
+              </div>
+            )}
+            {!loading && !error && !result && (
+              <div className="mv-night-welcome">
+                <p>{t(locale, "nights.entry.description")}</p>
+                <button type="button" className="mv-btn primary" onClick={() => openWizard(1)}><Icon name="Nights" size={16} /> {t(locale, "nights.find")}</button>
+              </div>
+            )}
+            {!loading && !error && result?.relaxed && <div className="mv-night-notice" role="status">{t(locale, "nights.relaxed")}</div>}
+            {!loading && !error && result && !result.suggestions.length && (
+              <div className="mv-night-empty">
+                <span className="mv-night-empty-icon"><Icon name="Nights" size={22} /></span>
+                <h3>{t(locale, "nights.empty")}</h3>
+                <p>{t(locale, "nights.emptyHint")}</p>
+                <div className="mv-actions">
+                  <button type="button" className="mv-btn primary" onClick={() => openWizard(1)}>{t(locale, "nights.changeChoices")}</button>
+                  {maxRuntime !== null && context !== "family" && <button type="button" className="mv-btn" onClick={() => void request({ allowRelaxTime: true })}>{t(locale, "nights.relaxTime")}</button>}
+                </div>
+              </div>
+            )}
+            {!loading && !error && result && result.suggestions.length > 0 && (
+              <>
+                {main && pickCard(main, true)}
+                {alternatives.length > 0 && (
+                  <section className="mv-night-more-picks">
+                    <h3>{t(locale, "nights.morePicks")}</h3>
+                    <div className="mv-night-grid">{alternatives.map((media) => pickCard(media))}</div>
+                  </section>
+                )}
+                <div className="mv-night-stage-actions">
+                  <button type="button" className="mv-btn ghost" disabled={loading} onClick={() => void request({ allowRelaxTime: lastAllowRelaxRef.current })}><Icon name="Nights" size={16} /> {t(locale, "nights.reroll")}</button>
+                  <button type="button" className="mv-btn" onClick={() => openWizard(1)}>{t(locale, "nights.find")}</button>
+                </div>
+              </>
+            )}
           </div>
-        )}
-        {!loading && result && result.suggestions.length > 0 && (
-          mode === "surprise" ? (
-            <>
-              {main && pickCard(main, true)}
-              {alternatives.length > 0 && <div className="mv-actions center"><button type="button" className="mv-btn compact" onClick={() => setShowAlternatives((value) => !value)}>{showAlternatives ? t(locale, "nights.hideAlternatives") : t(locale, "nights.alternatives") + " (" + alternatives.length + ")"}</button></div>}
-              {showAlternatives && <div className="mv-night-grid">{alternatives.map((media) => pickCard(media))}</div>}
-            </>
-          ) : <div className="mv-night-grid">{result.suggestions.map((media) => pickCard(media))}</div>
         )}
       </div>
     </Modal>
@@ -4248,7 +4455,6 @@ export default function AppV3() {
   const trending = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Home" && discoveryApi && legacyHomeNeeded ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
   const movies = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Movies" && discoveryApi ? { kind: "movie", feed: "popular", page: 1, language: preferredLanguage } : undefined);
   const series = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Series" && discoveryApi ? { kind: "tv", feed: "trending", page: 1, language: preferredLanguage } : undefined);
-  const posterWall = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Search" && !search.trim() && discoveryApi ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
   useEffect(() => {
     // Authentication/sync is mandatory; metadata is not. Reveal the shell once
     // the authorized profile is available, and let visible shelves load in place.
@@ -4717,8 +4923,9 @@ export default function AppV3() {
           const continueSection = <ContinueWatching store={store} guest={guest} api={discoveryApi} profile={profileId} mediaCache={mediaCache} language={preferredLanguage} onCache={rememberMedia} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onRemove={(id) => handleProgress(id, null)} />;
           const nightsBanner = profileId && discoveryApi ? (
             <section className="mv-nights-banner" aria-label={t(interfaceLanguage, "nights.title")}>
-              <div className="mv-nights-banner-copy"><span className="mv-eyebrow">{t(interfaceLanguage, "nights.entry.title")}</span><h2>{t(interfaceLanguage, "nights.surprise")}</h2><p>{t(interfaceLanguage, "nights.entry.description")}</p></div>
-              <div className="mv-actions">
+              <div className="mv-nights-emblem" aria-hidden="true"><Icon name="Nights" size={26} /><span /></div>
+              <div className="mv-nights-banner-copy"><h2>{t(interfaceLanguage, "nights.title")}</h2><p>{t(interfaceLanguage, "nights.entry.description")}</p></div>
+              <div className="mv-actions mv-nights-banner-actions">
                 <button type="button" className="mv-btn primary" onClick={() => { setNightsMode("surprise"); setNightsOpen(true); }}><Icon name="Nights" size={17} /> {t(interfaceLanguage, "nights.surprise")}</button>
                 <button type="button" className="mv-btn" onClick={() => { setNightsMode("tonight"); setNightsOpen(true); }}>{t(interfaceLanguage, "nights.find")}</button>
               </div>
@@ -4754,11 +4961,15 @@ export default function AppV3() {
         ) : page === "Search" ? (
           <div className={"mv-search-page" + (search.trim() ? " has-query" : "") + (documentHidden ? " is-paused" : "")}>
             {!discoveryApi && <div className="mv-search-inner"><AuthRequired title="Search movies and series" description="Connect to the Movirune service to search live metadata." onSignIn={() => setStage("auth")} /></div>}
-            {discoveryApi && !search.trim() && <SearchBackdrop items={posterWall.data?.Items} paused={documentHidden} compatibility={graphicsCompat} />}
             {discoveryApi && debounced && searchBackdrop && <div className="mv-search-backdrop" aria-hidden="true"><img key={searchBackdrop} src={searchBackdrop} alt="" /><span /></div>}
             {discoveryApi && <div className="mv-search-inner">
               <SearchField value={search} onQuery={setSearch} inputRef={searchRef} placeholder={t(interfaceLanguage, "search.placeholder")} />
-              {!debounced ? <div className="mv-search-empty"><h2>{t(interfaceLanguage, "search.noQueryTitle")}</h2><p>{t(interfaceLanguage, "search.noQueryHint")}</p>{localStorage.getItem("movirune:recent-searches") ? <div className="mv-chip-row">{JSON.parse(localStorage.getItem("movirune:recent-searches") || "[]").slice(0, 5).map((q: string) => <button key={q} className="mv-chip" onClick={() => setSearch(q)}>{q}</button>)}</div> : null}</div> : (
+              {!debounced ? <div className="mv-search-empty mv-search-idle">
+                <span className="mv-eyebrow">{t(interfaceLanguage, "search.title")}</span>
+                <h2>{t(interfaceLanguage, "search.noQueryTitle")}</h2>
+                <p>{t(interfaceLanguage, "search.noQueryHint")}</p>
+                {localStorage.getItem("movirune:recent-searches") ? <div className="mv-search-recent"><span>{t(interfaceLanguage, "search.recent")}</span><div className="mv-chip-row">{JSON.parse(localStorage.getItem("movirune:recent-searches") || "[]").slice(0, 5).map((q: string) => <button key={q} className="mv-chip" onClick={() => setSearch(q)}>{q}</button>)}</div></div> : null}
+              </div> : (
                 <div className="mv-results">
                   <div className="mv-result-tabs" aria-label={t(interfaceLanguage, "search.title")}>{(["all", "movie", "tv", "anime", "people"] as const).map((type) => <button type="button" aria-pressed={searchType === type} key={type} className={searchType === type ? "active" : ""} onClick={() => { setSearchType(type); setExpandedSearchSections(new Set()); }}>{type === "all" ? t(interfaceLanguage, "search.filter.all") : type === "movie" ? t(interfaceLanguage, "search.filter.movie") : type === "tv" ? t(interfaceLanguage, "search.filter.tv") : type === "anime" ? t(interfaceLanguage, "search.filter.anime") : t(interfaceLanguage, "search.filter.people")}</button>)}</div>
                   {searchError && !searchResults.length && !searchPeople.length && <div className="mv-inline-error" role="alert">{t(interfaceLanguage, "search.error")} <button type="button" className="mv-btn compact" onClick={() => setSearchRetry((value) => value + 1)}>{t(interfaceLanguage, "search.retry")}</button></div>}

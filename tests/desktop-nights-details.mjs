@@ -19,6 +19,7 @@ try {
   const page = await context.newPage();
   const errors = [];
   const nightRequests = [];
+  let nightFailure = null;
   page.setDefaultTimeout(12000);
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/*", async (route) => {
@@ -43,6 +44,7 @@ try {
     }
     if (pathname === "/v1/profiles/p1/nights" && method === "POST") {
       nightRequests.push({ body, language: url.searchParams.get("language"), locale: url.searchParams.get("locale") });
+      if (nightFailure) return route.fulfill({ status: nightFailure.status, json: { error: nightFailure.code } });
       if (body.maxRuntime === 30 && !body.allowRelaxTime) return route.fulfill({ json: { suggestions: [], reasons: {}, criteria: { context: body.context, limit: body.limit, maxRuntime: 30 }, relaxed: false, profileRevision: 1, locale: "en", generatedAt: new Date().toISOString() } });
       const suggestions = body.allowRelaxTime ? [media(553, "Relaxed Night Pick", { Runtime: 108 })] : body.exclude?.includes("tmdb:movie:551") ? [media(552, "Night Movie 552"), media(553, "Night Movie 553")] : [media(551, "Night Movie 551", { Runtime: 96 }), media(552, "Night Movie 552")];
       const reasons = Object.fromEntries(suggestions.map((item, index) => [item.id, index === 0 ? { key: "night_mood", value: "Feel Good" } : { key: "night_time", value: String(item.Runtime) }]));
@@ -68,38 +70,94 @@ try {
   await page.getByRole("button", { name: "More Details", exact: true }).waitFor();
   await page.locator(".mv-nights-banner").waitFor();
   if (shots) await page.screenshot({ path: resolve(shots, "home-nights-banner.png") });
+
+  // Surprise Me opens with an immediate profile-taste request.
   await page.locator(".mv-nights-banner").getByRole("button", { name: "Surprise Me", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Movirune Nights" });
   await dialog.waitFor();
-  await dialog.getByLabel("Mood").selectOption("feel-good");
-  await dialog.getByLabel("Genre").selectOption("35");
-  await dialog.getByLabel("Language").selectOption("en");
-  await dialog.getByLabel("Available time (minutes)").fill("120");
-  await dialog.getByRole("button", { name: "Together", exact: true }).click();
-  await dialog.getByRole("button", { name: "Find Tonight's Movie", exact: true }).click();
   await dialog.getByRole("heading", { name: "Night Movie 551", exact: true }).waitFor();
-  assert.ok(nightRequests.length >= 1);
-  const firstRequest = nightRequests[0];
+  assert.equal(nightRequests.length, 1, "Surprise Me fetches immediately");
+  assert.deepEqual(nightRequests[0].body, { context: "alone", limit: 5 });
+  assert.equal(nightRequests[0].language, "en");
+  assert.equal(nightRequests[0].locale, "en");
+  if (shots) await page.screenshot({ path: resolve(shots, "nights-surprise.png") });
+
+  // Find Tonight's Movie uses the visual wizard instead of dropdowns.
+  await dialog.getByRole("button", { name: "Find Tonight's Movie", exact: true }).click();
+  await dialog.getByRole("group", { name: "Mood" }).getByRole("button", { name: "Feel Good", exact: true }).click();
+  await dialog.getByRole("group", { name: "Genre" }).getByRole("button", { name: "Comedy", exact: true }).click();
+  if (shots) await page.screenshot({ path: resolve(shots, "nights-wizard-step-1.png") });
+  await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+  await dialog.getByRole("group", { name: "Viewing context" }).getByRole("button", { name: "Together", exact: true }).click();
+  await dialog.getByRole("group", { name: "Available time (minutes)" }).getByRole("button", { name: "120 min", exact: true }).click();
+  await dialog.getByRole("button", { name: /Language & more/ }).click();
+  await dialog.getByRole("group", { name: "Language" }).getByRole("button", { name: "English", exact: true }).click();
+  if (shots) await page.screenshot({ path: resolve(shots, "nights-wizard-step-2.png") });
+  await dialog.getByRole("button", { name: "Show my picks", exact: true }).click();
+  await dialog.getByRole("heading", { name: "Night Movie 551", exact: true }).waitFor();
+  const firstRequest = nightRequests.at(-1);
   assert.equal(firstRequest.body.mood, "feel-good");
   assert.equal(firstRequest.body.genre, 35);
   assert.equal(firstRequest.body.originalLanguage, "en");
   assert.equal(firstRequest.body.maxRuntime, 120);
   assert.equal(firstRequest.body.context, "together");
   assert.equal(firstRequest.body.limit, 5);
-  assert.equal(firstRequest.language, "en");
-  assert.equal(firstRequest.locale, "en");
   await dialog.getByText("Matches your Feel Good mood").waitFor();
-  if (shots) await page.screenshot({ path: resolve(shots, "nights-dialog.png") });
+  if (shots) await page.screenshot({ path: resolve(shots, "nights-result.png") });
+
+  // Reroll keeps exclusions and updates the pick.
   await dialog.getByRole("button", { name: "Reroll", exact: true }).click();
   await dialog.getByRole("heading", { name: "Night Movie 552", exact: true }).waitFor();
   assert.ok(nightRequests.at(-1).body.exclude.includes("tmdb:movie:551"), "reroll excludes already-shown titles");
-  await dialog.getByLabel("Available time (minutes)").fill("30");
+
+  // Empty results remain strict until the user explicitly relaxes runtime.
   await dialog.getByRole("button", { name: "Find Tonight's Movie", exact: true }).click();
-  await dialog.getByRole("button", { name: "Relax the time window", exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+  await dialog.getByRole("group", { name: "Available time (minutes)" }).getByRole("button", { name: "30 min", exact: true }).click();
+  await dialog.getByRole("button", { name: "Show my picks", exact: true }).click();
+  await dialog.getByRole("heading", { name: "No title matches these choices exactly.", exact: true }).waitFor();
+  await dialog.getByText(/Filters are never relaxed automatically/).waitFor();
   await dialog.getByRole("button", { name: "Relax the time window", exact: true }).click();
   await dialog.getByRole("heading", { name: "Relaxed Night Pick", exact: true }).waitFor();
   assert.equal(nightRequests.at(-1).body.allowRelaxTime, true);
   await dialog.getByText("Time window relaxed to show options.", { exact: true }).waitFor();
+
+  // The reported Horror / English / Any duration / Alone path sends exact criteria.
+  await dialog.getByRole("button", { name: "Find Tonight's Movie", exact: true }).click();
+  await dialog.getByRole("group", { name: "Mood" }).getByRole("button", { name: "Any mood", exact: true }).click();
+  await dialog.getByRole("group", { name: "Genre" }).getByRole("button", { name: "Horror", exact: true }).click();
+  await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+  await dialog.getByRole("group", { name: "Viewing context" }).getByRole("button", { name: "Alone", exact: true }).click();
+  await dialog.getByRole("group", { name: "Available time (minutes)" }).getByRole("button", { name: "Any length", exact: true }).click();
+  if (await dialog.getByRole("group", { name: "Language" }).count() === 0) await dialog.getByRole("button", { name: /Language & more/ }).click();
+  await dialog.getByRole("group", { name: "Language" }).getByRole("button", { name: "English", exact: true }).click();
+  await dialog.getByRole("button", { name: "Show my picks", exact: true }).click();
+  await dialog.getByRole("heading", { name: "Night Movie 551", exact: true }).waitFor();
+  const horrorRequest = nightRequests.at(-1).body;
+  assert.equal(horrorRequest.genre, 27);
+  assert.equal(horrorRequest.originalLanguage, "en");
+  assert.equal(horrorRequest.context, "alone");
+  assert.equal("mood" in horrorRequest, false);
+  assert.equal("maxRuntime" in horrorRequest, false);
+
+  // Distinct, actionable error states instead of one generic failure.
+  await dialog.getByRole("button", { name: "Find Tonight's Movie", exact: true }).click();
+  await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+  await dialog.getByRole("group", { name: "Viewing context" }).getByRole("button", { name: "Family", exact: true }).click();
+  nightFailure = { status: 504, code: "metadata_timeout" };
+  await dialog.getByRole("button", { name: "Show my picks", exact: true }).click();
+  const timeoutAlert = dialog.getByRole("alert");
+  await timeoutAlert.getByText("The metadata provider took too long to respond. Try again or choose fewer filters.", { exact: true }).waitFor();
+  await timeoutAlert.getByRole("button", { name: "Retry", exact: true }).waitFor();
+  if (shots) await page.screenshot({ path: resolve(shots, "nights-error.png") });
+  nightFailure = { status: 400, code: "invalid_input" };
+  await dialog.getByRole("button", { name: "Change choices", exact: true }).click();
+  await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+  await dialog.getByRole("button", { name: "Show my picks", exact: true }).click();
+  await dialog.getByRole("alert").getByText("Some of these choices weren't accepted. Review them and try again.", { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Retry", exact: true }).count(), 0, "invalid input is not presented as a retryable network error");
+  nightFailure = null;
+
   await dialog.getByRole("button", { name: "Close dialog", exact: true }).click();
   await page.getByRole("button", { name: "More Details", exact: true }).click();
   await page.locator(".mv-detail-hero").waitFor();
@@ -109,7 +167,7 @@ try {
   assert.match(await page.locator(".mv-franchise-item.current").innerText(), /current/i, "current franchise release is marked");
   if (shots) await page.screenshot({ path: resolve(shots, "details-franchise.png") });
   assert.deepEqual(errors, []);
-  console.log("Desktop Nights and franchise detail checks passed");
+  console.log("Desktop Nights wizard, error states and franchise detail checks passed");
 } finally {
   await browser.close();
 }

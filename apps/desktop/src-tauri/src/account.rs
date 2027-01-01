@@ -100,16 +100,48 @@ pub fn account_environment_command() -> &'static str {
     account_environment()
 }
 
+fn valid_query(query: Option<&str>) -> bool {
+    query.is_none_or(|value| {
+        value.len() <= 120
+            && !value.is_empty()
+            && !value.contains("..")
+            && value.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || matches!(b, b'&' | b'=' | b'-' | b'_' | b'.' | b'%' | b'+' | b',')
+            })
+    })
+}
+
+fn collection_query(query: Option<&str>) -> bool {
+    query.is_none_or(|value| {
+        value.len() <= 32
+            && value.strip_prefix("after=").is_some_and(|digits| {
+                !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+            })
+    })
+}
+
+fn digits(value: &str) -> bool {
+    !value.is_empty() && value.len() < 12 && value.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn valid_route(method: &str, path: &str) -> bool {
     let uuid = |s: &str| s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
-    if path.len() > 160 {
+    if path.len() > 220 {
         return false;
     }
-    let parts: Vec<_> = path.split('/').collect();
+    let (route, query) = match path.split_once('?') {
+        Some((route, query)) => (route, Some(query)),
+        None => (path, None),
+    };
+    if query.is_some_and(|value| value.contains('?')) {
+        return false;
+    }
+    let parts: Vec<_> = route.split('/').collect();
     match (method, parts.as_slice()) {
         ("GET", ["me" | "sessions" | "profiles"])
         | ("POST", ["login" | "register" | "restore" | "logout" | "profiles"])
-        | ("PUT", ["password"]) => true,
+        | ("PUT", ["password"]) => query.is_none(),
         ("DELETE", ["sessions" | "profiles", id])
         | ("PUT", ["profiles", id])
         | (
@@ -117,28 +149,34 @@ fn valid_route(method: &str, path: &str) -> bool {
             [
                 "profiles",
                 id,
-                "unlock" | "sync" | "community" | "discovery" | "parental",
+                "unlock" | "sync" | "community" | "discovery" | "parental" | "people",
             ],
         )
         | ("GET" | "POST", ["profiles", id, "providers"])
         | ("GET" | "PUT" | "DELETE", ["profiles", id, "addons", "tvmaze"])
-        | ("POST", ["profiles", id, "addons", "tvmaze", "search"]) => uuid(id),
-        ("POST", ["public", "discovery" | "person-search"]) => true,
-        ("GET", ["public", "person", person]) => {
-            !person.is_empty() && person.len() < 12 && person.bytes().all(|b| b.is_ascii_digit())
+        | ("POST", ["profiles", id, "addons", "tvmaze", "search"]) => uuid(id) && query.is_none(),
+        ("GET", ["profiles", id, "home" | "recommendations" | "upcoming"])
+        | ("GET", ["profiles", id, "discover", "collections"]) => uuid(id) && valid_query(query),
+        ("GET", ["profiles", id, "recommendations", "feedback"]) => uuid(id) && query.is_none(),
+        ("POST", ["profiles", id, "recommendations", "feedback"]) => uuid(id) && query.is_none(),
+        ("POST", ["profiles", id, "nights"]) => uuid(id) && valid_query(query),
+        ("GET", ["profiles", id, "franchise", collection]) => {
+            uuid(id) && digits(collection) && valid_query(query)
         }
+        ("GET", ["public", "franchise", collection]) => digits(collection) && valid_query(query),
+        ("POST", ["public", "discovery" | "person-search"]) => query.is_none(),
+        ("GET", ["public", "person", person]) => digits(person) && query.is_none(),
         ("GET", ["profiles", id, "person", person]) => {
-            uuid(id)
-                && !person.is_empty()
-                && person.len() < 12
-                && person.bytes().all(|b| b.is_ascii_digit())
+            uuid(id) && digits(person) && query.is_none()
         }
-        ("GET", ["profiles", id, query]) => {
-            uuid(id)
-                && query
-                    .strip_prefix("sync?after=")
-                    .is_some_and(|v| v.parse::<u64>().is_ok())
-        }
+        (
+            "GET",
+            [
+                "profiles",
+                id,
+                "sync" | "continue" | "history" | "watchlist" | "preferences",
+            ],
+        ) => uuid(id) && collection_query(query),
         _ => false,
     }
 }
@@ -446,6 +484,60 @@ fn boundaries() {
         &format!("profiles/{profile}/community")
     ));
     assert!(valid_route("GET", &format!("profiles/{profile}/providers")));
+    assert!(valid_route(
+        "POST",
+        &format!("profiles/{profile}/nights?language=en&locale=en")
+    ));
+    assert!(valid_route(
+        "GET",
+        &format!("profiles/{profile}/home?language=en&locale=en")
+    ));
+    assert!(valid_route(
+        "GET",
+        &format!("profiles/{profile}/home?shelf=recommended-for-you&language=en&locale=en")
+    ));
+    assert!(valid_route(
+        "GET",
+        &format!("profiles/{profile}/recommendations?cursor=0&language=en")
+    ));
+    assert!(valid_route(
+        "POST",
+        &format!("profiles/{profile}/recommendations/feedback")
+    ));
+    assert!(valid_route(
+        "GET",
+        &format!("profiles/{profile}/discover/collections?locale=fr")
+    ));
+    assert!(valid_route(
+        "GET",
+        &format!("profiles/{profile}/upcoming?language=en")
+    ));
+    assert!(valid_route("POST", &format!("profiles/{profile}/people")));
+    assert!(valid_route(
+        "GET",
+        &format!("profiles/{profile}/franchise/10?language=en")
+    ));
+    assert!(valid_route("GET", "public/franchise/10?language=en"));
+    assert!(valid_route(
+        "GET",
+        &format!("profiles/{profile}/continue?after=12")
+    ));
+    assert!(!valid_route(
+        "GET",
+        &format!("profiles/{profile}/home?../secret")
+    ));
+    assert!(!valid_route(
+        "GET",
+        &format!("profiles/{profile}/franchise/../x")
+    ));
+    assert!(!valid_route(
+        "POST",
+        &format!("profiles/{profile}/nights?language=en&x=..")
+    ));
+    assert!(!valid_route(
+        "GET",
+        &format!("profiles/{profile}/notifications/12345678-1234-1234-1234-123456789abc")
+    ));
 }
 
 #[test]
