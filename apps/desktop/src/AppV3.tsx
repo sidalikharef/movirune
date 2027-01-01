@@ -341,7 +341,7 @@ function PageBackButton({ onClick, label = "Back" }: { onClick: () => void; labe
 }
 
 function IconButton({ label, onClick, children, className = "", disabled = false, title, type = "button", expanded }: {
-  label: string; onClick?: () => void; children: React.ReactNode; className?: string; disabled?: boolean; title?: string; type?: "button" | "submit"; expanded?: boolean;
+  label: string; onClick?: React.MouseEventHandler<HTMLButtonElement>; children: React.ReactNode; className?: string; disabled?: boolean; title?: string; type?: "button" | "submit"; expanded?: boolean;
 }) {
   return <button type={type} className={"mv-icon-btn " + className} aria-label={label} title={title ?? label} aria-expanded={expanded} disabled={disabled} onClick={onClick}>{children}</button>;
 }
@@ -961,11 +961,13 @@ function HomeHero({ items, saved, locale, onDetails, onPlay, onToggleSaved, reas
   const isSeries = item.id.startsWith("tmdb:tv:");
   const isSaved = saved.includes(item.id);
   const runtimeLabel = isSeries ? (item.Runtime > 0 ? item.Runtime + " min episodes" : "Series") : (item.Runtime > 0 ? item.Runtime + " min" : "");
-  const go = (delta: number) => { if (count > 1) setSlide((current) => (current + delta + count) % count); };
+  const unreleased = Boolean(item.Date && /^\d{4}-\d{2}-\d{2}$/.test(item.Date) && item.Date > new Date().toISOString().slice(0, 10));
+  const go = (delta: number) => { setHeld(true); if (count > 1) setSlide((current) => (current + delta + count) % count); };
   return (
     <section className="mv-hero mv-home-hero" aria-label={item.Name}
       onPointerEnter={() => setHeld(true)}
       onPointerLeave={() => setHeld(false)}
+      onPointerDown={() => setHeld(true)}
       onFocusCapture={() => setHeld(true)}
       onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHeld(false); }}
       onKeyDown={(event) => {
@@ -977,25 +979,29 @@ function HomeHero({ items, saved, locale, onDetails, onPlay, onToggleSaved, reas
       }}>
       <CinematicBackdrop key={item.id} path={backdrop} priority />
       <div className="mv-hero-copy">
-        <span className="mv-eyebrow">{isSeries ? "Series" : "Film"}{item.Date ? " · " + item.Date.slice(0, 4) : ""} · {reason ? reasonLabel(locale, reason) : t(locale, "home.hero.featured")}</span>
+        <span className="mv-eyebrow">{reason ? reasonLabel(locale, reason) : t(locale, "home.hero.featured")}</span>
         {logo ? <><img className="mv-hero-logo" src={logo} alt={item.Name} /><h1 className="sr-only">{item.Name}</h1></> : <h1>{item.Name}</h1>}
         <div className="mv-meta">
-          {item.Rating != null && <span className="mv-rating">★ {item.Rating.toFixed(1)} · TMDB</span>}
+          <span>{isSeries ? "Series" : "Film"}</span>
           {item.Date && <span>{item.Date.slice(0, 4)}</span>}
+          {item.Rating != null && <span className="mv-rating">★ {item.Rating.toFixed(1)}</span>}
           {runtimeLabel && <span>{runtimeLabel}</span>}
-          {item.Language && <span>{item.Language.toUpperCase()}</span>}
           {(item.Genres ?? []).slice(0, 3).map((genre) => <span key={genre}>{genre}</span>)}
         </div>
         {item.Overview && <p>{item.Overview}</p>}
         <div className="mv-actions">
-          <button type="button" className="mv-btn primary" onClick={() => onPlay(item)}><Icon name="Play" /> {t(locale, "home.hero.watchNow")}</button>
-          <button type="button" className="mv-btn" onClick={() => onDetails(item)}><Icon name="Info" /> {t(locale, "home.hero.moreDetails")}</button>
+          {unreleased ? (
+            <button type="button" className="mv-btn primary" onClick={() => onDetails(item)}><Icon name="Info" /> {t(locale, "home.hero.moreDetails")}</button>
+          ) : (
+            <button type="button" className="mv-btn primary" onClick={() => onPlay(item)}><Icon name="Play" /> {t(locale, "home.hero.watchNow")}</button>
+          )}
+          {!unreleased && <button type="button" className="mv-btn" onClick={() => onDetails(item)}><Icon name="Info" /> {t(locale, "home.hero.moreDetails")}</button>}
           <button type="button" className={"mv-btn" + (isSaved ? " active" : "")} aria-pressed={isSaved} onClick={() => onToggleSaved(item.id, item)}><Icon name="Heart" /> {isSaved ? t(locale, "home.hero.inWatchlist") : t(locale, "home.hero.addWatchlist")}</button>
         </div>
         {count > 1 && (
           <div className="dots" role="tablist" aria-label={"Featured titles"}>
             {items.map((title, position) => (
-              <button type="button" key={title.id} role="tab" aria-selected={position === index} aria-label={"Feature " + title.Name} onClick={() => setSlide(position)} />
+              <button type="button" key={title.id} role="tab" aria-selected={position === index} aria-label={"Feature " + title.Name} onClick={() => { setHeld(true); setSlide(position); }} />
             ))}
           </div>
         )}
@@ -2457,14 +2463,17 @@ function NightsDialog({ api, profile, language, locale, saved, initialMode, onCl
   );
 }
 
-function ContinueWatching({ store, guest, api, profile, mediaCache, language, onCache, onResume, onViewDetails, onMarkWatched, onRemove, showEmpty = false }: {
+function ContinueWatching({ store, guest, api, profile, mediaCache, language, onCache, onResume, onViewDetails, onMarkWatched, onMarkUnwatched, onRemove, saved = [], onToggleSaved, showEmpty = false }: {
   store: ProfileStore | null; guest: Guest; api?: Accounts; profile?: string; language: string;
   mediaCache: Record<string, MediaRecord>;
   onCache: (id: string, media: MediaRecord) => void;
   onResume: (entryId: string, media: MediaRecord, episode?: Chapter, episodes?: Chapter[]) => void;
   onViewDetails: (parentId: string) => void;
   onMarkWatched: (entryId: string, name: string, duration: number) => void;
+  onMarkUnwatched?: (entryId: string, name: string, duration: number) => void;
   onRemove: (entryId: string) => void;
+  saved?: string[];
+  onToggleSaved?: (id: string, media?: MediaRecord) => void;
   showEmpty?: boolean;
 }) {
   const entries = useMemo(() => {
@@ -2477,6 +2486,7 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, language, on
   const [episodes, setEpisodes] = useState<Record<string, Chapter>>({});
   const [episodeLists, setEpisodeLists] = useState<Record<string, Chapter[]>>({});
   const [unavailable, setUnavailable] = useState<Record<string, boolean>>({});
+  const [menu, setMenu] = useState<{ id: string; left: number; top: number } | null>(null);
   const cacheRef = useRef(mediaCache);
   cacheRef.current = mediaCache;
   const entryKey = entries.map(entry => entry.id).join(",");
@@ -2538,6 +2548,29 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, language, on
     }));
     return () => control.abort();
   }, [entryKey, api, profile, language, onCache]);
+  useEffect(() => {
+    if (!menu) return;
+    const target = document.getElementById("root") ?? document.body;
+    const close = (event: PointerEvent) => {
+      const node = event.target as Element | null;
+      if (node?.closest?.(".mv-context-menu, .mv-continue-menu-btn")) return;
+      setMenu(null);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenu(null);
+    };
+    const dismiss = () => setMenu(null);
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", key);
+    window.addEventListener("resize", dismiss);
+    target.addEventListener("scroll", dismiss, true);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", key);
+      window.removeEventListener("resize", dismiss);
+      target.removeEventListener("scroll", dismiss, true);
+    };
+  }, [menu]);
   const pending = entries.some((entry) => {
     const identity = canonicalMediaIdentity(entry.id);
     if (identity.provider !== "tmdb") return false;
@@ -2575,7 +2608,7 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, language, on
   if (!visibleEntries.length) return showEmpty ? <div className="mv-empty-compact"><div><h3>No resumable titles</h3><p>Unfinished movies and episodes appear here. Live broadcasts are available in Live TV.</p></div></div> : null;
   return (
     <section className="mv-row">
-      <ContentShelf label="Continue Watching" header={<h2>Continue Watching</h2>}>
+      <ContentShelf label="Continue Watching" header={<div className="mv-shelf-title"><h2>Continue Watching</h2></div>}>
         {visibleEntries.map((entry) => {
           const identity = canonicalMediaIdentity(entry.id);
           const parentId = identity.parentId;
@@ -2587,6 +2620,7 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, language, on
           const percent = durationValid ? Math.max(0, Math.min(100, Math.round((entry.position / entry.duration) * 100))) : 0;
           const episodeLabel = seasonNumber !== undefined && episodeNumber !== undefined ? "S" + seasonNumber + " E" + episodeNumber : "";
           const isMovie = identity.kind === "movie";
+          const isSeries = !isMovie;
           const metadataUnavailable = Boolean(unavailable[parentId]) || (!media && identity.provider !== "tmdb");
           const resolving = !media && identity.provider === "tmdb" && !metadataUnavailable;
           if (resolving) {
@@ -2605,26 +2639,47 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, language, on
           const episodeTitle = episode?.Name || "";
           const art = episode ? artwork(episode.Still, "still") || artwork(media?.Backdrop, "backdrop") || artwork(media?.Poster, "poster") : artwork(media?.Backdrop, "backdrop") || artwork(media?.Poster, "poster");
           const canResume = Boolean(media && !metadataUnavailable && (!episodeLabel || episode));
+          const remaining = metadataUnavailable ? "Legacy progress recorded on this device" : durationValid ? remainingLabel({ position: entry.position, duration: entry.duration, completed: false }) : "Duration unavailable";
+          const actionName = title + (episodeLabel ? " " + episodeLabel : "");
           const resume = () => {
             if (media && canResume) onResume(entry.id, media, episode, episode && seasonNumber !== undefined ? episodeLists[parentId + ":s" + seasonNumber] : undefined);
             else onViewDetails(parentId);
           };
+          const openMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
+            if (menu?.id === entry.id) { setMenu(null); return; }
+            const rect = event.currentTarget.getBoundingClientRect();
+            const width = 238;
+            const left = Math.max(12, Math.min(rect.right - width + 8, window.innerWidth - width - 12));
+            const below = rect.bottom + 6;
+            const top = below + 230 <= window.innerHeight ? below : Math.max(12, rect.top - 224);
+            setMenu({ id: entry.id, left, top });
+          };
+          const savedParent = saved.includes(parentId);
           return (
             <article key={entry.id} className="mv-continue-card-wrap">
-              <button type="button" className="mv-continue-card" aria-label={"Resume watching " + title + (episodeLabel ? " " + episodeLabel : "")} disabled={!media} onClick={resume}>
+              <button type="button" className="mv-continue-card" aria-label={"Resume watching " + actionName} disabled={!media} onClick={resume}>
                 <span className="mv-continue-art">
                   {art ? <img src={art} alt="" /> : <span className="mv-art-fallback"><Icon name={metadataUnavailable ? "Info" : "Play"} /></span>}
+                  {!metadataUnavailable && <span className="mv-continue-play" aria-hidden="true"><Icon name="Play" size={19} /></span>}
                   {durationValid && !metadataUnavailable && <span className="mv-progress" aria-hidden="true"><span style={{ width: percent + "%" }} /></span>}
                 </span>
-                <b>{title}</b>
-                {metadataUnavailable ? <small>Metadata could not be resolved · {episodeLabel || (isMovie ? "Movie" : "Episode")}</small> : episodeLabel && <small>{episodeLabel}{episodeTitle ? " · " + episodeTitle : episodeTitle ? "" : " · Episode details pending"}</small>}
-                <small>{metadataUnavailable ? "Legacy progress recorded on this device" : durationValid ? remainingLabel({ position: entry.position, duration: entry.duration, completed: false }) : "Duration unavailable"}</small>
+                <span className="mv-continue-copy">
+                  <b>{title}</b>
+                  <small>{metadataUnavailable ? "Metadata unavailable · " + (episodeLabel || (isMovie ? "Movie" : "Episode")) : episodeLabel ? [episodeLabel, episodeTitle].filter(Boolean).join(" · ") : isSeries ? "Series" : "Movie"}</small>
+                  <small className="mv-continue-remaining">{remaining}</small>
+                </span>
               </button>
-              <div className="mv-continue-actions">
-                {!metadataUnavailable && <button type="button" className="mv-btn compact" disabled={!media} onClick={() => onViewDetails(parentId)}>{isMovie ? "View movie" : "View series"}</button>}
-                <button type="button" className="mv-btn compact" onClick={() => onMarkWatched(entry.id, title + (episodeLabel ? " " + episodeLabel : ""), durationValid ? entry.duration : Math.max(1, Math.floor(entry.position)))}>Mark watched</button>
-                <button type="button" className="mv-btn compact ghost" onClick={() => onRemove(entry.id)}>Remove</button>
-              </div>
+              <IconButton label={"More actions for " + title} title="More actions" className="mv-continue-menu-btn" onClick={openMenu}><Icon name="More" size={18} /></IconButton>
+              {menu?.id === entry.id && createPortal(
+                <div className="mv-context-menu" role="menu" aria-label={"Actions for " + title} style={{ left: menu.left, top: menu.top }}>
+                  <button type="button" role="menuitem" disabled={metadataUnavailable} onClick={() => { setMenu(null); onViewDetails(parentId); }}><Icon name="Info" size={15} /> View Details</button>
+                  <button type="button" role="menuitem" onClick={() => { setMenu(null); onMarkWatched(entry.id, actionName, durationValid ? entry.duration : Math.max(1, Math.floor(entry.position))); }}><Icon name="Check" size={15} /> Mark Watched</button>
+                  {onMarkUnwatched && <button type="button" role="menuitem" onClick={() => { setMenu(null); onMarkUnwatched(entry.id, actionName, durationValid ? entry.duration : Math.max(1, Math.floor(entry.position))); }}><Icon name="ArrowLeft" size={15} /> Mark Unwatched</button>}
+                  <button type="button" role="menuitem" onClick={() => { setMenu(null); onRemove(entry.id); }}><Icon name="Trash" size={15} /> Remove from Continue Watching</button>
+                  {onToggleSaved && media && <button type="button" role="menuitem" onClick={() => { setMenu(null); onToggleSaved(parentId, media); }}><Icon name={savedParent ? "Check" : "Plus"} size={15} /> {savedParent ? "Remove from Watchlist" : "Add to Watchlist"}</button>}
+                </div>,
+                document.getElementById("root") ?? document.body,
+              )}
             </article>
           );
         })}
@@ -2632,6 +2687,7 @@ function ContinueWatching({ store, guest, api, profile, mediaCache, language, on
     </section>
   );
 }
+
 function personAge(birthday?: string, deathday?: string): number | undefined {
   if (!birthday) return undefined;
   const birth = new Date(birthday);
@@ -5173,7 +5229,7 @@ export default function AppV3() {
         ) : catalogueView && discoveryApi ? (
           <CatalogueView key={mainViewKey} api={discoveryApi} profile={profileId} title={catalogueView.title} query={catalogueView.query} saved={saved} onOpen={openDetails} onToggleSaved={toggleSaved} onBack={goBack} />
         ) : page === "Home" ? (() => {
-          const continueSection = <ContinueWatching store={store} guest={guest} api={discoveryApi} profile={profileId} mediaCache={mediaCache} language={preferredLanguage} onCache={rememberMedia} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onRemove={(id) => handleProgress(id, null)} />;
+          const continueSection = <ContinueWatching store={store} guest={guest} api={discoveryApi} profile={profileId} mediaCache={mediaCache} language={preferredLanguage} saved={saved} onToggleSaved={toggleSaved} onCache={rememberMedia} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onMarkUnwatched={(id, name, duration) => handleProgress(id, { name, position: 0, duration: Math.max(1, duration), completed: false })} onRemove={(id) => handleProgress(id, null)} />;
           const nightsBanner = profileId && discoveryApi ? (
             <section className="mv-nights-banner" aria-label={t(interfaceLanguage, "nights.title")}>
               <div className="mv-nights-emblem" aria-hidden="true"><Icon name="Nights" size={26} /><span /></div>
@@ -5296,7 +5352,7 @@ export default function AppV3() {
               {([["continue", "Continue Watching"], ["watchlist", "Watchlist"], ["favorites", "Favorites"], ["history", "History"], ["collections", "Collections"], ["local", "Local Media"]] as const).map(([key, label]) => <button type="button" role="tab" aria-selected={libraryTab === key} key={key} className={libraryTab === key ? "active" : ""} onClick={() => setLibraryTab(key)}>{key === "watchlist" ? label + " (" + saved.length + ")" : key === "favorites" ? label + " (" + favorites.length + ")" : key === "collections" ? label + " (" + collections.length + ")" : label}</button>)}
             </div>
             {!profileId && <div className="mv-inline-signin"><span>Local media works without an account. Sign in to sync your watchlist and profiles.</span><button className="mv-btn" onClick={() => setStage("auth")}>Sign in</button></div>}
-            {libraryTab === "continue" && <div role="tabpanel"><ContinueWatching showEmpty store={store} guest={guest} api={discoveryApi} profile={profileId} mediaCache={mediaCache} language={preferredLanguage} onCache={rememberMedia} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onRemove={(id) => handleProgress(id, null)} /></div>}
+            {libraryTab === "continue" && <div role="tabpanel"><ContinueWatching showEmpty store={store} guest={guest} api={discoveryApi} profile={profileId} mediaCache={mediaCache} language={preferredLanguage} saved={saved} onToggleSaved={toggleSaved} onCache={rememberMedia} onResume={resumeContinue} onViewDetails={(id) => openById(id)} onMarkWatched={(id, name, duration) => handleProgress(id, { name, position: duration, duration: Math.max(1, duration), completed: true })} onMarkUnwatched={(id, name, duration) => handleProgress(id, { name, position: 0, duration: Math.max(1, duration), completed: false })} onRemove={(id) => handleProgress(id, null)} /></div>}
             {libraryTab === "watchlist" && <div role="tabpanel"><section className="mv-section">
               <div className="mv-section-head"><h2>Watchlist</h2></div>
               <div className="mv-watchlist-toolbar">
