@@ -157,14 +157,18 @@ try {
   const moodRequest = [...requests.discovery].reverse().find((body) => body?.genre === 35 || body?.genres?.includes(35));
   assert.ok(moodRequest, "mood card maps to a deterministic genre filter");
   const main = page.locator("#movirune-main");
+  const firstDiscoverCard = page.getByRole("button", { name: "Open Discover Film 101", exact: true }).first();
+  await firstDiscoverCard.scrollIntoViewIfNeeded();
+  await pause(180);
   const beforeScroll = await main.evaluate((node) => node.scrollTop);
-  await page.getByRole("button", { name: "Open Discover Film 101", exact: true }).first().click();
+  assert.ok(beforeScroll > 100, "Discover results are reachable by scrolling");
+  await firstDiscoverCard.click();
   await page.locator(".mv-detail-hero").waitFor();
   await page.keyboard.press("Alt+ArrowLeft");
   await page.locator(".mv-discover-page").waitFor();
   await pause(250);
   const afterScroll = await main.evaluate((node) => node.scrollTop);
-  assert.ok(Math.abs(afterScroll - beforeScroll) < 30, "Discover scroll position restored after details");
+  assert.ok(Math.abs(afterScroll - beforeScroll) < 30, `Discover scroll position restored after details (${afterScroll} vs ${beforeScroll})`);
 
   // Search grouping, relevance, empty categories, canvas background and empty state.
   await page.getByRole("button", { name: "Search", exact: true }).click();

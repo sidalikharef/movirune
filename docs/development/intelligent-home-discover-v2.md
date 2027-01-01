@@ -127,17 +127,25 @@ All runtime numbers are from headless Chromium against production Vite output wi
 
 | Metric | Baseline develop | Intelligent V2 | Notes |
 |---|---:|---:|---|
-| Desktop initial JS raw / gzip | 399,568 B / 116,976 B | 477,899 B / 137,118 B | Production build; +78,331 B raw (+19.6%), +20,142 B gzip (+17.2%) |
-| Desktop initial CSS raw / gzip | 158,131 B / 30,869 B | 167,200 B / 32,691 B | +9,069 B raw (+5.7%), +1,822 B gzip (+5.9%) |
+| Desktop initial JS raw / gzip | 399,568 B / 116,976 B | 479,038 B / 137,535 B | Production build; see final measured bundle sizes below |
+| Desktop initial CSS raw / gzip | 158,131 B / 30,869 B | 167,200 B / 32,691 B | Production build; see final measured bundle sizes below |
 | HTML raw / gzip | 1,593 B / 915 B | 1,593 B / 917 B | effectively unchanged |
-| Startup to sign-in form (median) | 109 ms | 108 ms | range 87–126 vs 90–199 ms, shared host noise |
-| Home first usable hero content (median) | 130 ms | 122 ms | range 123–147 vs 120–143 ms |
-| First Home shelf content (median) | 322 ms | 127 ms | range 309–329 vs 123–162 ms |
-| Home API requests until ready (median) | 7 | 10 | New: `/home` + progressive `/home?shelf=` requests (3 home endpoint requests in sample); includes shell/sync/community requests |
-| Total API requests in scripted Home + Discover flow | 8 | 16 | Smart Discover additionally loads collections, hero, and two-query result feed; baseline Discover had fewer sections |
-| Scroll rAF p95 / max (median) | 16.7 ms / 16.8 ms | 16.8 ms / 16.8 ms | ~60 fps headless; wheel scroll across Home |
-| Discover first poster latency (median) | 132 ms | 146 ms | range 96–148 vs 142–162 ms |
-| JS heap after Home settle (median CDP) | 4.57 MB | 5.30 MB | +0.73 MB (+16%) for new contracts/UI caches |
+| Startup to sign-in form (median) | 109 ms | 152 ms | after range 91–159 ms; shared host noise, no material UI startup change |
+| Home first usable hero content (median) | 130 ms | 121 ms | range 123–147 vs 116–215 ms |
+| First Home shelf content (median) | 322 ms | 133 ms | range 309–329 vs 119–261 ms |
+| Home API requests until ready (median) | 7 | 4 | Optimized: `/home` + one progressive shelf, plus profile sync and community list. Baseline rec engine issued more discovery calls |
+| Total API requests in scripted Home + Discover flow | 8 | 11 | Includes lazy shelves loaded during Home scroll and lazy Discover grid/people loaded when scrolled into view; initial Discover above-the-fold requests are collections + hero only |
+| Scroll rAF p95 / max (median) | 16.7 ms / 16.8 ms | 16.7 ms / 16.8 ms | ~60 fps headless; wheel scroll across Home |
+| Discover shell visible (median) | — | 77 ms | New lazy Discover page; results load on scroll with debounce |
+| Discover result grid after scroll (median) | 132 ms (old first poster) | 4 ms (cached/mocked) / 259 ms shell-to-result | New grid is lazy; in the mocked run results arrived within one short request burst after scroll |
+| JS heap after Home settle (median CDP) | 4.57 MB | 4.36 MB | −0.21 MB; reduced unnecessary recommendation/trending requests and caches |
+
+Optimization changes after the first V2 draft:
+
+- Signed-in Home no longer runs the client-side recommendation engine or legacy trending fetch while `/home` succeeds; a fallback triggers the legacy path only when the server endpoint is unavailable.
+- Home shelves use a smaller near-viewport margin so only the essential first shelf loads initially; subsequent shelves load as scrolled.
+- Discover definitions are cached per client/profile/locale; the results grid and people section are lazy until near the viewport (or a mood/collection/filter is selected).
+- Discover result grids initialize from their bounded cache synchronously, preserving scroll restoration when returning from details.
 
 Metrics not measured: native Tauri cold startup/process-tree PSS/CPU, Android/TV memory or navigation timing on physical devices, real network latency against TMDB.
 

@@ -23,6 +23,7 @@ try {
     await cdp.send("Performance.enable");
     const errors = [];
     let apiRequests = 0, homeRequests = 0, startedAt = 0;
+    const pathCounts = {};
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
@@ -35,7 +36,7 @@ try {
       const pathname = url.pathname;
       const method = route.request().method();
       const body = route.request().postData() ? route.request().postDataJSON() : null;
-      if (startedAt) { apiRequests++; if (pathname.includes("/home")) homeRequests++; }
+      if (startedAt) { apiRequests++; if (pathname.includes("/home")) homeRequests++; pathCounts[pathname + (url.search || "")] = (pathCounts[pathname + (url.search || "")] || 0) + 1; }
       if (pathname === "/v1/login" || pathname === "/v1/register") return route.fulfill({ json: { access: "a", refresh: "r" } });
       if (pathname === "/v1/me") return route.fulfill({ json: { account: "a1", session: "s1", verified: true, email: "owner@example.org" } });
       if (pathname === "/v1/profiles" || pathname === "/v1/profiles/") return route.fulfill({ json: [{ id: "p1", name: "Alex", avatar: "orbit", max_age: 21, locked: false }] });
@@ -86,14 +87,25 @@ try {
     await main.evaluate((node) => node.scrollTo(0, 0));
     const discoverStart = Date.now();
     await page.getByRole("button", { name: "Discover", exact: true }).click();
-    await page.locator(".mv-discover-page .mv-poster-open").first().waitFor({ timeout: 10000 }).catch(() => undefined);
+    await page.locator(".mv-discover-page").waitFor({ timeout: 10000 });
+    const discoverShellMs = Date.now() - discoverStart;
+    if (await page.locator(".mv-smart-results").count()) {
+      await page.locator(".mv-smart-results").scrollIntoViewIfNeeded();
+      await pause(120);
+      const resultsStart = Date.now();
+      await page.locator(".mv-discover-page .mv-poster-open").first().waitFor({ timeout: 10000 }).catch(() => undefined);
+      var discoverResultsMs = Date.now() - resultsStart;
+    } else {
+      await page.locator(".mv-discover-page .mv-poster-open").first().waitFor({ timeout: 10000 }).catch(() => undefined);
+      var discoverResultsMs = Date.now() - discoverStart;
+    }
     const discoverReadyMs = Date.now() - discoverStart;
     assert.deepEqual(errors, []);
-    results.push({ startupMs, homeReadyMs, firstShelfMs, homeReadyRequests, homeEndpointRequests, heapAfterHome, scrollP95: Math.round(frames.p95 * 10) / 10, scrollMax: Math.round(frames.max * 10) / 10, scrollFrames: frames.count, discoverReadyMs, totalApiRequests: apiRequests });
+    if (process.env.MOVIRUNE_DEBUG) console.log("PATHS", JSON.stringify(pathCounts)); results.push({ startupMs, homeReadyMs, firstShelfMs, homeReadyRequests, homeEndpointRequests, heapAfterHome, scrollP95: Math.round(frames.p95 * 10) / 10, scrollMax: Math.round(frames.max * 10) / 10, scrollFrames: frames.count, discoverShellMs, discoverResultsMs, discoverReadyMs, totalApiRequests: apiRequests });
     await context.close();
   }
   const median = (key) => { const values = results.map((row) => row[key]).filter((value) => typeof value === "number").sort((a, b) => a - b); return values[Math.floor(values.length / 2)] ?? null; };
-  console.log(JSON.stringify({ label, runs, median: { startupMs: median("startupMs"), homeReadyMs: median("homeReadyMs"), firstShelfMs: median("firstShelfMs"), homeReadyRequests: median("homeReadyRequests"), homeEndpointRequests: median("homeEndpointRequests"), heapAfterHome: median("heapAfterHome"), scrollP95: median("scrollP95"), scrollMax: median("scrollMax"), discoverReadyMs: median("discoverReadyMs"), totalApiRequests: median("totalApiRequests") }, results }, null, 2));
+  console.log(JSON.stringify({ label, runs, median: { startupMs: median("startupMs"), homeReadyMs: median("homeReadyMs"), firstShelfMs: median("firstShelfMs"), homeReadyRequests: median("homeReadyRequests"), homeEndpointRequests: median("homeEndpointRequests"), heapAfterHome: median("heapAfterHome"), scrollP95: median("scrollP95"), scrollMax: median("scrollMax"), discoverShellMs: median("discoverShellMs"), discoverResultsMs: median("discoverResultsMs"), discoverReadyMs: median("discoverReadyMs"), totalApiRequests: median("totalApiRequests") }, results }, null, 2));
 } finally {
   await browser.close();
 }

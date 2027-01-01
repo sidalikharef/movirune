@@ -229,7 +229,7 @@ export type SearchableMedia = Pick<Media, "id" | "Name"> & Partial<Pick<Media, "
 export type SearchSectionId = "movies" | "tv" | "animeSeries" | "animeMovies" | "animeSpecials" | "people";
 
 export function normalizeSearchText(value: string | null | undefined): string {
-  return (value ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+  return (value ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[’']/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
 }
 const specialPattern = /\b(ova|oad|special|specials|recap|picture drama|bonus|short|episode 0|movie special)\b/i;
 export function isAnimeMedia(item: Pick<Media, "id" | "Anime" | "Language" | "Genres">): boolean {

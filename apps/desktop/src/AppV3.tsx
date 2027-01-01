@@ -853,7 +853,7 @@ function useNearServerShelf() {
     const root = document.getElementById("movirune-main");
     const bounds = root?.getBoundingClientRect();
     const rect = node.getBoundingClientRect();
-    const margin = 360;
+    const margin = 64;
     if (bounds && rect.top <= bounds.bottom + margin && rect.bottom >= bounds.top - margin) { setNear(true); return; }
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) { observer.disconnect(); setNear(true); }
@@ -1061,7 +1061,7 @@ function HomeServerShelf({ api, profile, descriptor, language, locale, saved, on
   );
 }
 
-function ProfileHome({ api, profile, language, locale, saved, onOpen, onPlay, onToggleSaved, onFeedback, onResetFeedback, onSavePreferences, continueSection, fallback }: {
+function ProfileHome({ api, profile, language, locale, saved, onOpen, onPlay, onToggleSaved, onFeedback, onResetFeedback, onSavePreferences, continueSection, fallback, onUnavailable }: {
   api: Accounts; profile: string; language: string; locale: string; saved: string[];
   onOpen: (media: MediaRecord) => void; onPlay: (media: MediaRecord) => void; onToggleSaved: (id: string, media?: MediaRecord) => void;
   onFeedback: (id: string, signal: "like" | "dislike" | "not_interested" | "hide") => Promise<void>;
@@ -1069,12 +1069,15 @@ function ProfileHome({ api, profile, language, locale, saved, onOpen, onPlay, on
   onSavePreferences: (prefs: { preferredGenres: string[]; preferredLanguages: string[] }) => Promise<void>;
   continueSection: React.ReactNode;
   fallback: React.ReactNode;
+  onUnavailable?: () => void;
 }) {
   const [home, setHome] = useState<DiscoveryHome>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const [coldDismissed, setColdDismissed] = useState(false);
+  const onUnavailableRef = useRef(onUnavailable);
+  onUnavailableRef.current = onUnavailable;
   const cacheKey = profile + "|" + language + "|" + locale;
   useEffect(() => {
     let active = true;
@@ -1092,6 +1095,7 @@ function ProfileHome({ api, profile, language, locale, saved, onOpen, onPlay, on
     }).catch((failure) => {
       if (!active || control.signal.aborted) return;
       setError(errorMessage(failure)); setLoading(false);
+      onUnavailableRef.current?.();
     });
     return () => { active = false; control.abort(); };
   }, [api, profile, language, locale, cacheKey, retry]);
@@ -1687,8 +1691,8 @@ function mergeDiscoveryPages(results: Array<{ Items?: MediaRecord[]; More?: bool
   return { items, more };
 }
 
-function DiscoverGrid({ api, profile, queries, language, locale, clientFilters, savedIds, watchedIds, resultTitle, resultSubtitle, onOpen, onPlay, onToggleSaved, onFeedback, onResetFeedback, onResetFilters, hasActiveDefinition, onClearDefinition }: {
-  api: Accounts; profile?: string; queries: Browse[]; language: string; locale: string;
+function DiscoverGrid({ api, profile, queries, language, locale, clientFilters, savedIds, watchedIds, resultTitle, resultSubtitle, onOpen, onPlay, onToggleSaved, onFeedback, onResetFeedback, onResetFilters, hasActiveDefinition, onClearDefinition, forceLoad = false }: {
+  api: Accounts; profile?: string; queries: Browse[]; language: string; locale: string; forceLoad?: boolean;
   clientFilters?: DiscoverFilters; savedIds: string[]; watchedIds: ReadonlySet<string>;
   resultTitle: string; resultSubtitle?: string;
   onOpen: (media: MediaRecord) => void; onPlay?: (media: MediaRecord) => void; onToggleSaved?: (id: string, media?: MediaRecord) => void;
@@ -1698,6 +1702,8 @@ function DiscoverGrid({ api, profile, queries, language, locale, clientFilters, 
   hasActiveDefinition: boolean;
   onClearDefinition?: () => void;
 }) {
+  const { row, near } = useNearServerShelf();
+  const active = near || forceLoad;
   const queryKey = useMemo(() => JSON.stringify([profile ?? null, language, queries.map((query) => ({ ...query, page: undefined, language: undefined }))]), [profile, language, queries]);
   const [debouncedKey, setDebouncedKey] = useState(queryKey);
   useEffect(() => {
@@ -1705,17 +1711,18 @@ function DiscoverGrid({ api, profile, queries, language, locale, clientFilters, 
     const timer = window.setTimeout(() => setDebouncedKey(queryKey), 180);
     return () => window.clearTimeout(timer);
   }, [queryKey, debouncedKey]);
-  const [items, setItems] = useState<MediaRecord[]>([]);
-  const [page, setPage] = useState(0);
-  const [more, setMore] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const cacheKey = profile ? profile + "|" + language + "|" + debouncedKey : "";
+  const initialCache = profile ? readGridCache(api, cacheKey) : undefined;
+  const [items, setItems] = useState<MediaRecord[]>(() => initialCache?.items ?? []);
+  const [page, setPage] = useState(() => initialCache?.page ?? 0);
+  const [more, setMore] = useState(() => initialCache?.more ?? false);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const generation = useRef(0);
   const controller = useRef<AbortController | null>(null);
-  const itemsRef = useRef<MediaRecord[]>([]);
+  const itemsRef = useRef<MediaRecord[]>(items);
   itemsRef.current = items;
-  const cacheKey = profile ? profile + "|" + language + "|" + debouncedKey : "";
   const queriesRef = useRef(queries);
   queriesRef.current = queries;
   const localeRef = useRef(locale);
@@ -1723,6 +1730,7 @@ function DiscoverGrid({ api, profile, queries, language, locale, clientFilters, 
   useEffect(() => {
     controller.current?.abort();
     if (!profile) { setItems([]); setPage(0); setMore(false); setLoading(false); return; }
+    if (!active) return;
     const ctrl = new AbortController();
     controller.current = ctrl;
     const gen = ++generation.current;
@@ -1751,7 +1759,7 @@ function DiscoverGrid({ api, profile, queries, language, locale, clientFilters, 
     };
     void run();
     return () => ctrl.abort();
-  }, [api, profile, language, cacheKey, retry, debouncedKey]);
+  }, [api, profile, language, cacheKey, retry, debouncedKey, active]);
   const loadMore = useCallback(async () => {
     if (!profile || loading || !more || page < 1 || page >= 500) return;
     const baseQueries = queriesRef.current.filter((query) => query.feed !== "details");
@@ -1797,8 +1805,16 @@ function DiscoverGrid({ api, profile, queries, language, locale, clientFilters, 
     void loadMoreRef.current();
   }, [loading, more, items.length, filtered.length, page]);
   const hasItems = filtered.length > 0;
+  if (!active && !hasItems) {
+    return (
+      <section ref={row} className="mv-section mv-smart-results" aria-label={resultTitle}>
+        <div className="mv-section-head"><div><h2>{resultTitle}</h2>{resultSubtitle && <p className="mv-muted">{resultSubtitle}</p>}</div></div>
+        <SkeletonCards count={6} />
+      </section>
+    );
+  }
   return (
-    <section className="mv-section mv-smart-results" aria-label={resultTitle}>
+    <section ref={row} className="mv-section mv-smart-results" aria-label={resultTitle}>
       <div className="mv-section-head">
         <div><h2>{resultTitle}</h2>{resultSubtitle && <p className="mv-muted">{resultSubtitle}</p>}</div>
         <div className="mv-actions mv-smart-results-actions">
@@ -1823,10 +1839,12 @@ function DiscoverPeople({ api, profile, language, locale, onOpenPerson }: {
   api: Accounts; profile?: string; language: string; locale: string;
   onOpenPerson: (id: string, name: string, profile?: string) => void;
 }) {
+  const { row, near } = useNearServerShelf();
   const [people, setPeople] = useState<PersonSearchResult[]>([]);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [searched, setSearched] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const generation = useRef(0);
   const controller = useRef<AbortController | null>(null);
@@ -1844,6 +1862,7 @@ function DiscoverPeople({ api, profile, language, locale, onOpenPerson }: {
       if (ctrl.signal.aborted || gen !== generation.current) return;
       setPeople(Array.isArray(list) ? list : []);
       setSearched(Boolean(trimmed));
+      setLoaded(true);
     } catch (failure) {
       if (!ctrl.signal.aborted && gen === generation.current) setError(errorMessage(failure));
     } finally {
@@ -1851,9 +1870,9 @@ function DiscoverPeople({ api, profile, language, locale, onOpenPerson }: {
     }
   }, [api, profile, language]);
   useEffect(() => {
-    if (profile) void load("");
+    if (profile && near && !loaded) void load("");
     return () => { controller.current?.abort(); generation.current++; };
-  }, [profile, load]);
+  }, [profile, near, loaded, load]);
   const groups = useMemo(() => {
     const acting: PersonSearchResult[] = [];
     const directing: PersonSearchResult[] = [];
@@ -1875,13 +1894,13 @@ function DiscoverPeople({ api, profile, language, locale, onOpenPerson }: {
   }, [people, locale]);
   if (!profile && !searched) return null;
   return (
-    <section className="mv-section mv-discover-people" aria-label={t(locale, "discover.people")}>
+    <section ref={row} className="mv-section mv-discover-people" aria-label={t(locale, "discover.people")}>
       <div className="mv-section-head"><div><h2>{t(locale, "discover.people")}</h2><p className="mv-muted">{t(locale, "discover.people.caption")}</p></div></div>
       <form className="mv-people-search-form" onSubmit={(event) => { event.preventDefault(); void load(query); }}>
         <label className="mv-search-inline"><Icon name="Search" size={17} /><input type="search" aria-label={t(locale, "discover.people.search")} placeholder={t(locale, "discover.people.search")} value={query} maxLength={120} onChange={(event) => setQuery(event.currentTarget.value)} /></label>
         <button type="submit" className="mv-btn" disabled={busy}>{t(locale, "discover.people.search")}</button>
       </form>
-      {busy ? <SkeletonCards count={4} /> : error ? <div className="mv-inline-error" role="alert">{error}</div> : groups.length ? groups.map((group) => (
+      {busy ? <SkeletonCards count={4} /> : error ? <div className="mv-inline-error" role="alert">{error}</div> : !loaded ? <SkeletonCards count={4} /> : groups.length ? groups.map((group) => (
         <div className="mv-people-group" key={group.key}><h3>{group.title}</h3>
           <div className="mv-people-grid">{group.people.slice(0, 12).map((person) => (
             <button type="button" className="mv-person" key={person.id} onClick={() => onOpenPerson(person.id, person.name, person.profile)}>
@@ -1895,6 +1914,27 @@ function DiscoverPeople({ api, profile, language, locale, onOpenPerson }: {
   );
 }
 
+type DefinitionCacheEntry = { expires: number; data: { collections: DiscoveryDefinition[]; moods: DiscoveryDefinition[] } };
+const definitionClientCaches = new WeakMap<Accounts, Map<string, DefinitionCacheEntry>>();
+function definitionCacheMap(api: Accounts) {
+  let map = definitionClientCaches.get(api);
+  if (!map) { map = new Map(); definitionClientCaches.set(api, map); }
+  return map;
+}
+function readDefinitionCache(api: Accounts, key: string) {
+  const map = definitionCacheMap(api);
+  const hit = map.get(key);
+  if (!hit) return undefined;
+  if (hit.expires <= Date.now()) { map.delete(key); return undefined; }
+  return hit.data;
+}
+function writeDefinitionCache(api: Accounts, key: string, data: { collections: DiscoveryDefinition[]; moods: DiscoveryDefinition[] }) {
+  const map = definitionCacheMap(api);
+  map.delete(key);
+  map.set(key, { data, expires: Date.now() + 300_000 });
+  while (map.size > 8) map.delete(map.keys().next().value!);
+}
+
 function SmartDiscoverExplore({ api, profile, language, locale, filters, onFilters, moodId, collectionId, onMood, onCollection, saved, watchedIds, onOpen, onPlay, onToggleSaved, onFeedback, onResetFeedback, onOpenPerson, addonShelves }: {
   api: Accounts; profile?: string; language: string; locale: string; filters: DiscoverViewFilters;
   onFilters: (filters: DiscoverViewFilters) => void; moodId?: string; collectionId?: string;
@@ -1906,18 +1946,26 @@ function SmartDiscoverExplore({ api, profile, language, locale, filters, onFilte
   onOpenPerson: (id: string, name: string, profile?: string) => void;
   addonShelves?: React.ReactNode;
 }) {
-  const [definitions, setDefinitions] = useState<{ collections: DiscoveryDefinition[]; moods: DiscoveryDefinition[] }>({ collections: fallbackCollections, moods: fallbackMoods });
+  const definitionKey = profile ? profile + "|" + locale : "";
+  const cachedDefinitions = profile ? readDefinitionCache(api, definitionKey) : undefined;
+  const [definitions, setDefinitions] = useState<{ collections: DiscoveryDefinition[]; moods: DiscoveryDefinition[] }>(() => cachedDefinitions ?? { collections: fallbackCollections, moods: fallbackMoods });
   const [filtersOpen, setFiltersOpen] = useState(false);
   const featured = useDiscovery(api, profile, { kind: "movie", feed: "trending_day", page: 1, language });
   useEffect(() => {
     if (!profile) { setDefinitions({ collections: fallbackCollections, moods: fallbackMoods }); return; }
+    const cached = readDefinitionCache(api, definitionKey);
+    if (cached) { setDefinitions(cached); return; }
     const ctrl = new AbortController();
     api.discoverCollections(profile, { locale }, ctrl.signal).then((response) => {
       if (ctrl.signal.aborted) return;
-      if (Array.isArray(response?.collections) && Array.isArray(response?.moods) && response.collections.length && response.moods.length) setDefinitions({ collections: response.collections, moods: response.moods });
+      if (Array.isArray(response?.collections) && Array.isArray(response?.moods) && response.collections.length && response.moods.length) {
+        const data = { collections: response.collections, moods: response.moods };
+        writeDefinitionCache(api, definitionKey, data);
+        setDefinitions(data);
+      }
     }).catch(() => undefined);
     return () => ctrl.abort();
-  }, [api, profile, locale]);
+  }, [api, profile, locale, definitionKey]);
   const activeMood = moodId ? definitions.moods.find((item) => item.id === moodId) : undefined;
   const activeCollection = collectionId ? definitions.collections.find((item) => item.id === collectionId) : undefined;
   const activeDefinition = activeMood ?? activeCollection;
@@ -1989,7 +2037,7 @@ function SmartDiscoverExplore({ api, profile, language, locale, filters, onFilte
         <div className="mv-section-head"><div><h2>{t(locale, "discover.collections")}</h2><p className="mv-muted">{t(locale, "discover.collections.caption")}</p></div></div>
         <div className="mv-collection-grid">{definitions.collections.map((collection, index) => <button type="button" key={collection.id} className={"mv-editorial-card editorial-" + (index % 5) + (collection.id === collectionId ? " active" : "")} aria-pressed={collection.id === collectionId} onClick={() => { onMood(undefined); onCollection(collection.id === collectionId ? undefined : collection.id); onFilters({ ...sharedDiscoverFilters, tab: "for-you" }); }}><b>{localizedDefinitionTitle(collection)}</b>{collection.descriptionKey && <small>{t(locale, collection.descriptionKey) === collection.descriptionKey ? "" : t(locale, collection.descriptionKey)}</small>}</button>)}</div>
       </section>
-      <DiscoverGrid api={api} profile={profile} queries={baseQueries} language={language} locale={locale} clientFilters={activeDefinition ? undefined : filters} savedIds={saved} watchedIds={watchedIds} resultTitle={resultTitle} resultSubtitle={activeDefinition ? localizedDefinitionTitle(activeDefinition) : undefined} onOpen={onOpen} onPlay={onPlay} onToggleSaved={onToggleSaved} onFeedback={onFeedback} onResetFeedback={onResetFeedback} onResetFilters={resetFilters} hasActiveDefinition={Boolean(activeDefinition)} onClearDefinition={() => { onMood(undefined); onCollection(undefined); }} />
+      <DiscoverGrid api={api} profile={profile} queries={baseQueries} language={language} locale={locale} clientFilters={activeDefinition ? undefined : filters} savedIds={saved} watchedIds={watchedIds} resultTitle={resultTitle} resultSubtitle={activeDefinition ? localizedDefinitionTitle(activeDefinition) : undefined} onOpen={onOpen} onPlay={onPlay} onToggleSaved={onToggleSaved} onFeedback={onFeedback} onResetFeedback={onResetFeedback} onResetFilters={resetFilters} hasActiveDefinition={Boolean(activeDefinition)} onClearDefinition={() => { onMood(undefined); onCollection(undefined); }} forceLoad={Boolean(activeDefinition) || activeCount > 0} />
       <DiscoverPeople api={api} profile={profile} language={language} locale={locale} onOpenPerson={onOpenPerson} />
       <section className="mv-section mv-discover-trending">
         {row(t(locale, "discover.sections.trendingMovies"), { kind: "movie", feed: "trending_day", page: 1 })}
@@ -3364,6 +3412,7 @@ export default function AppV3() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [page, setPage] = useState<Page>("Home");
+  const [homeUnavailable, setHomeUnavailable] = useState(false);
   const [discoverState, setDiscoverState] = useState<{ scope: string; filters: DiscoverViewFilters; moodId?: string; collectionId?: string }>();
   const [catalogueView, setCatalogueView] = useState<{ title: string; query: Browse }>();
   const [detailId, setDetailId] = useState<string>();
@@ -3974,7 +4023,9 @@ export default function AppV3() {
     setSearchBackdrop((current) => current === strongestBackdrop ? current : strongestBackdrop);
   }, [debounced, strongestBackdrop]);
   const mainPageVisible = !detailId && !personId && !catalogueView && !addonCatalogueView && !addonDetail;
-  const trending = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Home" && discoveryApi ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
+  const legacyHomeNeeded = !profileId || homeUnavailable;
+  useEffect(() => { setHomeUnavailable(false); }, [profileId, discoveryApi]);
+  const trending = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Home" && discoveryApi && legacyHomeNeeded ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
   const movies = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Movies" && discoveryApi ? { kind: "movie", feed: "popular", page: 1, language: preferredLanguage } : undefined);
   const series = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Series" && discoveryApi ? { kind: "tv", feed: "trending", page: 1, language: preferredLanguage } : undefined);
   const posterWall = useDiscovery(discoveryApi, profileId, mainPageVisible && page === "Search" && !search.trim() && discoveryApi ? { kind: "movie", feed: "trending", page: 1, language: preferredLanguage } : undefined);
@@ -4052,7 +4103,7 @@ export default function AppV3() {
   }), [historyEntries]);
   const recSignature = useMemo(() => historySignature(recHistory, recControls, saved, favorites), [recHistory, recControls, saved.join(","), favorites.join(",")]);
   useEffect(() => {
-    if (recScopeLoaded !== recScope || !profileReady || !mainPageVisible || page !== "Home") return;
+    if (recScopeLoaded !== recScope || !profileReady || !mainPageVisible || page !== "Home" || !legacyHomeNeeded) return;
     if (!discoveryApi || !recControls.enabled) { setRecShelves({ shelves: [], signature: recSignature }); setRecLoading(false); return; }
     let active = true;
     setRecLoading(true);
@@ -4095,7 +4146,7 @@ export default function AppV3() {
     };
     void run();
     return () => { active = false; control.abort(); };
-  }, [profileReady, mainPageVisible, page, discoveryApi, recScope, recScopeLoaded, profileId, preferredLanguage, recSignature, recNonce, profile?.system_kind, profile?.max_age, saved.join(","), favorites.join(",")]);
+  }, [profileReady, mainPageVisible, page, discoveryApi, recScope, recScopeLoaded, profileId, preferredLanguage, recSignature, recNonce, profile?.system_kind, profile?.max_age, saved.join(","), favorites.join(","), legacyHomeNeeded]);
   const markNotInterested = useCallback((id: string) => {
     const parent = canonicalMediaIdentity(id).parentId;
     const next = { ...recControls, hidden: recControls.hidden.includes(parent) ? recControls.hidden : [...recControls.hidden, parent].slice(-1000), reasons: { ...recControls.reasons, [parent]: "Hidden by you" } };
@@ -4231,6 +4282,7 @@ export default function AppV3() {
   }
   function playMedia(media: MediaRecord) {
     const identity = canonicalMediaIdentity(media.id);
+    if (profile?.system_kind === "kids" || ((profile?.max_age ?? 21) > 0 && (profile?.max_age ?? 21) <= 12)) { openDetails(media); return; }
     if (identity.provider !== "tmdb" || identity.kind === "tv") { openDetails(media); return; }
     if (media.Date && media.Date > new Date().toISOString().slice(0, 10)) { openDetails(media); return; }
     resumeContinue(media.id, media);
@@ -4464,7 +4516,7 @@ export default function AppV3() {
             </>
           );
           if (profileId && discoveryApi) {
-            return <ProfileHome api={discoveryApi} profile={profileId} language={preferredLanguage} locale={interfaceLanguage} saved={saved} onOpen={openDetails} onPlay={playMedia} onToggleSaved={toggleSaved} onFeedback={sendFeedback} onResetFeedback={resetRecommendations} onSavePreferences={async (prefs) => { await updatePrefs(prefs); }} continueSection={continueSection} fallback={legacyHome} />;
+            return <ProfileHome api={discoveryApi} profile={profileId} language={preferredLanguage} locale={interfaceLanguage} saved={saved} onOpen={openDetails} onPlay={playMedia} onToggleSaved={toggleSaved} onFeedback={sendFeedback} onResetFeedback={resetRecommendations} onSavePreferences={async (prefs) => { await updatePrefs(prefs); }} continueSection={continueSection} fallback={legacyHome} onUnavailable={() => setHomeUnavailable(true)} />;
           }
           return legacyHome;
         })() : page === "Discover" ? (

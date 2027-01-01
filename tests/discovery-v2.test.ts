@@ -107,6 +107,15 @@ test("search grouping is general across movies, series, anime and empty people",
   assert.equal(people?.items[0]!.item.name, "John Smith");
 });
 
+test("search normalization keeps Arabic and Japanese scripts", () => {
+  const arabic = item("tmdb:movie:8001", "فيلم عربي", { OriginalTitle: "فيلم عربي" });
+  assert.ok(searchRelevance(arabic, "فيلم") > 0);
+  const japanese = item("tmdb:tv:8002", "進撃の巨人", { Language: "ja", Genres: ["Animation"], Anime: true });
+  assert.ok(searchRelevance(japanese, "進撃の巨人") > 1000);
+  const romanized = item("tmdb:tv:8003", "Attack on Titan", { OriginalTitle: "進撃の巨人", Language: "ja", Genres: ["Animation"], Anime: true });
+  assert.ok(searchRelevance(romanized, "進撃の巨人") > 0);
+});
+
 test("search relevance handles punctuation, case and original titles", () => {
   const steins = item("tmdb:tv:1", "STEINS;GATE", { OriginalTitle: "シュタインズ・ゲート" });
   assert.ok(searchRelevance(steins, "steins gate") > 1000);

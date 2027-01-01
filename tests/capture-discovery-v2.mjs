@@ -113,7 +113,7 @@ try {
     await page.screenshot({ path: resolve(outDir, "after-home.png") });
     await page.getByRole("button", { name: "Discover", exact: true }).click();
     await page.getByRole("heading", { name: "Discover", exact: true }).waitFor();
-    await page.locator(".mv-discover-grid .mv-poster-open").first().waitFor({ timeout: 8000 }).catch(() => undefined);
+    await page.locator(".mv-mood-card").first().waitFor({ timeout: 8000 }).catch(() => undefined);
     await pause(350);
     await page.screenshot({ path: resolve(outDir, "after-discover.png") });
   }
