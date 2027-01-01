@@ -233,6 +233,93 @@ paths:
                 enabled: {type: boolean}
                 removed: {type: boolean}
       responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/profiles/{profile}/home:
+    get:
+      parameters:
+        - {$ref: '#/components/parameters/Profile'}
+        - {name: shelf, in: query, schema: {type: string, pattern: '^[a-z0-9-]{1,64}$'}, description: Optional shelf descriptor id for progressive loading}
+        - {name: language, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+        - {name: locale, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+        - {name: page, in: query, schema: {type: integer, minimum: 1, maximum: 500}}
+      responses:
+        200:
+          description: Personalized home hero, featured titles and ordered shelf descriptors, or one loaded shelf
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HomeOrShelf'}
+        403: {$ref: '#/components/responses/Error'}
+        503: {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/profiles/{profile}/recommendations:
+    get:
+      parameters:
+        - {$ref: '#/components/parameters/Profile'}
+        - {name: cursor, in: query, schema: {type: integer, minimum: 0, maximum: 200}}
+        - {name: language, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+        - {name: locale, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+      responses:
+        200:
+          description: Explainable paginated recommendations
+          content: {application/json: {schema: {$ref: '#/components/schemas/RecommendationsResponse'}}}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/profiles/{profile}/recommendations/feedback:
+    get:
+      parameters: [{$ref: '#/components/parameters/Profile'}]
+      responses:
+        200:
+          description: Stored feedback for this profile
+          content: {application/json: {schema: {type: object, properties: {feedback: {type: object, additionalProperties: {type: string, enum: [like, dislike, not_interested, hide]}}, revision: {type: integer}}}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      parameters: [{$ref: '#/components/parameters/Profile'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                item: {type: string, pattern: '^tmdb:(movie|tv):[1-9][0-9]{0,9}$'}
+                signal: {type: string, enum: [like, dislike, not_interested, hide]}
+                reset: {type: boolean}
+      responses:
+        200: {$ref: '#/components/responses/OK'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/profiles/{profile}/discover/collections:
+    get:
+      parameters:
+        - {$ref: '#/components/parameters/Profile'}
+        - {name: locale, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+      responses:
+        200:
+          description: Localized editorial collections and deterministic mood filters
+          content: {application/json: {schema: {type: object, properties: {collections: {type: array, items: {$ref: '#/components/schemas/DiscoveryDefinition'}}, moods: {type: array, items: {$ref: '#/components/schemas/DiscoveryDefinition'}}, profileRevision: {type: integer}, locale: {type: string}, generatedAt: {type: string, format: date-time}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/profiles/{profile}/upcoming:
+    get:
+      parameters:
+        - {$ref: '#/components/parameters/Profile'}
+        - {name: language, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+        - {name: locale, in: query, schema: {type: string, pattern: '^[a-z]{2}$'}}
+      responses:
+        200:
+          description: Personalized upcoming and recently released episode shelves for watched or followed series
+          content: {application/json: {schema: {type: object, properties: {shelves: {type: array, items: {$ref: '#/components/schemas/Shelf'}}, profileRevision: {type: integer}, locale: {type: string}, generatedAt: {type: string, format: date-time}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/profiles/{profile}/people:
+    post:
+      parameters: [{$ref: '#/components/parameters/Profile'}]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, properties: {query: {type: string, maxLength: 120}, page: {type: integer, minimum: 1, maximum: 50}, language: {type: string, pattern: '^[a-z]{2}$'}}}
+      responses:
+        200:
+          description: Normalized people search or popular people
+          content: {application/json: {schema: {type: array, maxItems: 20, items: {type: object}}}}
+        default: {$ref: '#/components/responses/Error'}
   /v1/profiles/{profile}/discovery:
     post:
       parameters: [{$ref: '#/components/parameters/Profile'}]
@@ -253,6 +340,19 @@ paths:
                 query: {type: string, maxLength: 120}
                 id: {type: integer}
                 season: {type: integer}
+                genres: {type: array, maxItems: 6, items: {type: integer, minimum: 1, maximum: 99999}}
+                runtimeMin: {type: integer, minimum: 0, maximum: 2000}
+                runtimeMax: {type: integer, minimum: 0, maximum: 2000}
+                ratingMin: {type: number, minimum: 0, maximum: 10}
+                ratingMax: {type: number, minimum: 0, maximum: 10}
+                voteCountMax: {type: integer, minimum: 0, maximum: 1000000}
+                originCountry: {type: string, pattern: '^[A-Z]{2}(\|[A-Z]{2}){0,7}$'}
+                region: {type: string, pattern: '^[A-Z]{2}$'}
+                sort: {type: string, enum: [popularity.desc, popularity.asc, vote_average.desc, primary_release_date.desc, first_air_date.desc, release_date.desc]}
+                status: {type: integer, minimum: 0, maximum: 5}
+                voteMin: {type: integer, minimum: 0, maximum: 100000}
+                from: {type: string, pattern: '^\d{4}-\d{2}-\d{2}$'}
+                to: {type: string, pattern: '^\d{4}-\d{2}-\d{2}$'}
       responses:
         200:
           description: Normalized metadata only
@@ -356,6 +456,65 @@ components:
   parameters:
     Profile: {name: profile, in: path, required: true, schema: {type: string, format: uuid}}
   schemas:
+    RecommendationReason:
+      type: object
+      required: [key]
+      properties: {key: {type: string}, value: {type: string}}
+    Shelf:
+      type: object
+      required: [id, titleKey, title, type, items, pagination, refreshedAt]
+      properties:
+        id: {type: string}
+        titleKey: {type: string}
+        title: {type: string}
+        type: {type: string, enum: [continue_watching, recommendation, upcoming_episodes, recent_episodes, list]}
+        reason: {$ref: '#/components/schemas/RecommendationReason'}
+        items: {type: array, items: {type: object}}
+        itemReasons: {type: object, additionalProperties: {$ref: '#/components/schemas/RecommendationReason'}}
+        progress: {type: object, additionalProperties: {type: object}}
+        pagination: {type: object, required: [page, more], properties: {page: {type: integer}, more: {type: boolean}, cursor: {type: string}}}
+        refreshedAt: {type: string, format: date-time}
+    ShelfDescriptor:
+      type: object
+      required: [id, titleKey, title, type]
+      properties:
+        id: {type: string}
+        titleKey: {type: string}
+        title: {type: string}
+        type: {type: string}
+        reason: {$ref: '#/components/schemas/RecommendationReason'}
+    HomeOrShelf:
+      type: object
+      properties:
+        profileRevision: {type: integer}
+        locale: {type: string}
+        generatedAt: {type: string, format: date-time}
+        hero: {type: object}
+        heroReason: {$ref: '#/components/schemas/RecommendationReason'}
+        featured: {type: array, items: {type: object}}
+        shelves: {type: array, items: {anyOf: [{$ref: '#/components/schemas/ShelfDescriptor'}, {$ref: '#/components/schemas/Shelf'}]}}
+        coldStart: {type: boolean}
+        shelf: {$ref: '#/components/schemas/Shelf'}
+    RecommendationsResponse:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {type: object}}
+        itemReasons: {type: object, additionalProperties: {$ref: '#/components/schemas/RecommendationReason'}}
+        nextCursor: {type: string}
+        profileRevision: {type: integer}
+        locale: {type: string}
+        generatedAt: {type: string, format: date-time}
+    DiscoveryDefinition:
+      type: object
+      required: [id, titleKey, title, query]
+      properties:
+        id: {type: string}
+        titleKey: {type: string}
+        title: {type: string}
+        descriptionKey: {type: string}
+        query: {type: object}
+        extraQueries: {type: array, items: {type: object}}
     Change:
       type: object
       required: [key,kind,item,base]
@@ -377,6 +536,11 @@ components:
             subtitles: {type: string}
             autoplay: {type: boolean}
             hidden: {type: array, items: {type: string}}
+            interfaceLanguage: {type: string, pattern: '^[a-z]{2}$'}
+            preferredGenres: {type: array, maxItems: 16, items: {type: string, maxLength: 40}}
+            preferredLanguages: {type: array, maxItems: 8, items: {type: string, pattern: '^[a-z]{2}$'}}
+            region: {type: string, pattern: '^[A-Z]{2}$'}
+            rewatch: {type: boolean}
   requestBodies:
     Login:
       required: true

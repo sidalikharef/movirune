@@ -34,6 +34,8 @@ type api struct {
 	hits        map[string]int
 	slots       chan struct{}
 	proxyHeader string
+	homeCache   *homeCache
+	recWeights  recommendationWeights
 }
 type failure struct {
 	status int
@@ -106,7 +108,11 @@ func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Ha
 	if proxyHeader != "" {
 		proxyHeader = http.CanonicalHeaderKey(proxyHeader)
 	}
-	a := &api{community: client, tmdb: &catalogue{token: os.Getenv("TMDB_READ_TOKEN"), client: provider}, pool: pool, slots: make(chan struct{}, 2), proxyHeader: proxyHeader}
+	weights := defaultRecommendationWeights
+	if parsed, ok := parseRecommendationWeights(os.Getenv("RECOMMENDATION_WEIGHTS")); ok {
+		weights = parsed
+	}
+	a := &api{community: client, tmdb: &catalogue{token: os.Getenv("TMDB_READ_TOKEN"), client: provider}, pool: pool, slots: make(chan struct{}, 2), proxyHeader: proxyHeader, homeCache: newHomeCache(), recWeights: weights}
 	mux := http.NewServeMux()
 	send := func(w http.ResponseWriter, status int, value any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -193,6 +199,13 @@ func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Ha
 	route("POST /v1/profiles/{profile}/providers", true, a.providers)
 	route("POST /v1/profiles/{profile}/discovery", true, a.discovery)
 	route("GET /v1/profiles/{profile}/person/{id}", true, a.person)
+	route("GET /v1/profiles/{profile}/home", true, a.home)
+	route("GET /v1/profiles/{profile}/recommendations", true, a.recommendations)
+	route("GET /v1/profiles/{profile}/recommendations/feedback", true, a.recommendationFeedback)
+	route("POST /v1/profiles/{profile}/recommendations/feedback", true, a.recommendationFeedback)
+	route("GET /v1/profiles/{profile}/discover/collections", true, a.discoverCollections)
+	route("GET /v1/profiles/{profile}/upcoming", true, a.upcoming)
+	route("POST /v1/profiles/{profile}/people", true, a.profilePeople)
 	route("POST /v1/profiles/{profile}/community", true, a.communityAction)
 	route("GET /v1/profiles/{profile}/{collection}", true, a.list)
 	route("POST /v1/profiles/{profile}/sync", true, a.sync)
