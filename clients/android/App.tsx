@@ -17,6 +17,7 @@ import {configure,resolveProfile,type ProviderSettings} from "./src/resolve";
 import {transportLabel,type Transport} from "./src/sources";
 import {openPeerDiagnostic,peerAvailable,playbackAvailable} from "./src/nativePeer";
 import {authorizePeer} from "./src/peerConsent";
+import {HomeScreen,DiscoverScreen,SearchScreen} from "./src/HomeScreens";
 
 const colors={bg:"#07070c",surface:"#12131a",raised:"#1a1c26",ink:"#f5f3ff",muted:"#a8a6b8",brand:"#8b5cf6",accent:"#6366f1",line:"#ffffff1a",error:"#fda4af"};
 const apiOrigin=process.env.EXPO_PUBLIC_MOVIRUNE_API_ORIGIN||"https://movirune-server.sidalikharef.cc";
@@ -37,9 +38,10 @@ function profileAccent(id:string){const palette=["#6d4ac7","#4f46b5","#9b467a","
 type NativeChildren=React.ReactElement|boolean|null|undefined|NativeChildren[];
 function Shell({children}:{children:NativeChildren}){return <SafeAreaView style={styles.safe}><StatusBar barStyle="light-content"/>{children}</SafeAreaView>;}
 type Stage="startup"|"intro"|"login"|"profiles"|"catalog";
-type Tab="Home"|"Movies"|"Series"|"Anime"|"TV"|"Search"|"Library";
+type Tab="Home"|"Discover"|"Movies"|"Series"|"Anime"|"TV"|"Search"|"Library";
 const nav:readonly {id:Tab;label:string;icon:number}[]=[
- {id:"Home",label:"Discover",icon:require("./assets/nav/discover.png")},
+ {id:"Home",label:"Home",icon:require("./assets/nav/play.png")},
+ {id:"Discover",label:"Discover",icon:require("./assets/nav/discover.png")},
  {id:"Movies",label:"Movies",icon:require("./assets/nav/movies.png")},
  {id:"Series",label:"Series",icon:require("./assets/nav/series.png")},
  {id:"Anime",label:"Anime",icon:require("./assets/nav/anime.png")},
@@ -151,7 +153,10 @@ function Main(){
  return <Shell><View style={styles.top}><Pressable accessibilityRole="button" accessibilityLabel="Open account page" onPress={()=>setAccountView("profile")}><Brand/></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Open profile and account" onPress={()=>setAccountView("profile")}><Avatar profile={profile} size={44}/></Pressable></View><Message message={error}/>
  <View style={styles.catalogArea}>
   <View style={styles.catalogArea} pointerEvents={detail||accountView?"none":"auto"} accessibilityElementsHidden={!!detail||!!accountView} importantForAccessibility={detail||accountView?"no-hide-descendants":"auto"}>
-   {tab==="Library"?<Library key={profile.id} client={client} profile={profile} resume={(e,title)=>void resumeEntry(e,title)}/>:tab==="TV"?<LiveTV/>:<Catalog key={profile.id+tab} client={client} profile={profile} search={tab==="Search"} fixedCategory={tab==="Movies"?"movies":tab==="Series"?"series":tab==="Anime"?"anime":undefined} cache={catalogueCache} cacheKey={profile.id+":"+tab} visible={!detail&&!accountView} open={m=>void openDetails(m)}/>}
+   {tab==="Home"?<HomeScreen key={profile.id+":home"} client={client} profile={profile} onOpen={m=>void openDetails(m)} onPlay={m=>{if(m.id.startsWith("tmdb:movie:"))preparePlayback(m.id,m.Name,undefined,m.IMDB);else void openDetails(m);}} onResume={(progress,media)=>preparePlayback(progress.key,media.Name+(progress.season!=null&&progress.episode!=null?" · S"+progress.season+" E"+progress.episode:""),media.id,media.IMDB)}/>
+    :tab==="Discover"?<DiscoverScreen key={profile.id+":discover"} client={client} profile={profile} onOpen={m=>void openDetails(m)}/>
+    :tab==="Search"?<SearchScreen key={profile.id+":search"} client={client} profile={profile} onOpen={m=>void openDetails(m)}/>
+    :tab==="Library"?<Library key={profile.id} client={client} profile={profile} resume={(e,title)=>void resumeEntry(e,title)}/>:tab==="TV"?<LiveTV/>:<Catalog key={profile.id+tab} client={client} profile={profile} search={false} fixedCategory={tab==="Movies"?"movies":tab==="Series"?"series":tab==="Anime"?"anime":undefined} cache={catalogueCache} cacheKey={profile.id+":"+tab} visible={!detail&&!accountView} open={m=>void openDetails(m)}/>}
   </View>
   {detail&&<View style={styles.detailOverlay} pointerEvents={accountView?"none":"auto"} accessibilityElementsHidden={!!accountView} importantForAccessibility={accountView?"no-hide-descendants":"auto"}><DetailScreen key={detail.id} media={detail} kids={profile.system_kind==="kids"} loading={detailLoading} busy={busy} episodeLoading={episodeLoading} error={detailError} episodeError={episodeError} season={season} episodes={episodes} back={closeDetail} chooseSeason={n=>void openSeason(n)} watch={ep=>void (ep?preparePlayback(detail.id+":s"+ep.Season+":e"+ep.Number,detail.Name+" · S"+ep.Season+" E"+ep.Number,detail.id,detail.IMDB):preparePlayback(detail.id,detail.Name,undefined,detail.IMDB))}/></View>}
   {accountView&&<View style={styles.detailOverlay}>{accountView==="about"?<AboutPage profileId={profile.id} back={()=>setAccountView("profile")} testPlayer={()=>setDemo(true)} testPeer={()=>setPeerTest(true)} peerAvailable={peerAvailable}/>:<AccountPage profile={profile} busy={busy} back={()=>setAccountView(null)} change={backToProfiles} signOut={()=>Alert.alert("Disconnect from Movirune?","Sign out of this device. Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void act(signOut)}])} about={()=>setAccountView("about")}/>}</View>}
