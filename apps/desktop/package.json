@@ -19,7 +19,9 @@
     "@tauri-apps/api": "^2",
     "preact": "^10.29.8",
     "react": "^18",
-    "react-dom": "^18"
+    "react-dom": "^18",
+    "@movirune/discovery": "workspace:*",
+    "@movirune/i18n": "workspace:*"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",

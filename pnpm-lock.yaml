@@ -51,6 +51,12 @@ importers:
       '@movirune/api-client':
         specifier: workspace:*
         version: link:../../packages/api-client
+      '@movirune/discovery':
+        specifier: workspace:*
+        version: link:../../packages/discovery
+      '@movirune/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       '@movirune/player':
         specifier: workspace:*
         version: link:../../packages/player
@@ -137,6 +143,8 @@ importers:
       '@movirune/types':
         specifier: workspace:*
         version: link:../types
+
+  packages/discovery: {}
 
   packages/i18n: {}
 
