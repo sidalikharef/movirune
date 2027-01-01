@@ -6,6 +6,10 @@ export type Preferences = {
   hidden: string[];
   sourceSort?: "best" | "name" | "provider";
   interfaceLanguage?: string;
+  preferredGenres?: string[];
+  preferredLanguages?: string[];
+  region?: string;
+  rewatch?: boolean;
 };
 export type Progress = {
   position: number;
@@ -265,6 +269,52 @@ export class Accounts {
       { action: "streams", type, id: item },
     );
   }
+  home(id: string, options: { language?: string; locale?: string; shelf?: string; page?: number } = {}, signal?: AbortSignal) {
+    const query = new URLSearchParams();
+    if (options.language) query.set("language", options.language);
+    if (options.locale) query.set("locale", options.locale);
+    if (options.shelf) query.set("shelf", options.shelf);
+    if (options.page && options.page > 1) query.set("page", String(options.page));
+    const suffix = query.toString();
+    return this.request<HomePayload>("profiles/" + encodeURIComponent(id) + "/home" + (suffix ? "?" + suffix : ""), undefined, "GET", true, signal);
+  }
+  homeShelf(id: string, shelf: string, options: { language?: string; locale?: string; page?: number } = {}, signal?: AbortSignal) {
+    const query = new URLSearchParams({ shelf });
+    if (options.language) query.set("language", options.language);
+    if (options.locale) query.set("locale", options.locale);
+    if (options.page && options.page > 1) query.set("page", String(options.page));
+    return this.request<ShelfPayloadResponse>("profiles/" + encodeURIComponent(id) + "/home?" + query.toString(), undefined, "GET", true, signal);
+  }
+  recommendations(id: string, options: { language?: string; locale?: string; cursor?: string } = {}, signal?: AbortSignal) {
+    const query = new URLSearchParams();
+    if (options.language) query.set("language", options.language);
+    if (options.locale) query.set("locale", options.locale);
+    if (options.cursor) query.set("cursor", options.cursor);
+    const suffix = query.toString();
+    return this.request<RecommendationsPayload>("profiles/" + encodeURIComponent(id) + "/recommendations" + (suffix ? "?" + suffix : ""), undefined, "GET", true, signal);
+  }
+  upcoming(id: string, options: { language?: string; locale?: string } = {}, signal?: AbortSignal) {
+    const query = new URLSearchParams();
+    if (options.language) query.set("language", options.language);
+    if (options.locale) query.set("locale", options.locale);
+    const suffix = query.toString();
+    return this.request<HomeShelvesPayload>("profiles/" + encodeURIComponent(id) + "/upcoming" + (suffix ? "?" + suffix : ""), undefined, "GET", true, signal);
+  }
+  discoverCollections(id: string, options: { locale?: string } = {}, signal?: AbortSignal) {
+    const query = new URLSearchParams();
+    if (options.locale) query.set("locale", options.locale);
+    const suffix = query.toString();
+    return this.request<CollectionsPayload>("profiles/" + encodeURIComponent(id) + "/discover/collections" + (suffix ? "?" + suffix : ""), undefined, "GET", true, signal);
+  }
+  recommendationFeedback(id: string, signal?: AbortSignal) {
+    return this.request<{ feedback: Record<string, string>; revision: number }>("profiles/" + encodeURIComponent(id) + "/recommendations/feedback", undefined, "GET", true, signal);
+  }
+  sendRecommendationFeedback(id: string, body: { item: string; signal: "like" | "dislike" | "not_interested" | "hide" } | { reset: true }, signal?: AbortSignal) {
+    return this.request<{ ok: boolean; revision: number }>("profiles/" + encodeURIComponent(id) + "/recommendations/feedback", body, "POST", true, signal);
+  }
+  people(id: string, body: { query?: string; page?: number; language?: string } = {}, signal?: AbortSignal) {
+    return this.request<PersonSearchResult[]>("profiles/" + encodeURIComponent(id) + "/people", body, "POST", true, signal);
+  }
   profiles() {
     return this.request<Profile[]>("profiles");
   }
@@ -313,15 +363,83 @@ export type Browse = {
   season?: number;
   query?: string;
   genre?: number;
+  genres?: number[];
   year?: number;
   language?: string;
   originalLanguage?: string;
-  sort?: "popularity.desc" | "vote_average.desc" | "primary_release_date.desc" | "first_air_date.desc" | "release_date.desc";
+  sort?: "popularity.desc" | "popularity.asc" | "vote_average.desc" | "primary_release_date.desc" | "first_air_date.desc" | "release_date.desc";
   status?: number;
   voteMin?: number;
+  voteCountMax?: number;
+  ratingMin?: number;
+  ratingMax?: number;
+  runtimeMin?: number;
+  runtimeMax?: number;
+  originCountry?: string;
+  region?: string;
   from?: string;
   to?: string;
   extraGenre?: number;
+};
+export type RecommendationReasonPayload = { key: string; value?: string };
+export type ShelfProgressPayload = {
+  key: string;
+  position: number;
+  duration: number;
+  completed: boolean;
+  series?: string;
+  season?: number;
+  episode?: number;
+  episodeName?: string;
+  episodeStill?: string;
+  episodeDate?: string;
+  runtime?: number;
+};
+export type ShelfPayload = {
+  id: string;
+  titleKey: string;
+  title: string;
+  type: "continue_watching" | "recommendation" | "upcoming_episodes" | "recent_episodes" | "list";
+  reason?: RecommendationReasonPayload;
+  items: MediaRecord[];
+  itemReasons?: Record<string, RecommendationReasonPayload>;
+  progress?: Record<string, ShelfProgressPayload>;
+  pagination: { page: number; more: boolean; cursor?: string };
+  refreshedAt: string;
+};
+export type ShelfDescriptorPayload = {
+  id: string;
+  titleKey: string;
+  title: string;
+  type: ShelfPayload["type"];
+  reason?: RecommendationReasonPayload;
+};
+export type HomePayload = {
+  profileRevision: number;
+  locale: string;
+  generatedAt: string;
+  hero?: MediaRecord;
+  heroReason?: RecommendationReasonPayload;
+  featured: MediaRecord[];
+  shelves: ShelfDescriptorPayload[];
+  coldStart: boolean;
+};
+export type ShelfPayloadResponse = { shelf: ShelfPayload; profileRevision: number; locale: string; generatedAt: string };
+export type HomeShelvesPayload = { shelves: ShelfPayload[]; profileRevision: number; locale: string; generatedAt: string };
+export type RecommendationsPayload = {
+  items: MediaRecord[];
+  itemReasons?: Record<string, RecommendationReasonPayload>;
+  nextCursor?: string;
+  profileRevision: number;
+  locale: string;
+  generatedAt: string;
+};
+export type CollectionsPayload = {
+  collections: Array<{ id: string; titleKey: string; title: string; descriptionKey?: string; query: Browse; extraQueries?: Browse[] }>;
+  moods: Array<{ id: string; titleKey: string; title: string; descriptionKey?: string; query: Browse; extraQueries?: Browse[] }>;
+  profileRevision: number;
+  locale: string;
+  generatedAt: string;
 };
 export type Chapter = {
   Name: string;
@@ -386,6 +504,11 @@ export type MediaRecord = {
   Backdrop: string;
   Logo?: string;
   IMDB?: string | null;
+  Popularity?: number;
+  Votes?: number;
+  Status?: string;
+  NextEpisode?: Chapter | null;
+  LastEpisode?: Chapter | null;
   Genres: string[] | null;
   Cast: Credit[] | null;
   Crew: string[] | null;

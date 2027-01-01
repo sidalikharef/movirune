@@ -25,12 +25,15 @@ A cinematic, open-source desktop media application for discovering titles, manag
 
 ## Mobile app preview
 
-The existing [Expo mobile client](clients/android/) is a simple cinematic
-companion for Android/iOS phones and tablets: sign in, choose a profile,
-browse/search movies, series and anime, and view Continue Watching. Advanced
-add-on settings remain on desktop. The trusted account API origin is
-configured at build time; Watch Now reads enabled profile providers and plays only compatible authorized media on a trusted origin.
-Android/iOS bundle previews are not published installers or store releases.
+The existing [Expo mobile client](clients/android/) is a cinematic companion for
+Android/iOS phones and tablets: sign in, choose a profile, explore a personalized
+Home, browse/Discover movies, series and anime, grouped Search and view Continue
+Watching. The Android TV client has a separate ten-foot Home, Discover, grouped
+Search and remote-first focus behavior. Advanced add-on settings remain on desktop.
+The trusted account API origin is configured at build time; Watch Now reads enabled
+profile providers and plays only compatible authorized media on a trusted origin.
+Android/iOS bundle previews are not published installers or store releases, and
+physical phone/TV acceptance for the new Home/Discover/Search views is still required.
 
 ### Real iPhone development preview
 
@@ -78,7 +81,8 @@ Movirune does not claim to be faster than every alternative; comparative claims 
 
 Implemented/available in current `develop` (feature freeze for v0.1.0 stabilization):
 
-- **Discovery & search:** trending/popular/recent/upcoming movies, series, anime; localized/original-title search; people pages; genre/language filters.
+- **Personal Home & Smart Discover V2:** dedicated personalized Home with explainable shelves and recommendation feedback; separate Smart Discover with deterministic mood cards, editorial collections, multi-select smart filters, people discovery and infinite results. See [Intelligent Home & Smart Discover V2](docs/development/intelligent-home-discover-v2.md).
+- **Discovery & search:** trending/popular/recent/upcoming movies, series, anime; localized/original-title search with automatic Movies / TV / Anime Series / Anime Movies / Anime Specials / People grouping and exact-match-first ordering; people pages; genre/language/runtime/rating/status/region filters.
 - **Title details:** cinematic artwork, cast/crew, seasons/episodes, trailers where available.
 - **Watch Now:** dedicated source-selection page with provider/quality/audio/subtitle filters, episode picker, resumable episode selection, and provider-reported vs player-confirmed metadata labels.
 - **Native playback:** local files and supported authorized HTTPS progressive/HLS/DASH sources; Linux integrated libmpv (same-window GTK GLArea) with native controls, track/subtitle controls, resume/progress sync; Linux opt-in P2P with explicit consent.
@@ -101,6 +105,13 @@ Real Movirune desktop alpha captures from the Fedora GNOME application, supplied
 ### Discover
 
 [![Movirune Discover with new releases and trending titles](docs/screenshots/current/discover.webp)](docs/screenshots/current/discover.webp)
+
+### Intelligent Home, Smart Discover and grouped Search (V2)
+
+Browser production-output captures with controlled metadata fixtures:
+
+- [Home V2](docs/screenshots/intelligent-v2/after-home.png) · [Smart Discover V2](docs/screenshots/intelligent-v2/after-discover.png)
+- Search before/after: [Steins;Gate](docs/screenshots/intelligent-v2/after-search-steins-gate.png), [One Piece](docs/screenshots/intelligent-v2/after-search-one-piece.png), [Naruto](docs/screenshots/intelligent-v2/after-search-naruto.png), [Batman](docs/screenshots/intelligent-v2/after-search-batman.png), [The Office](docs/screenshots/intelligent-v2/after-search-the-office.png) — baseline images are linked in the [milestone report](docs/development/intelligent-home-discover-v2.md#screenshots).
 
 ### Browse series and anime
 
@@ -157,7 +168,7 @@ Minimum means the app may launch; 4K playback depends on codec, bitrate, GPU dec
 | Debian / Ubuntu | x86_64 | DEB | CI workflow configured | Not verified in this environment | Not verified | Linux path implemented; distro runtime not verified | Not verified | `dpkg -i`/`apt` expected | Unsigned/checksum only |
 | Compatible Linux distros | x86_64 | AppImage | CI workflow configured | Not verified in this environment | Not verified | Depends on host libs/runtime | Not verified | Replace file | Unsigned/checksum only |
 
-Not claimed as implemented/validated: macOS, Android TV, Google TV, Samsung Tizen, LG webOS, iOS/iPadOS, Apple TV, Roku. VIDAA remains experimental (separate web client investigation).
+Existing Android phone and Android TV preview clients now include the Home/Discover/Search V2 layouts; their Expo Android bundle exports, TypeScript checks and unit tests pass, but no physical-device or signed APK acceptance is claimed here. VIDAA remains experimental (separate web client preserved unchanged). Not claimed as implemented/validated: macOS, Google TV, Samsung Tizen, LG webOS, iOS/iPadOS, Apple TV, Roku.
 
 ## Architecture
 

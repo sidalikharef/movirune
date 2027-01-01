@@ -34,13 +34,17 @@ type collectionPayload struct {
 	Items []string `json:"items"`
 }
 type preferences struct {
-	Language          string   `json:"language"`
-	Audio             string   `json:"audio"`
-	Subtitles         string   `json:"subtitles"`
-	Autoplay          bool     `json:"autoplay"`
-	Hidden            []string `json:"hidden"`
-	SourceSort        string   `json:"sourceSort,omitempty"`
-	InterfaceLanguage string   `json:"interfaceLanguage,omitempty"`
+	Language           string   `json:"language"`
+	Audio              string   `json:"audio"`
+	Subtitles          string   `json:"subtitles"`
+	Autoplay           bool     `json:"autoplay"`
+	Hidden             []string `json:"hidden"`
+	SourceSort         string   `json:"sourceSort,omitempty"`
+	InterfaceLanguage  string   `json:"interfaceLanguage,omitempty"`
+	PreferredGenres    []string `json:"preferredGenres,omitempty"`
+	PreferredLanguages []string `json:"preferredLanguages,omitempty"`
+	Region             string   `json:"region,omitempty"`
+	Rewatch            bool     `json:"rewatch,omitempty"`
 }
 type progress struct {
 	Position  int64  `json:"position"`
@@ -82,13 +86,29 @@ func (m mutation) value() (any, error) {
 		}
 		if !m.Delete {
 			p := m.Preferences
-			if p == nil || !keyPattern.MatchString(p.Language) || !keyPattern.MatchString(p.Audio) || !keyPattern.MatchString(p.Subtitles) || len(p.Hidden) > 32 || p.SourceSort != "" && p.SourceSort != "best" && p.SourceSort != "name" && p.SourceSort != "provider" || p.InterfaceLanguage != "" && !lang.MatchString(p.InterfaceLanguage) {
+			if p == nil || !keyPattern.MatchString(p.Language) || !keyPattern.MatchString(p.Audio) || !keyPattern.MatchString(p.Subtitles) || len(p.Hidden) > 32 || p.SourceSort != "" && p.SourceSort != "best" && p.SourceSort != "name" && p.SourceSort != "provider" || p.InterfaceLanguage != "" && !lang.MatchString(p.InterfaceLanguage) || p.Region != "" && !countryPattern.MatchString(p.Region) || len(p.PreferredGenres) > 16 || len(p.PreferredLanguages) > 8 {
 				return nil, bad
 			}
 			for _, row := range p.Hidden {
 				if len(row) > 80 {
 					return nil, bad
 				}
+			}
+			for _, genre := range p.PreferredGenres {
+				if len(genre) == 0 || len(genre) > 40 || !regexp.MustCompile(`^[A-Za-z0-9 &-]+$`).MatchString(genre) {
+					return nil, bad
+				}
+			}
+			for _, language := range p.PreferredLanguages {
+				if !lang.MatchString(language) {
+					return nil, bad
+				}
+			}
+			if p.PreferredGenres == nil {
+				p.PreferredGenres = []string{}
+			}
+			if p.PreferredLanguages == nil {
+				p.PreferredLanguages = []string{}
 			}
 			return p, nil
 		}

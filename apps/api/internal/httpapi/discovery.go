@@ -38,19 +38,43 @@ type lookup struct {
 	OriginalLanguage            string `json:"originalLanguage,omitempty"`
 	Page, Genre, Year, ID       int
 	Season                      *int
-	Sort                        string `json:"sort,omitempty"`
-	Status                      *int   `json:"status,omitempty"`
-	VoteMin                     *int   `json:"voteMin,omitempty"`
-	From                        string `json:"from,omitempty"`
-	To                          string `json:"to,omitempty"`
-	ExtraGenre                  int    `json:"extraGenre,omitempty"`
+	Sort                        string   `json:"sort,omitempty"`
+	Status                      *int     `json:"status,omitempty"`
+	VoteMin                     *int     `json:"voteMin,omitempty"`
+	VoteCountMax                *int     `json:"voteCountMax,omitempty"`
+	RatingMin                   *float64 `json:"ratingMin,omitempty"`
+	RatingMax                   *float64 `json:"ratingMax,omitempty"`
+	RuntimeMin                  *int     `json:"runtimeMin,omitempty"`
+	RuntimeMax                  *int     `json:"runtimeMax,omitempty"`
+	From                        string   `json:"from,omitempty"`
+	To                          string   `json:"to,omitempty"`
+	ExtraGenre                  int      `json:"extraGenre,omitempty"`
+	Genres                      []int    `json:"genres,omitempty"`
+	OriginCountry               string   `json:"originCountry,omitempty"`
+	Region                      string   `json:"region,omitempty"`
 }
 
 var lang = regexp.MustCompile("^[a-z]{2}$")
 var imagePath = regexp.MustCompile(`^/[A-Za-z0-9_-]{1,100}\.(jpg|png)$`)
+var countryPattern = regexp.MustCompile(`^[A-Z]{2}$`)
+var countryListPattern = regexp.MustCompile(`^[A-Z]{2}(\|[A-Z]{2}){0,7}$`)
 
 func (q lookup) path() (string, error) {
-	if (q.Kind != "movie" && q.Kind != "tv") || q.Page < 1 || q.Page > 500 || q.Genre < 0 || q.Genre > 99999 || q.Year != 0 && (q.Year < 1870 || q.Year > 2200) || q.Language != "" && !lang.MatchString(q.Language) || q.OriginalLanguage != "" && !lang.MatchString(q.OriginalLanguage) || len(q.Query) > 120 || q.ID < 0 || q.ID > 2147483647 {
+	if (q.Kind != "movie" && q.Kind != "tv") || q.Page < 1 || q.Page > 500 || q.Genre < 0 || q.Genre > 99999 || q.Year != 0 && (q.Year < 1870 || q.Year > 2200) || q.Language != "" && !lang.MatchString(q.Language) || q.OriginalLanguage != "" && !lang.MatchString(q.OriginalLanguage) || len(q.Query) > 120 || q.ID < 0 || q.ID > 2147483647 || q.ExtraGenre < 0 || q.ExtraGenre > 99999 || len(q.Genres) > 6 || q.OriginCountry != "" && !countryListPattern.MatchString(q.OriginCountry) || q.Region != "" && !countryPattern.MatchString(q.Region) {
+		return "", bad
+	}
+	for _, genre := range q.Genres {
+		if genre <= 0 || genre > 99999 {
+			return "", bad
+		}
+	}
+	if q.RuntimeMin != nil && (*q.RuntimeMin < 0 || *q.RuntimeMin > 2000) || q.RuntimeMax != nil && (*q.RuntimeMax < 0 || *q.RuntimeMax > 2000) || q.RuntimeMin != nil && q.RuntimeMax != nil && *q.RuntimeMin > *q.RuntimeMax {
+		return "", bad
+	}
+	if q.RatingMin != nil && (*q.RatingMin < 0 || *q.RatingMin > 10) || q.RatingMax != nil && (*q.RatingMax < 0 || *q.RatingMax > 10) || q.RatingMin != nil && q.RatingMax != nil && *q.RatingMin > *q.RatingMax {
+		return "", bad
+	}
+	if q.VoteCountMax != nil && (*q.VoteCountMax < 0 || *q.VoteCountMax > 1000000) {
 		return "", bad
 	}
 	values := url.Values{"page": {strconv.Itoa(q.Page)}}
@@ -73,23 +97,37 @@ func (q lookup) path() (string, error) {
 		if q.Feed == "recent" {
 			path = "movie/now_playing"
 		}
+		if q.Region != "" {
+			values.Set("region", q.Region)
+		}
 	case "filter":
 		path = "discover/" + q.Kind
-		if q.Genre != 0 {
-			genres := strconv.Itoa(q.Genre)
-			if q.ExtraGenre != 0 {
-				genres += "," + strconv.Itoa(q.ExtraGenre)
+		genres := make([]int, 0, len(q.Genres)+2)
+		seen := map[int]bool{}
+		addGenre := func(id int) {
+			if id == 0 || seen[id] {
+				return
 			}
-			values.Set("with_genres", genres)
+			seen[id] = true
+			genres = append(genres, id)
 		}
-		if q.ExtraGenre != 0 && q.Genre == 0 {
-			values.Set("with_genres", strconv.Itoa(q.ExtraGenre))
+		addGenre(q.Genre)
+		addGenre(q.ExtraGenre)
+		for _, id := range q.Genres {
+			addGenre(id)
 		}
-		if q.ExtraGenre < 0 || q.ExtraGenre > 99999 {
-			return "", bad
+		if len(genres) > 0 {
+			parts := make([]string, len(genres))
+			for i, id := range genres {
+				parts[i] = strconv.Itoa(id)
+			}
+			values.Set("with_genres", strings.Join(parts, ","))
 		}
 		if q.OriginalLanguage != "" {
 			values.Set("with_original_language", q.OriginalLanguage)
+		}
+		if q.OriginCountry != "" {
+			values.Set("with_origin_country", q.OriginCountry)
 		}
 		if q.Year != 0 {
 			key := "primary_release_year"
@@ -99,7 +137,7 @@ func (q lookup) path() (string, error) {
 			values.Set(key, strconv.Itoa(q.Year))
 		}
 		if q.Sort != "" {
-			allowed := map[string]bool{"popularity.desc": true, "vote_average.desc": true, "primary_release_date.desc": true, "first_air_date.desc": true, "release_date.desc": true}
+			allowed := map[string]bool{"popularity.desc": true, "popularity.asc": true, "vote_average.desc": true, "primary_release_date.desc": true, "first_air_date.desc": true, "release_date.desc": true}
 			if !allowed[q.Sort] {
 				return "", bad
 			}
@@ -116,6 +154,21 @@ func (q lookup) path() (string, error) {
 				return "", bad
 			}
 			values.Set("vote_count.gte", strconv.Itoa(*q.VoteMin))
+		}
+		if q.VoteCountMax != nil {
+			values.Set("vote_count.lte", strconv.Itoa(*q.VoteCountMax))
+		}
+		if q.RatingMin != nil {
+			values.Set("vote_average.gte", strconv.FormatFloat(*q.RatingMin, 'f', 2, 64))
+		}
+		if q.RatingMax != nil {
+			values.Set("vote_average.lte", strconv.FormatFloat(*q.RatingMax, 'f', 2, 64))
+		}
+		if q.RuntimeMin != nil {
+			values.Set("with_runtime.gte", strconv.Itoa(*q.RuntimeMin))
+		}
+		if q.RuntimeMax != nil {
+			values.Set("with_runtime.lte", strconv.Itoa(*q.RuntimeMax))
 		}
 		for _, date := range []string{q.From, q.To} {
 			if date != "" && !regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`).MatchString(date) {
@@ -225,6 +278,10 @@ type rawTitle struct {
 	Backdrop              string  `json:"backdrop_path"`
 	Rating                float64 `json:"vote_average"`
 	Votes                 int     `json:"vote_count"`
+	Popularity            float64 `json:"popularity"`
+	Status                string  `json:"status"`
+	NextEpisode           *part   `json:"next_episode_to_air"`
+	LastEpisode           *part   `json:"last_episode_to_air"`
 	Times                 []int   `json:"episode_run_time"`
 	IMDB                  string  `json:"imdb_id"`
 	ExternalIDs           struct {
@@ -269,6 +326,11 @@ type media struct {
 	IMDB                                             string `json:"IMDB,omitempty"`
 	Runtime                                          int
 	Rating                                           *float64
+	Votes                                            int     `json:"Votes,omitempty"`
+	Popularity                                       float64 `json:"Popularity,omitempty"`
+	Status                                           string  `json:"Status,omitempty"`
+	NextEpisode                                      *part   `json:"NextEpisode,omitempty"`
+	LastEpisode                                      *part   `json:"LastEpisode,omitempty"`
 	Genres                                           []string
 	Cast                                             []credit  `json:"Cast,omitempty"`
 	Crew                                             []string  `json:"Crew,omitempty"`
@@ -504,6 +566,37 @@ func (c *catalogue) fetchKidsPage(ctx context.Context, q lookup) (resultPage, er
 	return result, nil
 }
 
+// TMDB list endpoints return genre_ids; map them to stable public genre names
+// so list shelves can be ranked and explained without fetching every detail.
+var tmdbGenreNames = map[int]string{
+	12: "Adventure", 14: "Fantasy", 16: "Animation", 18: "Drama", 27: "Horror",
+	28: "Action", 35: "Comedy", 36: "History", 37: "Western", 53: "Thriller",
+	80: "Crime", 99: "Documentary", 878: "Science Fiction", 9648: "Mystery",
+	10402: "Music", 10749: "Romance", 10751: "Family", 10752: "War",
+	10759: "Action & Adventure", 10762: "Kids", 10763: "News", 10764: "Reality",
+	10765: "Sci-Fi & Fantasy", 10766: "Soap", 10767: "Talk", 10768: "War & Politics",
+	10770: "TV Movie",
+}
+
+func normalizePart(p part) (part, bool) {
+	if p.Season < 0 || p.Season > 999 || p.Number < 0 || p.Number > 9999 || p.ID < 0 || p.ID > 2147483647 {
+		return part{}, false
+	}
+	p.Name = clean(p.Name, 256)
+	p.Overview = clean(p.Overview, 2048)
+	p.Date = clean(p.Date, 10)
+	if !imagePath.MatchString(p.Still) {
+		p.Still = ""
+	}
+	if !imagePath.MatchString(p.Poster) {
+		p.Poster = ""
+	}
+	if p.Rating < 0 || p.Rating > 10 {
+		p.Rating = 0
+	}
+	return p, true
+}
+
 func normalize(t rawTitle, kind string, detail bool, preferred string) (media, bool) {
 	name, date := t.Title, t.Release
 	if kind == "tv" {
@@ -516,7 +609,7 @@ func normalize(t rawTitle, kind string, detail bool, preferred string) (media, b
 	if kind != "tv" {
 		original = t.OriginalTitle
 	}
-	m := media{ID: "tmdb:" + kind + ":" + strconv.Itoa(t.ID), Name: name, Date: clean(date, 10), Language: clean(t.Language, 8), Overview: clean(t.Overview, 5000), Runtime: t.Runtime}
+	m := media{ID: "tmdb:" + kind + ":" + strconv.Itoa(t.ID), Name: name, Date: clean(date, 10), Language: clean(t.Language, 8), Overview: clean(t.Overview, 5000), Runtime: t.Runtime, Popularity: t.Popularity, Votes: t.Votes, Status: clean(t.Status, 40)}
 	if original = clean(original, 256); original != "" && original != m.Name {
 		m.OriginalTitle = original
 	}
@@ -525,6 +618,34 @@ func normalize(t rawTitle, kind string, detail bool, preferred string) (media, b
 	}
 	if t.Votes > 0 && t.Rating >= 0 && t.Rating <= 10 {
 		m.Rating = &t.Rating
+	}
+	if len(t.Genres) > 0 {
+		for _, g := range t.Genres {
+			if len(m.Genres) < 12 {
+				if name := clean(g.Name, 80); name != "" {
+					m.Genres = append(m.Genres, name)
+				}
+			}
+		}
+	} else {
+		for _, id := range t.GenreIDs {
+			if len(m.Genres) >= 12 {
+				break
+			}
+			if name, ok := tmdbGenreNames[id]; ok && !slices.Contains(m.Genres, name) {
+				m.Genres = append(m.Genres, name)
+			}
+		}
+	}
+	if t.NextEpisode != nil {
+		if ep, ok := normalizePart(*t.NextEpisode); ok && ep.Season > 0 && ep.Number > 0 {
+			m.NextEpisode = &ep
+		}
+	}
+	if t.LastEpisode != nil {
+		if ep, ok := normalizePart(*t.LastEpisode); ok && ep.Season > 0 && ep.Number > 0 {
+			m.LastEpisode = &ep
+		}
 	}
 	if m.Runtime == 0 && len(t.Times) > 0 {
 		m.Runtime = t.Times[0]
@@ -544,11 +665,6 @@ func normalize(t rawTitle, kind string, detail bool, preferred string) (media, b
 	}
 	if !detail {
 		return m, true
-	}
-	for _, g := range t.Genres {
-		if len(m.Genres) < 12 {
-			m.Genres = append(m.Genres, clean(g.Name, 80))
-		}
 	}
 	for _, p := range t.Credits.Cast {
 		if len(m.Cast) < 12 {
@@ -910,12 +1026,8 @@ type personSearchResult struct {
 	KnownFor   []string `json:"knownFor,omitempty"`
 }
 
-func (c *catalogue) searchPeople(ctx context.Context, query string, page int, language string) ([]personSearchResult, error) {
-	values := url.Values{"query": {query}, "page": {strconv.Itoa(page)}, "include_adult": {"false"}}
-	if language != "" {
-		values.Set("language", language)
-	}
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.themoviedb.org/3/search/person?"+values.Encode(), nil)
+func (c *catalogue) people(ctx context.Context, path string) ([]personSearchResult, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.themoviedb.org/3/"+path, nil)
 	if err != nil {
 		return nil, unavailable
 	}
@@ -973,6 +1085,22 @@ func (c *catalogue) searchPeople(ctx context.Context, query string, page int, la
 		}
 	}
 	return out, nil
+}
+
+func (c *catalogue) searchPeople(ctx context.Context, query string, page int, language string) ([]personSearchResult, error) {
+	values := url.Values{"query": {query}, "page": {strconv.Itoa(page)}, "include_adult": {"false"}}
+	if language != "" {
+		values.Set("language", language)
+	}
+	return c.people(ctx, "search/person?"+values.Encode())
+}
+
+func (c *catalogue) popularPeople(ctx context.Context, language string, page int) ([]personSearchResult, error) {
+	values := url.Values{"page": {strconv.Itoa(page)}}
+	if language != "" {
+		values.Set("language", language)
+	}
+	return c.people(ctx, "person/popular?"+values.Encode())
 }
 func (a *api) publicPersonSearch(r *http.Request, _ db.AuthenticateRow) (any, error) {
 	var b struct {
