@@ -150,7 +150,7 @@ func TestHomeAPIIntegration(t *testing.T) {
 		return value
 	}
 	register := func() string {
-		body := fmt.Sprintf(`{"email":"%s@example.org","password":"secret-long-local-password","device":"test"}`, token())
+		body := fmt.Sprintf(`{"email":"%s@example.org","password":"secret-long-local-password","device":"test","name":"Test Viewer","acceptTerms":true}`, token())
 		return call("POST", "/v1/register", "", body, 200)["access"].(string)
 	}
 	access := register()

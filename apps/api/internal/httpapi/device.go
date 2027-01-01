@@ -194,14 +194,16 @@ func (a *api) cancelDevice(r *http.Request, _ db.AuthenticateRow) (any, error) {
 // scripts, remote assets or redirects. It asks for fresh account credentials.
 var devicePage = template.Must(template.New("device").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect your TV · Movirune</title>
-<style>*,*:before,*:after{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#10111b;color:#f4efff;font:16px/1.5 system-ui,sans-serif;padding:24px}main{max-width:460px;width:100%;background:#1b1d2b;padding:clamp(20px,6vw,38px);border:1px solid #41445c;border-radius:24px}h1{font-size:30px;line-height:1.1;margin:12px 0}p{color:#c5c4d7}.brand{color:#c5adff;font-weight:800;letter-spacing:.14em}label{display:block;margin:16px 0 6px}input:not([type=checkbox]){width:100%;padding:13px;background:#12131d;color:#fff;border:1px solid #575a74;border-radius:10px;font:inherit}input[name=code]{text-transform:uppercase;letter-spacing:.15em;text-align:center;font-size:22px;font-weight:700}button{display:block;width:100%;margin-top:12px;padding:13px;border:1px solid #9a80e8;border-radius:12px;background:#c5adff;color:#19132a;font-size:16px;font-weight:700;cursor:pointer}button.secondary{background:transparent;color:#e0d4ff}input:focus-visible,button:focus-visible{outline:3px solid #fff;outline-offset:3px}.notice{padding:13px;background:#29253e;border-radius:12px}.error{color:#ffd0d0}small{display:block;margin-top:16px;color:#bab9cf}</style></head>
+<style>*,*:before,*:after{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#10111b;color:#f4efff;font:16px/1.5 system-ui,sans-serif;padding:24px}main{max-width:460px;width:100%;background:#1b1d2b;padding:clamp(20px,6vw,38px);border:1px solid #41445c;border-radius:24px}h1{font-size:30px;line-height:1.1;margin:12px 0}p{color:#c5c4d7}.brand{color:#c5adff;font-weight:800;letter-spacing:.14em}label{display:block;margin:16px 0 6px}input:not([type=checkbox]){width:100%;padding:13px;background:#12131d;color:#fff;border:1px solid #575a74;border-radius:10px;font:inherit}input[name=code]{text-transform:uppercase;letter-spacing:.15em;text-align:center;font-size:22px;font-weight:700}button{display:block;width:100%;margin-top:12px;padding:13px;border:1px solid #9a80e8;border-radius:12px;background:#c5adff;color:#19132a;font-size:16px;font-weight:700;cursor:pointer}button.secondary{background:transparent;color:#e0d4ff}input:focus-visible,button:focus-visible{outline:3px solid #fff;outline-offset:3px}.notice{padding:13px;background:#29253e;border-radius:12px}.error{color:#ffd0d0}small{display:block;margin-top:16px;color:#bab9cf}.terms{display:flex;gap:8px;align-items:flex-start;margin:14px 0}.terms input{width:auto;margin-top:4px}.terms a{color:#c5adff}</style></head>
 <body><main><span class="brand">MOVIRUNE</span>{{if .Done}}<h1>TV connected</h1><p>Return to your TV. It will open the normal profile selection shortly. You can close this page.</p>{{else}}<h1>Connect your TV</h1><p class="notice">Only approve a code shown on a TV that you personally intend to sign in to. Never enter a code sent by someone else.</p>
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 <form method="post" action="/device">
 <label for="code">Code shown on TV</label><input name="code" id="code" value="{{.Code}}" required maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX">
 <label for="email">Your account email</label><input name="email" id="email" type="email" required maxlength="254" autocomplete="username">
+<label for="name">Display name (for new accounts)</label><input name="name" id="name" maxlength="80" autocomplete="name">
 <label for="password">Account password (at least 12 characters)</label><input name="password" id="password" type="password" required minlength="12" maxlength="256" autocomplete="current-password">
-<label><input name="confirm" type="checkbox" value="yes" required> I checked the code on my TV and authorize this TV to sign in to my account.</label>
+<label class="terms"><input name="terms" type="checkbox" value="yes"> <span>I accept the <a href="https://movirune.sidalikharef.cc/terms" target="_blank" rel="noopener noreferrer">Terms of Service</a> and <a href="https://movirune.sidalikharef.cc/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a> when creating a new account.</span></label>
+<label class="terms"><input name="confirm" type="checkbox" value="yes" required> <span>I checked the code on my TV and authorize this TV to sign in to my account.</span></label>
 <button name="action" value="login" type="submit">Sign in and connect TV</button>
 <button class="secondary" name="action" value="register" type="submit">Create account and connect TV</button>
 </form><small>Pairing expires in 10 minutes. Creating an account uses the same account policy as the Movirune app. Existing profile PINs and Kids restrictions remain in effect.</small>{{end}}</main></body></html>`))
@@ -258,8 +260,15 @@ func (a *api) phoneDevice(w http.ResponseWriter, r *http.Request) {
 	password := r.PostForm.Get("password")
 	email, valid := accountCredentials(r.PostForm.Get("email"), password)
 	action := r.PostForm.Get("action")
-	if code == "" || !valid || (action != "login" && action != "register") || r.PostForm.Get("confirm") != "yes" {
-		renderDevicePage(w, 400, devicePageData{Code: code, Error: "Check your code, account details and confirmation."})
+	displayName := strings.TrimSpace(r.PostForm.Get("name"))
+	register := action == "register"
+	termsAccepted := r.PostForm.Get("terms") == "yes"
+	if code == "" || !valid || (action != "login" && action != "register") || r.PostForm.Get("confirm") != "yes" || (register && (!validDisplayName(displayName) || !termsAccepted)) {
+		message := "Check your code, account details and confirmation."
+		if register && (!validDisplayName(displayName) || !termsAccepted) {
+			message = "Enter a display name and accept the Terms and Privacy Policy to create an account."
+		}
+		renderDevicePage(w, 400, devicePageData{Code: code, Error: message})
 		return
 	}
 	if !a.allow("device-approval-global", 120) || !a.admit(r) {
@@ -267,7 +276,7 @@ func (a *api) phoneDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { <-a.slots }()
-	if err := a.approveDevice(r.Context(), code, email, password, action == "register"); err != nil {
+	if err := a.approveDevice(r.Context(), code, email, password, displayName, register); err != nil {
 		// No account enumeration, reflected credential, DB error or code validity detail.
 		renderDevicePage(w, 400, devicePageData{Code: code, Error: "Unable to connect. Check your account details, or request a new code on your TV."})
 		return
@@ -275,7 +284,7 @@ func (a *api) phoneDevice(w http.ResponseWriter, r *http.Request) {
 	renderDevicePage(w, 200, devicePageData{Done: true})
 }
 
-func (a *api) approveDevice(ctx context.Context, code, email, password string, register bool) error {
+func (a *api) approveDevice(ctx context.Context, code, email, password, displayName string, register bool) error {
 	// Persist the attempt BEFORE password verification so failed attempts count.
 	tag, err := a.pool.Exec(ctx, `UPDATE device_pairings SET attempts=attempts+1 WHERE user_digest=$1 AND expires_at>clock_timestamp() AND account_id IS NULL AND attempts<8`, hash(code))
 	if err != nil {
@@ -295,7 +304,7 @@ func (a *api) approveDevice(ctx context.Context, code, email, password string, r
 			return denied
 		}
 		// Full account password, never a profile PIN or bearer credential.
-		if err := ensureAccount(ctx, tx, &u, email, register); err != nil {
+		if err := ensureAccount(ctx, tx, &u, email, register, displayName); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, "UPDATE device_pairings SET account_id=$1,password_digest=$2 WHERE user_digest=$3 AND expires_at>clock_timestamp() AND account_id IS NULL", u.ID, hash(u.PasswordHash), hash(code))

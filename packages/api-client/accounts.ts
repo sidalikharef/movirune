@@ -142,20 +142,25 @@ export class Accounts {
     }
     return response.json();
   }
-  async signIn(action: "login" | "register", email: string, password: string) {
-    if (this.native) {
-      await this.native(
-        action,
-        { email, password, device: "Linux desktop" },
-        "POST",
-      );
-      return;
-    }
-    this.tokens = await this.request<Tokens>(action, {
+  async signIn(
+    action: "login" | "register",
+    email: string,
+    password: string,
+    options: { name?: string; acceptTerms?: boolean; device?: string } = {},
+  ) {
+    const body = {
       email,
       password,
-      device: "Browser",
-    });
+      device: options.device ?? (this.native ? "Linux desktop" : "Browser"),
+      ...(action === "register"
+        ? { name: (options.name ?? "").trim(), acceptTerms: Boolean(options.acceptTerms) }
+        : {}),
+    };
+    if (this.native) {
+      await this.native(action, body, "POST");
+      return;
+    }
+    this.tokens = await this.request<Tokens>(action, body);
   }
   async logout() {
     try {
@@ -220,6 +225,10 @@ export class Accounts {
   }
   async password(current: string, password: string) {
     await this.request("password", { current, password }, "PUT");
+    this.tokens = undefined;
+  }
+  async deleteAccount(password: string, confirm = "DELETE") {
+    await this.request("account", { password, confirm }, "DELETE");
     this.tokens = undefined;
   }
   edit(profile: Profile, name: string, pin?: string, avatar = profile.avatar, maxAge = profile.max_age) {

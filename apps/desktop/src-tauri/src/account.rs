@@ -142,6 +142,7 @@ fn valid_route(method: &str, path: &str) -> bool {
         ("GET", ["me" | "sessions" | "profiles"])
         | ("POST", ["login" | "register" | "restore" | "logout" | "profiles"])
         | ("PUT", ["password"]) => query.is_none(),
+        ("DELETE", ["account"]) => query.is_none(),
         ("DELETE", ["sessions" | "profiles", id])
         | ("PUT", ["profiles", id])
         | (
@@ -513,6 +514,9 @@ fn boundaries() {
         &format!("profiles/{profile}/upcoming?language=en")
     ));
     assert!(valid_route("POST", &format!("profiles/{profile}/people")));
+    assert!(valid_route("DELETE", "account"));
+    assert!(!valid_route("DELETE", "account?x"));
+    assert!(!valid_route("GET", "account"));
     assert!(valid_route(
         "GET",
         &format!("profiles/{profile}/franchise/10?language=en")
@@ -552,7 +556,7 @@ fn real_rotation() {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let data = json!({"email":format!("alpha{nonce}@example.org"),"password":format!("Test!{nonce}"),"device":"Native test"});
+        let data = json!({"email":format!("alpha{nonce}@example.org"),"password":format!("Test!{nonce}"),"device":"Native test","name":"Native test","acceptTerms":true});
         let mut wrong = data.clone();
         wrong["password"] = json!("An-invalid-password");
         let auth = session
@@ -715,7 +719,7 @@ fn remembered_session() {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let data = json!({"email":format!("key{nonce}@example.org"),"password":format!("Test!{nonce}"),"device":"Keyring test"});
+        let data = json!({"email":format!("key{nonce}@example.org"),"password":format!("Test!{nonce}"),"device":"Keyring test","name":"Keyring test","acceptTerms":true});
         let mut first = Session::default();
         first
             .dispatch(&host, "POST", "register", data, 0, true)

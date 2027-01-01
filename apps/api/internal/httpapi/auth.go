@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/mail"
 	"strings"
+	"unicode"
 )
 
 // Bound simultaneous memory-hard operations independently from connection count.
@@ -65,9 +66,14 @@ func (a *api) prepareAccount(ctx context.Context, email, password string, regist
 	return u, nil
 }
 
+func validDisplayName(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	return len(trimmed) >= 1 && len(trimmed) <= 80 && strings.IndexFunc(trimmed, unicode.IsControl) < 0
+}
+
 // Account creation/locking and mandatory Kids setup are shared by both entry
 // points. Changes to registration/account policy belong here, not in a TV flow.
-func ensureAccount(ctx context.Context, tx pgx.Tx, u *db.PasswordRow, email string, register bool) error {
+func ensureAccount(ctx context.Context, tx pgx.Tx, u *db.PasswordRow, email string, register bool, displayName string) error {
 	if register {
 		err := tx.QueryRow(ctx, "INSERT INTO accounts(email,password_hash) VALUES($1,$2) RETURNING id::text", email, u.PasswordHash).Scan(&u.ID)
 		var pg *pgconn.PgError
@@ -82,7 +88,17 @@ func ensureAccount(ctx context.Context, tx pgx.Tx, u *db.PasswordRow, email stri
 			return denied
 		}
 	}
-	return ensureKidsProfile(ctx, tx, u.ID)
+	if err := ensureKidsProfile(ctx, tx, u.ID); err != nil {
+		return err
+	}
+	if !register {
+		return nil
+	}
+	var profileID string
+	if err := tx.QueryRow(ctx, `INSERT INTO profiles(account_id,name,avatar,max_age) VALUES($1,$2,'orbit',21) RETURNING id::text`, u.ID, strings.TrimSpace(displayName)).Scan(&profileID); err != nil {
+		return err
+	}
+	return ensureBuiltinProviders(ctx, tx, profileID)
 }
 
 func mintAccountSession(ctx context.Context, tx pgx.Tx, account, device string, p pair) error {
@@ -95,12 +111,16 @@ func mintAccountSession(ctx context.Context, tx pgx.Tx, account, device string, 
 }
 
 func (a *api) credentials(r *http.Request, _ db.AuthenticateRow) (any, error) {
-	var b struct{ Email, Password, Device string }
+	var b struct {
+		Email, Password, Device, Name string
+		AcceptTerms                   bool `json:"acceptTerms"`
+	}
 	if decode(r, &b) != nil {
 		return nil, bad
 	}
 	email, valid := accountCredentials(b.Email, b.Password)
-	if !valid || len(b.Device) > 80 {
+	register := r.URL.Path == "/v1/register"
+	if !valid || len(b.Device) > 80 || (register && (!b.AcceptTerms || !validDisplayName(b.Name))) {
 		return nil, bad
 	}
 	if !a.admit(r) {
@@ -108,14 +128,13 @@ func (a *api) credentials(r *http.Request, _ db.AuthenticateRow) (any, error) {
 	}
 	defer func() { <-a.slots }()
 	ctx := r.Context()
-	register := r.URL.Path == "/v1/register"
 	u, err := a.prepareAccount(ctx, email, b.Password, register)
 	if err != nil {
 		return nil, err
 	}
 	p := pair{token(), token()}
 	err = pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
-		if err := ensureAccount(ctx, tx, &u, email, register); err != nil {
+		if err := ensureAccount(ctx, tx, &u, email, register, b.Name); err != nil {
 			return err
 		}
 		return mintAccountSession(ctx, tx, u.ID, b.Device, p)
@@ -196,4 +215,28 @@ func (a *api) changePassword(r *http.Request, u db.AuthenticateRow) (any, error)
 		_, err = tx.Exec(ctx, "UPDATE sessions SET revoked=true WHERE account_id=$1", u.Account)
 		return err
 	})
+}
+
+func (a *api) deleteAccount(r *http.Request, u db.AuthenticateRow) (any, error) {
+	var b struct{ Password, Confirm string }
+	if decode(r, &b) != nil || b.Confirm != "DELETE" || len(b.Password) < 12 || len(b.Password) > 256 {
+		return nil, bad
+	}
+	if !a.admit(r) {
+		return nil, busy
+	}
+	defer func() { <-a.slots }()
+	ctx := r.Context()
+	stored, err := db.New(a.pool).Password(ctx, u.Email)
+	if err != nil || !matches(b.Password, stored.PasswordHash) {
+		return nil, denied
+	}
+	tag, err := a.pool.Exec(ctx, "DELETE FROM accounts WHERE id=$1 AND password_hash=$2", u.Account, stored.PasswordHash)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() != 1 {
+		return nil, denied
+	}
+	return map[string]bool{"ok": true}, nil
 }

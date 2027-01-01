@@ -43,7 +43,7 @@ func TestDevicePhonePage(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, request)
 	body := w.Body.String()
-	if w.Code != 200 || !strings.Contains(body, "ABCD-EFGH") || !strings.Contains(body, "Create account and connect TV") || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "form-action 'self'") || w.Header().Get("Referrer-Policy") != "strict-origin" {
+	if w.Code != 200 || !strings.Contains(body, "ABCD-EFGH") || !strings.Contains(body, "Create account and connect TV") || !strings.Contains(body, "Display name") || !strings.Contains(body, "Terms of Service") || !strings.Contains(body, "Privacy Policy") || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "form-action 'self'") || w.Header().Get("Referrer-Policy") != "strict-origin" {
 		t.Fatal("phone page missing confirmation or controls")
 	}
 	// Browser form POST reproduction: Safari iOS may omit Origin on same-site POST; strict-origin referrer carries exact origin.
@@ -97,6 +97,15 @@ func TestDevicePhonePage(t *testing.T) {
 			t.Fatalf("wrong origin should be rejected by origin gate: origin=%q referer=%q body=%q", c.origin, c.referer, w.Body.String())
 		}
 	}
+	// Registration requires a display name and terms acceptance before approval.
+	request = httptest.NewRequest("POST", deviceVerification, strings.NewReader("code=ABCD-EFGH&email=new%40example.org&password=local-test-password&action=register&confirm=yes&terms=no"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("Origin", deviceOrigin)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, request)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "display name") || !strings.Contains(w.Body.String(), "Terms") {
+		t.Fatalf("registration terms validation missing: %d %q", w.Code, w.Body.String())
+	}
 }
 
 func TestDeviceIntegration(t *testing.T) {
@@ -145,7 +154,7 @@ func TestDeviceIntegration(t *testing.T) {
 		}
 	}
 	approve := func(code, email, password, action string) int {
-		form := url.Values{"code": {code}, "email": {email}, "password": {password}, "action": {action}, "confirm": {"yes"}}
+		form := url.Values{"code": {code}, "email": {email}, "password": {password}, "action": {action}, "confirm": {"yes"}, "name": {"TV Viewer"}, "terms": {"yes"}}
 		r := httptest.NewRequest("POST", deviceVerification, strings.NewReader(form.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.Header.Set("Origin", deviceOrigin)
@@ -171,6 +180,10 @@ func TestDeviceIntegration(t *testing.T) {
 	}
 	if approve(code, email, password, "register") != 200 {
 		t.Fatal("register and approve")
+	}
+	var initialProfile string
+	if err := pool.QueryRow(ctx, "SELECT p.name FROM profiles p JOIN accounts a ON a.id=p.account_id WHERE a.email=$1 AND p.system_kind=''", email).Scan(&initialProfile); err != nil || initialProfile != "TV Viewer" {
+		t.Fatalf("initial adult profile missing: %q %v", initialProfile, err)
 	}
 	if approve(code, email, password, "login") == 200 {
 		t.Fatal("approval replay")
