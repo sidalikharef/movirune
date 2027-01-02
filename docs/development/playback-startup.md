@@ -53,3 +53,19 @@ Controlled sample: `clients/android/assets/demo/player-test.mp4` (640x360 H.264,
 - Measurements above are local controlled-media results on this development
   host; physical Fedora GNOME Wayland/NVIDIA GTX 1660 acceptance and remote
   provider measurements remain owner-required.
+
+## Reliability regression coverage
+
+- `crates/movirune-mpv/src/lifecycle.rs` now covers cancellation/disposal
+  terminal behavior from every startup and active stage, rapid source-switch
+  cycles, late events after cancellation/disposal, failed-state stickiness and
+  bounded pause/seek behavior while buffering, stalled or reconnecting.
+- `tests/playback-visibility.test.ts` covers inactivity autohide, activity
+  reveal, open menus/seeking/keyboard focus keeping controls visible, unfocused
+  window behavior, paused-state persistence, error/idle reset and teardown.
+- Existing `tests/playback-ui.test.ts` retains first-frame gating, explicit
+  stage labels, stale-session rejection and seek/buffering indicator checks.
+- Network stall, invalid container, expired source URL, subtitle failure and
+  application-shutdown cases continue to be enforced by the existing bounded
+  native/HTTPS/P2P watchdogs and TLS/loopback fixture scripts; those require
+  real processes/hardware and are not claimed as covered by these pure tests.
