@@ -936,3 +936,7 @@ form select:focus-visible {
     animation: none;
   }
 }
+
+.mv-watch-p2p-preference { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 12px; margin-top: 10px; border: 1px solid #c4b5fd38; border-radius: 12px; background: #15122a; }
+.mv-watch-p2p-preference p { margin: 0; color: #c8c2dc; font-size: .78rem; line-height: 1.45; }
+.mv-watch-p2p-preference b { color: #f3efff; }

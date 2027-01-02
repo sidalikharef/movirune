@@ -9,3 +9,13 @@ export async function decidePeerPermission(profileId:string,active:()=>boolean,r
  await write(key,grant);
  return active();
 }
+
+export async function hasPeerPermission(profileId:string,active:()=>boolean,read:(key:string)=>Promise<string|null>):Promise<boolean>{
+ if(!profileId||!active())return false;
+ return await read(peerConsentKey(profileId))===grant&&active();
+}
+export async function grantPeerPermission(profileId:string,active:()=>boolean,write:(key:string,value:string)=>Promise<void>):Promise<boolean>{
+ if(!profileId||!active())return false;
+ await write(peerConsentKey(profileId),grant);
+ return active();
+}

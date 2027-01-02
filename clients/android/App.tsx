@@ -17,7 +17,7 @@ import {NativePlayback} from "./src/NativePlayback";
 import {configure,resolveProfile,type ProviderSettings} from "./src/resolve";
 import {transportLabel,type Transport} from "./src/sources";
 import {openPeerDiagnostic,peerAvailable,playbackAvailable} from "./src/nativePeer";
-import {authorizePeer} from "./src/peerConsent";
+import {grantPeerConsent,hasPeerConsent} from "./src/peerConsent";
 import {HomeScreen,DiscoverScreen,SearchScreen} from "./src/HomeScreens";
 import {MobileLibrary} from "./src/LibraryScreens";
 
@@ -267,16 +267,15 @@ function LiveTV(){return <View style={[styles.body,styles.center]}><Image source
 function SourceScreen({client,profile,target,back,start,checkpointPending}:{client:Client;profile:Profile;target:PlaybackTarget;back:()=>void;start:(url:string|Transport)=>void;checkpointPending:boolean}){
   const [settings,setSettings]=useState<ProviderSettings[]>([]),[editing,setEditing]=useState<ProviderSettings|null>(null),[config,setConfig]=useState("");
   const native=Platform.OS==="android"&&playbackAvailable;
-  const consentLive=useRef(true),consentPending=useRef(false);
-  useEffect(()=>{consentLive.current=true;return()=>{consentLive.current=false;};},[]);
+  const [peerEnabled,setPeerEnabled]=useState(false);
+  useEffect(()=>{let live=true;hasPeerConsent(profile.id).then(value=>{if(live)setPeerEnabled(value);}).catch(()=>{});return()=>{live=false;};},[profile.id]);
+  async function enablePeer(){try{if(!(await grantPeerConsent(profile.id)))throw Error("missing profile");setPeerEnabled(true);setError("");return true;}catch{setError("P2P preference could not be saved. Check secure storage and retry.");return false;}}
   const select=async(source:MobileSource)=>{
-    if(checkpointPending||consentPending.current||profile.system_kind==="kids")return;
+    if(checkpointPending||profile.system_kind==="kids")return;
     if(source.play?.kind==="torrent"){
       if(!native)return;
-      consentPending.current=true;
-      try{if(await authorizePeer(profile.id,()=>consentLive.current))start(source.play);}
-      catch{if(consentLive.current)setError("BitTorrent permission could not be saved. Check secure storage and retry.");}
-      finally{consentPending.current=false;}
+      if(!peerEnabled){await enablePeer();return;}
+      start(source.play);
     }else if(source.play||source.url)start(source.play??source.url!);
   };
   const updateConfig=async(value:string)=>{
@@ -333,8 +332,12 @@ function SourceScreen({client,profile,target,back,start,checkpointPending}:{clie
     {!loading&&compatible.length>0&&<Text style={styles.sectionTitle}>Ready to play · {compatible.length}</Text>}
     {checkpointPending&&compatible.length>0&&<Text style={styles.small}>Checking saved playback position…</Text>}
     {!checkpointPending&&target.base===undefined&&compatible.length>0&&<Text style={styles.small}>Saved progress is unavailable. You can watch, but this session cannot update your history.</Text>}
-    {compatible.some(source=>source.play?.kind==="torrent")&&<Text style={styles.small}>Use BitTorrent only for distributions you have permission to receive and share. Manage your permission in About.</Text>}
-    {compatible.map(source=><Pressable key={source.key} accessibilityRole="button" disabled={checkpointPending} onPress={()=>void select(source)} style={[styles.sourceCard,checkpointPending&&styles.disabled]}><View style={styles.sourcePlay}><Image source={require("./assets/nav/play.png")} style={styles.navIcon}/></View><View style={styles.catalogArea}><Text style={styles.eyebrow}>{source.provider}</Text><Text style={styles.cardTitle}>{source.name}</Text>{!!source.detail&&<Text numberOfLines={2} style={styles.muted}>{source.detail}</Text>}<Text style={styles.sourceReady}>{source.play?transportLabel(source.play):"Compatible HTTPS media"}</Text></View></Pressable>)}
+    {compatible.some(source=>source.play?.kind==="torrent")&&!peerEnabled&&<View style={styles.panel}>
+      <Text style={styles.cardTitle}>P2P playback is off</Text>
+      <Text style={styles.muted}>Enabling allows direct peer/tracker connections, can expose your IP address to peers, may upload pieces while a session is active and caches media locally. Use only authorized distributions. This one-time preference is remembered until you disable it in About.</Text>
+      <Button title="Enable P2P playback" onPress={()=>void enablePeer()}/>
+    </View>}
+    {compatible.map(source=><Pressable key={source.key} accessibilityRole="button" disabled={checkpointPending||(source.play?.kind==="torrent"&&!peerEnabled)} onPress={()=>void select(source)} style={[styles.sourceCard,(checkpointPending||(source.play?.kind==="torrent"&&!peerEnabled))&&styles.disabled]}><View style={styles.sourcePlay}><Image source={require("./assets/nav/play.png")} style={styles.navIcon}/></View><View style={styles.catalogArea}><Text style={styles.eyebrow}>{source.provider}</Text><Text style={styles.cardTitle}>{source.name}</Text>{!!source.detail&&<Text numberOfLines={2} style={styles.muted}>{source.detail}</Text>}<Text style={styles.sourceReady}>{source.play?(source.play.kind==="torrent"?(peerEnabled?"BitTorrent P2P":"Enable P2P above"):transportLabel(source.play)):"Compatible HTTPS media"}</Text></View></Pressable>)}
     {!loading&&!compatible.length&&!error&&<View style={styles.sourceEmpty}><Image source={require("./assets/nav/play.png")} style={styles.sourceEmptyIcon}/><Text style={styles.sectionTitle}>{providers.length?"No playable sources yet":"No streaming provider enabled"}</Text><Text style={styles.muted}>{providers.length?"Check the provider status below, then refresh if needed.":"Enable an authorized streaming provider for this profile on desktop, then refresh."}</Text></View>}
     {settings.map(setting=><Button key={setting.key} title={(setting.configured?"Edit ":"Configure ")+setting.name+" on this device"} secondary onPress={()=>{setEditing(setting);setConfig("");}}/>)}
     {editing&&<View style={styles.panel}>
