@@ -3,6 +3,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Details } from "@movirune/ui";
 import { formatClock } from "./cinematic";
+import { ViewingActivityRecorder } from "./activity";
+import type { ActivityUpdate } from "@movirune/api-client";
 import { PlaybackLoading, type StorageFailureDetails } from "./PlaybackLoading";
 import {
   bufferingIndicatorVisible,
@@ -236,6 +238,7 @@ function storageFailureMessage(failure: StorageFailureDetails): string {
 
 export function Library({
   onProgress,
+  onActivity,
   stream,
   onPlayerActive,
   autoResumeId,
@@ -261,6 +264,7 @@ export function Library({
       completed: boolean;
     } | null,
   ) => void;
+  onActivity?: (update: ActivityUpdate) => void;
   onPlayerActive?: (active: boolean) => void;
   autoResumeId?: string;
   onResumeHandled?: () => void;
@@ -376,8 +380,49 @@ export function Library({
   const queuedSeek = useRef<number>();
   const diagnosticsLog = useRef<string[]>([]);
   const lastActivity = useRef(0);
+  const activityRecorderRef = useRef<ViewingActivityRecorder | null>(null);
+  const activityFlushRef = useRef<(completed?: boolean) => void>(() => undefined);
+  const activityCallbackRef = useRef(onActivity);
+  activityCallbackRef.current = onActivity;
   const playerActiveRef = useRef(onPlayerActive);
   playerActiveRef.current = onPlayerActive;
+  useEffect(() => {
+    if (!stream?.id || stream.live) {
+      activityRecorderRef.current = null;
+      activityFlushRef.current = () => undefined;
+      return;
+    }
+    const recorder = new ViewingActivityRecorder(stream.id);
+    let lastSentSeconds = -1;
+    let lastSentCompleted = false;
+    const flush = (completed = false) => {
+      if (completed) recorder.markCompleted(true);
+      const snapshot = recorder.build();
+      if (!snapshot) return;
+      if (snapshot.watchedSeconds === lastSentSeconds && snapshot.completed === lastSentCompleted) return;
+      lastSentSeconds = snapshot.watchedSeconds;
+      lastSentCompleted = snapshot.completed;
+      activityCallbackRef.current?.(snapshot);
+    };
+    activityRecorderRef.current = recorder;
+    activityFlushRef.current = flush;
+    const timer = window.setInterval(() => {
+      const current = stateRef.current;
+      const active = Boolean(current && isVideoReady(current) && !current.paused && !current.buffering && !current.error && current.state !== "ended");
+      if (current?.duration && current.duration > 0) recorder.setDuration(current.duration);
+      recorder.tick(active, Date.now());
+      flush(false);
+    }, 5000);
+    return () => {
+      window.clearInterval(timer);
+      recorder.tick(false);
+      flush(false);
+      if (activityRecorderRef.current === recorder) {
+        activityRecorderRef.current = null;
+        activityFlushRef.current = () => undefined;
+      }
+    };
+  }, [stream?.id, stream?.live]);
   stateRef.current = state;
   visibilityRef.current = visibility;
   const videoReady = isVideoReady(state);
@@ -511,6 +556,7 @@ export function Library({
 
   function completeNativeEnd() {
     if (stream?.live && reconnectLive("live stream ended")) return;
+    activityFlushRef.current?.(true);
     expectedSession.current = undefined;
     activeNativeSession.current = undefined;
     stopPeerSession();
