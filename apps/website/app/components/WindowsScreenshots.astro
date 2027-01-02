@@ -1,0 +1,34 @@
+---
+const captures = [
+  { file: "title-details.webp", title: "Movie details & cast", description: "Read title metadata, cast and crew, and organize your watchlist.", alt: "Actual Windows Movirune movie details interface, with title metadata and cast portraits", width: 1437, height: 1080 },
+  { file: "profiles.webp", title: "Personal viewing profiles", description: "Separate viewing spaces, including Kids and PIN-protected profiles.", alt: "Actual Windows Movirune profile selector with Kids, PIN-protected and additional profiles", width: 1440, height: 1080 },
+  { file: "profile-pin.webp", title: "PIN-protected access", description: "Unlock a protected profile without displaying the PIN.", alt: "Actual Windows Movirune profile unlock screen with empty PIN fields", width: 1440, height: 1080 },
+  { file: "source-chooser.webp", title: "Source selection", description: "Review provider-reported source details and filter by quality, language and audio.", alt: "Actual Windows Movirune source chooser, with provider-reported results and optional P2P controls", width: 1440, height: 1080 },
+];
+---
+<div class="windows-gallery" data-windows-gallery>
+  <div class="windows-gallery-grid">
+    {captures.map(({file, title, description, alt, width, height}) => (
+      <figure class="windows-card">
+        <a class="windows-capture" href={`/images/platforms/windows/${file}`} aria-label={`Open full-size Movirune Windows screenshot — ${title}`}>
+          <img src={`/images/platforms/windows/${file}`} alt={alt} loading="lazy" decoding="async" width={width} height={height} />
+        </a>
+        <figcaption><strong>{title}</strong><span>{description}</span></figcaption>
+      </figure>
+    ))}
+  </div>
+  <p class="windows-note">Actual Windows desktop captures supplied by the project maintainer on January 2, 2027. Optimized for the web without altering screen content. Title artwork and provider-reported metadata belong to their respective rights holders. Movirune does not supply copyrighted media or verify the rights or availability of a listed source; use only media you are authorized to access. These screenshots do not certify playback or a particular published build.</p>
+</div>
+<style>
+  .windows-gallery { min-width:0; width:100%; }
+  .windows-gallery-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:clamp(16px,3vw,30px); align-items:start; }
+  .windows-card { min-width:0; margin:0; overflow:hidden; border:1px solid #493b61; border-radius:18px; background:linear-gradient(145deg,#21172f,#15121f 75%); box-shadow:0 16px 45px #0004; }
+  .windows-capture { display:block; background:#0b0914; overflow:hidden; border-bottom:1px solid #493b61; }
+  .windows-capture:hover { opacity:.96; }
+  .windows-capture:focus-visible { outline:2px solid #c4b5fd; outline-offset:-3px; }
+  .windows-capture img { display:block; width:100%; height:auto; object-fit:contain; }
+  figcaption { display:grid; gap:6px; margin:0; padding:clamp(14px,2.5vw,22px); color:#c8bddb; font-size:.9rem; line-height:1.5; overflow-wrap:anywhere; }
+  figcaption strong { color:#f2edff; font-size:1.05rem; }
+  .windows-note { margin:16px 0 0; color:#b8b2cc; font-size:.78rem; line-height:1.6; max-width:90ch; }
+  @media(max-width:740px) { .windows-gallery-grid { grid-template-columns:minmax(0,1fr); } .windows-card { border-radius:12px; } }
+</style>
