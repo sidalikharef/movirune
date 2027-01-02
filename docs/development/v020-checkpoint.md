@@ -1,31 +1,54 @@
 # Movirune v0.2.0 checkpoint
 
 Starting integrated commit: `8f95713`.
-Starting deployed backend: `bd65cb1`.
-Last verified desktop package before this cycle: alpha.105.
+Current integrated commit: `e9eeedc`.
+Current deployed backend: `62da22c` (migrations 010 + 011 verified).
+Latest Fedora alpha build: alpha.106 from `e9eeedc`.
+
+## Milestone status
 
 | Milestone | Status | Notes |
 | --- | --- | --- |
-| Current state recovery | Complete | Verified repository, deployment, artifacts and open PRs. |
-| API/OpenAPI/Rust/client contract coverage | Complete | PR #174 merged; manifest + Node/Rust tests, all 52 routes documented. |
-| Backend synchronization/deploy | Audited | No API/runtime diff between `bd65cb1` and `8f95713`; deployment unchanged. |
-| Android phone parity | Partial | PR #175 merged library/calendar/updates/stats; PR #179 adds AccountSecurity profile/password/device sessions (CI running); physical acceptance pending. |
-| Android TV parity | Partial | PR #176 merged remote-first library/calendar/updates/stats; Nights/franchise/player/settings parity pending; physical D-pad acceptance pending. |
-| Free registration and QR account management | Existing baseline | Registration implemented; password recovery email delivery remains unconfigured and must not be claimed. |
-| Movirune Connect | Pending | Device management foundation shipped in PR #178; authenticated bounded remote-control sessions and handoff remain. |
-| Player V2 completion | Partial | Chapters, overrides, auto-next countdown and diagnostics exist; subtitle/error/extra polish remains. |
-| Windows native playback | Pending audit | Windows CI is not runtime playback acceptance. |
-| Advanced library/collections | Partial | Library V2 and statistics exist; smart collections and multi-select remain. |
-| Accurate viewing activity | Complete (backend/desktop) | PR #177 merged and backend deployed `34468b6` with migration 010; desktop recorder, Wrapped V2, verified summary and Privacy controls. Mobile/TV reporting pending. |
-| Wrapped V2 | Complete (desktop verified) | PR #177 merged; verified-year cards, active month, streak, genres/languages, top titles and JSON export; legacy years explicitly estimate-only. |
-| Calendar/notifications V2 | Partial | Core views/preferences/security notifications exist; agenda/category polish remains. |
-| Recommendations V3 / Nights V3 | Pending | Preserve existing feedback persistence and strict filters. |
-| Household/shared collections | Pending | Gate on account/library security review. |
-| Settings V2 / updates / UI polish | Partial | Privacy activity controls added; full category unification and verified updater remain. |
-| Cross-platform packaging/website | Pending | Fedora works; other platform artifacts must be verified, never fabricated. |
+| Current state recovery | Complete | Verified repo, deployment, artifacts, worktrees and open PRs. |
+| API/OpenAPI/Rust/client contract coverage | Complete | PR #174 merged; 56 route entries, Node + Rust contract tests cover Go, OpenAPI, desktop TS, Android phone and Android TV literals. |
+| Backend synchronization/deploy | Complete | PRs #177/#178 deployed as `34468b6` then `62da22c`; healthz/readyz, live metadata, registration, calendar/notifications, activity and devices smoke-checked. |
+| Android phone library/calendar/updates/stats | Complete | PR #175 merged; secondary Library destinations, bounded metadata hydration, calendar/updates/estimates and pure tests. Physical acceptance pending. |
+| Android account/security/profile/sessions | Complete (code/tests) | PR #179 merged; profile edit/avatar/PIN, password rotation, typed-DELETE account deletion, sessions/revoke, API contract test. Physical acceptance pending. |
+| Android TV library/calendar/updates/stats | Complete | PR #176 merged; remote-first Library destinations, calendar/notifications/estimates, helper tests, Expo export. Physical D-pad acceptance pending. |
+| Android TV account devices | Complete | PR #180 merged; Devices & sessions screen, last-active/expiry metadata, revoke actions, API/layout tests. Physical acceptance pending. |
+| Free registration and QR account management | Existing + docs honest | Free registration/QR pairing remain implemented/tested; password recovery email delivery is NOT configured and is not claimed. |
+| Accurate viewing activity | Complete (backend/desktop) | PR #177 merged; migration 010, monotonic cumulative intervals, UTC timestamps, timezone-aware summaries, streak/month buckets, tied to playback only. Mobile/TV reporting pending. |
+| Wrapped V2 | Complete (desktop verified) | PR #177 merged; verified-year cards, active month, streak, genres/languages, top titles and explicit JSON export; legacy years explicitly estimate-only. |
+| Device management / Connect foundation | Complete (management) | PR #178 merged; migration 011 last_active_at, rename, revoke, reported platform labels, no invented presence. Remote-control commands/handoff remain pending. |
+| Movirune Connect | Pending | Requires authenticated bounded control sessions, capability negotiation, replay protection and two-client tests. |
+| Player V2 completion | Partial | Chapters, per-title track overrides, cancellable auto-next, diagnostics and subtitle styling exist; extra recovery/Windows playback remain. |
+| Windows native playback | Blocked/audited | No libmpv/Media Foundation native playback implementation or Windows runtime; CI compilation/source discovery is not playback acceptance. |
+| Advanced library/custom collections | Partial | Library V2 + smart stats/Wrapped exist; smart collections, multi-select and shared household lists remain. |
+| Recommendations V3 / Nights V3 | Partial/pending | Existing diversity caps, feedback persistence, shelves and cinematic wizard remain; household queue and mobile/TV Nights parity pending. |
+| Calendar/Notifications V2 | Partial/complete desktop | Month/week/upcoming, agenda, unread/read/dismiss/all, quiet hours, security notifications and preferences exist; category filters/OS notifications not configured. |
+| Household/shared watchlists | Pending | Not implemented; must preserve private history/PIN/provider isolation. |
+| Settings V2 / UI polish / updates | Partial | Privacy activity and Devices settings improved; full category unification and verified updater remain. No signing/update claims without credentials. |
+| Cross-platform packaging/website | Partial | Fedora RPM alpha.106 produced; Windows/Android/Android TV artifacts not rebuilt in this cycle; website/README parity pending. |
 
-## Verification log
+## Actual measurements and artifacts
 
-- Current live backend: `62da22c`, public `/healthz` and `/readyz` return `{"ok":true}`; migrations 010 and 011 applied.
-- Current deployment backup: `backups/daily/movirune-20270102T082950Z.sql.gz`; previous image `34468b6` preserved.
-- API audit: 52 route registrations; OpenAPI now covers all 52.
+- Fixture Home measurements (`MOVIRUNE_RUNS=2`): startup 95–123 ms, Home ready 135–229 ms, first shelf 139–257 ms, Home ready requests 4, total Home endpoint requests 2, scroll P95 16.7–16.8 ms, Discover shell 76–81 ms. These are headless Chromium fixture measurements, not device guarantees.
+- Fedora RPM: `~/artifacts/movirune-v7-alpha106/movirune-0.1.2-0.alpha.106.e9eeedcf39c9.fc45.x86_64.rpm` (exact filename in final report), SHA256 `b67981f6f0743fbe2b7a09dcce1a4e9cc474988a47c49b8cfffdc2788c9cc66c`.
+- Preserved earlier RPMs: alpha.100, alpha.101, alpha.103, alpha.104, alpha.105 under `~/artifacts/`.
+- Deployment rollback: current image `movirune-api:62da22c...`; previous `movirune-api:34468b6...`; backups include `backups/daily/movirune-20270102T082950Z.sql.gz` and earlier `movirune-20270101T232954Z.sql.gz`.
+
+## Validation log
+
+- `pnpm typecheck`, `pnpm lint`, `pnpm test` (71 passed including API contract + viewing activity tests)
+- `go vet ./...`, `go test ./...`; isolated PostgreSQL migrations applied twice + `TestActivityIntegration`, `TestSessionManagementIntegration`
+- `cargo fmt --check`, `cargo clippy`, `cargo test --locked account` (5 passed, 3 ignored)
+- desktop production build + devices, statistics, library-v2, calendar-notifications, UI refinement and browse-budget browser checks passed
+- Android phone: `tsc --noEmit`, `npm test` (41 passed), `npm run export:android`
+- Android TV: `tsc --noEmit`, `npm test` (29 passed), `npm run export:android`
+- Public API smoke: healthz/readyz, live TMDB discovery (20 items), disposable registration/calendar/notifications/activity/device sessions, cleanup account deletion passed.
+
+## Remaining production release blockers
+
+- No physical acceptance: Fedora GNOME Wayland/NVIDIA playback including chapters/auto-next/subtitles, Windows interactive playback, Android phone UI, Android TV D-pad/focus/layout, AIR/ARMv7 device.
+- Movirune Connect remote control/handoff, household shared collections, mobile/TV Nights/franchise parity, advanced smart collections, password recovery mail delivery, verified signed updater and Windows/Android package rebuilds are not complete.
+- No production signing/publishing or main branch merge performed; stable release remains owner-controlled.
