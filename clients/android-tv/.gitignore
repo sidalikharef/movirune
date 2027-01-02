@@ -9,3 +9,5 @@ dist/
 credentials.json
 *.jks
 *.keystore
+modules/*/android/build/
+modules/*/android/.cxx/

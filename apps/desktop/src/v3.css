@@ -2459,3 +2459,7 @@ button.mv-person:not(:disabled):focus-visible,
 @media (max-width: 560px) { .mv-wrapped-v2 { padding: 16px; } .mv-wrapped-v2-grid { grid-template-columns: 1fr; } .mv-wrapped-stat-wide { grid-column: auto; } }
 @media (prefers-reduced-motion: reduce) { .mv-wrapped-title-row { transition: none; } }
 
+
+.mv-household-members, .mv-household-collection { display: grid; gap: .6rem; }
+.mv-household-collection .mv-device-card { align-items: flex-start; }
+.mv-household-collection .mv-input.compact { margin-top: .35rem; width: 100%; }

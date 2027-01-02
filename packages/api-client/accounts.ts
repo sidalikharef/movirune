@@ -44,6 +44,39 @@ export type Profile = {
   system_kind?: "" | "kids";
 };
 export type DeviceSession = { id: string; device: string; expires_at: string; last_active_at?: string };
+export type HouseholdRole = "owner" | "admin" | "member";
+export type HouseholdSummary = {
+  id: string; name: string; role: HouseholdRole; memberCount: number;
+  collectionCount: number; createdAt: string; updatedAt: string;
+};
+export type HouseholdMember = { accountId: string; displayName: string; role: HouseholdRole; joinedAt: string };
+export type HouseholdInvite = { id: string; role: "admin" | "member"; status: string; direct: boolean; expiresAt: string; createdAt: string };
+export type HouseholdDetail = {
+  id: string; name: string; role: HouseholdRole; displayName: string; memberCount: number;
+  members: HouseholdMember[]; invites: HouseholdInvite[]; createdAt: string; updatedAt: string;
+};
+export type HouseholdInvitation = { id: string; householdId: string; householdName: string; role: "admin" | "member"; expiresAt: string; createdAt: string };
+export type HouseholdCollectionKind = "movie_night" | "family_favorites" | "weekend_watchlist" | "anime_club" | "custom";
+export type HouseholdCollectionSummary = {
+  id: string; name: string; kind: HouseholdCollectionKind; description: string;
+  createdBy: { accountId: string; displayName: string }; itemCount: number;
+  revision: number; updatedAt: string;
+};
+export type HouseholdCollectionItem = {
+  item: string; position: number; note: string;
+  addedBy: { accountId: string; displayName: string };
+  noteBy?: { accountId: string; displayName: string };
+  addedAt: string; updatedAt: string;
+};
+export type HouseholdCollectionDetail = {
+  id: string; name: string; kind: HouseholdCollectionKind; description: string;
+  revision: number; createdBy: { accountId: string; displayName: string };
+  items: HouseholdCollectionItem[]; itemCount: number;
+};
+export type HouseholdNightSuggestion = {
+  item: string; collectionId: string; collectionName: string; note: string;
+  addedBy: string; reason: string;
+};
 export type Installation = { installed: boolean; enabled: boolean };
 export type SeriesInfo = {
   id: number;
@@ -199,6 +232,81 @@ export class Accounts {
       { device },
       "PUT",
     );
+  }
+  households() {
+    return this.request<{ households: HouseholdSummary[] }>("households");
+  }
+  createHousehold(name: string, displayName?: string) {
+    return this.request<{ id: string; name: string; role: HouseholdRole; createdAt: string }>("households", { name, ...(displayName ? { displayName } : {}) });
+  }
+  household(id: string) {
+    return this.request<HouseholdDetail>("households/" + encodeURIComponent(id));
+  }
+  updateHousehold(id: string, name: string) {
+    return this.request<{ id: string; name: string }>("households/" + encodeURIComponent(id), { name }, "PUT");
+  }
+  deleteHousehold(id: string) {
+    return this.request("households/" + encodeURIComponent(id), undefined, "DELETE");
+  }
+  leaveHousehold(id: string) {
+    return this.request("households/" + encodeURIComponent(id) + "/leave", {}, "POST");
+  }
+  createHouseholdInvite(id: string, options: { email?: string; role?: "admin" | "member"; expiresInHours?: number } = {}) {
+    return this.request<{ id: string; code: string; role: string; expiresAt: string }>("households/" + encodeURIComponent(id) + "/invites", options, "POST");
+  }
+  revokeHouseholdInvite(id: string, invite: string) {
+    return this.request("households/" + encodeURIComponent(id) + "/invites/" + encodeURIComponent(invite), undefined, "DELETE");
+  }
+  householdInvitations() {
+    return this.request<{ invitations: HouseholdInvitation[] }>("invitations");
+  }
+  acceptHouseholdInvitation(invite: string, displayName?: string) {
+    return this.request<{ ok: boolean; householdId: string; role: string }>("invitations/" + encodeURIComponent(invite) + "/accept", { ...(displayName ? { displayName } : {}) }, "POST");
+  }
+  declineHouseholdInvitation(invite: string) {
+    return this.request("invitations/" + encodeURIComponent(invite) + "/decline", {}, "POST");
+  }
+  joinHousehold(code: string, displayName?: string) {
+    return this.request<{ ok: boolean; householdId: string; householdName: string; role: string }>("households/join", { code, ...(displayName ? { displayName } : {}) }, "POST");
+  }
+  setHouseholdMemberRole(id: string, member: string, role: "admin" | "member") {
+    return this.request("households/" + encodeURIComponent(id) + "/members/" + encodeURIComponent(member), { role }, "PUT");
+  }
+  removeHouseholdMember(id: string, member: string) {
+    return this.request("households/" + encodeURIComponent(id) + "/members/" + encodeURIComponent(member), undefined, "DELETE");
+  }
+  householdCollections(id: string) {
+    return this.request<{ collections: HouseholdCollectionSummary[] }>("households/" + encodeURIComponent(id) + "/collections");
+  }
+  createHouseholdCollection(id: string, body: { name: string; kind?: HouseholdCollectionKind; description?: string }) {
+    return this.request<{ id: string; name: string; revision: number }>("households/" + encodeURIComponent(id) + "/collections", body);
+  }
+  householdCollection(id: string, collection: string) {
+    return this.request<HouseholdCollectionDetail>("households/" + encodeURIComponent(id) + "/collections/" + encodeURIComponent(collection));
+  }
+  updateHouseholdCollection(id: string, collection: string, body: { name: string; kind?: HouseholdCollectionKind; description?: string }) {
+    return this.request("households/" + encodeURIComponent(id) + "/collections/" + encodeURIComponent(collection), body, "PUT");
+  }
+  deleteHouseholdCollection(id: string, collection: string) {
+    return this.request("households/" + encodeURIComponent(id) + "/collections/" + encodeURIComponent(collection), undefined, "DELETE");
+  }
+  addHouseholdCollectionItem(id: string, collection: string, item: string, note = "") {
+    return this.request<{ revision: number; position: number }>("households/" + encodeURIComponent(id) + "/collections/" + encodeURIComponent(collection) + "/items", { item, note }, "POST");
+  }
+  updateHouseholdCollectionItem(id: string, collection: string, item: string, note: string) {
+    return this.request<{ revision: number }>("households/" + encodeURIComponent(id) + "/collections/" + encodeURIComponent(collection) + "/items/" + encodeURIComponent(item), { note }, "PUT");
+  }
+  removeHouseholdCollectionItem(id: string, collection: string, item: string) {
+    return this.request<{ revision: number }>("households/" + encodeURIComponent(id) + "/collections/" + encodeURIComponent(collection) + "/items/" + encodeURIComponent(item), undefined, "DELETE");
+  }
+  reorderHouseholdCollection(id: string, collection: string, items: string[], revision?: number) {
+    return this.request<{ revision: number }>("households/" + encodeURIComponent(id) + "/collections/" + encodeURIComponent(collection) + "/order", { items, ...(revision === undefined ? {} : { revision }) }, "PUT");
+  }
+  copyHouseholdCollection(id: string, collection: string, profile: string) {
+    return this.request<{ ok: boolean; profile: string; item: string; name: string; itemCount: number; revision: number }>("households/" + encodeURIComponent(id) + "/collections/" + encodeURIComponent(collection) + "/copy", { profile }, "POST");
+  }
+  householdMovieNight(id: string, collectionIds?: string[], limit = 4) {
+    return this.request<{ suggestions: HouseholdNightSuggestion[]; source: string; generatedAt: string }>("households/" + encodeURIComponent(id) + "/movie-night", { ...(collectionIds ? { collectionIds } : {}), limit }, "POST");
   }
   community<T>(
     id: string,

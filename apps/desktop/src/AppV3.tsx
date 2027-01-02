@@ -24,6 +24,7 @@ import { nativeAccount } from "./nativeAccount";
 import { loadGuest, persistGuest, ProfileStore, defaults, purgeAccount, type Guest, type LocalAddon, type LocalCollection, type LocalProgress } from "./local";
 import { addonPlaybackSummary, addonSourceId, addonSupports, deleteAddonSecret, fetchAddonCatalog, fetchAddonMeta, fetchManifestNative, loadAddonConfig, normalizeManifestInput, saveAddonConfig, saveAddonSecret, testAddon, validateAddonConfig, type AddonCatalogResult, type AddonConfigValues, type AddonDiagnostic, type AddonMeta, type AddonVideo } from "./addonTransport";
 import { Library } from "./Library";
+import { HouseholdSection } from "./Household";
 import { LibraryStats } from "./LibraryStats";
 import { WatchPage, type WatchEpisode, type WatchTarget } from "./WatchPage";
 import { canonicalMediaIdentity, isLiveChannelId } from "./mediaIdentity";
@@ -3857,7 +3858,7 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
     if (value.includes("browser") || value.includes("web")) return "Web browser (reported)";
     return "Client-reported device";
   }
-  const nav = ["General", "Account", "Profiles", "Privacy", "Playback", "Recommendations", "Streaming", "Audio", "Subtitles", "Storage", "Devices", "Advanced", "About"];
+  const nav = ["General", "Account", "Profiles", "Household", "Privacy", "Playback", "Recommendations", "Streaming", "Audio", "Subtitles", "Storage", "Devices", "Advanced", "About"];
 
   const currentPrefs = store?.view.prefs ?? defaults;
   return (
@@ -3906,6 +3907,9 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
         )}
         {section === "Profiles" && (
           <section className="mv-settings-section"><h2>Profiles</h2><p>Current profile: <b>{profile?.name ?? "Guest"}</b></p><button className="mv-btn primary" onClick={onProfileSwitch}>Switch or manage profiles</button></section>
+        )}
+        {section === "Household" && (
+          <HouseholdSection api={api} profile={profile} onToast={onToast} />
         )}
         {section === "Privacy" && (
           <section className="mv-settings-section"><h2>Privacy</h2><p>Verified viewing activity records confirmed playback intervals for this profile with UTC timestamps. It is separate from saved progress and never uploaded to third parties.</p>
