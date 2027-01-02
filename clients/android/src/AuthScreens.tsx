@@ -70,12 +70,15 @@ export function IntroScreens({done}:{done:()=>void}){
 export function LoadingState({message}:{message:string}){
  return <View accessibilityLiveRegion="polite" style={s.loading}><View style={s.loadingMark}><Image source={mark} style={s.loadingIcon}/><ActivityIndicator color={c.soft}/></View><Text style={s.muted}>{message}</Text></View>;
 }
-type LoginProps={email:string;password:string;remember:boolean;busy:boolean;error:string;setEmail:(s:string)=>void;setPassword:(s:string)=>void;setRemember:(v:boolean)=>void;signIn:()=>void;register:(name:string,email:string,password:string)=>void;showIntro:()=>void};
+type LoginProps={email:string;password:string;remember:boolean;busy:boolean;error:string;setEmail:(s:string)=>void;setPassword:(s:string)=>void;setRemember:(v:boolean)=>void;signIn:()=>void;register:(name:string,email:string,password:string)=>void;showIntro:()=>void;recoverEmail:(email:string)=>Promise<{deliveryAvailable:boolean}>;completeRecovery:(token:string,password:string)=>Promise<void>};
 export function LoginScreen(p:LoginProps){
   const [mode,setMode]=useState<"login"|"register">("login");
   const [visible,setVisible]=useState(false),[focused,setFocused]=useState<string|null>(null);
   const [name,setName]=useState(""),[confirm,setConfirm]=useState(""),[acceptTerms,setAcceptTerms]=useState(false);
   const [localError,setLocalError]=useState(""),[info,setInfo]=useState("");
+  const [recoveryMode,setRecoveryMode]=useState(false),[recoveryStep,setRecoveryStep]=useState<"request"|"complete">("request");
+  const [recoveryToken,setRecoveryToken]=useState(""),[recoveryPassword,setRecoveryPassword]=useState("");
+  const [recoveryBusy,setRecoveryBusy]=useState(false),[recoveryMessage,setRecoveryMessage]=useState("");
   useEffect(()=>{setLocalError("");},[p.email,p.password,name,confirm,acceptTerms]);
   const emailRef=useRef<React.ComponentRef<typeof TextInput>>(null);
   const passwordRef=useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -103,6 +106,54 @@ export function LoginScreen(p:LoginProps){
     p.signIn();
   }
   const shownError=localError||p.error;
+  async function requestRecovery(){
+    if(recoveryBusy)return;
+    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email.trim())){setRecoveryMessage("Enter a valid email address.");return;}
+    setRecoveryBusy(true);setRecoveryMessage("");
+    try{
+      const result=await p.recoverEmail(p.email.trim());
+      if(!result.deliveryAvailable)setRecoveryMessage("Password recovery email is not configured on this server. Contact the administrator.");
+      else{setRecoveryStep("complete");setRecoveryMessage("If that email exists, a single-use recovery code was sent. It expires in 30 minutes.");}
+    }catch(error){setRecoveryMessage(error instanceof Error?error.message:"Recovery request failed.");}
+    finally{setRecoveryBusy(false);}
+  }
+  async function completeRecovery(){
+    if(recoveryBusy)return;
+    const code=recoveryToken.trim();
+    if(code.length!==43){setRecoveryMessage("Enter the 43-character recovery code from your email.");return;}
+    if(recoveryPassword.length<12){setRecoveryMessage("Use a new password of at least 12 characters.");return;}
+    setRecoveryBusy(true);setRecoveryMessage("");
+    try{
+      await p.completeRecovery(code,recoveryPassword);
+      setRecoveryMode(false);setRecoveryStep("request");setRecoveryToken("");setRecoveryPassword("");
+      setRecoveryMessage("");setInfo("Password updated. All existing sessions were signed out. Sign in with your new password.");p.setPassword("");
+    }catch(error){setRecoveryMessage(error instanceof Error?error.message:"Password update failed.");}
+    finally{setRecoveryBusy(false);}
+  }
+  if(recoveryMode)return <View style={s.scene}>
+    <CinemaBackground/>
+    <KeyboardAvoidingView style={s.fill} behavior={Platform.OS==="ios"?"padding":undefined}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.loginContent} showsVerticalScrollIndicator={false}>
+        <View style={s.loginHeader}><Image source={mark} style={s.smallMark} accessibilityLabel="Movirune"/><Text style={s.wordmark}>movirune</Text></View>
+        <Text style={s.eyebrow}>ACCOUNT RECOVERY</Text>
+        <Text style={s.title}>{recoveryStep==="request"?"Reset your password.":"Choose a new password."}</Text>
+        <Text style={s.muted}>{recoveryStep==="request"?"Request a single-use recovery code for your account email.":"Enter the code from your email and choose a new password."}</Text>
+        <View style={s.form}>
+          {recoveryStep==="request"?
+            <><Text style={s.fieldLabel}>Email address</Text><View style={[s.field,focused==="recovery-email"&&s.focused]}><TextInput accessibilityLabel="Email address" value={p.email} onChangeText={p.setEmail} onFocus={()=>setFocused("recovery-email")} onBlur={()=>setFocused(null)} placeholder="you@example.com" placeholderTextColor={c.muted} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} textContentType="emailAddress" autoComplete="email" style={s.input}/></View></>
+            :<><Text style={s.fieldLabel}>Recovery code</Text><View style={[s.field,focused==="recovery-token"&&s.focused]}><TextInput accessibilityLabel="Recovery code" value={recoveryToken} onChangeText={value=>setRecoveryToken(value.replace(/\s+/g,""))} onFocus={()=>setFocused("recovery-token")} onBlur={()=>setFocused(null)} placeholder="43-character code from email" placeholderTextColor={c.muted} autoCapitalize="none" autoCorrect={false} autoComplete="one-time-code" maxLength={43} style={s.input}/></View>
+              <Text style={s.fieldLabel}>New password</Text><View style={[s.field,focused==="recovery-password"&&s.focused]}><TextInput accessibilityLabel="New password" value={recoveryPassword} onChangeText={setRecoveryPassword} onFocus={()=>setFocused("recovery-password")} onBlur={()=>setFocused(null)} placeholder="At least 12 characters" placeholderTextColor={c.muted} secureTextEntry autoCapitalize="none" autoCorrect={false} textContentType="newPassword" autoComplete="new-password" style={s.input}/></View>
+              <Text style={s.hint}>Resetting your password signs out every device session. Saved profiles and library stay with your account.</Text></>}
+          {recoveryMessage?<Text accessibilityRole="status" style={s.info}>{recoveryMessage}</Text>:null}
+          <Pressable accessibilityRole="button" accessibilityState={{disabled:recoveryBusy}} disabled={recoveryBusy} onPress={()=>void (recoveryStep==="request"?requestRecovery():completeRecovery())} style={[s.primary,recoveryBusy&&s.disabled]}>
+            {recoveryBusy?<ActivityIndicator color={c.ink}/>:<Text style={s.primaryText}>{recoveryStep==="request"?"Send recovery code":"Update password"}</Text>}
+          </Pressable>
+        </View>
+        {recoveryStep==="complete"&&<Pressable accessibilityRole="button" onPress={()=>{setRecoveryStep("request");setRecoveryMessage("");}} style={s.reveal}><Text style={s.revealText}>Send a new code</Text></Pressable>}
+        <Pressable accessibilityRole="button" onPress={()=>{setRecoveryMode(false);setRecoveryStep("request");setRecoveryToken("");setRecoveryPassword("");setRecoveryMessage("");}} style={s.reveal}><Text style={s.revealText}>Back to sign in</Text></Pressable>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  </View>;
   return <View style={s.scene}>
     <CinemaBackground/>
     <KeyboardAvoidingView style={s.fill} behavior={Platform.OS==="ios"?"padding":undefined}>
@@ -132,7 +183,7 @@ export function LoginScreen(p:LoginProps){
             {p.busy?<ActivityIndicator color={c.ink}/>:<Text style={s.primaryText}>{register?"Create free account":"Sign in"}</Text>}
           </Pressable>
         </View>
-        {!register&&<Pressable accessibilityRole="button" onPress={()=>setInfo("Password recovery is not configured on this alpha service. Contact the administrator if you need help restoring access.")} style={s.reveal}><Text style={s.revealText}>Forgot password?</Text></Pressable>}
+        {!register&&<Pressable accessibilityRole="button" onPress={()=>{setRecoveryMode(true);setRecoveryStep("request");setRecoveryMessage("");setLocalError("");setInfo("");}} style={s.reveal}><Text style={s.revealText}>Forgot password?</Text></Pressable>}
         <Text style={s.footer}>{register?"Create an account and choose a profile to start watching.":"Your account and profiles stay in sync with Movirune."}</Text><Pressable accessibilityRole="button" onPress={p.showIntro} style={s.reveal}><Text style={s.revealText}>App tour</Text></Pressable>
       </ScrollView>
     </KeyboardAvoidingView>
