@@ -1,4 +1,4 @@
-import {safeOrigin,type Browse,type Results,type Profile,type Page,type Progress,type HomeResponse,type ShelfResponse,type CollectionsResponse,type PersonSearchResult,type CalendarPayload,type NotificationsPayload,type NotificationPreferences} from "./contracts.ts";
+import {safeOrigin,type Browse,type Results,type Profile,type Page,type Progress,type HomeResponse,type ShelfResponse,type CollectionsResponse,type PersonSearchResult,type CalendarPayload,type NotificationsPayload,type NotificationPreferences,type DeviceSession} from "./contracts.ts";
 export interface TokenStore {get():Promise<string|null>;set(value:string):Promise<void>;remove():Promise<void>;}
 type Tokens={access:string;refresh:string};
 export class ApiError extends Error{constructor(readonly status:number,readonly code:string){super(code);}}
@@ -46,6 +46,9 @@ export class Client {
  async clear(){this.generation++;this.tokens=undefined;this.remember=false;await this.persist(()=>this.store.remove());}
  async disableRemember(){this.remember=false;await this.persist(()=>this.store.remove());}
  async logout(){try{await this.request("/v1/logout","POST",{});}finally{await this.clear();}}
+ me(){return this.request<{account:string;session:string;email:string;verified:boolean}>("/v1/me");}
+ sessions(){return this.request<DeviceSession[]>("/v1/sessions");}
+ revokeSession(id:string){return this.request<{ok:boolean}>("/v1/sessions/"+encodeURIComponent(id),"DELETE");}
  profiles(){return this.request<Profile[]>("/v1/profiles");}
  unlock(id:string,pin:string){return this.request("/v1/profiles/"+encodeURIComponent(id)+"/unlock","POST",{pin},true,false);}
  discovery(profile:string|null,query:Browse,signal?:AbortSignal){return this.request<Results>(profile?"/v1/profiles/"+encodeURIComponent(profile)+"/discovery":"/v1/public/discovery","POST",query,!!profile,true,signal);}
