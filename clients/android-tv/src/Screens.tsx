@@ -10,7 +10,7 @@ import type {MobileSource,Transport} from "./shared/sources";
 import {nativeCatalog} from "./native-catalog";
 import {rankSources,sourceStats,type SourceOrder} from "./source-presentation";
 import {fetchStreams,playbackAvailable} from "./nativePeer";
-import {authorizePeer} from "./peerConsent";
+import {grantPeerConsent,hasPeerConsent} from "./peerConsent";
 import {FocusButton,Field,Heading,Loading,Message,color,s,useTVLayout,usePx} from "./TVUI";
 
 const today=()=>new Date().toISOString().slice(0,10);
@@ -163,18 +163,16 @@ export function Sources({client,profile,target,origin,onBack,onPlay}:{target:Pla
  },[client,profile.id,profile.system_kind,profile.max_age,target.item,target.imdb,origin,retry]);
  const providers=catalog?.providers??[],sources=catalog?.sources??[],usable=rankSources(sources.filter(row=>!!row.url||!!row.play),order);
  const blocked=sources.filter(row=>!row.url&&!row.play);
- const consentLive=useRef(true),consentPending=useRef(false);
- useEffect(()=>{consentLive.current=true;return()=>{consentLive.current=false;};},[]);
+ const [peerEnabled,setPeerEnabled]=useState(false);
+ useEffect(()=>{let live=true;hasPeerConsent(profile.id).then(value=>{if(live)setPeerEnabled(value);}).catch(()=>{});return()=>{live=false;};},[profile.id]);
+ async function enablePeer(){try{if(!(await grantPeerConsent(profile.id)))throw Error("missing profile");setPeerEnabled(true);setError("");return true;}catch{setError("P2P preference could not be saved. Check secure storage and retry.");return false;}}
  async function select(row:MobileSource){
   if(!adultPlayback(profile)||(!row.play&&!row.url))return;
-  if(consentPending.current)return;
   if(row.play){
    if(row.play.kind==="torrent"){
     if(!playbackAvailable)return;
-    consentPending.current=true;
-    try{if(await authorizePeer(profile.id,()=>consentLive.current))onPlay(row.play);}
-    catch{if(consentLive.current)setError("BitTorrent permission could not be saved. Check secure storage and retry.");}
-    finally{consentPending.current=false;}
+    if(!peerEnabled){await enablePeer();return;}
+    onPlay(row.play);
    }else onPlay(row.play);
    return;
   }
@@ -195,9 +193,14 @@ export function Sources({client,profile,target,origin,onBack,onPlay}:{target:Pla
   </View>
   <View style={{backgroundColor:"#151923",borderColor:color.line,borderWidth:1,borderRadius:px(10),padding:px(10),gap:px(3)}}>
    <Text style={{color:color.ink,fontWeight:"700",fontSize:px(14)}}>Play authorized media</Text>
-   <Text style={{color:color.muted,fontSize:px(12),lineHeight:px(17)}}>Selecting a Play action confirms you own or have permission to access that media. BitTorrent requires a one-time permission on this device and may share pieces with others. Quality and peer counts are provider claims; playback is verified on open.</Text>
+   <Text style={{color:color.muted,fontSize:px(12),lineHeight:px(17)}}>Selecting a Play action confirms you own or have permission to access that media. Quality and peer counts are provider claims; playback is verified on open.</Text>
   </View>
-  {usable.map((row,i)=>{const stats=sourceStats(row);return <FocusButton key={row.key} preferred={i===0} label={"Play authorized media · "+privateLabel(row.name,"Source candidate")+" · "+row.provider} onPress={()=>void select(row)} style={{alignSelf:"stretch",maxWidth:"100%",padding:px(12),backgroundColor:color.panel}}>
+  {usable.some(row=>row.play?.kind==="torrent")&&!peerEnabled?<View style={{backgroundColor:color.panel2,borderColor:color.line,borderWidth:1,borderRadius:px(10),padding:px(10),gap:px(6)}}>
+   <Text style={{color:color.ink,fontWeight:"700",fontSize:px(15)}}>P2P playback is off</Text>
+   <Text style={{color:color.muted,fontSize:px(12),lineHeight:px(17)}}>Enabling connects directly to peers and trackers, can expose your IP address, may upload pieces while a session is active and caches media locally. Use only authorized distributions. This preference is remembered until you disable it in About.</Text>
+   <FocusButton label="Enable P2P playback" preferred onPress={()=>void enablePeer()} style={{alignSelf:"flex-start"}}/>
+  </View>:null}
+  {usable.map((row,i)=>{const stats=sourceStats(row);const blockedP2p=row.play?.kind==="torrent"&&!peerEnabled;return <FocusButton key={row.key} preferred={i===0&&!blockedP2p} disabled={blockedP2p} label={blockedP2p?"Enable P2P above · "+privateLabel(row.name,"Source candidate"):"Play authorized media · "+privateLabel(row.name,"Source candidate")+" · "+row.provider} onPress={()=>void select(row)} style={{alignSelf:"stretch",maxWidth:"100%",padding:px(12),backgroundColor:color.panel}}>
     <View style={{flexDirection:"row",alignItems:"center",gap:px(10)}}>
      <View style={{minWidth:px(68),alignItems:"center",justifyContent:"center",backgroundColor:"#26203a",borderRadius:px(8),padding:px(8)}}><Text style={{color:color.soft,fontWeight:"900",fontSize:px(17)}}>{stats.resolution?stats.resolution>=2160?(stats.resolution===4320?"8K":"4K"):stats.resolution+"p":"AUTO"}</Text></View>
      <View style={{flex:1,gap:px(3)}}><Text numberOfLines={1} style={[s.action,{fontSize:px(17)}]}>{privateLabel(row.name,"Source candidate")} · {row.provider}</Text>

@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import React,{useState} from "react";
+import React,{useEffect,useState} from "react";
 import {Image,Linking,Platform,Pressable,ScrollView,StyleSheet,Text,View} from "react-native";
 import type {Profile} from "./contracts";
 import {CinemaBackground} from "./AuthScreens";
 import {testProviderHTTPS} from "./nativePeer";
-import {revokePeer} from "./peerConsent";
+import {grantPeerConsent,hasPeerConsent,revokePeer} from "./peerConsent";
 const info=require("../app.json").expo as {version:string};
 const art:Record<string,number>={
   "abstract-geo":require("../assets/avatars/abstract-geo.jpg"),
@@ -57,11 +57,14 @@ export function AccountPage({profile,busy,back,change,signOut,about,security}:{p
 const links=[{label:"Official website",url:"https://movirune.sidalikharef.cc/"},{label:"GitHub project",url:"https://github.com/sidalikharef/movirune"},{label:"Developer portfolio",url:"https://sidalikharef.cc/"}] as const;
 export function AboutPage({profileId,back,testPlayer,testPeer,peerAvailable}:{profileId:string;back:()=>void;testPlayer:()=>void;testPeer:()=>void;peerAvailable:boolean}){
  const [testing,setTesting]=useState(false),[networkStatus,setNetworkStatus]=useState(""),[consentStatus,setConsentStatus]=useState("");
+ const [peerEnabled,setPeerEnabled]=useState<boolean|null>(null);
+ useEffect(()=>{let live=true;hasPeerConsent(profileId).then(value=>{if(live)setPeerEnabled(value);}).catch(()=>{if(live)setPeerEnabled(false);});return()=>{live=false;};},[profileId]);
+ async function enableP2p(){try{await grantPeerConsent(profileId);setPeerEnabled(true);setConsentStatus("P2P playback enabled for this profile.");}catch{setConsentStatus("Could not save P2P preference. Check secure storage and retry.");}}
  async function testNetwork(){if(testing)return;setTesting(true);setNetworkStatus("Checking verified HTTPS…");try{await testProviderHTTPS();setNetworkStatus("HTTPS passed (official account diagnostic).");}catch(error){setNetworkStatus(error instanceof Error?error.message:"HTTPS test failed.");}finally{setTesting(false);}}
  return <View style={s.scene}><CinemaBackground/><ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}><BackControl back={back}/><View style={s.aboutHero}><Image source={require("../assets/icon.png")} style={s.appMark}/><Text style={s.title}>Movirune</Text><Text style={s.eyebrow}>VERSION {info.version}</Text><Text style={s.muted}>Your media. Every screen.</Text></View>
  <View style={s.group}><Text style={s.name}>About the developer</Text><Text style={s.action}>Sid-Ali Kharef</Text><Text style={s.muted}>Creator of Movirune, an independent open-source media player. One account, your profiles and your personal library, across screens.</Text></View>
  <View style={s.group}>{links.map(link=><Pressable key={link.url} accessibilityRole="link" onPress={()=>void Linking.openURL(link.url).catch(()=>{})} style={s.actionRow}><Text style={s.action}>{link.label}</Text><Text style={s.chevron}>↗</Text></Pressable>)}</View>
- <View style={s.group}><Text style={s.action}>BitTorrent permission</Text><Text style={s.muted}>Peers can see your IP address and receive uploaded pieces. Only use distributions you have permission to receive and share.</Text><Pressable accessibilityRole="button" onPress={()=>void revokePeer(profileId).then(()=>setConsentStatus("Permission revoked. You will be asked next time."),()=>setConsentStatus("Could not revoke permission. Please retry."))} style={s.actionRow}><Text style={s.action}>Revoke BitTorrent permission</Text><Text style={s.chevron}>›</Text></Pressable>{consentStatus?<Text accessibilityLiveRegion="polite" style={s.muted}>{consentStatus}</Text>:null}</View>
+ <View style={s.group}><Text style={s.action}>P2P streaming preference</Text><Text style={s.muted}>P2P connects directly to peers and trackers, can expose your IP address, may upload pieces during an active session and caches media locally. Use only authorized distributions.</Text>{peerEnabled===null?<Text style={s.muted}>Checking preference…</Text>:peerEnabled?<Pressable accessibilityRole="button" onPress={()=>void revokePeer(profileId).then(()=>{setPeerEnabled(false);setConsentStatus("P2P playback disabled for this profile.");},()=>setConsentStatus("Could not save preference. Check secure storage and retry."))} style={s.actionRow}><Text style={s.action}>Disable P2P playback</Text><Text style={s.chevron}>›</Text></Pressable>:<Pressable accessibilityRole="button" onPress={()=>void enableP2p()} style={s.actionRow}><Text style={s.action}>Enable P2P playback</Text><Text style={s.chevron}>›</Text></Pressable>}{consentStatus?<Text accessibilityLiveRegion="polite" style={s.muted}>{consentStatus}</Text>:null}</View>
  <Pressable accessibilityRole="button" onPress={testPlayer} style={s.actionRow}><Text style={s.action}>Test built-in player</Text><Text style={s.chevron}>›</Text></Pressable>
  <Pressable accessibilityRole="button" onPress={testPeer} style={s.actionRow}><Text style={s.action}>{peerAvailable?"Test native peer transport":"Native peer test · standalone build"}</Text><Text style={s.chevron}>›</Text></Pressable>
  {Platform.OS==="android"&&peerAvailable?<><Pressable accessibilityRole="button" disabled={testing} onPress={()=>void testNetwork()} style={s.actionRow}><Text style={s.action}>{testing?"Checking HTTPS…":"Test source HTTPS"}</Text><Text style={s.chevron}>›</Text></Pressable>{networkStatus?<Text accessibilityLiveRegion="polite" style={s.muted}>{networkStatus}</Text>:null}</>:null}
