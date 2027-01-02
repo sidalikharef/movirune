@@ -194,7 +194,7 @@ fn valid_route(method: &str, path: &str) -> bool {
         ("GET", ["connect", "devices"]) | ("POST", ["connect", "poll"]) => query.is_none(),
         ("PUT", ["connect", "settings" | "presence"]) => query.is_none(),
         ("POST", ["connect", "commands", id, "ack"]) => uuid(id) && query.is_none(),
-        ("POST", ["connect", "handoffs" | "poll"]) => query.is_none(),
+        ("POST", ["connect", "handoffs"]) => query.is_none(),
         ("POST", ["connect", "handoffs", "poll"]) => query.is_none(),
         ("GET", ["connect", "handoffs", id]) => uuid(id) && query.is_none(),
         (
