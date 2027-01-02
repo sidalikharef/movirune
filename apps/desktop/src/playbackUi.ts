@@ -30,12 +30,13 @@ export function loadingPhase(input: {
   nativeState?: string;
   hasSnapshot: boolean;
   launchStage: LoadingStage;
-}): "failed" | "resolving" | "connecting" | "initializing" | "buffering" | "reconnecting" {
+}): "failed" | "resolving" | "connecting" | "initializing" | "first_frame" | "buffering" | "reconnecting" {
   if (input.failed) return "failed";
   if (input.nativeState === "reconnecting") return "reconnecting";
   if (!input.hasSnapshot) return input.launchStage === "resolving" ? "resolving" : "connecting";
   if (input.nativeState === "connecting") return "connecting";
   if (input.nativeState === "buffering" || input.nativeState === "stalled") return "buffering";
+  if (input.nativeState === "ready" || input.nativeState === "playing") return "first_frame";
   return "initializing";
 }
 

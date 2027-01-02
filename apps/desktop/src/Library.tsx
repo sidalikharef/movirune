@@ -80,6 +80,11 @@ type Playback = {
   video_configured?: boolean;
   seekable?: boolean | null;
   cache_speed?: number | null;
+  prepare_ms?: number | null;
+  engine_init_ms?: number | null;
+  surface_attach_ms?: number | null;
+  loadfile_ms?: number | null;
+  first_frame_ms?: number | null;
   error?: string | null;
   diagnostics?: string[];
 };
@@ -283,6 +288,8 @@ export function Library({
   const [menu, setMenu] = useState<"audio" | "subtitles" | "settings" | "episodes" | "chapters" | null>(null);
   const [episodeSeason, setEpisodeSeason] = useState<number | undefined>(undefined);
   const [nextUpDismissed, setNextUpDismissed] = useState(false);
+  const [launchDetail, setLaunchDetail] = useState("");
+  const [launchStartedAt, setLaunchStartedAt] = useState<number | undefined>(undefined);
   const [autoNext, setAutoNext] = useState<{ seconds: number; next: () => void } | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const settingsKey = "movirune:player:" + (profile || "guest");
@@ -335,6 +342,34 @@ export function Library({
     } catch { /* optional storage */ }
   }
   useEffect(() => { setAutoNext(null); }, [stream?.id]);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    const labels: Record<string, string> = {
+      source_validation: "Checking source and transport…",
+      source_ready: "Source checked · preparing native player…",
+      engine_init: "Initializing libmpv…",
+      surface_attach: "Attaching the video surface…",
+      loadfile: "Loading media…",
+      waiting_first_frame: "Waiting for the first decoded frame…",
+      first_frame: "First frame presented",
+    };
+    void listen<{ stage?: string; elapsedMs?: number; detail?: string; launchId?: number | null }>("movirune-player-stage", (event) => {
+      if (disposed) return;
+      const payload = event.payload;
+      if (payload.launchId != null && payload.launchId !== launchTokenRef.current) return;
+      const stage = typeof payload.stage === "string" ? payload.stage : "";
+      const label = labels[stage] ?? (typeof payload.detail === "string" ? payload.detail : stage);
+      if (!label) return;
+      const elapsed = typeof payload.elapsedMs === "number" && Number.isFinite(payload.elapsedMs) ? " · " + Math.round(payload.elapsedMs) + " ms" : "";
+      setLaunchDetail(label + elapsed);
+      say(label + elapsed);
+      remember("stage " + stage + elapsed);
+    }).then((dispose) => { if (disposed) dispose(); else unlisten = dispose; }).catch(() => undefined);
+    return () => { disposed = true; unlisten?.(); };
+  }, []);
+
   useEffect(() => {
     if (!autoNext) return;
     const timer = window.setTimeout(() => {
@@ -662,6 +697,8 @@ export function Library({
     setInfoOpen(false);
     setAutoNext(null);
     setNextUpDismissed(false);
+    setLaunchDetail("");
+    setLaunchStartedAt(undefined);
   }
   function applySnapshot(next: Playback, seq: number, fromSeek = false) {
     if (seq < appliedSeq.current) return false;
@@ -739,6 +776,8 @@ export function Library({
     setP2pStatus(undefined);
     setStarting({ id: streamValue.id, name: streamValue.title ?? streamValue.name });
     setLaunchStage("resolving");
+    setLaunchDetail(local ? "Checking local media…" : p2pHash ? "Checking P2P stream…" : "Checking source and transport…");
+    setLaunchStartedAt(Date.now());
     say(local ? "Opening local media…" : p2pHash ? "Resolving torrent metadata · connecting to peers and waiting for media data…" : "Resolving source…");
     launchDeadline.current = Date.now() + (p2pHash ? 125000 : 25000);
     const startAt = fallbackStart.current !== undefined ? Math.max(0, Math.floor(fallbackStart.current)) : streamValue.start ?? 0;
@@ -761,6 +800,7 @@ export function Library({
           start: startAt,
           external: local.external ?? false,
           hwdec,
+          launchId: token,
         });
         if (cancelled()) {
           if (session) await invoke("playback", { action: "stop", session }).catch(() => undefined);
@@ -783,6 +823,7 @@ export function Library({
             start: startAt,
             external,
             hwdec,
+            launch_id: token,
           },
         });
         if (cancelled()) {
@@ -805,6 +846,7 @@ export function Library({
           start: startAt,
           external,
           hwdec,
+          launchId: token,
         });
         if (cancelled()) {
           if (session) await invoke("playback", { action: "stop", session }).catch(() => undefined);
@@ -1419,7 +1461,7 @@ export function Library({
       if (!cancelled) {
         const sample = stateRef.current;
         const delay = !videoReadyOf(sample)
-          ? 350
+          ? 120
           : sample?.state === "paused" || sample?.paused
             ? 1800
             : 800;
@@ -1855,6 +1897,13 @@ export function Library({
       duration: sample?.duration ?? null,
       buffered: sample?.buffered ?? null,
       cacheSpeed: sample?.cache_speed ?? null,
+      startup: {
+        prepareMs: sample?.prepare_ms ?? null,
+        engineInitMs: sample?.engine_init_ms ?? null,
+        surfaceAttachMs: sample?.surface_attach_ms ?? null,
+        loadfileMs: sample?.loadfile_ms ?? null,
+        firstFrameMs: sample?.first_frame_ms ?? null,
+      },
       error: errorRef.current || sample?.error || null,
       storageFailure,
       p2p: p2pStatus ? { state: p2pStatus.state, peers: p2pStatus.peers, peersDiscovered: p2pStatus.peersDiscovered, peersQueued: p2pStatus.peersQueued, peersConnecting: p2pStatus.peersConnecting, peersConnected: p2pStatus.peersConnected, peersTransferring: p2pStatus.peersTransferring, timeConnectingMs: p2pStatus.timeConnectingMs, cacheUsageBytes: p2pStatus.cacheUsageBytes, speed: p2pStatus.downloadSpeed, uploadedBytes: p2pStatus.uploadedBytes, downloadedBytes: p2pStatus.downloadedBytes, fileSize: p2pStatus.fileSize, mediaFormat: p2pStatus.mediaFormat, mediaDurationSecs: p2pStatus.mediaDurationSecs, mediaBitrateBps: p2pStatus.mediaBitrateBps, containerRequiredBytes: p2pStatus.containerRequiredBytes, prefetchedBytes: p2pStatus.prefetchedBytes, error: p2pStatus.error } : null,
@@ -1874,7 +1923,8 @@ export function Library({
           logo={logo}
           overview={overview}
           phase={loadingPhase}
-          detail={playingError ? errorMessage || "Playback failed." : undefined}
+          detail={playingError ? errorMessage || "Playback failed." : launchDetail || status}
+          startedAt={playingError ? undefined : launchStartedAt}
           progress={playingError ? undefined : loadingProgress}
           diagnostics={JSON.stringify(diagnosticsReport(), null, 2)}
           onCancel={() => {

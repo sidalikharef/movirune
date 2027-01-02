@@ -14,6 +14,7 @@ use std::{
 };
 use url::Url;
 const BLOCK: u64 = 512 * 1024;
+const SNIFF_END: u64 = 4095;
 const MAX: u64 = 32 << 30;
 const MAX_CONNECTIONS: usize = 4;
 const MAX_HEADER: usize = 8192;
@@ -321,6 +322,7 @@ fn serve(
     path: &str,
     stop: &AtomicBool,
 ) -> io::Result<()> {
+    let _ = stream.set_nodelay(true);
     let range = read_request(&mut stream, path)?;
     if stop.load(Ordering::Relaxed) {
         return Ok(());
@@ -444,6 +446,7 @@ fn serve_live_connection(
     path: &str,
     stop: &AtomicBool,
 ) -> io::Result<()> {
+    let _ = stream.set_nodelay(true);
     let _ = read_request(&mut stream, path)?;
     if stop.load(Ordering::Relaxed) {
         return Ok(());
@@ -569,11 +572,11 @@ impl Stream {
                                     let _ = serve_live_connection(&source, stream, &path, &stop);
                                 });
                             if spawned.is_err() {
-                                std::thread::sleep(Duration::from_millis(25));
+                                std::thread::sleep(Duration::from_millis(5));
                             }
                         }
                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(25));
+                            std::thread::sleep(Duration::from_millis(5));
                         }
                         _ => break,
                     }
@@ -593,7 +596,7 @@ impl Stream {
             tag: None,
             budget: 80000,
         };
-        let head = source.chunk(0, 65535)?;
+        let head = source.chunk(0, SNIFF_END)?;
         if is_playlist(&head) {
             return Err(invalid(()));
         }
@@ -631,11 +634,11 @@ impl Stream {
                                     let _ = serve(shared, stream, &path, &stop);
                                 });
                             if spawned.is_err() {
-                                std::thread::sleep(Duration::from_millis(25));
+                                std::thread::sleep(Duration::from_millis(5));
                             }
                         }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(25))
+                            std::thread::sleep(Duration::from_millis(5))
                         }
                         _ => break,
                     }
