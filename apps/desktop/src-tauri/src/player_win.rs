@@ -280,6 +280,7 @@ fn emitted_window(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start_mpv(
     window: &tauri::WebviewWindow,
     source: &str,
