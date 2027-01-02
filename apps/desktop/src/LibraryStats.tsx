@@ -1,9 +1,12 @@
+import { useEffect, useState } from "react";
 import { canonicalMediaIdentity, isLiveChannelId } from "./mediaIdentity";
-import type { MediaRecord } from "@movirune/api-client";
+import type { Accounts, ActivitySummary, MediaRecord } from "@movirune/api-client";
 
 export type LibraryStatsEntry = { id: string; name?: string; position: number; duration: number; completed: boolean };
 
 type Props = {
+  api?: Accounts;
+  profileId?: string;
   entries: LibraryStatsEntry[];
   mediaCache: Record<string, MediaRecord>;
   savedCount: number;
@@ -29,7 +32,18 @@ function entryTitle(entry: LibraryStatsEntry, mediaCache: Record<string, MediaRe
   return media?.Name ?? (entry.name && !entry.name.startsWith("live:") ? entry.name : "Untitled");
 }
 
-export function LibraryStats({ entries, mediaCache, savedCount, favoritesCount, collectionsCount, onOpen, onBrowse }: Props) {
+export function LibraryStats({ api, profileId, entries, mediaCache, savedCount, favoritesCount, collectionsCount, onOpen, onBrowse }: Props) {
+  const [verified, setVerified] = useState<ActivitySummary | null>(null);
+  useEffect(() => {
+    if (!api || !profileId) { setVerified(null); return; }
+    let live = true;
+    const controller = new AbortController();
+    api.activitySummary(profileId, undefined, controller.signal).then((payload) => {
+      if (!live || controller.signal.aborted) return;
+      if (payload && typeof payload.totalSeconds === "number" && Array.isArray(payload.items)) setVerified(payload);
+    }).catch(() => { /* Legacy estimates remain available when verified activity is unavailable. */ });
+    return () => { live = false; controller.abort(); };
+  }, [api, profileId]);
   const visible = entries.filter((entry) => !isLiveChannelId(entry.id));
   const trackedSeconds = visible.reduce((sum, entry) => {
     const duration = Number.isFinite(entry.duration) && entry.duration > 0 ? entry.duration : 0;
@@ -70,13 +84,30 @@ export function LibraryStats({ entries, mediaCache, savedCount, favoritesCount, 
   const finishedRows = visible.filter((entry) => entry.completed).slice(-5).reverse();
   const hasData = visible.length > 0;
 
+  const verifiedSeconds = verified?.totalSeconds ?? 0;
+  const hasVerified = Boolean(verified && verifiedSeconds > 0);
   return (
     <section className="mv-stats" aria-label="Viewing statistics">
+      {verified ? (
+        <section className="mv-stats-card mv-stats-verified" aria-label="Verified playback activity">
+          <div className="mv-section-head"><h3>Verified playback activity</h3><small className="mv-muted">{verified.collectionEnabled ? "Recording on this profile" : "Recording disabled"}</small></div>
+          {!verified.collectionEnabled && <p className="mv-stats-note">Verified activity collection is disabled in Settings → Privacy. Existing verified activity remains visible until you delete it.</p>}
+          <div className="mv-stats-metrics">
+            <div><span>Total verified time</span><strong>{finishedLabel(verified.totalSeconds)}</strong></div>
+            <div><span>This year</span><strong>{finishedLabel(verified.yearSeconds)}</strong></div>
+            <div><span>This month</span><strong>{finishedLabel(verified.monthSeconds)}</strong></div>
+            <div><span>This week</span><strong>{finishedLabel(verified.weekSeconds)}</strong></div>
+            <div><span>Playback sessions</span><strong>{verified.sessions}</strong></div>
+            <div><span>Completed sessions</span><strong>{verified.completedSessions}</strong></div>
+          </div>
+          <p className="mv-stats-note">Recorded from confirmed active playback intervals with UTC timestamps. Legacy saved progress is not counted here and duplicate/retried updates never double-count.</p>
+        </section>
+      ) : null}
       <div className="mv-stats-wrapped">
         <div>
           <span className="mv-eyebrow">Library wrapped</span>
-          <h2>{hasData ? finishedLabel(trackedSeconds) + " tracked across your library" : "Start watching to build your library story"}</h2>
-          <p>Calculated on this device from saved progress and cached metadata. No viewing analytics are uploaded.</p>
+          <h2>{hasVerified && verified ? finishedLabel(verified.yearSeconds) + " verified this year" : hasData ? finishedLabel(trackedSeconds) + " tracked across your library" : "Start watching to build your library story"}</h2>
+          <p>{hasVerified && verified ? "Verified playback activity for the current year, supplemented below by clearly labelled local estimates. No viewing analytics are shared with third parties." : "Legacy estimates calculated on this device from saved progress and cached metadata. No viewing telemetry is uploaded."}</p>
         </div>
         <div className="mv-stats-wrapped-figures">
           <div><strong>{libraryTitles}</strong><small>titles watched</small></div>

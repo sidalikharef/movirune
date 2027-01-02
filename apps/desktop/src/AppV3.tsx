@@ -3623,6 +3623,31 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [externalPlayer, setExternalPlayer] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem("movirune:external") === "yes");
+  const [activityEnabled, setActivityEnabled] = useState<boolean | null>(null);
+  const [activityBusy, setActivityBusy] = useState(false);
+  const [activityMessage, setActivityMessage] = useState("");
+  useEffect(() => {
+    if (section !== "Privacy" || !api || !profile?.id) return;
+    let live = true;
+    setActivityMessage("");
+    api.activityPreferences(profile.id).then((result) => { if (live) setActivityEnabled(Boolean(result.enabled)); }).catch(() => { if (live) setActivityMessage("Verified activity preferences are unavailable."); });
+    return () => { live = false; };
+  }, [section, api, profile?.id]);
+  async function saveActivityEnabled(enabled: boolean) {
+    if (!api || !profile?.id || activityBusy) return;
+    setActivityBusy(true); setActivityMessage("");
+    try { const result = await api.setActivityPreferences(profile.id, enabled); setActivityEnabled(Boolean(result.enabled)); onToast(enabled ? "Verified activity collection enabled." : "Verified activity collection disabled."); }
+    catch { setActivityMessage("Unable to save verified activity preference."); }
+    finally { setActivityBusy(false); }
+  }
+  async function clearVerifiedActivity() {
+    if (!api || !profile?.id || activityBusy) return;
+    if (typeof window !== "undefined" && !window.confirm("Delete all verified viewing activity for this profile? Saved progress and watch history are kept.")) return;
+    setActivityBusy(true); setActivityMessage("");
+    try { const result = await api.clearActivity(profile.id); onToast("Deleted " + result.deleted + " verified activity session" + (result.deleted === 1 ? "." : "s.")); }
+    catch { setActivityMessage("Unable to delete verified viewing activity."); }
+    finally { setActivityBusy(false); }
+  }
   const [desktopConfig, setDesktopConfig] = useState<{ autostart: boolean } | null>(null);
   const [desktopConfigBusy, setDesktopConfigBusy] = useState(false);
   useEffect(() => {
@@ -3799,7 +3824,7 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
       setDiagnostics(next);
     });
   }, []);
-  const nav = ["General", "Account", "Profiles", "Playback", "Recommendations", "Streaming", "Audio", "Subtitles", "Storage", "Devices", "Advanced", "About"];
+  const nav = ["General", "Account", "Profiles", "Privacy", "Playback", "Recommendations", "Streaming", "Audio", "Subtitles", "Storage", "Devices", "Advanced", "About"];
   const currentPrefs = store?.view.prefs ?? defaults;
   return (
     <div className="mv-settings">
@@ -3847,6 +3872,20 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
         )}
         {section === "Profiles" && (
           <section className="mv-settings-section"><h2>Profiles</h2><p>Current profile: <b>{profile?.name ?? "Guest"}</b></p><button className="mv-btn primary" onClick={onProfileSwitch}>Switch or manage profiles</button></section>
+        )}
+        {section === "Privacy" && (
+          <section className="mv-settings-section"><h2>Privacy</h2><p>Verified viewing activity records confirmed playback intervals for this profile with UTC timestamps. It is separate from saved progress and never uploaded to third parties.</p>
+            {!profile?.id ? <p className="mv-muted">Sign in and choose a profile to manage verified activity.</p> : !api ? <p className="mv-muted">Sign in to manage verified viewing activity.</p> : (
+              <div className="mv-desktop-settings">
+                <h3>Verified viewing activity</h3>
+                <label className="mv-switch-row"><span>Collect verified playback activity for this profile</span><input type="checkbox" disabled={activityBusy || activityEnabled === null} checked={activityEnabled ?? false} onChange={(e) => void saveActivityEnabled(e.currentTarget.checked)} /></label>
+                <p className="mv-muted">Disabling stops new verified activity. Saved progress, watch history and existing verified totals remain available.</p>
+                <div className="mv-actions"><button type="button" className="mv-btn danger" disabled={activityBusy} onClick={() => void clearVerifiedActivity()}>Delete verified viewing activity</button></div>
+                <p className="mv-muted">Deleting verified activity does not remove saved playback progress or watch history. It permanently removes recorded viewing sessions for this profile.</p>
+                {activityMessage && <p className="mv-inline-error" role="alert">{activityMessage}</p>}
+              </div>
+            )}
+          </section>
         )}
         {section === "Playback" && (
           <section className="mv-settings-section"><h2>Playback</h2><label className="mv-field">Preferred language<select value={currentPrefs.language ?? "en"} onChange={(e) => void updatePrefs({ language: e.target.value })}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label><label className="mv-switch-row"><span>Autoplay next episode</span><input type="checkbox" checked={currentPrefs.autoplay ?? false} onChange={(e) => void updatePrefs({ autoplay: e.currentTarget.checked })} /></label><label className="mv-switch-row"><span>Open stream playback in a separate player window</span><input type="checkbox" checked={externalPlayer} onChange={(e) => { const next = e.currentTarget.checked; setExternalPlayer(next); localStorage.setItem("movirune:external", next ? "yes" : "no"); onToast("Player window preference saved."); }} /></label><label className="mv-field">Hardware acceleration<select value={hwdecPreference} onChange={(e) => updateHwdecPreference(e.currentTarget.value as "auto-safe" | "nvdec-copy" | "no")}><option value="auto-safe">Automatic (safe, NVIDIA NVDEC where available)</option><option value="nvdec-copy">NVIDIA NVDEC copy-back</option><option value="no">Software decoding</option></select></label><label className="mv-field">Source sorting<select value={currentPrefs.sourceSort ?? "best"} onChange={(e) => void updatePrefs({ sourceSort: e.currentTarget.value as "best" | "name" | "provider" })}><option value="best">Provider order</option><option value="name">Source name</option><option value="provider">Provider</option></select></label>
@@ -5491,7 +5530,7 @@ export default function AppV3() {
               <div className="mv-section-head"><h2>Collections</h2></div>
               <CollectionsPanel collections={collections} mediaCache={mediaCache} availableIds={libraryIds} onOpen={openById} onSave={(collection, deleteId) => saveCollection(collection, deleteId)} />
             </section></div>}
-            {libraryTab === "statistics" && <div role="tabpanel"><LibraryStats entries={historyEntries} mediaCache={mediaCache} savedCount={saved.length} favoritesCount={favorites.length} collectionsCount={collections.length} onOpen={(id) => openById(canonicalMediaIdentity(id).parentId)} onBrowse={() => navigatePage("Movies")} /></div>}
+            {libraryTab === "statistics" && <div role="tabpanel"><LibraryStats api={api} profileId={profileId} entries={historyEntries} mediaCache={mediaCache} savedCount={saved.length} favoritesCount={favorites.length} collectionsCount={collections.length} onOpen={(id) => openById(canonicalMediaIdentity(id).parentId)} onBrowse={() => navigatePage("Movies")} /></div>}
             {libraryTab === "local" && <div role="tabpanel"><LocalMediaPanel onPlay={(file) => setPlaying({ id: file.id, title: file.name, local: { id: file.id, start: file.completed ? 0 : Math.max(0, Math.floor(file.position)), external: localStorage.getItem("movirune:external") === "yes" } })} /></div>}
           </div>
         ) : page === "Live TV" ? (
@@ -5601,6 +5640,7 @@ export default function AppV3() {
           preferredSubtitles={currentPrefs.subtitles}
           autoplay={currentPrefs.autoplay}
           onProgress={(id, entry) => handleProgress(id, entry)}
+          onActivity={(update) => { if (api && profileId) void api.recordActivity(profileId, update).catch(() => undefined); }}
           onPlayerActive={() => undefined}
           onManageStorage={() => {
             setSettingsStartSection("Storage");

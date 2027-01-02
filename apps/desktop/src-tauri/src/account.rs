@@ -171,6 +171,9 @@ fn valid_route(method: &str, path: &str) -> bool {
         ("GET" | "PUT", ["profiles", id, "notifications", "preferences"]) => {
             uuid(id) && query.is_none()
         }
+        ("POST" | "DELETE", ["profiles", id, "activity"]) => uuid(id) && query.is_none(),
+        ("GET", ["profiles", id, "activity", "summary"]) => uuid(id) && valid_query(query),
+        ("GET" | "PUT", ["profiles", id, "activity", "preferences"]) => uuid(id) && query.is_none(),
         ("POST", ["profiles", id, "notifications", action]) => {
             uuid(id) && (*action == "read-all" || uuid(action)) && query.is_none()
         }

@@ -2427,3 +2427,6 @@ button.mv-person:not(:disabled):focus-visible,
 @media (max-width: 520px) { .mv-stats-metrics { grid-template-columns: 1fr; } .mv-stats-wrapped-figures { grid-template-columns: 1fr; } .mv-stats-wrapped-figures div { flex-direction: row; justify-content: space-between; } }
 @media (prefers-reduced-motion: reduce) { .mv-stats-finished-row { transition: none; } }
 
+
+.mv-stats-verified { border-color: #34d39933; background: linear-gradient(145deg, #0f1a19, #0f1019 70%); }
+.mv-stats-verified .mv-stats-metrics div { background: #101a1a; }
