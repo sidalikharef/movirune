@@ -85,6 +85,9 @@ func TestActivityIntegration(t *testing.T) {
 	if status != 200 || summary["totalSeconds"].(float64) != 70 || summary["sessions"].(float64) != 2 || summary["completedSessions"].(float64) != 1 || summary["legacyIncluded"] != false {
 		t.Fatalf("summary %d %v", status, summary)
 	}
+	if len(summary["months"].([]any)) < 1 || summary["streakDays"].(float64) < 1 || summary["yearCompletedSessions"].(float64) != 1 {
+		t.Fatalf("summary breakdown %d %v", status, summary)
+	}
 	if status, prefs := request("PUT", root+"/activity/preferences", access, `{"enabled":false}`); status != 200 || prefs["enabled"] != false {
 		t.Fatalf("disable %d %v", status, prefs)
 	}

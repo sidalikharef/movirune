@@ -17,7 +17,7 @@ Last verified desktop package before this cycle: alpha.105.
 | Windows native playback | Pending audit | Windows CI is not runtime playback acceptance. |
 | Advanced library/collections | Partial | Library V2 and statistics exist; smart collections and multi-select remain. |
 | Accurate viewing activity | In progress | Migration 010 + bounded monotonic activity API, desktop recorder, verified summary and Privacy controls; mobile/TV reporting pending. |
-| Wrapped V2 | Partial | Initial local wrapped summary exists; no calendar-year claims. |
+| Wrapped V2 | In progress | Verified-year Wrapped cards, active month, streak, verified genres/languages and JSON export in PR #177; legacy years remain explicitly estimate-only. |
 | Calendar/notifications V2 | Partial | Core views/preferences/security notifications exist; agenda/category polish remains. |
 | Recommendations V3 / Nights V3 | Pending | Preserve existing feedback persistence and strict filters. |
 | Household/shared collections | Pending | Gate on account/library security review. |

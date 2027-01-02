@@ -7,6 +7,7 @@
 - The server upserts by profile + session key with `GREATEST` on watched seconds and clamp to reported duration, so duplicate, retried and out-of-order heartbeats cannot double-count. Multiple devices create distinct sessions.
 - Timestamps are stored as UTC `timestamptz`; summary windows (week starting Monday, month, year) are computed for the requested bounded timezone offset (`-840..840` minutes).
 - Summary responses explicitly set `legacyIncluded:false`; existing saved progress estimates remain separate and clearly labelled in the UI.
+- Summary includes local-offset month buckets, verified year sessions/completions per item and 60s-threshold daily streaks. Desktop Wrapped V2 displays verified-year totals, movie/episode completions, most active month, streak, top genres/languages from hydrated metadata and top verified titles, with explicit JSON export.
 
 ## API
 

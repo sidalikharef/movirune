@@ -758,6 +758,7 @@ export type ActivitySummaryItem = {
   weekSeconds: number;
   monthSeconds: number;
   yearSeconds: number;
+  yearCompletedSessions: number;
   completedSessions: number;
   latestStartedAt: string;
 };
@@ -769,6 +770,11 @@ export type ActivitySummary = {
   yearSeconds: number;
   sessions: number;
   completedSessions: number;
+  yearSessions: number;
+  yearCompletedSessions: number;
+  months: Array<{ month: string; seconds: number }>;
+  streakDays: number;
+  currentStreakDays: number;
   items: ActivitySummaryItem[];
   collectionEnabled: boolean;
   legacyIncluded: false;

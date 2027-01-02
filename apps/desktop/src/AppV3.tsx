@@ -5530,7 +5530,7 @@ export default function AppV3() {
               <div className="mv-section-head"><h2>Collections</h2></div>
               <CollectionsPanel collections={collections} mediaCache={mediaCache} availableIds={libraryIds} onOpen={openById} onSave={(collection, deleteId) => saveCollection(collection, deleteId)} />
             </section></div>}
-            {libraryTab === "statistics" && <div role="tabpanel"><LibraryStats api={api} profileId={profileId} entries={historyEntries} mediaCache={mediaCache} savedCount={saved.length} favoritesCount={favorites.length} collectionsCount={collections.length} onOpen={(id) => openById(canonicalMediaIdentity(id).parentId)} onBrowse={() => navigatePage("Movies")} /></div>}
+            {libraryTab === "statistics" && <div role="tabpanel"><LibraryStats api={api} profileId={profileId} profileName={profile?.name} entries={historyEntries} mediaCache={mediaCache} savedCount={saved.length} favoritesCount={favorites.length} collectionsCount={collections.length} onOpen={(id) => openById(canonicalMediaIdentity(id).parentId)} onBrowse={() => navigatePage("Movies")} /></div>}
             {libraryTab === "local" && <div role="tabpanel"><LocalMediaPanel onPlay={(file) => setPlaying({ id: file.id, title: file.name, local: { id: file.id, start: file.completed ? 0 : Math.max(0, Math.floor(file.position)), external: localStorage.getItem("movirune:external") === "yes" } })} /></div>}
           </div>
         ) : page === "Live TV" ? (

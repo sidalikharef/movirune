@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"time"
 
@@ -21,8 +22,14 @@ type activityItem struct {
 	WeekSeconds   int64     `json:"weekSeconds"`
 	MonthSeconds  int64     `json:"monthSeconds"`
 	YearSeconds   int64     `json:"yearSeconds"`
+	YearCompleted int       `json:"yearCompletedSessions"`
 	Completed     int       `json:"completedSessions"`
 	LatestStarted time.Time `json:"latestStartedAt"`
+}
+
+type activityMonth struct {
+	Month   string `json:"month"`
+	Seconds int64  `json:"seconds"`
 }
 
 type activityWindow struct {
@@ -122,9 +129,11 @@ func (a *api) activitySummary(r *http.Request, u db.AuthenticateRow) (any, error
 	ctx := r.Context()
 	profileID := r.PathValue("profile")
 	var total, week, month, year int64
-	var sessions, completedSessions int64
+	var sessions, completedSessions, yearSessions, yearCompletedSessions int64
 	var enabled bool
 	items := []activityItem{}
+	months := []activityMonth{}
+	streakDays, currentStreakDays := 0, 0
 	err := pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
 		if err := authorize(ctx, tx, u, profileID); err != nil {
 			return err
@@ -138,8 +147,10 @@ func (a *api) activitySummary(r *http.Request, u db.AuthenticateRow) (any, error
  COALESCE(SUM(watched_seconds) FILTER (WHERE started_at >= $3),0),
  COALESCE(SUM(watched_seconds) FILTER (WHERE started_at >= $4),0),
  COUNT(*),
- COUNT(*) FILTER (WHERE completed)
- FROM viewing_activity WHERE profile_id=$1`, profileID, window.WeekStart, window.MonthStart, window.YearStart).Scan(&total, &week, &month, &year, &sessions, &completedSessions); err != nil {
+ COUNT(*) FILTER (WHERE completed),
+ COUNT(*) FILTER (WHERE started_at >= $4),
+ COUNT(*) FILTER (WHERE started_at >= $4 AND completed)
+ FROM viewing_activity WHERE profile_id=$1`, profileID, window.WeekStart, window.MonthStart, window.YearStart).Scan(&total, &week, &month, &year, &sessions, &completedSessions, &yearSessions, &yearCompletedSessions); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT item,media_kind,
@@ -147,6 +158,7 @@ func (a *api) activitySummary(r *http.Request, u db.AuthenticateRow) (any, error
  COALESCE(SUM(watched_seconds) FILTER (WHERE started_at >= $2),0),
  COALESCE(SUM(watched_seconds) FILTER (WHERE started_at >= $3),0),
  COALESCE(SUM(watched_seconds) FILTER (WHERE started_at >= $4),0),
+ COUNT(*) FILTER (WHERE started_at >= $4 AND completed),
  COUNT(*) FILTER (WHERE completed),
  MAX(started_at)
  FROM viewing_activity WHERE profile_id=$1 GROUP BY item,media_kind ORDER BY SUM(watched_seconds) DESC, item LIMIT 120`, profileID, window.WeekStart, window.MonthStart, window.YearStart)
@@ -156,12 +168,84 @@ func (a *api) activitySummary(r *http.Request, u db.AuthenticateRow) (any, error
 		defer rows.Close()
 		for rows.Next() {
 			item := activityItem{}
-			if err := rows.Scan(&item.Item, &item.MediaKind, &item.Seconds, &item.WeekSeconds, &item.MonthSeconds, &item.YearSeconds, &item.Completed, &item.LatestStarted); err != nil {
+			if err := rows.Scan(&item.Item, &item.MediaKind, &item.Seconds, &item.WeekSeconds, &item.MonthSeconds, &item.YearSeconds, &item.YearCompleted, &item.Completed, &item.LatestStarted); err != nil {
 				return err
 			}
 			items = append(items, item)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		monthRows, err := tx.Query(ctx, `SELECT to_char(date_trunc('month', started_at + make_interval(mins => $2)), 'YYYY-MM'), COALESCE(SUM(watched_seconds),0)::bigint
+ FROM viewing_activity WHERE profile_id=$1 GROUP BY 1 ORDER BY 1 DESC LIMIT 120`, profileID, offset)
+		if err != nil {
+			return err
+		}
+		defer monthRows.Close()
+		for monthRows.Next() {
+			row := activityMonth{}
+			if err := monthRows.Scan(&row.Month, &row.Seconds); err != nil {
+				return err
+			}
+			if row.Seconds > 0 {
+				months = append(months, row)
+			}
+		}
+		if err := monthRows.Err(); err != nil {
+			return err
+		}
+		activeDays := map[string]bool{}
+		dayRows, err := tx.Query(ctx, `SELECT to_char(date_trunc('day', started_at + make_interval(mins => $2)), 'YYYY-MM-DD'), COALESCE(SUM(watched_seconds),0)::bigint
+ FROM viewing_activity WHERE profile_id=$1 GROUP BY 1 HAVING COALESCE(SUM(watched_seconds),0) >= 60 ORDER BY 1 LIMIT 2000`, profileID, offset)
+		if err != nil {
+			return err
+		}
+		defer dayRows.Close()
+		for dayRows.Next() {
+			day, seconds := "", int64(0)
+			if err := dayRows.Scan(&day, &seconds); err != nil {
+				return err
+			}
+			if seconds >= 60 {
+				activeDays[day] = true
+			}
+		}
+		if err := dayRows.Err(); err != nil {
+			return err
+		}
+		orderedDays := make([]string, 0, len(activeDays))
+		for day := range activeDays {
+			orderedDays = append(orderedDays, day)
+		}
+		sort.Strings(orderedDays)
+		run, previous := 0, ""
+		for _, day := range orderedDays {
+			parsed, parseErr := time.Parse("2006-01-02", day)
+			if parseErr != nil {
+				continue
+			}
+			if previous != "" {
+				prev, _ := time.Parse("2006-01-02", previous)
+				if parsed.Sub(prev) == 24*time.Hour {
+					run++
+				} else {
+					run = 1
+				}
+			} else {
+				run = 1
+			}
+			if run > streakDays {
+				streakDays = run
+			}
+			previous = day
+		}
+		localNow := time.Now().UTC().Add(time.Duration(offset) * time.Minute)
+		for day := localNow.Format("2006-01-02"); activeDays[day]; {
+			currentStreakDays++
+			parsed, _ := time.Parse("2006-01-02", day)
+			day = parsed.AddDate(0, 0, -1).Format("2006-01-02")
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -169,6 +253,8 @@ func (a *api) activitySummary(r *http.Request, u db.AuthenticateRow) (any, error
 	return map[string]any{
 		"totalSeconds": total, "weekSeconds": week, "monthSeconds": month, "yearSeconds": year,
 		"sessions": sessions, "completedSessions": completedSessions,
+		"yearSessions": yearSessions, "yearCompletedSessions": yearCompletedSessions,
+		"months": months, "streakDays": streakDays, "currentStreakDays": currentStreakDays,
 		"items": items, "collectionEnabled": enabled, "legacyIncluded": false,
 		"timezoneOffsetMinutes": offset, "generatedAt": time.Now().UTC(),
 	}, nil

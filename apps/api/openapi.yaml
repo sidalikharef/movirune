@@ -716,6 +716,17 @@ components:
         yearSeconds: {type: integer}
         sessions: {type: integer}
         completedSessions: {type: integer}
+        yearSessions: {type: integer}
+        yearCompletedSessions: {type: integer}
+        streakDays: {type: integer}
+        currentStreakDays: {type: integer}
+        months:
+          type: array
+          items:
+            type: object
+            properties:
+              month: {type: string, pattern: '^[0-9]{4}-[0-9]{2}$'}
+              seconds: {type: integer}
         items:
           type: array
           items:
@@ -727,6 +738,7 @@ components:
               weekSeconds: {type: integer}
               monthSeconds: {type: integer}
               yearSeconds: {type: integer}
+              yearCompletedSessions: {type: integer}
               completedSessions: {type: integer}
               latestStartedAt: {type: string, format: date-time}
         collectionEnabled: {type: boolean}
