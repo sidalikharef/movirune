@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![recursion_limit = "512"]
 
 use tauri::Manager;
 #[cfg(any(windows, target_os = "linux"))]
