@@ -1,4 +1,5 @@
 export type Profile={id:string;name:string;avatar:string;locked:boolean;max_age:number;system_kind?:""|"kids"};
+export type DeviceSession={id:string;device:string;expires_at:string;last_active_at?:string};
 export type Chapter={Name:string;Overview:string;Season:number;Number:number;ID:number;Runtime:number;Still?:string;Poster?:string;Date?:string;EpisodeCount?:number;Rating?:number};
 export type Media={id:string;Name:string;OriginalTitle?:string|null;Anime?:boolean;IMDB?:string;Logo?:string;Date:string;Language:string;Overview:string;Rating:number|null;Runtime:number;Poster:string;Backdrop:string;Genres:string[]|null;Popularity?:number;Votes?:number;Status?:string;NextEpisode?:Chapter|null;LastEpisode?:Chapter|null;Cast?:{Name:string;Role:string;Profile?:string}[]|null;Seasons:Chapter[]|null;Episodes:Chapter[]|null};
 export type Results={Items:Media[];More:boolean};

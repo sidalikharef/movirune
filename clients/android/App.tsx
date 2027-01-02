@@ -10,6 +10,7 @@ import {appendUnique,catalogueRequests,categories,combinePages,CatalogueCache,ty
 import {CinemaBackground,IntroScreens,LoadingState,LoginScreen,SplashScreen} from "./src/AuthScreens";
 import {enabledProviderInfo,mobileSources,streamQuery,type MobileSource,type ProviderInfo} from "./src/sources";
 import {AccountPage,AboutPage,Avatar,BackControl} from "./src/ProfileScreens";
+import {AccountSecurity} from "./src/AccountSecurity";
 import {DetailScreen} from "./src/DetailScreen";
 import {initialSeason} from "./src/episodes";
 import {NativePlayback} from "./src/NativePlayback";
@@ -65,7 +66,7 @@ function Main(){
  const [tab,setTab]=useState<Tab>("Home"),[detail,setDetail]=useState<Media|null>(null),[detailLoading,setDetailLoading]=useState(false),[detailError,setDetailError]=useState("");
  const [season,setSeason]=useState<number|null>(null),[episodes,setEpisodes]=useState<Chapter[]>([]);
  const [episodeLoading,setEpisodeLoading]=useState(false),[episodeError,setEpisodeError]=useState("");
- const [accountView,setAccountView]=useState<"profile"|"about"|null>(null);
+ const [accountView,setAccountView]=useState<"profile"|"about"|"security"|null>(null);
  const [source,setSource]=useState<PlaybackTarget|null>(null),[playing,setPlaying]=useState<{target:PlaybackTarget;url:string|Transport}|null>(null);
  const [demo,setDemo]=useState(false),[peerTest,setPeerTest]=useState(false),[checkpointPending,setCheckpointPending]=useState(false);
  const checkpointAbort=useRef<AbortController|null>(null);
@@ -130,7 +131,7 @@ function Main(){
  useEffect(()=>{const sub=BackHandler.addEventListener("hardwareBackPress",()=>{
    if(peerTest){setPeerTest(false);return true;}
    if(demo){setDemo(false);return true;}
-   if(accountView){setAccountView(accountView==="about"?"profile":null);return true;}
+   if(accountView){setAccountView(accountView==="profile"?null:"profile");return true;}
    if(stage==="intro"){finishIntro();return true;}
    if(playing){Alert.alert("Playback","Use the player’s Save & Close or Close without saving controls.");return true;}
    if(source){closeSources();return true;}
@@ -161,7 +162,7 @@ function Main(){
     :tab==="Library"?<MobileLibrary key={profile.id} client={client} profile={profile} resume={(e,title)=>void resumeEntry(e,title)} onOpen={m=>void openDetails(m)}/>:tab==="TV"?<LiveTV/>:<Catalog key={profile.id+tab} client={client} profile={profile} search={false} fixedCategory={tab==="Movies"?"movies":tab==="Series"?"series":tab==="Anime"?"anime":undefined} cache={catalogueCache} cacheKey={profile.id+":"+tab} visible={!detail&&!accountView} open={m=>void openDetails(m)}/>}
   </View>
   {detail&&<View style={styles.detailOverlay} pointerEvents={accountView?"none":"auto"} accessibilityElementsHidden={!!accountView} importantForAccessibility={accountView?"no-hide-descendants":"auto"}><DetailScreen key={detail.id} media={detail} kids={profile.system_kind==="kids"} loading={detailLoading} busy={busy} episodeLoading={episodeLoading} error={detailError} episodeError={episodeError} season={season} episodes={episodes} back={closeDetail} chooseSeason={n=>void openSeason(n)} watch={ep=>void (ep?preparePlayback(detail.id+":s"+ep.Season+":e"+ep.Number,detail.Name+" · S"+ep.Season+" E"+ep.Number,detail.id,detail.IMDB):preparePlayback(detail.id,detail.Name,undefined,detail.IMDB))}/></View>}
-  {accountView&&<View style={styles.detailOverlay}>{accountView==="about"?<AboutPage profileId={profile.id} back={()=>setAccountView("profile")} testPlayer={()=>setDemo(true)} testPeer={()=>setPeerTest(true)} peerAvailable={peerAvailable}/>:<AccountPage profile={profile} busy={busy} back={()=>setAccountView(null)} change={backToProfiles} signOut={()=>Alert.alert("Disconnect from Movirune?","Sign out of this device. Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void act(signOut)}])} about={()=>setAccountView("about")}/>}</View>}
+  {accountView&&<View style={styles.detailOverlay}>{accountView==="about"?<AboutPage profileId={profile.id} back={()=>setAccountView("profile")} testPlayer={()=>setDemo(true)} testPeer={()=>setPeerTest(true)} peerAvailable={peerAvailable}/>:accountView==="security"?<AccountSecurity client={client} profile={profile} back={()=>setAccountView("profile")} onProfileChanged={(updated)=>{setProfile(updated);setProfiles(rows=>rows.map(row=>row.id===updated.id?updated:row));}} onSignedOut={(message)=>{resetView();setProfile(null);setProfiles([]);setStage("login");setPassword("");setError(message);}}/>:<AccountPage profile={profile} busy={busy} back={()=>setAccountView(null)} change={backToProfiles} signOut={()=>Alert.alert("Disconnect from Movirune?","Sign out of this device. Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void act(signOut)}])} security={()=>setAccountView("security")} about={()=>setAccountView("about")}/>}</View>}
  </View>
  {!detail&&!accountView&&<BottomNav selected={tab} choose={setTab} kids={profile.system_kind==="kids"}/>}
 
