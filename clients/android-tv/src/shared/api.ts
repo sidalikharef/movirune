@@ -46,6 +46,8 @@ export class Client {
  async clear(){this.generation++;this.tokens=undefined;this.remember=false;await this.persist(()=>this.store.remove());}
  async disableRemember(){this.remember=false;await this.persist(()=>this.store.remove());}
  async logout(){try{await this.request("/v1/logout","POST",{});}finally{await this.clear();}}
+ requestPasswordRecovery(email:string){return this.request<{ok:boolean;deliveryAvailable:boolean}>("/v1/recovery/start","POST",{email},false,false);}
+ completePasswordRecovery(token:string,password:string){return this.request<{ok:boolean}>("/v1/recovery/complete","POST",{token,password},false,false);}
  me(){return this.request<{account:string;session:string;email:string;verified:boolean}>("/v1/me");}
  sessions(){return this.request<DeviceSession[]>("/v1/sessions");}
  revokeSession(id:string){return this.request<{ok:boolean}>("/v1/sessions/"+encodeURIComponent(id),"DELETE");}

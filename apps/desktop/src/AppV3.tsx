@@ -25,6 +25,7 @@ import { loadGuest, persistGuest, ProfileStore, defaults, purgeAccount, type Gue
 import { addonPlaybackSummary, addonSourceId, addonSupports, deleteAddonSecret, fetchAddonCatalog, fetchAddonMeta, fetchManifestNative, loadAddonConfig, normalizeManifestInput, saveAddonConfig, saveAddonSecret, testAddon, validateAddonConfig, type AddonCatalogResult, type AddonConfigValues, type AddonDiagnostic, type AddonMeta, type AddonVideo } from "./addonTransport";
 import { Library } from "./Library";
 import { createConnectBridge, useDesktopConnect } from "./connect";
+import { HouseholdSection } from "./Household";
 import { LibraryStats } from "./LibraryStats";
 import { WatchPage, type WatchEpisode, type WatchTarget } from "./WatchPage";
 import { canonicalMediaIdentity, isLiveChannelId } from "./mediaIdentity";
@@ -3860,7 +3861,7 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
     if (value.includes("browser") || value.includes("web")) return "Web browser (reported)";
     return "Client-reported device";
   }
-  const nav = ["General", "Account", "Profiles", "Privacy", "Playback", "Recommendations", "Streaming", "Audio", "Subtitles", "Storage", "Devices", "Advanced", "About"];
+  const nav = ["General", "Account", "Profiles", "Household", "Privacy", "Playback", "Recommendations", "Streaming", "Audio", "Subtitles", "Storage", "Devices", "Advanced", "About"];
 
   const currentPrefs = store?.view.prefs ?? defaults;
   return (
@@ -3909,6 +3910,9 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
         )}
         {section === "Profiles" && (
           <section className="mv-settings-section"><h2>Profiles</h2><p>Current profile: <b>{profile?.name ?? "Guest"}</b></p><button className="mv-btn primary" onClick={onProfileSwitch}>Switch or manage profiles</button></section>
+        )}
+        {section === "Household" && (
+          <HouseholdSection api={api} profile={profile} onToast={onToast} />
         )}
         {section === "Privacy" && (
           <section className="mv-settings-section"><h2>Privacy</h2><p>Verified viewing activity records confirmed playback intervals for this profile with UTC timestamps. It is separate from saved progress and never uploaded to third parties.</p>
@@ -4076,6 +4080,12 @@ export default function AppV3() {
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [authInfo, setAuthInfo] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [recoveryMode, setRecoveryMode] = useState(false);
+  const [recoveryStep, setRecoveryStep] = useState<"request" | "complete">("request");
+  const [recoveryToken, setRecoveryToken] = useState("");
+  const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryMessage, setRecoveryMessage] = useState("");
   const [onboarding, setOnboarding] = useState<{ profile: Profile; avatar: string; genres: string[]; languages: string[] } | null>(null);
   useEffect(() => {
     setError("");
@@ -4459,6 +4469,40 @@ export default function AppV3() {
     const value = t(interfaceLanguage, key);
     return value === key ? fallback : value;
   }, [interfaceLanguage]);
+  async function requestPasswordRecovery() {
+    if (!endpoint || recoveryBusy) return;
+    const trimmed = email.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmed)) { setRecoveryMessage(authText("auth.emailInvalid", "Enter a valid email address.")); return; }
+    setRecoveryBusy(true); setRecoveryMessage("");
+    try {
+      const account = isTauri() ? nativeAccount(endpoint, false).api : new Accounts(endpoint);
+      const result = await account.requestPasswordRecovery(trimmed);
+      if (!result.deliveryAvailable) {
+        setRecoveryMessage(authText("auth.passwordRecoveryUnavailable", "Password recovery email is not configured on this server. Contact the administrator."));
+      } else {
+        setRecoveryStep("complete");
+        setRecoveryMessage("If that email exists, a single-use recovery code was sent. It expires in 30 minutes.");
+      }
+    } catch (e) {
+      setRecoveryMessage(e instanceof AccountError && e.status === 429 ? "Too many recovery requests. Try again shortly." : errorMessage(e));
+    } finally { setRecoveryBusy(false); }
+  }
+  async function completePasswordRecovery() {
+    if (!endpoint || recoveryBusy) return;
+    const code = recoveryToken.trim();
+    if (code.length !== 43) { setRecoveryMessage("Enter the 43-character recovery code from your email."); return; }
+    if (recoveryPassword.length < 12) { setRecoveryMessage("Use a new password of at least 12 characters."); return; }
+    setRecoveryBusy(true); setRecoveryMessage("");
+    try {
+      const account = isTauri() ? nativeAccount(endpoint, false).api : new Accounts(endpoint);
+      await account.completePasswordRecovery(code, recoveryPassword);
+      setRecoveryMode(false); setRecoveryStep("request"); setRecoveryToken(""); setRecoveryPassword("");
+      setPassword(""); setConfirm(""); setAuthMode("login");
+      setAuthInfo("Password updated. All existing sessions were signed out. Sign in with your new password.");
+    } catch (e) {
+      setRecoveryMessage(e instanceof AccountError && e.status === 401 ? "The recovery code is invalid or expired. Request a new code." : e instanceof AccountError && e.status === 429 ? "Too many attempts. Try again shortly." : errorMessage(e));
+    } finally { setRecoveryBusy(false); }
+  }
   async function signIn() {
     if (!endpoint) return;
     const trimmedEmail = email.trim();
@@ -5112,7 +5156,26 @@ export default function AppV3() {
           <div className="mv-auth-head"><Logo compact /><h2>{authMode === "login" ? authText("auth.welcomeBack", "Welcome back") : authText("auth.createTitle", "Create your free account")}</h2><p>{authMode === "login" ? authText("auth.signInSubtitle", "Sign in to continue to your profiles.") : authText("auth.createSubtitle", "Movirune is free and open source. No subscription or payment is required.")}</p></div>
           <label className="mv-field mv-auth-language">Interface language<select value={interfaceLanguage} onChange={(e) => chooseInterfaceLanguage(e.currentTarget.value)}>{languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
           {!endpoint ? <div className="mv-inline-error">No account service is configured for this build or launch. You can continue as a guest for local playback.{environment === "guest" ? " This launch is in guest-only mode." : ""}</div> : null}
-          {endpoint && (
+          {endpoint && recoveryMode ? (
+            <form onSubmit={(e) => { e.preventDefault(); if (recoveryStep === "request") void requestPasswordRecovery(); else void completePasswordRecovery(); }} className="mv-form" noValidate>
+              <div className="mv-auth-head"><h2>Reset your password</h2><p>{recoveryStep === "request" ? "Request a single-use recovery code for your account email." : "Enter the code from your email and choose a new password."}</p></div>
+              {recoveryStep === "request" ? (
+                <label className="mv-field">Account email<input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /></label>
+              ) : (
+                <>
+                  <label className="mv-field">Recovery code<input type="text" autoComplete="one-time-code" required minLength={43} maxLength={43} value={recoveryToken} onChange={(e) => setRecoveryToken(e.target.value.replace(/\s+/g, ""))} placeholder="43-character code from email" /></label>
+                  <label className="mv-field">New password<input type="password" autoComplete="new-password" required minLength={12} value={recoveryPassword} onChange={(e) => setRecoveryPassword(e.target.value)} placeholder="At least 12 characters" /></label>
+                  <p className="mv-password-note">Resetting your password signs out every device session. Saved profiles and library stay with your account.</p>
+                </>
+              )}
+              {recoveryMessage && <p className="mv-auth-info" role="status">{recoveryMessage}</p>}
+              <button className="mv-btn primary wide" disabled={recoveryBusy || !endpoint}>{recoveryBusy ? authText("auth.pleaseWait", "Please wait…") : recoveryStep === "request" ? "Send recovery code" : "Update password"}</button>
+              <div className="mv-auth-links">
+                {recoveryStep === "complete" && <button type="button" className="mv-link" onClick={() => { setRecoveryStep("request"); setRecoveryMessage(""); }}>Send a new code</button>}
+                <button type="button" className="mv-link" onClick={() => { setRecoveryMode(false); setRecoveryMessage(""); setRecoveryStep("request"); setRecoveryToken(""); setRecoveryPassword(""); }}>Back to sign in</button>
+              </div>
+            </form>
+          ) : endpoint && (
             <form onSubmit={(e) => { e.preventDefault(); void signIn(); }} className="mv-form" noValidate>
               {authMode === "register" && <label className="mv-field">{authText("auth.displayName", "Display name")}<input type="text" autoComplete="name" required maxLength={80} value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder={authText("auth.displayNamePlaceholder", "How your first profile appears")} /></label>}
               <label className="mv-field">{authText("auth.email", "Email")}<input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /></label>
@@ -5131,7 +5194,7 @@ export default function AppV3() {
               {isTauri() && authMode === "login" && endpoint && <button type="button" className="mv-btn wide" disabled={busy} onClick={() => void (async () => { setBusy(true); setError(""); try { const client = nativeAccount(endpoint, true); await client.restore(); const me = await client.api.me(); setSession({ api: client.api, account: me.account, current: me.session, profiles: await client.api.profiles() }); setStage("profiles"); } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); } })()}>{authText("auth.restoreSaved", "Restore saved session")}</button>}
               <div className="mv-auth-links">
                 <button type="button" className="mv-link" onClick={() => { setAuthMode(authMode === "login" ? "register" : "login"); setError(""); setAuthInfo(""); setShowPassword(false); }}>{authMode === "login" ? authText("auth.createAccountLink", "Create a free account") : authText("auth.alreadyHaveAccount", "Already have an account? Sign in")}</button>
-                {authMode === "login" && <button type="button" className="mv-link" onClick={() => setAuthInfo(authText("auth.passwordRecoveryUnavailable", "Password recovery is not configured on this alpha service. Contact the administrator if you need help restoring access."))}>{authText("auth.forgotPassword", "Forgot password?")}</button>}
+                {authMode === "login" && <button type="button" className="mv-link" onClick={() => { setRecoveryMode(true); setRecoveryStep("request"); setRecoveryMessage(""); setRecoveryToken(""); setRecoveryPassword(""); setError(""); setAuthInfo(""); }}>{authText("auth.forgotPassword", "Forgot password?")}</button>}
               </div>
               {authInfo && <p className="mv-auth-info" role="status">{authInfo}</p>}
               {authMode === "register" && <p className="mv-auth-note">{authText("auth.emailVerificationUnavailable", "Email verification is not configured on this alpha service yet; your account is created and usable immediately.")}</p>}
