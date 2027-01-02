@@ -5,7 +5,7 @@ Last updated: 2027-01-02 (autonomous sprint checkpoint).
 ## Current state
 
 - Starting integrated develop: `6798923`.
-- Final integrated develop: `a6da66b` (`feat(handoff): cross-device playback pickup (#192)`).
+- Final integrated code develop: `a6da66b` (`feat(handoff): cross-device playback pickup (#192)`). This documentation checkpoint is merged after it.
 - Deployed backend: **unchanged at `62da22c`** (migrations 010 + 011). New
   migrations `012_connect`, `013_household` and `014_handoff` are merged into
   `develop` but **not deployed**. Production HTTPS/account/sync behavior has
@@ -90,16 +90,30 @@ because:
    registration/login, device sessions, Connect/handoff/household endpoints
    with disposable accounts, and clean up test accounts.
 
+## Artifacts built from `a6da66b`
+
+| Artifact | Path | Size (bytes) | SHA256 | Signing/validation |
+| --- | --- | --- | --- | --- |
+| Fedora 45 x86_64 RPM | `~/artifacts/movirune-v10-alpha109/movirune-0.1.2-0.alpha.109.a6da66b3f669.fc45.x86_64.rpm` | 9890604 | `fe9f5c23aa1669cef3f4d1b590ca3e5ba8a60505dfe10286870eb1731fb442e7` | Unsigned local validation RPM; rpm -qp dependency/signature checks passed as unsigned |
+| Android TV universal APK | `~/artifacts/movirune-android-tv/movirune-tv-0.1.2-debug-signed-a6da66b.apk` | 92821247 | `c5e49e8782bdc151b533f2f8d320e510416559023f6b0a62d00fcbe912de43ff` | Debug-signed validation build; ARMv7/ARM64/x86_64 ELF and manifest checks passed |
+| Android phone APK | `~/artifacts/movirune-android/movirune-android-a6da66b.apk` | 73090574 | `ae6fb49559884b5c46f787219c6f5d1b921d88836bc624f1e6c022df7e8ab545` | Debug-signed validation build; Hermes/API-origin/ABI native checks passed |
+| Windows EXE/MSI | `~/artifacts/movirune-windows/` | unchanged | prior `1d24a06` CI build | Unsigned validation installers; not rebuilt from `a6da66b` in this session |
+
+Install/launch examples:
+- Fedora: `sudo dnf install --allowerasing ~/artifacts/movirune-v10-alpha109/movirune-0.1.2-0.alpha.109.a6da66b3f669.fc45.x86_64.rpm`
+- Android TV: `adb install -r ~/artifacts/movirune-android-tv/movirune-tv-0.1.2-debug-signed-a6da66b.apk`
+- Android phone: `adb install -r ~/artifacts/movirune-android/movirune-android-a6da66b.apk`
+
 ## Remaining tasks / next actions
 
 1. Deploy merged backend migrations/API after explicit owner approval and
    backup; smoke-test public endpoints; then rebuild/publish fresh validation
-   artifacts from final develop.
+   artifacts from the deployed-compatible SHA if needed.
 2. Physical acceptance: Fedora Wayland/NVIDIA playback, Windows native mpv
    interactive playback/P2P, Android phone UI, Android TV D-pad/focus/QR,
    ARMv7 TV, and real two-device Connect/handoff tests.
-3. Build fresh Fedora RPM, Android phone APK, Android TV APK and Windows
-   installers from final integrated develop SHA (`a6da66b` or later).
+3. Rebuild Windows installers from a future final release candidate if owner
+   requests fresh signing/package validation.
 4. Remaining roadmap features: Smart Library V3 smart collections/multi-select,
    Home/Discover/Search/Nights/Details V3, Player V3 polish, Calendar V2
    category filters, Wrapped V3, Taste Profile and recommendation V3,
