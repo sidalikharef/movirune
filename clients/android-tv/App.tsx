@@ -16,12 +16,12 @@ import {PeerTVPlayer} from "./src/PeerTVPlayer";
 import {playbackAvailable} from "./src/nativePeer";
 import type {Transport} from "./src/shared/sources";
 import {Pairing} from "./src/Pairing";
-import {TVProfile,TVAbout} from "./src/TVAccount";
+import {TVProfile,TVAbout,TVDevices} from "./src/TVAccount";
 const originValue=process.env.EXPO_PUBLIC_MOVIRUNE_API_ORIGIN??"https://movirune-server.sidalikharef.cc";
 const mediaValue=process.env.EXPO_PUBLIC_MOVIRUNE_MEDIA_ORIGIN??"";
 const allowDev=__DEV__&&process.env.EXPO_PUBLIC_MOVIRUNE_DEV_HTTP==="1";
 const tokenKey="movirune.android-tv.session.v1";
-type Page="login"|"profiles"|"browse"|"detail"|"sources"|"player"|"account"|"about";
+type Page="login"|"profiles"|"browse"|"detail"|"sources"|"player"|"account"|"about"|"devices";
 type Tab="home"|"discover"|"movies"|"series"|"anime"|"search"|"library";
 const tabs:{id:Tab;label:string}[]=[{id:"home",label:"Home"},{id:"discover",label:"Discover"},{id:"movies",label:"Movies"},{id:"series",label:"Series"},{id:"anime",label:"Anime"},{id:"search",label:"Search"},{id:"library",label:"Library"}];
 function connection(){
@@ -82,7 +82,7 @@ function TVApp(){
   if(page==="profiles"&&pinFor){setPinFor(null);setPin("");return true;}
   if(page==="detail"){leaveDetail();return true;}
   if(page==="sources"){setTarget(null);setPage(sourceBack);return true;}
-  if(page==="about"){setPage("account");return true;}
+  if(page==="about"||page==="devices"){setPage("account");return true;}
   if(page==="account"){setPage("browse");return true;}
   if(page==="browse"&&tab!=="home"){chooseTab("home");return true;}
   if(page==="browse"){Alert.alert("Exit Movirune TV?","Your current profile will close.",[{text:"Stay",style:"cancel"},{text:"Exit",onPress:()=>BackHandler.exitApp()}]);return true;}
@@ -136,8 +136,9 @@ function TVApp(){
 
  if(page==="detail"&&detail)return <View style={styles.root}><Message text={error}/>{busy?<Loading label="Checking playback checkpoint…"/>:null}<Detail key={detail.id} client={client} profile={profile} media={detail} onRelated={openRelated} onBack={leaveDetail} onWatch={t=>void watch(t)}/></View>;
  if(page==="sources"&&target)return <View style={styles.root}><Message text={error}/><Sources key={profile.id+":"+target.item} client={client} profile={profile} target={target} origin={config.media} onBack={()=>{setTarget(null);setPage(sourceBack);}} onPlay={startPlayback}/></View>;
- if(page==="account")return <TVProfile profile={profile} back={()=>setPage("browse")} change={()=>void switchProfile()} signOut={()=>Alert.alert("Disconnect from Movirune?","Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void signOut()}])} about={()=>setPage("about")}/>;
+ if(page==="account")return <TVProfile profile={profile} back={()=>setPage("browse")} change={()=>void switchProfile()} signOut={()=>Alert.alert("Disconnect from Movirune?","Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void signOut()}])} devices={()=>setPage("devices")} about={()=>setPage("about")}/>;
  if(page==="about")return <TVAbout profile={profile} back={()=>setPage("account")} testPlayer={localTest} testPeer={peerTest} nativeAvailable={playbackAvailable}/>;
+ if(page==="devices")return <TVDevices client={client} back={()=>setPage("account")} onToast={message=>Alert.alert("Movirune TV",message)}/>;
 
  const selectedCategory:Category=tab==="movies"?"movies":tab==="series"?"series":tab==="anime"?"anime":"all";
  return <View style={styles.root}><View style={[styles.header,{height:l.nav,paddingHorizontal:l.gutter,gap:px(10),paddingVertical:px(4)}]}><Logo compact/>
