@@ -31,6 +31,60 @@
   },
   {
     "method": "POST",
+    "path": "/v1/connect/commands/{id}/ack",
+    "native": true,
+    "nativeExample": "connect/commands/87654321-1234-4234-8234-123456789abc/ack"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/connect/devices",
+    "native": true,
+    "nativeExample": "connect/devices"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/connect/devices/{id}/attach",
+    "native": true,
+    "nativeExample": "connect/devices/12345678-1234-1234-1234-123456789abc/attach"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/connect/devices/{id}/attach",
+    "native": true,
+    "nativeExample": "connect/devices/12345678-1234-1234-1234-123456789abc/attach"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/connect/devices/{id}/commands",
+    "native": true,
+    "nativeExample": "connect/devices/12345678-1234-1234-1234-123456789abc/commands"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/connect/devices/{id}/commands/{command}",
+    "native": true,
+    "nativeExample": "connect/devices/12345678-1234-1234-1234-123456789abc/commands/87654321-1234-4234-8234-123456789abc"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/connect/poll",
+    "native": true,
+    "nativeExample": "connect/poll"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/connect/presence",
+    "native": true,
+    "nativeExample": "connect/presence"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/connect/settings",
+    "native": true,
+    "nativeExample": "connect/settings"
+  },
+  {
+    "method": "POST",
     "path": "/v1/device/cancel",
     "native": false,
     "nativeExample": "device/cancel"

@@ -20,6 +20,7 @@ import {openPeerDiagnostic,peerAvailable,playbackAvailable} from "./src/nativePe
 import {grantPeerConsent,hasPeerConsent} from "./src/peerConsent";
 import {HomeScreen,DiscoverScreen,SearchScreen} from "./src/HomeScreens";
 import {MobileLibrary} from "./src/LibraryScreens";
+import {ConnectScreen} from "./src/ConnectScreen";
 
 const colors={bg:"#07070c",surface:"#12131a",raised:"#1a1c26",ink:"#f5f3ff",muted:"#a8a6b8",brand:"#8b5cf6",accent:"#6366f1",line:"#ffffff1a",error:"#fda4af"};
 const apiOrigin=process.env.EXPO_PUBLIC_MOVIRUNE_API_ORIGIN||"https://movirune-server.sidalikharef.cc";
@@ -66,7 +67,7 @@ function Main(){
  const [tab,setTab]=useState<Tab>("Home"),[detail,setDetail]=useState<Media|null>(null),[detailLoading,setDetailLoading]=useState(false),[detailError,setDetailError]=useState("");
  const [season,setSeason]=useState<number|null>(null),[episodes,setEpisodes]=useState<Chapter[]>([]);
  const [episodeLoading,setEpisodeLoading]=useState(false),[episodeError,setEpisodeError]=useState("");
- const [accountView,setAccountView]=useState<"profile"|"about"|"security"|null>(null);
+ const [accountView,setAccountView]=useState<"profile"|"about"|"security"|"connect"|null>(null);
  const [source,setSource]=useState<PlaybackTarget|null>(null),[playing,setPlaying]=useState<{target:PlaybackTarget;url:string|Transport}|null>(null);
  const [demo,setDemo]=useState(false),[peerTest,setPeerTest]=useState(false),[checkpointPending,setCheckpointPending]=useState(false);
  const checkpointAbort=useRef<AbortController|null>(null);
@@ -162,7 +163,7 @@ function Main(){
     :tab==="Library"?<MobileLibrary key={profile.id} client={client} profile={profile} resume={(e,title)=>void resumeEntry(e,title)} onOpen={m=>void openDetails(m)}/>:tab==="TV"?<LiveTV/>:<Catalog key={profile.id+tab} client={client} profile={profile} search={false} fixedCategory={tab==="Movies"?"movies":tab==="Series"?"series":tab==="Anime"?"anime":undefined} cache={catalogueCache} cacheKey={profile.id+":"+tab} visible={!detail&&!accountView} open={m=>void openDetails(m)}/>}
   </View>
   {detail&&<View style={styles.detailOverlay} pointerEvents={accountView?"none":"auto"} accessibilityElementsHidden={!!accountView} importantForAccessibility={accountView?"no-hide-descendants":"auto"}><DetailScreen key={detail.id} media={detail} kids={profile.system_kind==="kids"} loading={detailLoading} busy={busy} episodeLoading={episodeLoading} error={detailError} episodeError={episodeError} season={season} episodes={episodes} back={closeDetail} chooseSeason={n=>void openSeason(n)} watch={ep=>void (ep?preparePlayback(detail.id+":s"+ep.Season+":e"+ep.Number,detail.Name+" · S"+ep.Season+" E"+ep.Number,detail.id,detail.IMDB):preparePlayback(detail.id,detail.Name,undefined,detail.IMDB))}/></View>}
-  {accountView&&<View style={styles.detailOverlay}>{accountView==="about"?<AboutPage profileId={profile.id} back={()=>setAccountView("profile")} testPlayer={()=>setDemo(true)} testPeer={()=>setPeerTest(true)} peerAvailable={peerAvailable}/>:accountView==="security"?<AccountSecurity client={client} profile={profile} back={()=>setAccountView("profile")} onProfileChanged={(updated)=>{setProfile(updated);setProfiles(rows=>rows.map(row=>row.id===updated.id?updated:row));}} onSignedOut={(message)=>{resetView();setProfile(null);setProfiles([]);setStage("login");setPassword("");setError(message);}}/>:<AccountPage profile={profile} busy={busy} back={()=>setAccountView(null)} change={backToProfiles} signOut={()=>Alert.alert("Disconnect from Movirune?","Sign out of this device. Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void act(signOut)}])} security={()=>setAccountView("security")} about={()=>setAccountView("about")}/>}</View>}
+  {accountView&&<View style={styles.detailOverlay}>{accountView==="connect"?<ConnectScreen client={client} profile={profile} back={()=>setAccountView("profile")}/>:accountView==="about"?<AboutPage profileId={profile.id} back={()=>setAccountView("profile")} testPlayer={()=>setDemo(true)} testPeer={()=>setPeerTest(true)} peerAvailable={peerAvailable}/>:accountView==="security"?<AccountSecurity client={client} profile={profile} back={()=>setAccountView("profile")} onProfileChanged={(updated)=>{setProfile(updated);setProfiles(rows=>rows.map(row=>row.id===updated.id?updated:row));}} onSignedOut={(message)=>{resetView();setProfile(null);setProfiles([]);setStage("login");setPassword("");setError(message);}}/>:<AccountPage profile={profile} busy={busy} back={()=>setAccountView(null)} change={backToProfiles} signOut={()=>Alert.alert("Disconnect from Movirune?","Sign out of this device. Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void act(signOut)}])} security={()=>setAccountView("security")} about={()=>setAccountView("about")} connect={()=>setAccountView("connect")}/>}</View>}
  </View>
  {!detail&&!accountView&&<BottomNav selected={tab} choose={setTab} kids={profile.system_kind==="kids"}/>}
 

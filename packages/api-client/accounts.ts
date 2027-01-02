@@ -44,6 +44,37 @@ export type Profile = {
   system_kind?: "" | "kids";
 };
 export type DeviceSession = { id: string; device: string; expires_at: string; last_active_at?: string };
+export type ConnectTrack = { id: number; label: string; selected?: boolean };
+export type ConnectCapabilities = {
+  play: boolean; pause: boolean; resume: boolean; stop: boolean; seek: boolean;
+  volume: boolean; mute: boolean; nextEpisode: boolean; previousEpisode: boolean;
+  audioTracks: boolean; subtitleTracks: boolean;
+};
+export type ConnectPlayback = {
+  item?: string; mediaType?: "movie" | "series" | "episode" | "live";
+  title?: string; subtitle?: string; season?: number; episode?: number;
+  episodeTitle?: string; poster?: string; backdrop?: string;
+  state: "idle" | "loading" | "playing" | "paused" | "buffering" | "ended" | "error";
+  position: number; duration: number; volume: number; muted: boolean;
+  audioTracks?: ConnectTrack[]; subtitleTracks?: ConnectTrack[];
+};
+export type ConnectController = { id: string; device: string; attachedAt: string; expiresAt: string };
+export type ConnectDevice = {
+  id: string; device: string; isCurrent: boolean; remoteEnabled: boolean; online: boolean;
+  profileId?: string; capabilities: ConnectCapabilities; playback?: ConnectPlayback;
+  activeControllers: number; lastSeenAt?: string; presenceExpiresAt?: string; expiresAt: string;
+};
+export type ConnectCommandType = "play" | "pause" | "resume" | "stop" | "seek" | "volume" | "mute" | "next_episode" | "previous_episode" | "audio_track" | "subtitle_track";
+export type ConnectCommandRequest = {
+  id: string; sequence: number; type: ConnectCommandType;
+  position?: number; volume?: number; muted?: boolean; track?: number;
+};
+export type ConnectCommand = ConnectCommandRequest & {
+  status?: "pending" | "delivered" | "completed" | "failed" | "expired" | "cancelled";
+  error?: string; controller?: { id: string; device: string };
+  createdAt?: string; deliveredAt?: string; ackedAt?: string; expiresAt?: string;
+  idempotent?: boolean;
+};
 export type Installation = { installed: boolean; enabled: boolean };
 export type SeriesInfo = {
   id: number;
@@ -193,6 +224,33 @@ export class Accounts {
       { device },
       "PUT",
     );
+  }
+  connectDevices() {
+    return this.request<{ devices: ConnectDevice[]; serverTime: string }>("connect/devices");
+  }
+  connectSettings(remoteEnabled: boolean) {
+    return this.request<{ remoteEnabled: boolean; updatedAt: string }>("connect/settings", { remoteEnabled }, "PUT");
+  }
+  connectPresence(body: { profileId?: string; capabilities: ConnectCapabilities; playback: ConnectPlayback }) {
+    return this.request<{ remoteEnabled: boolean; heartbeatIntervalSeconds: number; presenceTimeoutSeconds: number; controllers: ConnectController[] }>("connect/presence", body, "PUT");
+  }
+  connectPoll() {
+    return this.request<{ commands: ConnectCommand[]; controllers: ConnectController[] }>("connect/poll", {}, "POST");
+  }
+  connectAck(id: string, status: "completed" | "failed", error?: string) {
+    return this.request<{ id: string; status: string; error?: string; ackedAt?: string }>("connect/commands/" + encodeURIComponent(id) + "/ack", { status, ...(error ? { error } : {}) }, "POST");
+  }
+  connectAttach(id: string) {
+    return this.request<{ attached: boolean; device: ConnectDevice; nextSequence: number }>("connect/devices/" + encodeURIComponent(id) + "/attach", {}, "POST");
+  }
+  connectDetach(id: string) {
+    return this.request<{ ok: boolean }>("connect/devices/" + encodeURIComponent(id) + "/attach", undefined, "DELETE");
+  }
+  connectCommand(id: string, command: ConnectCommandRequest) {
+    return this.request<ConnectCommand>("connect/devices/" + encodeURIComponent(id) + "/commands", command, "POST");
+  }
+  connectCommandStatus(id: string, commandId: string) {
+    return this.request<ConnectCommand>("connect/devices/" + encodeURIComponent(id) + "/commands/" + encodeURIComponent(commandId));
   }
   community<T>(
     id: string,

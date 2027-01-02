@@ -43,12 +43,13 @@ export function Avatar({profile,size=64}:{profile:Pick<Profile,"name"|"avatar">;
 export function BackControl({back,label="Back"}:{back:()=>void;label?:string}){
  return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={back} style={s.back}><Image source={require("../assets/nav/back.png")} style={s.backIcon}/><Text style={s.action}>{label}</Text></Pressable>;
 }
-export function AccountPage({profile,busy,back,change,signOut,about,security}:{profile:Profile;busy:boolean;back:()=>void;change:()=>void;signOut:()=>void;about:()=>void;security:()=>void}){
+export function AccountPage({profile,busy,back,change,signOut,about,security,connect}:{profile:Profile;busy:boolean;back:()=>void;change:()=>void;signOut:()=>void;about:()=>void;security:()=>void;connect:()=>void}){
  return <View style={s.scene}><CinemaBackground/><ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}>
  <BackControl back={back}/><Text style={s.eyebrow}>YOUR ACCOUNT</Text><Text style={s.title}>Your cinema.</Text>
  <View style={s.profileCard}><Avatar profile={profile} size={94}/><Text style={s.name}>{profile.name}</Text><View style={s.tag}><Text style={s.tagText}>{profile.system_kind==="kids"?"KIDS PROFILE":profile.locked?"PIN PROTECTED":"PERSONAL PROFILE"}</Text></View><Text style={s.muted}>Connected to your Movirune account</Text></View>
  <View style={s.group}><Pressable accessibilityRole="button" disabled={busy} onPress={change} style={s.actionRow}><View style={s.flex}><Text style={s.action}>Change profile</Text><Text style={s.muted}>{profile.system_kind==="kids"?"Requires account sign-in":"Choose another profile on this account"}</Text></View><Text style={s.chevron}>›</Text></Pressable>
  <Pressable accessibilityRole="button" onPress={security} style={s.actionRow}><View style={s.flex}><Text style={s.action}>Profile, password & devices</Text><Text style={s.muted}>Edit profile, secure your account and manage sessions</Text></View><Text style={s.chevron}>›</Text></Pressable>
+ <Pressable accessibilityRole="button" onPress={connect} style={s.actionRow}><View style={s.flex}><Text style={s.action}>Remote control</Text><Text style={s.muted}>Control playback on your other Movirune devices</Text></View><Text style={s.chevron}>›</Text></Pressable>
  <Pressable accessibilityRole="button" onPress={about} style={s.actionRow}><View style={s.flex}><Text style={s.action}>About Movirune</Text><Text style={s.muted}>Project, creator and open-source information</Text></View><Text style={s.chevron}>›</Text></Pressable></View>
  <Pressable accessibilityRole="button" disabled={busy} onPress={signOut} style={[s.signout,busy&&s.disabled]}><Text style={s.signoutText}>{busy?"Signing out…":"Disconnect / Sign out"}</Text></Pressable>
  <Text style={s.footer}>Add-on and advanced provider configuration remain available on desktop.</Text>
