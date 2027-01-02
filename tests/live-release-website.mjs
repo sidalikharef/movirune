@@ -11,6 +11,24 @@ const asset=(tag,name,url=`${github}/download/${tag}/${name}`)=>({name,browser_d
 const release=(tag,assets,body)=>({tag_name:tag,name:`Version ${tag}`,html_url:`${github}/tag/${tag}`,published_at:"2026-12-29T12:00:00Z",prerelease:tag.includes("-"),draft:false,body,assets:[...assets,asset(tag,"SHA256SUMS")]});
 const fixture=[release("v0.2.0-rc.2",[asset("v0.2.0-rc.2","Movirune_0.2.0_x64-setup.exe"),asset("v0.2.0-rc.2","Movirune_0.2.0_amd64.AppImage","https://evil.example/payload"),asset("v0.2.0-rc.2","Movirune-0.2.0-android.apk"),asset("v0.2.0-rc.2","Movirune-0.2.0-android-tv.apk")],malicious),release("v0.1.1",[asset("v0.1.1","Movirune-0.1.1-1.x86_64.rpm")],null)];
 let browser;
+async function verifyWindowsGallery(page) {
+ const gallery=page.locator("#windows-screenshots [data-windows-gallery]");
+ assert.equal(await gallery.count(),1);
+ assert.equal(await gallery.locator("img").count(),4);
+ assert.match(await gallery.textContent(),/Actual Windows desktop captures/);
+ assert.match(await gallery.textContent(),/does not supply copyrighted media/);
+ const expected=[["title-details",1437],["profiles",1440],["profile-pin",1440],["source-chooser",1440]];
+ for(const [i,img] of (await gallery.locator("img").all()).entries()){
+  const [name,width]=expected[i];
+  await img.scrollIntoViewIfNeeded();
+  await img.evaluate(el=>el.decode());
+  assert.equal(await img.getAttribute("src"),`/images/platforms/windows/${name}.webp`);
+  assert.equal(await img.locator("..").getAttribute("href"),await img.getAttribute("src"));
+  assert.equal(await img.evaluate(el=>el.naturalWidth),width);
+  assert.equal(await img.evaluate(el=>el.naturalHeight),1080);
+ }
+ assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+}
 async function pageFor(status, payload, width=390, javascript=true){
  browser=await chromium.launch(process.env.WEBSITE_CHROMIUM_EXECUTABLE?{executablePath:process.env.WEBSITE_CHROMIUM_EXECUTABLE}:{});
  const context=await browser.newContext({viewport:{width,height:900},reducedMotion:"reduce",javaScriptEnabled:javascript});
@@ -52,6 +70,8 @@ try{
   assert((await page.locator('[data-release-history] .live-release-notes').nth(1).textContent()).includes('No notes supplied'));
   assert.equal(await page.locator('.device-showcase [data-release-slot="android"] a').getAttribute("href"),`${github}/download/v0.2.0-rc.2/Movirune-0.2.0-android.apk`);
   assert.equal(await page.locator('.device-showcase [data-release-slot="android-tv"] a').getAttribute("href"),`${github}/download/v0.2.0-rc.2/Movirune-0.2.0-android-tv.apk`);
+  await verifyWindowsGallery(page);
+  assert.equal(await page.locator(".desktop-feature img").getAttribute("src"),"/images/platforms/windows/title-details.webp");
   const homeCapture=page.locator(".tv-feature img");
   await homeCapture.scrollIntoViewIfNeeded();
   await homeCapture.evaluate(img=>img.decode());
@@ -71,6 +91,7 @@ try{
   await page.waitForFunction(()=>document.querySelector('[data-release-status]').textContent.includes('Live GitHub catalog'));
   assert.equal(await page.locator('#android [data-release-slot="android"] a.button').getAttribute("href"),`${github}/download/v0.2.0-rc.2/Movirune-0.2.0-android.apk`);
   assert.equal(await page.locator('#android-tv [data-release-slot="android-tv"] a.button').getAttribute("href"),`${github}/download/v0.2.0-rc.2/Movirune-0.2.0-android-tv.apk`);
+  await verifyWindowsGallery(page);
   const capture=page.locator(".platform-capture img");
   await capture.scrollIntoViewIfNeeded();
   await capture.evaluate(img=>img.decode());

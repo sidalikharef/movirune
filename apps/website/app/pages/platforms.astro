@@ -1,6 +1,7 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import MobileScreenshots from "../components/MobileScreenshots.astro";
+import WindowsScreenshots from "../components/WindowsScreenshots.astro";
 import { platforms, statusLabel } from "../data";
 ---
 <BaseLayout
@@ -16,6 +17,13 @@ import { platforms, statusLabel } from "../data";
         <h1 class="section-title">Platform compatibility</h1>
         <p class="section-sub">Explore the Windows and Linux previews, native Android mobile app and dedicated Android TV experience. Preview availability is separate from stable support or device certification.</p>
       </div>
+      <section class="card mobile-preview-section" id="windows-screenshots" aria-labelledby="windows-screenshot-title">
+        <span class="section-label">On your desktop</span>
+        <h2 id="windows-screenshot-title">Windows app gallery</h2>
+        <p>Four actual Windows desktop screenshots, showing personal profiles, PIN protection, movie details and source selection. Open a capture to view it at full size.</p>
+        <WindowsScreenshots />
+        <p><a class="button primary" href="/downloads/#windows">Windows preview downloads</a></p>
+      </section>
       <div class="android-showcase" aria-label="Android apps">
         <article class="card android-card" id="android">
           <span class="section-label">On the go</span>
