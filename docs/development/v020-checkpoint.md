@@ -1,0 +1,31 @@
+# Movirune v0.2.0 checkpoint
+
+Starting integrated commit: `8f95713`.
+Starting deployed backend: `bd65cb1`.
+Last verified desktop package before this cycle: alpha.105.
+
+| Milestone | Status | Notes |
+| --- | --- | --- |
+| Current state recovery | Complete | Verified repository, deployment, artifacts and open PRs. |
+| API/OpenAPI/Rust/client contract coverage | In progress | Route manifest + Node/Rust contract tests; OpenAPI gaps documented. |
+| Backend synchronization/deploy | Audited | No API/runtime diff between `bd65cb1` and `8f95713`; deployment unchanged. |
+| Android phone parity | Pending | Requires scoped implementation and physical acceptance. |
+| Android TV parity | Pending | Preserve ARMv7 and D-pad constraints. |
+| Free registration and QR account management | Existing baseline | Registration implemented; password recovery email delivery remains unconfigured and must not be claimed. |
+| Movirune Connect | Pending | No fake presence; requires authenticated bounded control design. |
+| Player V2 completion | Partial | Chapters, overrides, auto-next countdown and diagnostics exist; subtitle/error/extra polish remains. |
+| Windows native playback | Pending audit | Windows CI is not runtime playback acceptance. |
+| Advanced library/collections | Partial | Library V2 and statistics exist; smart collections and multi-select remain. |
+| Accurate viewing activity | Pending | Statistics are explicitly local estimates; activity event model not started. |
+| Wrapped V2 | Partial | Initial local wrapped summary exists; no calendar-year claims. |
+| Calendar/notifications V2 | Partial | Core views/preferences/security notifications exist; agenda/category polish remains. |
+| Recommendations V3 / Nights V3 | Pending | Preserve existing feedback persistence and strict filters. |
+| Household/shared collections | Pending | Gate on account/library security review. |
+| Settings V2 / updates / UI polish | Pending | No signing infrastructure claims without credentials. |
+| Cross-platform packaging/website | Pending | Fedora works; other platform artifacts must be verified, never fabricated. |
+
+## Verification log
+
+- Current live backend: `bd65cb1`, public `/healthz` and `/readyz` return `{"ok":true}`.
+- Current deployment backup: `backups/daily/movirune-20270102T031501Z.sql.gz`.
+- API audit: 52 route registrations; OpenAPI now covers all 52.
