@@ -1,0 +1,314 @@
+[
+  {
+    "method": "GET",
+    "path": "/device",
+    "native": false,
+    "nativeExample": "device"
+  },
+  {
+    "method": "POST",
+    "path": "/device",
+    "native": false,
+    "nativeExample": "device"
+  },
+  {
+    "method": "GET",
+    "path": "/healthz",
+    "native": false,
+    "nativeExample": "healthz"
+  },
+  {
+    "method": "GET",
+    "path": "/readyz",
+    "native": false,
+    "nativeExample": "readyz"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/account",
+    "native": true,
+    "nativeExample": "account"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/device/cancel",
+    "native": false,
+    "nativeExample": "device/cancel"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/device/poll",
+    "native": false,
+    "nativeExample": "device/poll"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/device/start",
+    "native": false,
+    "nativeExample": "device/start"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/login",
+    "native": true,
+    "nativeExample": "login"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/logout",
+    "native": true,
+    "nativeExample": "logout"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/me",
+    "native": true,
+    "nativeExample": "me"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/password",
+    "native": true,
+    "nativeExample": "password"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles",
+    "native": true,
+    "nativeExample": "profiles"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/profiles",
+    "native": true,
+    "nativeExample": "profiles"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/profiles/{profile}",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/profiles/{profile}",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/profiles/{profile}/addons/tvmaze",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/addons/tvmaze"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/addons/tvmaze",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/addons/tvmaze"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/profiles/{profile}/addons/tvmaze",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/addons/tvmaze"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/profiles/{profile}/addons/tvmaze/search",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/addons/tvmaze/search"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/calendar",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/calendar"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/profiles/{profile}/community",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/community"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/discover/collections",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/discover/collections"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/profiles/{profile}/discovery",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/discovery"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/franchise/{id}",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/franchise/10"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/home",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/home"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/profiles/{profile}/nights",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/nights"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/notifications",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/notifications"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/notifications/preferences",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/notifications/preferences"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/profiles/{profile}/notifications/preferences",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/notifications/preferences"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/profiles/{profile}/notifications/read-all",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/notifications/read-all"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/profiles/{profile}/notifications/{id}",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/notifications/12345678-1234-1234-1234-123456789abc"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/profiles/{profile}/parental",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/parental"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/profiles/{profile}/people",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/people"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/person/{id}",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/person/123"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/providers",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/providers"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/profiles/{profile}/providers",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/providers"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/recommendations",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/recommendations"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/recommendations/feedback",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/recommendations/feedback"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/profiles/{profile}/recommendations/feedback",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/recommendations/feedback"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/profiles/{profile}/sync",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/sync"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/profiles/{profile}/unlock",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/unlock"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/upcoming",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/upcoming"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/{collection}",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/continue?after=0"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/public/discovery",
+    "native": true,
+    "nativeExample": "public/discovery"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/public/franchise/{id}",
+    "native": true,
+    "nativeExample": "public/franchise/10"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/public/person-search",
+    "native": true,
+    "nativeExample": "public/person-search"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/public/person/{id}",
+    "native": true,
+    "nativeExample": "public/person/123"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/refresh",
+    "native": false,
+    "nativeExample": "refresh"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/register",
+    "native": true,
+    "nativeExample": "register"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/sessions",
+    "native": true,
+    "nativeExample": "sessions"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/sessions/{id}",
+    "native": true,
+    "nativeExample": "sessions/12345678-1234-1234-1234-123456789abc"
+  }
+]

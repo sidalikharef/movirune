@@ -300,6 +300,47 @@ paths:
       responses:
         200: {$ref: '#/components/responses/OK'}
         default: {$ref: '#/components/responses/Error'}
+  /v1/public/discovery:
+    post:
+      security: []
+      requestBody: {$ref: '#/components/requestBodies/Discovery'}
+      responses:
+        200:
+          description: Normalized public metadata only
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  More: {type: boolean}
+                  Items: {type: array, maxItems: 20, items: {type: object, required: [id]}}
+        503: {description: TMDB token missing}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/public/person-search:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [query, language, page], additionalProperties: false, properties: {query: {type: string, minLength: 1, maxLength: 120}, language: {type: string, pattern: '^[a-z]{2}$'}, page: {type: integer, minimum: 1, maximum: 50}}}
+      responses:
+        200:
+          description: Normalized public people search
+          content: {application/json: {schema: {type: array, maxItems: 20, items: {type: object}}}}
+        503: {description: TMDB token missing}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/public/person/{id}:
+    get:
+      security: []
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, minimum: 1, maximum: 2147483647}}
+      responses:
+        200:
+          description: Public person details and credits
+          content: {application/json: {schema: {type: object}}}
+        503: {description: TMDB token missing}
+        default: {$ref: '#/components/responses/Error'}
   /v1/public/franchise/{id}:
     get:
       security: []
@@ -420,6 +461,31 @@ paths:
         200:
           description: Normalized people search or popular people
           content: {application/json: {schema: {type: array, maxItems: 20, items: {type: object}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/profiles/{profile}/person/{id}:
+    get:
+      parameters:
+        - {$ref: '#/components/parameters/Profile'}
+        - {name: id, in: path, required: true, schema: {type: integer, minimum: 1, maximum: 2147483647}}
+      responses:
+        200:
+          description: Person details and credits; Kids profiles are restricted
+          content: {application/json: {schema: {type: object}}}
+        403: {$ref: '#/components/responses/Error'}
+        503: {description: TMDB token missing}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/profiles/{profile}/parental:
+    post:
+      parameters: [{$ref: '#/components/parameters/Profile'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [password], additionalProperties: false, properties: {password: {type: string, minLength: 12, maxLength: 256}}}
+      responses:
+        200: {$ref: '#/components/responses/OK'}
+        401: {$ref: '#/components/responses/Error'}
+        404: {$ref: '#/components/responses/Error'}
         default: {$ref: '#/components/responses/Error'}
   /v1/profiles/{profile}/discovery:
     post:
@@ -667,6 +733,37 @@ components:
             region: {type: string, pattern: '^[A-Z]{2}$'}
             rewatch: {type: boolean}
   requestBodies:
+    Discovery:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [kind, feed, page]
+            properties:
+              kind: {type: string, enum: [movie, tv]}
+              feed: {type: string, enum: [popular, trending, trending_day, recent, upcoming, search, filter, details]}
+              page: {type: integer, minimum: 1, maximum: 500}
+              genre: {type: integer}
+              language: {type: string, pattern: '^[a-z]{2}$'}
+              originalLanguage: {type: string, pattern: '^[a-z]{2}$'}
+              year: {type: integer}
+              query: {type: string, maxLength: 120}
+              id: {type: integer}
+              season: {type: integer}
+              genres: {type: array, maxItems: 6, items: {type: integer, minimum: 1, maximum: 99999}}
+              runtimeMin: {type: integer, minimum: 0, maximum: 2000}
+              runtimeMax: {type: integer, minimum: 0, maximum: 2000}
+              ratingMin: {type: number, minimum: 0, maximum: 10}
+              ratingMax: {type: number, minimum: 0, maximum: 10}
+              voteCountMax: {type: integer, minimum: 0, maximum: 1000000}
+              originCountry: {type: string, pattern: '^[A-Z]{2}(\|[A-Z]{2}){0,7}$'}
+              region: {type: string, pattern: '^[A-Z]{2}$'}
+              sort: {type: string, enum: [recommended, popularity.desc, popularity.asc, vote_average.desc, vote_average.asc, primary_release_date.desc, primary_release_date.asc, first_air_date.desc, first_air_date.asc, release_date.desc]}
+              status: {type: integer, minimum: 0, maximum: 5}
+              voteMin: {type: integer, minimum: 0, maximum: 100000}
+              from: {type: string, pattern: '^\d{4}-\d{2}-\d{2}$'}
+              to: {type: string, pattern: '^\d{4}-\d{2}-\d{2}$'}
     Login:
       required: true
       content:
