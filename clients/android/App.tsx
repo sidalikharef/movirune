@@ -18,6 +18,7 @@ import {transportLabel,type Transport} from "./src/sources";
 import {openPeerDiagnostic,peerAvailable,playbackAvailable} from "./src/nativePeer";
 import {authorizePeer} from "./src/peerConsent";
 import {HomeScreen,DiscoverScreen,SearchScreen} from "./src/HomeScreens";
+import {MobileLibrary} from "./src/LibraryScreens";
 
 const colors={bg:"#07070c",surface:"#12131a",raised:"#1a1c26",ink:"#f5f3ff",muted:"#a8a6b8",brand:"#8b5cf6",accent:"#6366f1",line:"#ffffff1a",error:"#fda4af"};
 const apiOrigin=process.env.EXPO_PUBLIC_MOVIRUNE_API_ORIGIN||"https://movirune-server.sidalikharef.cc";
@@ -157,7 +158,7 @@ function Main(){
    {tab==="Home"?<HomeScreen key={profile.id+":home"} client={client} profile={profile} onOpen={m=>void openDetails(m)} onPlay={m=>{if(m.id.startsWith("tmdb:movie:"))preparePlayback(m.id,m.Name,undefined,m.IMDB);else void openDetails(m);}} onResume={(progress,media)=>preparePlayback(progress.key,media.Name+(progress.season!=null&&progress.episode!=null?" · S"+progress.season+" E"+progress.episode:""),media.id,media.IMDB)}/>
     :tab==="Discover"?<DiscoverScreen key={profile.id+":discover"} client={client} profile={profile} onOpen={m=>void openDetails(m)}/>
     :tab==="Search"?<SearchScreen key={profile.id+":search"} client={client} profile={profile} onOpen={m=>void openDetails(m)}/>
-    :tab==="Library"?<Library key={profile.id} client={client} profile={profile} resume={(e,title)=>void resumeEntry(e,title)}/>:tab==="TV"?<LiveTV/>:<Catalog key={profile.id+tab} client={client} profile={profile} search={false} fixedCategory={tab==="Movies"?"movies":tab==="Series"?"series":tab==="Anime"?"anime":undefined} cache={catalogueCache} cacheKey={profile.id+":"+tab} visible={!detail&&!accountView} open={m=>void openDetails(m)}/>}
+    :tab==="Library"?<MobileLibrary key={profile.id} client={client} profile={profile} resume={(e,title)=>void resumeEntry(e,title)} onOpen={m=>void openDetails(m)}/>:tab==="TV"?<LiveTV/>:<Catalog key={profile.id+tab} client={client} profile={profile} search={false} fixedCategory={tab==="Movies"?"movies":tab==="Series"?"series":tab==="Anime"?"anime":undefined} cache={catalogueCache} cacheKey={profile.id+":"+tab} visible={!detail&&!accountView} open={m=>void openDetails(m)}/>}
   </View>
   {detail&&<View style={styles.detailOverlay} pointerEvents={accountView?"none":"auto"} accessibilityElementsHidden={!!accountView} importantForAccessibility={accountView?"no-hide-descendants":"auto"}><DetailScreen key={detail.id} media={detail} kids={profile.system_kind==="kids"} loading={detailLoading} busy={busy} episodeLoading={episodeLoading} error={detailError} episodeError={episodeError} season={season} episodes={episodes} back={closeDetail} chooseSeason={n=>void openSeason(n)} watch={ep=>void (ep?preparePlayback(detail.id+":s"+ep.Season+":e"+ep.Number,detail.Name+" · S"+ep.Season+" E"+ep.Number,detail.id,detail.IMDB):preparePlayback(detail.id,detail.Name,undefined,detail.IMDB))}/></View>}
   {accountView&&<View style={styles.detailOverlay}>{accountView==="about"?<AboutPage profileId={profile.id} back={()=>setAccountView("profile")} testPlayer={()=>setDemo(true)} testPeer={()=>setPeerTest(true)} peerAvailable={peerAvailable}/>:<AccountPage profile={profile} busy={busy} back={()=>setAccountView(null)} change={backToProfiles} signOut={()=>Alert.alert("Disconnect from Movirune?","Sign out of this device. Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void act(signOut)}])} about={()=>setAccountView("about")}/>}</View>}
@@ -262,46 +263,6 @@ function Catalog({client,profile,search,fixedCategory,cache,cacheKey,visible,ope
   </View>;
 }
 function LiveTV(){return <View style={[styles.body,styles.center]}><Image source={require("./assets/nav/tv.png")} style={{width:52,height:52,tintColor:"#c4b5fd"}}/><Heading title="Live TV" caption="Your live channel experience"/><View style={styles.panel}><Text style={styles.cardTitle}>Channels aren't synced to mobile yet.</Text><Text style={styles.muted}>Live TV source settings currently belong to the desktop player. This view will show channels when secure mobile sync is available.</Text></View></View>;}
-function Library({client,profile,resume}:{client:Client;profile:Profile;resume:(entry:Entry,title?:string)=>void}){
- const [entries,setEntries]=useState<Entry[]>([]);
- const [metadata,setMetadata]=useState<Record<string,Media>>({});
- const [loading,setLoading]=useState(true),[error,setError]=useState("");
- const [cursor,setCursor]=useState(0),[next,setNext]=useState(0),[more,setMore]=useState(false),[retry,setRetry]=useState(0);
- const hydrated=useRef(new Set<string>());
- useEffect(()=>{
-   let live=true;const controller=new AbortController();
-   if(profile.system_kind==="kids"){setLoading(false);return()=>controller.abort();}
-   setLoading(true);setError("");
-   if(cursor===0){setEntries([]);setMetadata({});hydrated.current.clear();setMore(false);}
-   const run=async()=>{
-     const data=await client.collection(profile.id,"continue",cursor,controller.signal);
-     if(!live||controller.signal.aborted)return;
-     if(!Array.isArray(data.entries)||data.entries.length>50||!Number.isSafeInteger(data.cursor)||data.cursor<cursor||(data.more&&data.cursor===cursor))throw new Error("Invalid library response.");
-     const values=data.entries.filter(e=>e.kind==="progress"&&isProgress(e.value)&&!e.value.completed&&mediaIdentity(e.item));
-     setEntries(old=>{
-       const all=cursor===0?values:old.concat(values.filter(e=>!old.some(p=>p.item===e.item)));
-       return all.sort((a,b)=>b.updated.localeCompare(a.updated));
-     });setNext(data.cursor);setMore(!!data.more);setLoading(false);
-     const ids=[...new Set(values.map(e=>mediaIdentity(e.item)!.parent))].filter(id=>!hydrated.current.has(id)).slice(0,12);
-     ids.forEach(id=>hydrated.current.add(id));
-     // Only two concurrent metadata requests, and no waiting for them before
-     // the checkpoint rows appear. Never fetch artwork for the entire history.
-     const worker=async()=>{while(live&&!controller.signal.aborted){const parent=ids.shift();if(!parent)return;const id=mediaIdentity(parent)!;try{
-       const result=await client.discovery(profile.id,{kind:id.kind,feed:"details",id:id.id,page:1,language:"en"},controller.signal);
-       const media=result.Items.find(m=>m.id===parent);if(live&&media)setMetadata(old=>({...old,[parent]:media}));
-     }catch{/* Keep ID fallback; refresh can try again. */}}};
-     await Promise.all([worker(),worker()]);
-   };
-   void run().catch(e=>{if(live&&!controller.signal.aborted){setError(labelError(e));setLoading(false);}});return()=>{live=false;controller.abort();};
- },[client,profile.id,profile.system_kind,cursor,retry]);
- const render=useCallback(({item:e}:{item:Entry})=>{
-   const id=mediaIdentity(e.item)!,v=e.value as {position:number;duration:number},media=metadata[id.parent],poster=art(media?.Poster);
-   return <Pressable accessibilityRole="button" accessibilityLabel={"Resume "+(media?.Name||"title")} onPress={()=>resume(e,media?.Name)} style={styles.libraryCard}><View style={styles.libraryArtwork}>{poster?<Image source={{uri:poster}} style={StyleSheet.absoluteFill} resizeMode="cover" fadeDuration={0}/>:<Image source={require("./assets/nav/play.png")} style={{width:26,height:26,tintColor:colors.muted}}/>}</View><View style={styles.libraryBody}><Text style={styles.eyebrow}>{id.kind==="movie"?"MOVIE":"SERIES"}{id.episode?" · S"+id.season+" E"+id.episode:""}</Text><Text numberOfLines={2} style={styles.cardTitle}>{media?.Name||(id.kind==="movie"?"Movie ":"Series ")+id.id}</Text><View style={styles.progress}><View style={[styles.progressFill,{width:Math.min(100,v.position/v.duration*100)+"%"}]}/></View><Text style={styles.small}>{Math.floor(v.position/60)} min watched · {Math.max(0,Math.ceil((v.duration-v.position)/60))} min left</Text></View><Image source={require("./assets/nav/play.png")} style={{width:23,height:23,tintColor:"#c4b5fd"}}/></Pressable>
- },[metadata,resume]);
- return <FlatList data={entries} keyExtractor={e=>e.item} renderItem={render} contentContainerStyle={styles.catalogList} initialNumToRender={8} maxToRenderPerBatch={8} windowSize={5} showsVerticalScrollIndicator={false}
- ListHeaderComponent={<View style={styles.catalogHeader}><Text style={styles.eyebrow}>YOUR LIBRARY</Text><Heading title="Continue watching" caption="Pick up exactly where your last session left off."/><Message message={error}/>{profile.system_kind==="kids"&&<Text style={styles.muted}>Playback history is protected in Kids mode.</Text>}</View>}
- ListFooterComponent={<View style={styles.catalogFooter}>{loading&&<LoadingState message="Loading your cinema…"/>}{!loading&&!entries.length&&profile.system_kind!=="kids"&&!error&&<View style={styles.panel}><Text style={styles.cardTitle}>Your next story starts here.</Text><Text style={styles.muted}>Start watching a title to see its progress on this device.</Text></View>}{more&&<Button title="Load more" secondary disabled={loading} onPress={()=>setCursor(next)}/>}<Button title="Refresh library" secondary disabled={loading} onPress={()=>{setCursor(0);setRetry(x=>x+1);}}/></View>}/>;
-}
 function SourceScreen({client,profile,target,back,start,checkpointPending}:{client:Client;profile:Profile;target:PlaybackTarget;back:()=>void;start:(url:string|Transport)=>void;checkpointPending:boolean}){
   const [settings,setSettings]=useState<ProviderSettings[]>([]),[editing,setEditing]=useState<ProviderSettings|null>(null),[config,setConfig]=useState("");
   const native=Platform.OS==="android"&&playbackAvailable;

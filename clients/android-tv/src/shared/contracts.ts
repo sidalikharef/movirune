@@ -45,3 +45,10 @@ export function providerURL(raw: unknown): URL {
   ) throw Error("Invalid media host");
   return url;
 }
+
+export type CalendarEvent={id:string;kind:"new_episode"|"season_premiere"|"movie"|string;source:"series"|"watchlist"|string;date?:string;released:boolean;daysRemaining?:number;media:Media;episode?:{Season:number;Number:number;Name?:string;Date?:string;Still?:string;Runtime?:number}};
+export type CalendarPayload={from:string;to:string;events:CalendarEvent[];profileRevision:number;generatedAt:string};
+export type NotificationPreferences={enabled:boolean;newEpisodes:boolean;upcomingMovies:boolean;quietStart:number|null;quietEnd:number|null;utcOffsetMinutes:number};
+export type NotificationPayload={mediaId?:string;name?:string;mediaType?:string;poster?:string;backdrop?:string;season?:number;episode?:number;episodeName?:string;date?:string;device?:string;session?:string;title?:string};
+export type NotificationItem={id:string;kind:"new_episode"|"season_premiere"|"upcoming_movie"|"watchlist_release"|"security"|"app_update"|string;item:string;mediaId:string|null;releaseDate:string;payload:NotificationPayload;createdAt:string;read:boolean};
+export type NotificationsPayload={notifications:NotificationItem[];unread:number;preferences:NotificationPreferences;quiet:boolean;profileRevision:number;locale:string;generatedAt:string};

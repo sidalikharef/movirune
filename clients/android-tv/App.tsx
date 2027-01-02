@@ -8,7 +8,8 @@ import {safeOrigin,isProgress,type Profile,type Media,type PlaybackTarget,type P
 import type {Category} from "./src/shared/browse";
 import {adultPlayback,profileList,canPlayTVSource,targetQuery,tvMediaOrigin,tvFocus} from "./src/tv-policy";
 import {FocusButton,Field,Logo,Avatar,Heading,Loading,Message,color,s,useTVLayout,usePx} from "./src/TVUI";
-import {Catalog,Detail,Library,Sources} from "./src/Screens";
+import {Catalog,Detail,Sources} from "./src/Screens";
+import {TVLibrary} from "./src/TVLibrary";
 import {TVHomeScreen,TVDiscoverScreen,TVSearchScreen} from "./src/HomeScreensTV";
 import {TVPlayer} from "./src/TVPlayer";
 import {PeerTVPlayer} from "./src/PeerTVPlayer";
@@ -144,7 +145,7 @@ function TVApp(){
  {tabs.map(item=><FocusButton key={item.id} label={item.label} active={tab===item.id} onPress={()=>chooseTab(item.id)} style={{paddingHorizontal:px(9),minHeight:px(36),paddingVertical:px(4),backgroundColor:tab===item.id?color.panel2:"transparent"}}><Text style={{color:tab===item.id?color.ink:color.muted,fontWeight:"700",fontSize:px(14)}}>{item.label}</Text></FocusButton>)}
  </ScrollView><FocusButton label={"Profile: "+profile.name} onPress={()=>setPage("account")} style={{padding:px(3),minHeight:0,backgroundColor:color.panel2,borderRadius:px(20)}}><Avatar profile={profile} size={px(30)}/></FocusButton></View>
  <Message text={error}/>{busy?<Loading label="Checking playback checkpoint…"/>:null}
- {tab==="library"?<Library key={profile.id+"-library"} client={client} profile={profile} onWatch={t=>void watch(t)}/>
+ {tab==="library"?<TVLibrary key={profile.id+"-library"} client={client} profile={profile} onWatch={t=>void watch(t)} onOpen={openMedia}/>
  :tab==="home"?<TVHomeScreen key={profile.id+":home"} client={client} profile={profile} rememberedId={remembered.current.home} onRemember={id=>{remembered.current.home=id;}}
     onOpen={openMedia}
     onWatch={m=>{if(!adultPlayback(profileRef.current)){openMedia(m);return;}void watch({item:m.id,title:m.Name,imdb:m.IMDB});}}
