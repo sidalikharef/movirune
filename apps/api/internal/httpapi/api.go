@@ -36,6 +36,7 @@ type api struct {
 	proxyHeader string
 	homeCache   *homeCache
 	recWeights  recommendationWeights
+	mailer      passwordRecoveryMailer
 }
 type failure struct {
 	status int
@@ -104,6 +105,10 @@ func New(pool *pgxpool.Pool, origins []string) http.Handler {
 	return newHandler(pool, origins, newCommunity(strings.Fields(os.Getenv("COMMUNITY_MANIFESTS"))))
 }
 func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Handler {
+	return newHandlerWithMailer(pool, origins, client, newRecoveryMailerFromEnv())
+}
+
+func newHandlerWithMailer(pool *pgxpool.Pool, origins []string, client *community, mailer passwordRecoveryMailer) http.Handler {
 	proxyHeader := strings.TrimSpace(os.Getenv("TRUSTED_PROXY_IP_HEADER"))
 	if proxyHeader != "" {
 		proxyHeader = http.CanonicalHeaderKey(proxyHeader)
@@ -112,7 +117,7 @@ func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Ha
 	if parsed, ok := parseRecommendationWeights(os.Getenv("RECOMMENDATION_WEIGHTS")); ok {
 		weights = parsed
 	}
-	a := &api{community: client, tmdb: &catalogue{token: os.Getenv("TMDB_READ_TOKEN"), client: provider}, pool: pool, slots: make(chan struct{}, 2), proxyHeader: proxyHeader, homeCache: newHomeCache(), recWeights: weights}
+	a := &api{community: client, tmdb: &catalogue{token: os.Getenv("TMDB_READ_TOKEN"), client: provider}, pool: pool, slots: make(chan struct{}, 2), proxyHeader: proxyHeader, homeCache: newHomeCache(), recWeights: weights, mailer: mailer}
 	mux := http.NewServeMux()
 	send := func(w http.ResponseWriter, status int, value any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -172,6 +177,8 @@ func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Ha
 	route("POST /v1/register", false, a.credentials)
 	route("POST /v1/login", false, a.credentials)
 	route("POST /v1/refresh", false, a.refresh)
+	route("POST /v1/recovery/start", false, a.startPasswordRecovery)
+	route("POST /v1/recovery/complete", false, a.completePasswordRecovery)
 	route("POST /v1/device/start", false, a.startDevice)
 	route("POST /v1/device/poll", false, a.pollDevice)
 	route("POST /v1/device/cancel", false, a.cancelDevice)
@@ -186,6 +193,31 @@ func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Ha
 	})
 	route("DELETE /v1/sessions/{id}", true, a.revoke)
 	route("PUT /v1/sessions/{id}", true, a.renameSession)
+	route("GET /v1/households", true, a.listHouseholds)
+	route("POST /v1/households", true, a.createHousehold)
+	route("POST /v1/households/join", true, a.joinHousehold)
+	route("GET /v1/households/{household}", true, a.householdDetail)
+	route("PUT /v1/households/{household}", true, a.updateHousehold)
+	route("DELETE /v1/households/{household}", true, a.deleteHousehold)
+	route("POST /v1/households/{household}/leave", true, a.leaveHousehold)
+	route("PUT /v1/households/{household}/members/{member}", true, a.updateHouseholdMember)
+	route("DELETE /v1/households/{household}/members/{member}", true, a.removeHouseholdMember)
+	route("POST /v1/households/{household}/invites", true, a.createHouseholdInvite)
+	route("DELETE /v1/households/{household}/invites/{invite}", true, a.revokeHouseholdInvite)
+	route("GET /v1/invitations", true, a.listHouseholdInvitations)
+	route("POST /v1/invitations/{invite}/accept", true, a.acceptHouseholdInvitation)
+	route("POST /v1/invitations/{invite}/decline", true, a.declineHouseholdInvitation)
+	route("GET /v1/households/{household}/collections", true, a.listHouseholdCollections)
+	route("POST /v1/households/{household}/collections", true, a.createHouseholdCollection)
+	route("GET /v1/households/{household}/collections/{collection}", true, a.householdCollectionDetail)
+	route("PUT /v1/households/{household}/collections/{collection}", true, a.updateHouseholdCollection)
+	route("DELETE /v1/households/{household}/collections/{collection}", true, a.deleteHouseholdCollection)
+	route("POST /v1/households/{household}/collections/{collection}/items", true, a.addHouseholdCollectionItem)
+	route("PUT /v1/households/{household}/collections/{collection}/items/{item}", true, a.updateHouseholdCollectionItem)
+	route("DELETE /v1/households/{household}/collections/{collection}/items/{item}", true, a.removeHouseholdCollectionItem)
+	route("PUT /v1/households/{household}/collections/{collection}/order", true, a.reorderHouseholdCollection)
+	route("POST /v1/households/{household}/collections/{collection}/copy", true, a.copyHouseholdCollection)
+	route("POST /v1/households/{household}/movie-night", true, a.householdMovieNight)
 	route("GET /v1/profiles", true, func(r *http.Request, u db.AuthenticateRow) (any, error) {
 		return db.New(pool).Profiles(r.Context(), u.Account)
 	})

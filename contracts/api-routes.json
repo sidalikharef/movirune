@@ -48,6 +48,156 @@
     "nativeExample": "device/start"
   },
   {
+    "method": "GET",
+    "path": "/v1/households",
+    "native": true,
+    "nativeExample": "households"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/households",
+    "native": true,
+    "nativeExample": "households"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/households/join",
+    "native": true,
+    "nativeExample": "households/join"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/households/{household}",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/households/{household}",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/households/{household}",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/households/{household}/collections",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/collections"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/households/{household}/collections",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/collections"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/households/{household}/collections/{collection}",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/collections/aaaaaaaa-bbbb-4ccc-8ddd-123456789abc"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/households/{household}/collections/{collection}",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/collections/aaaaaaaa-bbbb-4ccc-8ddd-123456789abc"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/households/{household}/collections/{collection}",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/collections/aaaaaaaa-bbbb-4ccc-8ddd-123456789abc"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/households/{household}/collections/{collection}/copy",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/collections/aaaaaaaa-bbbb-4ccc-8ddd-123456789abc/copy"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/households/{household}/collections/{collection}/items",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/collections/aaaaaaaa-bbbb-4ccc-8ddd-123456789abc/items"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/households/{household}/collections/{collection}/items/{item}",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/collections/aaaaaaaa-bbbb-4ccc-8ddd-123456789abc/items/tmdb:movie:10"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/households/{household}/collections/{collection}/items/{item}",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/collections/aaaaaaaa-bbbb-4ccc-8ddd-123456789abc/items/tmdb:movie:10"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/households/{household}/collections/{collection}/order",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/collections/aaaaaaaa-bbbb-4ccc-8ddd-123456789abc/order"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/households/{household}/invites",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/invites"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/households/{household}/invites/{invite}",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/invites/99999999-8888-4777-8666-555555555555"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/households/{household}/leave",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/leave"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/households/{household}/members/{member}",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/members/12345678-1234-4234-8234-123456789abc"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/households/{household}/members/{member}",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/members/12345678-1234-4234-8234-123456789abc"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/households/{household}/movie-night",
+    "native": true,
+    "nativeExample": "households/12345678-1234-4234-8234-123456789abc/movie-night"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/invitations",
+    "native": true,
+    "nativeExample": "invitations"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/invitations/{invite}/accept",
+    "native": true,
+    "nativeExample": "invitations/99999999-8888-4777-8666-555555555555/accept"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/invitations/{invite}/decline",
+    "native": true,
+    "nativeExample": "invitations/99999999-8888-4777-8666-555555555555/decline"
+  },
+  {
     "method": "POST",
     "path": "/v1/login",
     "native": true,
@@ -316,6 +466,18 @@
     "path": "/v1/public/person/{id}",
     "native": true,
     "nativeExample": "public/person/123"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/recovery/complete",
+    "native": true,
+    "nativeExample": "recovery/complete"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/recovery/start",
+    "native": true,
+    "nativeExample": "recovery/start"
   },
   {
     "method": "POST",

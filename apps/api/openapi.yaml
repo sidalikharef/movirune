@@ -44,6 +44,36 @@ paths:
           application/json:
             schema: {type: object, required: [refresh], properties: {refresh: {type: string}}}
       responses: {200: {$ref: '#/components/responses/Tokens'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/recovery/start:
+    post:
+      security: []
+      description: Request a single-use expiring password recovery code. Returns the same generic response for existing and unknown accounts; deliveryAvailable is a server configuration flag, never an account existence signal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [email], additionalProperties: false, properties: {email: {type: string, format: email, maxLength: 254}}}
+      responses:
+        200:
+          description: Generic recovery response
+          content:
+            application/json:
+              schema: {type: object, required: [ok, deliveryAvailable], properties: {ok: {type: boolean}, deliveryAvailable: {type: boolean}}}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/recovery/complete:
+    post:
+      security: []
+      description: Consume a single-use recovery code and set a new password; revokes every existing account session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [token, password], additionalProperties: false, properties: {token: {type: string, minLength: 43, maxLength: 43}, password: {type: string, minLength: 12, maxLength: 256}}}
+      responses:
+        200: {$ref: '#/components/responses/OK'}
+        400: {$ref: '#/components/responses/Error'}
+        401: {$ref: '#/components/responses/Error'}
+        429: {$ref: '#/components/responses/Error'}
   /v1/device/start:
     post:
       security: []
@@ -199,6 +229,232 @@ paths:
             schema: {type: object, required: [device], additionalProperties: false, properties: {device: {type: string, minLength: 1, maxLength: 80}}}
       responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
 
+  /v1/households:
+    get:
+      description: List households the authenticated account belongs to.
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties: {name: {type: string, maxLength: 80}, displayName: {type: string, maxLength: 80}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/households/join:
+    post:
+      description: Join a household using a single-use expiring invitation code.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              additionalProperties: false
+              properties: {code: {type: string, minLength: 10, maxLength: 128}, displayName: {type: string, maxLength: 80}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/households/{household}:
+    parameters:
+        - {name: household, in: path, required: true, schema: {type: string, format: uuid}}
+    delete:
+      description: Read, rename or delete a household. Detail exposes member display names and opaque account ids only, never emails or private viewing data.
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+    get:
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+    put:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties: {name: {type: string, maxLength: 80}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/households/{household}/collections:
+    parameters:
+        - {name: household, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      description: List and create shared household collections with explicit membership permissions.
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties: {name: {type: string, maxLength: 80}, kind: {type: string, enum: [movie_night, family_favorites, weekend_watchlist, anime_club, custom]}, description: {type: string, maxLength: 500}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/households/{household}/collections/{collection}:
+    parameters:
+        - {name: household, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: collection, in: path, required: true, schema: {type: string, format: uuid}}
+    delete:
+      description: Read, edit or delete a shared collection including ordered items, notes and contributor display names.
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+    get:
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+    put:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties: {name: {type: string, maxLength: 80}, kind: {type: string, enum: [movie_night, family_favorites, weekend_watchlist, anime_club, custom]}, description: {type: string, maxLength: 500}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/households/{household}/collections/{collection}/copy:
+    parameters:
+        - {name: household, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: collection, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      description: Copy a shared collection into an unlocked adult personal profile using the existing optimistic sync collection mutation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile]
+              additionalProperties: false
+              properties: {profile: {type: string, format: uuid}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/households/{household}/collections/{collection}/items:
+    parameters:
+        - {name: household, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: collection, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      description: Add, update, remove or reorder shared collection items with bounded notes and optimistic revisions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [item]
+              additionalProperties: false
+              properties: {item: {type: string, maxLength: 90}, note: {type: string, maxLength: 300}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/households/{household}/collections/{collection}/items/{item}:
+    parameters:
+        - {name: household, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: collection, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: item, in: path, required: true, schema: {type: string, maxLength: 90}}
+    delete:
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+    put:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              additionalProperties: false
+              properties: {note: {type: string, maxLength: 300}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/households/{household}/collections/{collection}/order:
+    parameters:
+        - {name: household, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: collection, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              additionalProperties: false
+              properties: {items: {type: array, maxItems: 200, items: {type: string, maxLength: 90}}, revision: {type: integer, minimum: 0}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/households/{household}/invites:
+    parameters:
+        - {name: household, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: {email: {type: string, format: email}, role: {type: string, enum: [admin, member]}, expiresInHours: {type: integer, minimum: 1, maximum: 168}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/households/{household}/invites/{invite}:
+    parameters:
+        - {name: household, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: invite, in: path, required: true, schema: {type: string, format: uuid}}
+    delete:
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/households/{household}/leave:
+    parameters:
+        - {name: household, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/households/{household}/members/{member}:
+    parameters:
+        - {name: household, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: member, in: path, required: true, schema: {type: string, format: uuid}}
+    delete:
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+    put:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              additionalProperties: false
+              properties: {role: {type: string, enum: [admin, member]}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/households/{household}/movie-night:
+    parameters:
+        - {name: household, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      description: Return bounded suggestions drawn only from explicitly shared household collections, never private member history.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: {collectionIds: {type: array, maxItems: 20, items: {type: string, format: uuid}}, limit: {type: integer, minimum: 1, maximum: 8}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/invitations:
+    get:
+      description: List direct pending invitations; accept or decline with expiry, single-use and membership checks.
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/invitations/{invite}/accept:
+    parameters:
+        - {name: invite, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: {displayName: {type: string, maxLength: 80}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/invitations/{invite}/decline:
+    parameters:
+        - {name: invite, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
   /v1/profiles:
     get:
       responses:

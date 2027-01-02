@@ -106,6 +106,7 @@ function TVApp(){
     <FocusButton label={remember?"✓ Remember this TV":"Remember this TV (optional)"} active={remember} onPress={()=>setRemember(v=>!v)} disabled={busy}/>
     <Message text={error}/>
     <FocusButton label={busy?"Signing in…":"Sign in"} onPress={()=>void signIn()} disabled={busy||!email.trim()||!password} preferred style={{backgroundColor:color.purple}}/>
+    <Text style={{fontSize:px(12),lineHeight:px(17),color:color.muted}}>Forgot your password? Use password recovery in Movirune on your phone or desktop, then sign in with the new password.</Text>
     <FocusButton label="Use phone QR instead" onPress={()=>{setPassword("");setError("");setPasswordMode(false);setPairingMode("choose");}} disabled={busy}/></>:pairingMode==="choose"?<>
     <FocusButton label="Sign in with phone" preferred onPress={()=>{setError("");setPairingMode("signin");}} style={{backgroundColor:color.purple}}/>
     <FocusButton label="Create free account" onPress={()=>{setError("");setPairingMode("register");}}/>
