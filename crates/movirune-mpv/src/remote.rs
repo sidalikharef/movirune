@@ -68,7 +68,7 @@ fn check_answers(a: &[SocketAddr]) -> io::Result<()> {
     }
     Ok(())
 }
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub fn validate_destination(raw: &str) -> io::Result<()> {
     pinned(raw).map(drop)
 }
@@ -542,7 +542,7 @@ impl Stream {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
         let mut key = [0u8; 32];
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut key)?;
+        getrandom::fill(&mut key).map_err(|_| io::Error::other("random source unavailable"))?;
         let path: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
         let address = format!("http://{}/{path}", listener.local_addr()?);
         let stop = Arc::new(AtomicBool::new(false));
@@ -604,7 +604,7 @@ impl Stream {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
         let mut key = [0u8; 32];
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut key)?;
+        getrandom::fill(&mut key).map_err(|_| io::Error::other("random source unavailable"))?;
         let path = key.iter().map(|b| format!("{b:02x}")).collect::<String>();
         let address = format!("http://{}/{path}", listener.local_addr()?);
         let stop = Arc::new(AtomicBool::new(false));
@@ -648,7 +648,7 @@ impl Stream {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn subtitle_url(raw: &str) -> io::Result<Url> {
     if raw.len() > 16384 || raw.contains('\\') || raw.chars().any(char::is_control) {
         return Err(invalid(()));
@@ -667,7 +667,7 @@ fn subtitle_url(raw: &str) -> io::Result<Url> {
 
 /// Fetch a user-selected subtitle over pinned public HTTPS. Redirects, private
 /// destinations, credentials, compression and bodies over 1 MiB are rejected.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(super) fn subtitle(raw: &str) -> io::Result<String> {
     let (url, ips) = pinned(raw)?;
     let client = builder()
@@ -677,7 +677,7 @@ pub(super) fn subtitle(raw: &str) -> io::Result<String> {
     subtitle_with(client, raw)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(super) fn subtitle_with(client: Client, raw: &str) -> io::Result<String> {
     const LIMIT: u64 = 1024 * 1024;
     let url = subtitle_url(raw)?;

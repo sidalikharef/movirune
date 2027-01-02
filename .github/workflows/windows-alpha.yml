@@ -28,6 +28,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: rustup update stable
       - run: rustup default stable
+      - name: Prepare bundled mpv runtime
+        shell: pwsh
+        run: ./scripts/prepare-windows-mpv.ps1
       - run: pnpm --filter @movirune/desktop tauri build --config src-tauri/release.bundle.json --bundles nsis --bundles msi
       - name: Verify account configuration in both installer payloads
         shell: pwsh

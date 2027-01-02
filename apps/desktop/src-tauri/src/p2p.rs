@@ -8,7 +8,6 @@ use librqbit::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    io::Read as _,
     net::{Ipv4Addr, SocketAddr},
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
@@ -71,9 +70,11 @@ pub struct P2pStartupTiming {
 static LAST_STARTUP: Mutex<Option<P2pStartupTiming>> = Mutex::new(None);
 static LAST_STATUS: Mutex<Option<P2pStatus>> = Mutex::new(None);
 
+#[allow(dead_code)]
 pub fn last_startup_timing() -> Option<P2pStartupTiming> {
     LAST_STARTUP.lock().ok().and_then(|v| v.clone())
 }
+#[allow(dead_code)]
 pub fn last_status_snapshot() -> Option<P2pStatus> {
     LAST_STATUS.lock().ok().and_then(|v| v.clone())
 }
@@ -152,10 +153,7 @@ pub struct P2pStatus {
 
 fn random_hex(bytes: usize) -> Result<String, String> {
     let mut buffer = vec![0u8; bytes];
-    std::fs::File::open("/dev/urandom")
-        .map_err(|_| "Random source unavailable".to_string())?
-        .read_exact(&mut buffer)
-        .map_err(|_| "Random source unavailable".to_string())?;
+    getrandom::fill(&mut buffer).map_err(|_| "Random source unavailable".to_string())?;
     Ok(buffer.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 fn safe_detail(input: &str) -> String {
@@ -461,16 +459,37 @@ fn save_storage_config(app: &tauri::AppHandle, config: &StorageConfig) -> Result
 fn disk_space(path: &Path) -> Result<(u64, u64), String> {
     std::fs::create_dir_all(path)
         .map_err(|_| "Storage cache directory could not be created.".to_string())?;
-    let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
-        .map_err(|_| "Storage cache path is invalid.".to_string())?;
-    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(c_path.as_ptr(), &mut stats) } != 0 {
-        return Err("Available disk space could not be read.".to_string());
+    #[cfg(target_os = "linux")]
+    {
+        let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+            .map_err(|_| "Storage cache path is invalid.".to_string())?;
+        let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(c_path.as_ptr(), &mut stats) } != 0 {
+            return Err("Available disk space could not be read.".to_string());
+        }
+        let block = (stats.f_frsize as u64).max(stats.f_bsize as u64).max(1);
+        let available = (stats.f_bavail as u64).saturating_mul(block);
+        let total = (stats.f_blocks as u64).saturating_mul(block);
+        return Ok((available, total));
     }
-    let block = (stats.f_frsize as u64).max(stats.f_bsize as u64).max(1);
-    let available = (stats.f_bavail as u64).saturating_mul(block);
-    let total = (stats.f_blocks as u64).saturating_mul(block);
-    Ok((available, total))
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        wide.push(0);
+        let mut available = 0u64;
+        let mut total = 0u64;
+        let mut free = 0u64;
+        let ok =
+            unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut free) };
+        if ok == 0 {
+            return Err("Available disk space could not be read.".to_string());
+        }
+        return Ok((available, total));
+    }
+    #[allow(unreachable_code)]
+    Ok((0, 0))
 }
 fn directory_size(path: &Path, depth: usize) -> u64 {
     if depth > 8 {
@@ -1791,34 +1810,51 @@ pub async fn p2p_play(
         );
         return Err(error);
     }
-    let played = if request.external.unwrap_or(false) {
-        movirune_mpv::play_local_url(
-            &local_url,
-            &media_ext,
-            request.start.unwrap_or(0),
-            movirune_mpv::Output::External,
-        )
-        .map(|ok| if ok { 0 } else { 1 })
-        .map_err(|error| {
-            crate::player::record_startup_failure(
-                &app,
-                "external_player_open",
-                "external_player_failed",
-                &error.to_string(),
-                true,
-                Some("p2p-loopback"),
-                None,
+    let played = {
+        #[cfg(target_os = "linux")]
+        {
+            if request.external.unwrap_or(false) {
+                movirune_mpv::play_local_url(
+                    &local_url,
+                    &media_ext,
+                    request.start.unwrap_or(0),
+                    movirune_mpv::Output::External,
+                )
+                .map(|ok| if ok { 0 } else { 1 })
+                .map_err(|error| {
+                    crate::player::record_startup_failure(
+                        &app,
+                        "external_player_open",
+                        "external_player_failed",
+                        &error.to_string(),
+                        true,
+                        Some("p2p-loopback"),
+                        None,
+                    )
+                })
+            } else {
+                crate::player::play_local_url_with_launch(
+                    window,
+                    &local_url,
+                    &media_ext,
+                    request.start.unwrap_or(0),
+                    request.hwdec.as_deref(),
+                    request.launch_id,
+                )
+            }
+        }
+        #[cfg(windows)]
+        {
+            let _ = &request.external;
+            crate::player::play_local_url_with_launch(
+                window,
+                &local_url,
+                &media_ext,
+                request.start.unwrap_or(0),
+                request.hwdec.as_deref(),
+                request.launch_id,
             )
-        })
-    } else {
-        crate::player::play_local_url_with_launch(
-            window,
-            &local_url,
-            &media_ext,
-            request.start.unwrap_or(0),
-            request.hwdec.as_deref(),
-            request.launch_id,
-        )
+        }
     };
     let player_session = match played {
         Ok(player_session) => player_session,

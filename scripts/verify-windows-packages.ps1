@@ -16,6 +16,8 @@ Invoke-Checked msiexec.exe "/a `"$msi`" /qn TARGETDIR=`"$stage\msi`""
 foreach ($format in 'nsis','msi') {
     $apps = @(Get-ChildItem "$stage\$format" -Recurse -File -Filter '*.exe' | Where-Object { $_.BaseName -in 'Movirune','movirune-desktop' })
     if ($apps.Count -ne 1) { throw "Missing or ambiguous $format executable" }
+    $mpv = @(Get-ChildItem "$stage\$format" -Recurse -File -Filter 'mpv.exe')
+    if ($mpv.Count -lt 1) { throw "Missing bundled mpv.exe in $format payload" }
     Invoke-Checked $apps[0].FullName '--verify-official-account'
     $env:MOVIRUNE_DISABLE_ACCOUNT = '1'
     Invoke-Checked $apps[0].FullName '--verify-official-account' 1

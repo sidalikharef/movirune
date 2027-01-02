@@ -24,10 +24,23 @@
     ],
     "linux": {
       "deb": {
-        "depends": ["mpv", "zenity", "libwebkit2gtk-4.1-0", "ffmpeg", "libsecret-tools"]
+        "depends": [
+          "mpv",
+          "zenity",
+          "libwebkit2gtk-4.1-0",
+          "ffmpeg",
+          "libsecret-tools"
+        ]
       },
       "rpm": {
-        "depends": ["mpv", "zenity", "webkit2gtk4.1", "/usr/bin/ffprobe", "/usr/bin/secret-tool", "/usr/bin/timeout"]
+        "depends": [
+          "mpv",
+          "zenity",
+          "webkit2gtk4.1",
+          "/usr/bin/ffprobe",
+          "/usr/bin/secret-tool",
+          "/usr/bin/timeout"
+        ]
       },
       "appimage": {
         "bundleMediaFramework": false
@@ -37,6 +50,9 @@
       "nsis": {
         "installMode": "currentUser"
       }
-    }
+    },
+    "resources": [
+      "mpv/*"
+    ]
   }
 }

@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![recursion_limit = "512"]
 
 use tauri::Manager;
 #[cfg(any(windows, target_os = "linux"))]
@@ -7,9 +8,12 @@ mod account;
 mod addons;
 #[cfg(target_os = "linux")]
 mod chrome;
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 mod p2p;
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+#[path = "player_win.rs"]
+mod player;
+#[cfg(not(any(windows, target_os = "linux")))]
 mod player {
     #[tauri::command]
     pub fn player_ui_info(_info: serde_json::Value) -> Result<(), String> {
@@ -72,7 +76,7 @@ mod player_ui {
 }
 mod desktop_lifecycle;
 mod window_state;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(windows, target_os = "linux")))]
 mod p2p {
     #[derive(Default)]
     pub struct P2pManager;
@@ -349,7 +353,29 @@ fn playback_capabilities() -> PlaybackCapabilities {
             wayland_embedded: c.wayland_embedded,
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        PlaybackCapabilities {
+            local_media: true,
+            progressive_https: true,
+            hls: true,
+            dash: true,
+            seeking: true,
+            audio_tracks: true,
+            subtitle_tracks: true,
+            external_subtitles: true,
+            speed: true,
+            aspect_ratio: true,
+            hwdec_auto_safe: true,
+            hwdec_software: true,
+            fullscreen: true,
+            chapters: true,
+            picture_in_picture: false,
+            hdr_metadata: false,
+            wayland_embedded: false,
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         PlaybackCapabilities {
             local_media: false,
@@ -374,9 +400,10 @@ fn playback_capabilities() -> PlaybackCapabilities {
 }
 
 #[tauri::command]
-async fn local_mp4() -> Result<bool, ()> {
+async fn local_mp4(window: tauri::WebviewWindow) -> Result<bool, ()> {
     #[cfg(target_os = "linux")]
     {
+        let _ = &window;
         static ACTIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         tauri::async_runtime::spawn_blocking(|| {
             let _guard = ACTIVE.try_lock().map_err(|_| ())?;
@@ -385,8 +412,27 @@ async fn local_mp4() -> Result<bool, ()> {
         .await
         .map_err(|_| ())?
     }
-    #[cfg(not(target_os = "linux"))]
-    Err(())
+    #[cfg(windows)]
+    {
+        let Some(path) = tauri::async_runtime::spawn_blocking(player::choose_local_file)
+            .await
+            .map_err(|_| ())?
+        else {
+            return Ok(false);
+        };
+        tauri::async_runtime::spawn_blocking(move || {
+            player::play_on(window, &path, 0, None)
+                .map(|_| true)
+                .map_err(|_| ())
+        })
+        .await
+        .map_err(|_| ())?
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = window;
+        Err(())
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -403,7 +449,19 @@ async fn choose_local_file(app: tauri::AppHandle) -> Result<Option<guest::LocalE
         .map_err(|_| ())?;
     Ok(Some(entry))
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+#[tauri::command]
+async fn choose_local_file(app: tauri::AppHandle) -> Result<Option<guest::LocalEntry>, ()> {
+    let pick = tauri::async_runtime::spawn_blocking(player::choose_local_file)
+        .await
+        .map_err(|_| ())?;
+    let Some(path) = pick else {
+        return Ok(None);
+    };
+    let entry = guest::register_adhoc(&app, &path).map_err(|_| ())?;
+    Ok(Some(entry))
+}
+#[cfg(not(any(windows, target_os = "linux")))]
 #[tauri::command]
 fn choose_local_file(_app: tauri::AppHandle) -> Result<Option<guest::LocalEntry>, ()> {
     Err(())
@@ -449,7 +507,32 @@ async fn play_local(
         .map_err(|_| "The native player task failed.".to_string())?
     }
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+#[tauri::command]
+async fn play_local(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+    start: Option<u32>,
+    _external: Option<bool>,
+    hwdec: Option<String>,
+    launch_id: Option<u64>,
+) -> Result<u64, String> {
+    let path =
+        guest::local_path(&app, &id).map_err(|_| "Local media is unavailable.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        player::play_on_with_launch(
+            window,
+            std::path::Path::new(&path),
+            start.unwrap_or(0),
+            hwdec.as_deref(),
+            launch_id,
+        )
+    })
+    .await
+    .map_err(|_| "The native player task failed.".to_string())?
+}
+#[cfg(not(any(windows, target_os = "linux")))]
 #[tauri::command]
 fn play_local(
     _app: tauri::AppHandle,
@@ -459,7 +542,7 @@ fn play_local(
     _hwdec: Option<String>,
     _launch_id: Option<u64>,
 ) -> Result<u64, String> {
-    Err("Integrated playback is currently available in the Linux desktop build.".into())
+    Err("Integrated playback is unavailable on this platform.".into())
 }
 
 #[cfg(target_os = "linux")]
@@ -505,13 +588,22 @@ async fn playback(
     }
     Ok(state)
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+#[tauri::command]
+fn playback(
+    window: tauri::WebviewWindow,
+    action: serde_json::Value,
+    session: Option<u64>,
+) -> Result<Option<serde_json::Value>, String> {
+    player::control_json(&window, &action, session)
+}
+#[cfg(not(any(windows, target_os = "linux")))]
 #[tauri::command]
 fn playback(
     _action: serde_json::Value,
     _session: Option<u64>,
 ) -> Result<Option<serde_json::Value>, String> {
-    Err("Integrated playback is currently available in the Linux desktop build.".into())
+    Err("Integrated playback is unavailable on this platform.".into())
 }
 
 #[cfg(target_os = "linux")]
@@ -541,7 +633,29 @@ async fn play_stream(
         .map_err(|_| "The native player task failed.".to_string())?
     }
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+#[tauri::command]
+async fn play_stream(
+    window: tauri::WebviewWindow,
+    url: String,
+    start: Option<u32>,
+    _external: Option<bool>,
+    hwdec: Option<String>,
+    launch_id: Option<u64>,
+) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        player::play_url_with_launch(
+            window,
+            &url,
+            start.unwrap_or(0),
+            hwdec.as_deref(),
+            launch_id,
+        )
+    })
+    .await
+    .map_err(|_| "The native player task failed.".to_string())?
+}
+#[cfg(not(any(windows, target_os = "linux")))]
 #[tauri::command]
 fn play_stream(
     _url: String,
@@ -550,7 +664,7 @@ fn play_stream(
     _hwdec: Option<String>,
     _launch_id: Option<u64>,
 ) -> Result<u64, String> {
-    Err("Integrated playback is currently available in the Linux desktop build.".into())
+    Err("Integrated playback is unavailable on this platform.".into())
 }
 
 #[cfg(target_os = "linux")]
@@ -568,10 +682,17 @@ async fn load_subtitle_url(url: String) -> Result<bool, String> {
     .await
     .map_err(|_| "The remote subtitle could not be loaded.".to_string())?
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+#[tauri::command]
+async fn load_subtitle_url(url: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || player::load_subtitle_url(&url))
+        .await
+        .map_err(|_| "The remote subtitle task failed.".to_string())?
+}
+#[cfg(not(any(windows, target_os = "linux")))]
 #[tauri::command]
 fn load_subtitle_url(_url: String) -> Result<bool, String> {
-    Err("Remote subtitles are currently available in the Linux desktop build.".into())
+    Err("Remote subtitles are unavailable on this platform.".into())
 }
 
 fn allow_window_commands(
@@ -750,9 +871,9 @@ fn main() {
         .and_then(|listener| listener.local_addr().ok())
         .map(|address| address.port())
         .unwrap_or(1430);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     let p2p_manager = p2p::P2pManager::default();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     let p2p_manager = p2p::P2pManager;
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
@@ -876,7 +997,7 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("desktop runtime failed")
         .run(|app, event| {
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(windows, target_os = "linux")))]
             let _ = app;
             if matches!(event, tauri::RunEvent::Exit) {
                 #[cfg(target_os = "linux")]
@@ -885,6 +1006,14 @@ fn main() {
                         player::shutdown(&window);
                     }
                     let _ = movirune_mpv::control(movirune_mpv::Action::Stop);
+                    let manager = tauri::Manager::state::<p2p::P2pManager>(app);
+                    tauri::async_runtime::block_on(manager.stop_all());
+                }
+                #[cfg(windows)]
+                {
+                    if let Some(window) = app.get_webview_window("main") {
+                        player::shutdown(&window);
+                    }
                     let manager = tauri::Manager::state::<p2p::P2pManager>(app);
                     tauri::async_runtime::block_on(manager.stop_all());
                 }

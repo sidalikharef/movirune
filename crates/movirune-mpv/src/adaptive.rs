@@ -32,7 +32,7 @@ fn invalid(_: impl std::fmt::Debug) -> io::Error {
 }
 fn random_hex() -> io::Result<String> {
     let mut bytes = [0u8; 16];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    getrandom::fill(&mut bytes).map_err(|_| io::Error::other("random source unavailable"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 #[cfg(test)]
