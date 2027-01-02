@@ -196,9 +196,9 @@ try {
   assert.match(await gatedP2p.innerText(), /Enable P2P/);
   assert.match(await gatedP2p.innerText(), /BitTorrent P2P · opt-in/);
   assert.equal(await watch.locator(".mv-watch-p2p input[type=checkbox]").count(), 0, "no repetitive per-session P2P checkbox");
+  assert.equal(await watch.getByRole("dialog").count(), 0, "P2P preference is not a modal");
+  await watch.getByRole("button", { name: "Enable P2P playback", exact: true }).waitFor();
   await gatedP2p.click();
-  await watch.getByRole("dialog", { name: /Enable permanent P2P playback/i }).waitFor();
-  await watch.getByRole("button", { name: "Accept and enable P2P", exact: true }).click();
   await watch.locator("button.mv-watch-source").filter({ hasText: "P2P sample" }).waitFor();
   assert.equal(await watch.locator(".mv-watch-source.is-unsupported").count(), 0, "P2P becomes playable after consent");
   assert.equal((await watch.locator(".mv-watch-source-title b").first().innerText()).toLowerCase(), "reference provider", "sources grouped under provider");

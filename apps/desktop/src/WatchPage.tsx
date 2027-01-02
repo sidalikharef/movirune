@@ -171,7 +171,6 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
   const [fromBeginning, setFromBeginning] = useState(false);
   const [selectedKey, setSelectedKey] = useState("");
   const [p2pEnabled, setP2pEnabled] = useState(false);
-  const [consentOpen, setConsentOpen] = useState(false);
   const [consentBusy, setConsentBusy] = useState(false);
   const [consentError, setConsentError] = useState("");
   const p2pEnabledRef = useRef(false);
@@ -202,7 +201,7 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
         localStorage.setItem("movirune:p2p-enabled", "yes");
       }
       setP2pEnabled(true);
-      setConsentOpen(false);
+      p2pEnabledRef.current = true;
     } catch (error) {
       setConsentError(error instanceof Error ? error.message : typeof error === "string" ? error : "P2P playback could not be enabled.");
     } finally { setConsentBusy(false); }
@@ -360,7 +359,8 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
   };
   const startPlayback = (source: WatchSource) => {
     if (!playable(source)) return;
-    if (source.kind === "p2p" && (!p2pEnabledRef.current || !source.infoHash)) { setConsentOpen(true); return; }
+    if (source.kind === "p2p" && !source.infoHash) return;
+    if (source.kind === "p2p" && !p2pEnabledRef.current) { void enableP2pPlayback(); return; }
     if (source.kind === "https" && !source.url) return;
     setSelectedKey(sourceKey(source));
     const start = progress && !progress.completed && !fromBeginning ? resumeSeconds(progress) : 0;
@@ -418,6 +418,14 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
           {subtitleOptions.length > 0 && <label className="mv-watch-filter mv-watch-subtitle-file"><span>Subtitle file</span><select aria-label="Subtitle file" value={subtitleKey} onChange={(event) => setSubtitleKey(event.currentTarget.value)}><option value="">None</option>{subtitleOptions.map((item) => <option key={item.providerKey + ":" + item.id + ":" + item.url} value={item.providerKey + ":" + item.id + ":" + item.url}>{[item.providerName, item.lang || "Subtitle", item.id].filter(Boolean).join(" · ")}</option>)}</select></label>}
 
           <p className="mv-watch-note">Source details are provider-reported until native playback confirms tracks and decoding.</p>
+          {sources.some((source) => source.kind === "p2p") && !p2pEnabled && (
+            <div className="mv-watch-p2p-preference" role="note">
+              <p><b>P2P playback is off.</b> Enabling connects directly to peers/trackers, can expose your IP address, may upload pieces while a session is active and caches media locally. Use only authorized content.</p>
+              {consentError && <div className="mv-inline-error" role="alert">{consentError}</div>}
+              <button type="button" className="mv-btn compact primary" disabled={consentBusy} onClick={() => void enableP2pPlayback()}>{consentBusy ? "Enabling…" : "Enable P2P playback"}</button>
+            </div>
+          )}
+          {p2pEnabled && consentError && <div className="mv-inline-error" role="alert">{consentError}</div>}
         </div>
 
         <div className="mv-watch-results">
@@ -453,35 +461,13 @@ export function WatchPage({ target, progress, account, profile, api, guestAddons
                 return allowed
                   ? <button type="button" className={"mv-watch-source" + (selectedKey === key ? " selected" : "")} key={key + ":" + index} aria-label={"Play " + source.name + " from " + (source.provider || providerName(source.providerKey)) + (source.resolution ? " " + source.resolution : "")} onClick={() => startPlayback(source)}>{content}</button>
                   : source.kind === "p2p"
-                    ? <button type="button" className="mv-watch-source is-unsupported" key={key + ":" + index} aria-label={"Enable P2P playback for " + source.name} onClick={() => { setConsentError(""); setConsentOpen(true); }}>{content}</button>
+                    ? <button type="button" className="mv-watch-source is-unsupported" key={key + ":" + index} aria-label={"Enable P2P playback for " + source.name} onClick={() => void enableP2pPlayback()}>{content}</button>
                     : <div className="mv-watch-source is-unsupported" key={key + ":" + index} aria-disabled="true">{content}</div>;
               })}
             </div>
           </>}
         </div>
       </aside>
-      {consentOpen && (
-        <div className="mv-watch-consent-backdrop" role="presentation" onClick={() => { if (!consentBusy) setConsentOpen(false); }}>
-          <div className="mv-watch-consent" role="dialog" aria-modal="true" aria-labelledby="p2p-consent-title" onClick={(event) => event.stopPropagation()}>
-            <span className="mv-eyebrow">BitTorrent / P2P playback</span>
-            <h2 id="p2p-consent-title">Enable permanent P2P playback on this device?</h2>
-            <p>P2P lets Movirune stream authorized torrent sources directly from other peers. Please review this disclosure before enabling it:</p>
-            <ul>
-              <li>Movirune connects directly to peers, trackers or the DHT; no media is relayed through the Movirune account server.</li>
-              <li>Other peers can see your IP address while you participate in a torrent.</li>
-              <li>Media pieces download into the local app cache and may be uploaded to peers while a session is active.</li>
-              <li>Storage budgets, free-space reserves and cleanup are managed in Settings &gt; Storage.</li>
-              <li>Use P2P only for content you are authorized to access.</li>
-            </ul>
-            {consentError && <div className="mv-inline-error" role="alert">{consentError}</div>}
-            <div className="mv-actions">
-              <button type="button" className="mv-btn primary" disabled={consentBusy} onClick={() => void enableP2pPlayback()}>{consentBusy ? "Enabling…" : "Accept and enable P2P"}</button>
-              <button type="button" className="mv-btn ghost" disabled={consentBusy} onClick={() => setConsentOpen(false)}>Cancel</button>
-            </div>
-            <p className="mv-muted">You can disable P2P and reset this consent at any time in Settings &gt; Streaming.</p>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

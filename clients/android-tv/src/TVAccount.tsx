@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 import React,{useEffect,useState} from "react";
-import {revokePeer} from "./peerConsent";
+import {grantPeerConsent,hasPeerConsent,revokePeer} from "./peerConsent";
 import {Image,Linking,Platform,ScrollView,Text,View} from "react-native";
 import type {Client} from "./shared/api";
 import type {DeviceSession,Profile} from "./shared/contracts";
@@ -39,6 +39,9 @@ export function TVAbout({profile,back,testPlayer,testPeer,nativeAvailable}:{prof
  const l=useTVLayout(),px=usePx(),[error,setError]=useState("");
  const permitted=adultPlayback(profile);
  const [testing,setTesting]=useState(false),[networkStatus,setNetworkStatus]=useState(""),[consentStatus,setConsentStatus]=useState("");
+ const [peerEnabled,setPeerEnabled]=useState<boolean|null>(null);
+ useEffect(()=>{let live=true;hasPeerConsent(profile.id).then(value=>{if(live)setPeerEnabled(value);}).catch(()=>{if(live)setPeerEnabled(false);});return()=>{live=false;};},[profile.id]);
+ async function enableP2p(){try{await grantPeerConsent(profile.id);setPeerEnabled(true);setConsentStatus("P2P playback enabled for this profile.");}catch{setConsentStatus("Could not save P2P preference. Check secure storage and retry.");}}
  async function testNetwork(){if(testing||!permitted)return;setTesting(true);setNetworkStatus("Checking verified HTTPS…");try{await testProviderHTTPS();setNetworkStatus("HTTPS passed (official account diagnostic).");}catch(error){setNetworkStatus(error instanceof Error?error.message:"HTTPS test failed.");}finally{setTesting(false);}}
  function open(url:string){if(!permitted)return;setError("");void Linking.openURL(url).catch(()=>setError("No browser is available. Visit this link from your phone."));}
  return <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{flexGrow:1,paddingHorizontal:l.gutter,paddingVertical:px(14),gap:px(17),justifyContent:"center"}}>
@@ -59,7 +62,7 @@ export function TVAbout({profile,back,testPlayer,testPeer,nativeAvailable}:{prof
    </View>
   </View>
   <Message text={error}/>
-  {permitted?<View style={{gap:px(7),backgroundColor:color.panel,padding:px(12),borderRadius:px(12)}}><Heading title="BitTorrent permission" sub="Peers can see your IP address and receive uploaded pieces. Use only authorized distributions."/><FocusButton label="Revoke BitTorrent permission" onPress={()=>void revokePeer(profile.id).then(()=>setConsentStatus("Permission revoked. You will be asked next time."),()=>setConsentStatus("Could not revoke permission. Please retry."))}/>{consentStatus?<Text accessibilityLiveRegion="polite" style={s.muted}>{consentStatus}</Text>:null}</View>:null}
+  {permitted?<View style={{gap:px(7),backgroundColor:color.panel,padding:px(12),borderRadius:px(12)}}><Heading title="P2P streaming preference" sub="P2P connects directly to peers and trackers, can expose your IP address, may upload pieces during an active session and caches media locally. Use only authorized distributions."/>{peerEnabled===null?<Text style={s.muted}>Checking preference…</Text>:peerEnabled?<FocusButton label="Disable P2P playback" onPress={()=>void revokePeer(profile.id).then(()=>{setPeerEnabled(false);setConsentStatus("P2P playback disabled for this profile.");},()=>setConsentStatus("Could not save preference. Check secure storage and retry."))}/>:<FocusButton label="Enable P2P playback" onPress={()=>void enableP2p()}/>} {consentStatus?<Text accessibilityLiveRegion="polite" style={s.muted}>{consentStatus}</Text>:null}</View>:null}
   {permitted?<View style={{gap:px(7),backgroundColor:color.panel,padding:px(12),borderRadius:px(12)}}><Heading title="Playback diagnostics" sub="Original local sample · no account history is changed."/><View style={{flexDirection:"row",flexWrap:"wrap",gap:px(8)}}><FocusButton label="Test built-in player" onPress={testPlayer}/>{nativeAvailable?<><FocusButton label="Test native transport" onPress={testPeer}/><FocusButton label={testing?"Checking HTTPS…":"Test source HTTPS"} onPress={()=>void testNetwork()}/></>:null}</View>{networkStatus?<Text accessibilityLiveRegion="polite" style={s.muted}>{networkStatus}</Text>:null}</View>:null}
  </ScrollView>;
 }
