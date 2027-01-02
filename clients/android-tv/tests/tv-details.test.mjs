@@ -17,6 +17,7 @@ test("About/version and profile routing use packaged metadata; diagnostics stay 
  assert.match(ui,/info\.version.*info\.android\.versionCode/);
  assert.match(ui,/About Movirune/);
  assert.match(app,/page==="about".*<TVAbout/);
- assert.match(app,/if\(page==="about"\)\{setPage\("account"\)/);
+ assert.match(app,/if\(page==="about"\|\|page==="devices"\)\{setPage\("account"\)/);
+ assert.match(app,/page==="devices".*<TVDevices/);
  assert.match(app,/onRelated=\{openRelated\} onBack=\{leaveDetail\}/);
 });
