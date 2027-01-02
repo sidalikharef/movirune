@@ -97,6 +97,36 @@
   },
   {
     "method": "DELETE",
+    "path": "/v1/profiles/{profile}/activity",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/activity"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/profiles/{profile}/activity",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/activity"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/activity/preferences",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/activity/preferences"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/profiles/{profile}/activity/preferences",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/activity/preferences"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/profiles/{profile}/activity/summary",
+    "native": true,
+    "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/activity/summary"
+  },
+  {
+    "method": "DELETE",
     "path": "/v1/profiles/{profile}/addons/tvmaze",
     "native": true,
     "nativeExample": "profiles/12345678-1234-1234-1234-123456789abc/addons/tvmaze"

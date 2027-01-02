@@ -364,6 +364,21 @@ export class Accounts {
   notificationReadAll(id: string, signal?: AbortSignal) {
     return this.request<{ ok: boolean; read: number }>("profiles/" + encodeURIComponent(id) + "/notifications/read-all", {}, "POST", true, signal);
   }
+  recordActivity(id: string, update: ActivityUpdate) {
+    return this.request<{ recorded: boolean; watchedSeconds: number; completed: boolean }>("profiles/" + encodeURIComponent(id) + "/activity", update, "POST", true);
+  }
+  activitySummary(id: string, timezoneOffsetMinutes = -new Date().getTimezoneOffset(), signal?: AbortSignal) {
+    return this.request<ActivitySummary>("profiles/" + encodeURIComponent(id) + "/activity/summary?timezoneOffsetMinutes=" + encodeURIComponent(String(timezoneOffsetMinutes)), undefined, "GET", true, signal);
+  }
+  activityPreferences(id: string, signal?: AbortSignal) {
+    return this.request<{ enabled: boolean }>("profiles/" + encodeURIComponent(id) + "/activity/preferences", undefined, "GET", true, signal);
+  }
+  setActivityPreferences(id: string, enabled: boolean) {
+    return this.request<{ enabled: boolean }>("profiles/" + encodeURIComponent(id) + "/activity/preferences", { enabled }, "PUT", true);
+  }
+  clearActivity(id: string) {
+    return this.request<{ ok: boolean; deleted: number }>("profiles/" + encodeURIComponent(id) + "/activity", undefined, "DELETE", true);
+  }
   discoverCollections(id: string, options: { locale?: string } = {}, signal?: AbortSignal) {
     const query = new URLSearchParams();
     if (options.locale) query.set("locale", options.locale);
@@ -734,6 +749,46 @@ export type CalendarPayload = {
   profileRevision: number;
   generatedAt: string;
 };
+export type ActivityUpdate = {
+  sessionKey: string;
+  item: string;
+  mediaKind: string;
+  watchedSeconds: number;
+  duration: number;
+  completed: boolean;
+};
+
+export type ActivitySummaryItem = {
+  item: string;
+  mediaKind: string;
+  seconds: number;
+  weekSeconds: number;
+  monthSeconds: number;
+  yearSeconds: number;
+  yearCompletedSessions: number;
+  completedSessions: number;
+  latestStartedAt: string;
+};
+
+export type ActivitySummary = {
+  totalSeconds: number;
+  weekSeconds: number;
+  monthSeconds: number;
+  yearSeconds: number;
+  sessions: number;
+  completedSessions: number;
+  yearSessions: number;
+  yearCompletedSessions: number;
+  months: Array<{ month: string; seconds: number }>;
+  streakDays: number;
+  currentStreakDays: number;
+  items: ActivitySummaryItem[];
+  collectionEnabled: boolean;
+  legacyIncluded: false;
+  timezoneOffsetMinutes: number;
+  generatedAt: string;
+};
+
 export type NotificationPreferences = {
   enabled: boolean;
   newEpisodes: boolean;
