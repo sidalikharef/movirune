@@ -17,6 +17,7 @@ import {playbackAvailable} from "./src/nativePeer";
 import type {Transport} from "./src/shared/sources";
 import {Pairing} from "./src/Pairing";
 import {TVProfile,TVAbout,TVDevices} from "./src/TVAccount";
+import {createTVConnectBridge,useTVConnectHost} from "./src/connectBridge";
 const originValue=process.env.EXPO_PUBLIC_MOVIRUNE_API_ORIGIN??"https://movirune-server.sidalikharef.cc";
 const mediaValue=process.env.EXPO_PUBLIC_MOVIRUNE_MEDIA_ORIGIN??"";
 const allowDev=__DEV__&&process.env.EXPO_PUBLIC_MOVIRUNE_DEV_HTTP==="1";
@@ -36,6 +37,8 @@ function TVApp(){
  const l=useTVLayout(),px=usePx();
  const [config]=useState(connection),client=config.client;
  const [page,setPage]=useState<Page>("login"),[tab,setTab]=useState<Tab>("home"),[profile,setProfile]=useState<Profile|null>(null),[profiles,setProfiles]=useState<Profile[]>([]);
+ const connectBridge=useRef(createTVConnectBridge());
+ const tvConnect=useTVConnectHost({client,profile,restricted:!profile||!adultPlayback(profile),bridge:connectBridge});
  const [passwordMode,setPasswordMode]=useState(false);
  const [pairingMode,setPairingMode]=useState<"choose"|"signin"|"register">("choose");
  const [loading,setLoading]=useState(!!client),[busy,setBusy]=useState(false),[error,setError]=useState(""),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[remember,setRemember]=useState(false),[pinFor,setPinFor]=useState<Profile|null>(null),[pin,setPin]=useState("");
@@ -129,14 +132,15 @@ function TVApp(){
  if(!profile)return <View style={styles.center}><Heading title="Profile required"/><FocusButton label="Sign in again" onPress={()=>void signOut()}/></View>;
  if(page==="player"&&target){
   const save=async(progress:Progress,key:string,base:number)=>{if(!adultPlayback(profileRef.current)||profileRef.current?.id!==profile.id)throw Error("Profile changed");const result=await client.sync(profile.id,target.item,base,progress,key);if(!Array.isArray(result.revisions)||result.revisions.length!==1||!Number.isSafeInteger(result.revisions[0])||result.revisions[0]!<=base)throw Error("Progress not verified.");return result;};
-  if(demo&&source===null)return <PeerTVPlayer play="diagnostic" target={target} close={finishPlayback}/>;
-  if(source&&typeof source==="object")return <PeerTVPlayer play={source} target={target} save={save} close={finishPlayback}/>;
-  if(source!==null)return <TVPlayer key={target.item+(demo?"-demo":"-play")} source={source} origin={config.media} target={target} demo={demo} close={finishPlayback} save={save}/>;
+  const remoteLabel=tvConnect.controllers.length?"Remote · "+tvConnect.controllers.map(controller=>controller.device).join(", "):undefined;
+  if(demo&&source===null)return <PeerTVPlayer play="diagnostic" target={target} close={finishPlayback} connectBridge={connectBridge} remoteLabel={remoteLabel}/>;
+  if(source&&typeof source==="object")return <PeerTVPlayer play={source} target={target} save={save} close={finishPlayback} connectBridge={connectBridge} remoteLabel={remoteLabel}/>;
+  if(source!==null)return <TVPlayer key={target.item+(demo?"-demo":"-play")} source={source} origin={config.media} target={target} demo={demo} close={finishPlayback} save={save} connectBridge={connectBridge} remoteLabel={remoteLabel}/>;
  }
 
  if(page==="detail"&&detail)return <View style={styles.root}><Message text={error}/>{busy?<Loading label="Checking playback checkpoint…"/>:null}<Detail key={detail.id} client={client} profile={profile} media={detail} onRelated={openRelated} onBack={leaveDetail} onWatch={t=>void watch(t)}/></View>;
  if(page==="sources"&&target)return <View style={styles.root}><Message text={error}/><Sources key={profile.id+":"+target.item} client={client} profile={profile} target={target} origin={config.media} onBack={()=>{setTarget(null);setPage(sourceBack);}} onPlay={startPlayback}/></View>;
- if(page==="account")return <TVProfile profile={profile} back={()=>setPage("browse")} change={()=>void switchProfile()} signOut={()=>Alert.alert("Disconnect from Movirune?","Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void signOut()}])} devices={()=>setPage("devices")} about={()=>setPage("about")}/>;
+ if(page==="account")return <TVProfile profile={profile} back={()=>setPage("browse")} change={()=>void switchProfile()} signOut={()=>Alert.alert("Disconnect from Movirune?","Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void signOut()}])} devices={()=>setPage("devices")} about={()=>setPage("about")} remoteEnabled={tvConnect.enabled} remoteBusy={tvConnect.busy} remoteError={tvConnect.error} remoteAvailable={tvConnect.available} remoteControllers={tvConnect.controllers} toggleRemote={(enabled)=>void tvConnect.toggle(enabled)}/>;
  if(page==="about")return <TVAbout profile={profile} back={()=>setPage("account")} testPlayer={localTest} testPeer={peerTest} nativeAvailable={playbackAvailable}/>;
  if(page==="devices")return <TVDevices client={client} back={()=>setPage("account")} onToast={message=>Alert.alert("Movirune TV",message)}/>;
 

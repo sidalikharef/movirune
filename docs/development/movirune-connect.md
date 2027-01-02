@@ -1,6 +1,6 @@
 # Movirune Connect — remote control foundation
 
-Status: implemented backend and desktop/phone clients, awaiting physical multi-device acceptance and TV receiver UI.
+Status: implemented backend and desktop, phone and Android TV clients/receivers, awaiting physical multi-device acceptance.
 
 ## Architecture
 
@@ -74,8 +74,13 @@ devices, attaches, displays artwork/title/episode/progress/state/volume and
 sends play/pause, seek, volume, mute, stop, episode and track commands with
 acknowledgment feedback and a disconnect action.
 
-TV receiver integration and cross-device playback handoff remain separate
-milestones.
+Android TV Account → Remote control enables a truthful capability-scoped
+receiver. Local diagnostic playback supports play/pause/stop/absolute seek,
+volume and mute; secure authorized TV playback supports play/pause/stop and
+mute; native peer playback supports play/pause/stop. TV advertises only the
+commands its active player implements and shows a compact persistent remote
+indicator during playback. Cross-device playback handoff remains a separate
+milestone.
 
 ## Validation
 
@@ -87,6 +92,6 @@ milestones.
   credentials and revoked sessions; full API suite passed with `-race`.
 - TypeScript, ESLint, root tests and desktop production build passed.
 - `node tests/desktop-devices.mjs` covers dashboard toggle and device controls.
-- Android and Android TV TypeScript/tests passed; phone remote screen compiles.
+- Android TypeScript/tests passed; Android TV TypeScript, 34 tests and production export passed; phone and TV remote screens compile.
 - Physical narrowband/latency testing between real phone and desktop/TV remains
   an owner acceptance step.
