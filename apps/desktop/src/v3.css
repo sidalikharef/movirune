@@ -2427,3 +2427,8 @@ button.mv-person:not(:disabled):focus-visible,
 @media (max-width: 520px) { .mv-stats-metrics { grid-template-columns: 1fr; } .mv-stats-wrapped-figures { grid-template-columns: 1fr; } .mv-stats-wrapped-figures div { flex-direction: row; justify-content: space-between; } }
 @media (prefers-reduced-motion: reduce) { .mv-stats-finished-row { transition: none; } }
 
+
+.mv-device-card { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.mv-device-copy { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.mv-device-copy small { color: #a9a4bd; font-size: .76rem; line-height: 1.4; overflow-wrap: anywhere; }
+.mv-input.compact { min-height: 38px; padding: 7px 10px; }

@@ -3611,6 +3611,9 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
   const [section, setSection] = useState(initialSection || "General");
   const [sessions, setSessions] = useState<DeviceSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [renamingSession, setRenamingSession] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [sessionBusy, setSessionBusy] = useState(false);
   const [diagnostics, setDiagnostics] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
   const [passwordCurrent, setPasswordCurrent] = useState("");
@@ -3799,6 +3802,36 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
       setDiagnostics(next);
     });
   }, []);
+  useEffect(() => {
+    if (section !== "Devices" || !api) return;
+    let live = true;
+    setSessionsLoading(true); setMessage("");
+    api.sessions().then((rows) => { if (live) setSessions(rows); }).catch(() => { if (live) setMessage("Unable to load sessions."); }).finally(() => { if (live) setSessionsLoading(false); });
+    return () => { live = false; };
+  }, [section, api]);
+  async function renameSession(id: string) {
+    if (!api || sessionBusy) return;
+    const name = renameValue.trim();
+    if (!name) return;
+    setSessionBusy(true); setMessage("");
+    try {
+      const result = await api.renameSession(id, name);
+      setSessions((rows) => rows.map((row) => row.id === id ? { ...row, device: result.device } : row));
+      setRenamingSession(null); setRenameValue("");
+      onToast("Device name updated.");
+    } catch { setMessage("Unable to rename that device."); }
+    finally { setSessionBusy(false); }
+  }
+  function devicePlatform(device: string): string {
+    const value = device.toLowerCase();
+    if (value.includes("android tv") || value.includes("google tv")) return "Android TV (reported)";
+    if (value.includes("android")) return "Android phone (reported)";
+    if (value.includes("ios") || value.includes("iphone") || value.includes("ipad")) return "iOS (reported)";
+    if (value.includes("windows")) return "Windows desktop (reported)";
+    if (value.includes("linux") || value.includes("fedora")) return "Linux desktop (reported)";
+    if (value.includes("browser") || value.includes("web")) return "Web browser (reported)";
+    return "Client-reported device";
+  }
   const nav = ["General", "Account", "Profiles", "Playback", "Recommendations", "Streaming", "Audio", "Subtitles", "Storage", "Devices", "Advanced", "About"];
   const currentPrefs = store?.view.prefs ?? defaults;
   return (
@@ -3931,7 +3964,7 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
           </section>
         )}
         {section === "Devices" && (
-          <section className="mv-settings-section"><h2>Connected devices</h2>{session ? <>{sessionsLoading && <p className="mv-muted">Loading sessions…</p>}{sessions.length === 0 && !sessionsLoading ? <p className="mv-muted">No active sessions were returned.</p> : null}{sessions.map((d) => <article className="mv-card" key={d.id}><b>{d.device}</b><small>{session.current === d.id ? "This device" : d.id} · expires {new Date(d.expires_at).toLocaleString()}</small>{session.current !== d.id && <button className="mv-btn" onClick={() => void api?.revoke(d.id).then(() => { setSessions(sessions.filter((x) => x.id !== d.id)); onToast("Session revoked."); }, () => setMessage("Unable to revoke that session."))}>Revoke</button>}</article>)}<p role="status">{message}</p><div className="mv-actions"><button className="mv-btn" onClick={() => { setSessionsLoading(true); api?.sessions().then(setSessions, () => setMessage("Unable to load sessions.")).finally(() => setSessionsLoading(false)); }}>Refresh sessions</button><button className="mv-btn ghost" disabled={sessionsLoading || sessions.filter((entry) => entry.id !== session.current).length === 0} onClick={() => void revokeOtherSessions()}>{t(interfaceLanguage, "account.revokeOthers")}</button></div></> : <p>Sign in to manage device sessions.</p>}</section>
+          <section className="mv-settings-section"><h2>Connected devices</h2>{session ? <><p className="mv-muted">Devices with active Movirune sessions. Last active and platform labels are reported by the session; online presence is not inferred. Remote-control features remain future work.</p>{sessionsLoading && <p className="mv-muted">Loading sessions…</p>}{sessions.length === 0 && !sessionsLoading ? <p className="mv-muted">No active sessions were returned.</p> : null}{sessions.map((d) => <article className="mv-card mv-device-card" key={d.id}><div className="mv-device-copy"><b>{d.device}</b><small>{session.current === d.id ? "This device" : d.id}{d.last_active_at && Number.isFinite(Date.parse(d.last_active_at)) ? " · last active " + new Date(d.last_active_at).toLocaleString() : " · last active unavailable"} · expires {new Date(d.expires_at).toLocaleString()}</small><small>{devicePlatform(d.device)} · capabilities not remotely verified</small></div><div className="mv-actions">{renamingSession === d.id ? <><input className="mv-input compact" aria-label="Device name" value={renameValue} maxLength={80} onChange={(event) => setRenameValue(event.currentTarget.value)} /><button type="button" className="mv-btn compact primary" disabled={sessionBusy || !renameValue.trim()} onClick={() => void renameSession(d.id)}>Save name</button><button type="button" className="mv-btn compact ghost" onClick={() => { setRenamingSession(null); setRenameValue(""); }}>Cancel</button></> : <button type="button" className="mv-btn compact" onClick={() => { setRenamingSession(d.id); setRenameValue(d.device); }}>Rename</button>}{session.current !== d.id && <button className="mv-btn compact" onClick={() => void api?.revoke(d.id).then(() => { setSessions(sessions.filter((x) => x.id !== d.id)); onToast("Session revoked."); }, () => setMessage("Unable to revoke that session."))}>Disconnect</button>}</div></article>)}<p role="status">{message}</p><div className="mv-actions"><button className="mv-btn" onClick={() => { setSessionsLoading(true); api?.sessions().then(setSessions, () => setMessage("Unable to load sessions.")).finally(() => setSessionsLoading(false)); }}>Refresh sessions</button><button className="mv-btn ghost" disabled={sessionsLoading || sessions.filter((entry) => entry.id !== session.current).length === 0} onClick={() => void revokeOtherSessions()}>{t(interfaceLanguage, "account.revokeOthers")}</button></div></> : <p>Sign in to manage device sessions.</p>}</section>
         )}
         {section === "Advanced" && (
           <section className="mv-settings-section"><h2>Advanced</h2><dl className="mv-details"><div><dt>Account environment</dt><dd>{environment}</dd></div><div><dt>Account service</dt><dd>{endpoint || "Not configured"}</dd></div>{Object.entries(diagnostics).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>

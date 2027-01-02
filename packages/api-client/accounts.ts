@@ -43,7 +43,7 @@ export type Profile = {
   max_age: number;
   system_kind?: "" | "kids";
 };
-export type DeviceSession = { id: string; device: string; expires_at: string };
+export type DeviceSession = { id: string; device: string; expires_at: string; last_active_at?: string };
 export type Installation = { installed: boolean; enabled: boolean };
 export type SeriesInfo = {
   id: number;
@@ -185,6 +185,13 @@ export class Accounts {
       "sessions/" + encodeURIComponent(id),
       undefined,
       "DELETE",
+    );
+  }
+  renameSession(id: string, device: string) {
+    return this.request<{ ok: boolean; device: string }>(
+      "sessions/" + encodeURIComponent(id),
+      { device },
+      "PUT",
     );
   }
   community<T>(
