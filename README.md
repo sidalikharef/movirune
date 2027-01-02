@@ -34,6 +34,20 @@ The trusted account API origin is configured at build time; Watch Now reads enab
 profile providers and plays only compatible authorized media on a trusted origin.
 Android/iOS bundle previews are not published installers or store releases, and
 physical phone/TV acceptance for the new Home/Discover/Search views is still required.
+physical phone/TV acceptance for the new Home/Discover/Search views is still required.
+
+## Connect, households and account recovery (develop preview)
+
+The current `develop` line adds account-scoped Movirune Connect remote control,
+cross-device playback handoff, household invitations and shared collections,
+and password recovery. Android TV has a verified local APK pipeline and
+capability-scoped receiver; desktop has remote-control and household settings.
+These ecosystem API changes require migrations 012–014 to be deployed by the
+operator before clients use them against a live account service. Password
+recovery email delivery requires configured SMTP credentials and was validated
+only with a mock transport. Physical multi-device acceptance and signed
+production packaging remain pending; see
+[docs/development/production-progress.md](docs/development/production-progress.md).
 
 ### Real iPhone development preview
 
