@@ -26,6 +26,10 @@ Implemented on `feat/cinematic-ambient-nights-details`: desktop ambient artwork 
 
 Implemented on `feat/intelligent-home-discover-v2`: explanation-based profile ranking in the Go API, profile-isolated feedback persistence, progressive Home shelves, separate Smart Discover exploration with deterministic moods/collections/filters/people/infinite results, automatic grouped Search with exact-match-first ordering, and desktop/Android phone/Android TV UI adaptations with localization and RTL support. Physical Android/TV and live-TMDB acceptance remain required. See [the milestone report](docs/development/intelligent-home-discover-v2.md).
 
+## v0.2.0 ecosystem reliability sprint
+
+Implemented through focused PRs into develop: Android TV reproducible APK pipeline, Movirune Connect remote control foundation with desktop/phone/TV clients, cross-device playback handoff with TV pickup and desktop source pause, household roles/invitations/shared collections with desktop UI, secure password recovery with configurable SMTP and playback reliability regression coverage. Backend migrations 012–014 are merged but await explicit owner-approved deployment; physical device acceptance and final-SHA artifacts remain pending. See [the checkpoint](docs/development/production-progress.md).
+
 ## Integration
 
 Each milestone enters `develop` through review. Only the founder may authorize and personally merge a stable promotion from `develop` into `main`. See the [development workflow](docs/development/workflow.md).
@@ -35,10 +39,10 @@ Each milestone enters `develop` through review. Only the founder may authorize a
 1. Rust core and workspace foundations (initial implementation).
 2. Cinematic desktop discovery (offline prototype).
 3. TVmaze live series search and an optional TMDB adapter implemented. TMDB live verification, provider crosswalks and localization remain pending.
-4. Optional Go accounts and isolated profiles (initial PostgreSQL API implemented, recovery pending).
+4. Optional Go accounts and isolated profiles (initial PostgreSQL API implemented; password recovery implemented with configurable SMTP, production delivery pending operator setup).
 5. Profile-scoped TVmaze search and restricted community catalogue imports implemented. Private configuration and source resolution remain pending.
-6. Indexed local playback supports GTK X11 embedding with a separate Linux player fallback. Native Wayland embedding and Windows playback remain pending.
-7. Incremental profile sync API implemented. Full device pairing remains planned.
+6. Indexed local playback supports GTK X11 embedding with a separate Linux player fallback; Windows native mpv playback implemented in CI with physical acceptance pending. Native Wayland embedding remains pending.
+7. Incremental profile sync API, device pairing/management, Movirune Connect remote control and cross-device playback handoff implemented; physical multi-device validation pending.
 8. VIDAA application and physical device verification.
 9. Mobile and additional TV platforms.
 10. Self-hosted services, accessibility review and release preparation.

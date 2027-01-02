@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — v0.2.0 ecosystem reliability sprint
+
+- Added Movirune Connect remote control with explicit per-session opt-in, expiring presence/controller attachments, strictly validated commands, idempotent IDs, monotonic replay protection, bounded command expiry, acknowledgments, rate limits, Kids/restricted and PIN-protected profile checks, desktop player bridge, Android phone remote UI and Android TV capability-scoped receiver.
+- Added cross-device playback handoff (`014_handoff`) transferring only content intent, episode, confirmed position, profile and bounded preferences; Android TV device picker/incoming prompts with checkpoint-conflict choice and first-frame acknowledgement; desktop source pauses only after target acknowledgement.
+- Added household membership/roles, expiring single-use invitation codes (hash-only storage), direct invite inbox accept/decline, shared collections with notes/contributors/optimistic reorder, copy into unlocked adult personal library and shared-collection-only movie-night suggestions; desktop Settings → Household UI.
+- Added password recovery with no-enumeration generic responses, hashed single-use 30-minute challenges, per-IP/per-target rate limits, session revocation and optional STARTTLS SMTP delivery; desktop/Android flows and TV guidance. Real SMTP delivery requires operator configuration and was only tested with a mock transport.
+- Added reproducible Android TV APK pipeline with ARMv7, ARM64 and x86_64 transport builds, manifest/Leanback/banner/permission/native-library checks and debug-signed validation artifact labelling.
+- Added playback lifecycle cancellation/rapid-switch and control visibility regression tests.
+- Physical device acceptance, production backend deployment of migrations 012–014, signed release packaging and fresh final-SHA artifacts remain pending; stable release decisions stay owner-controlled.
+
 ## Unreleased — Cinematic Ambience, Movirune Nights and Franchise Details
 
 - Added desktop ambient artwork color extraction with restrained cached palettes, seamless ambient canvas and smoother screen transitions (existing gradient fallback on phone/TV).
