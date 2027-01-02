@@ -20,6 +20,8 @@ try {
   const profileEdits = [];
   const syncWrites = [];
   const deletions = [];
+  const recoveryStarts = [];
+  const recoveryCompletes = [];
   let registered = false;
   let registeredName = "";
   page.setDefaultTimeout(12000);
@@ -35,6 +37,8 @@ try {
     const path = url.pathname;
     const method = route.request().method();
     const body = route.request().postData() ? route.request().postDataJSON() : null;
+    if (path === "/v1/recovery/start" && method === "POST") { recoveryStarts.push(body); return route.fulfill({ json: { ok: true, deliveryAvailable: true } }); }
+    if (path === "/v1/recovery/complete" && method === "POST") { recoveryCompletes.push(body); return route.fulfill({ json: { ok: true } }); }
     if (path === "/v1/register" && method === "POST") {
       registration.push(body);
       registered = true;
@@ -61,7 +65,23 @@ try {
   });
   await page.goto("https://app.test/");
   await page.getByRole("button", { name: "Forgot password?", exact: true }).click();
-  await page.getByRole("status").filter({ hasText: "Password recovery is not configured" }).waitFor();
+  await page.getByRole("heading", { name: "Reset your password", exact: true }).waitFor();
+  await page.getByLabel("Account email").fill("bad");
+  await page.getByRole("button", { name: "Send recovery code", exact: true }).click();
+  await page.getByText("Enter a valid email address.").waitFor();
+  await page.getByLabel("Account email").fill("ada@example.org");
+  await page.getByRole("button", { name: "Send recovery code", exact: true }).click();
+  await page.getByText(/single-use recovery code was sent/).waitFor();
+  assert.deepEqual(recoveryStarts, [{ email: "ada@example.org" }]);
+  await page.getByLabel("Recovery code").fill("short");
+  await page.getByLabel("New password").fill("new correct horse battery");
+  await page.getByRole("button", { name: "Update password", exact: true }).click();
+  await page.getByText(/43-character recovery code/).waitFor();
+  const recoveryToken = "a".repeat(43);
+  await page.getByLabel("Recovery code").fill(recoveryToken);
+  await page.getByRole("button", { name: "Update password", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Password updated" }).waitFor();
+  assert.deepEqual(recoveryCompletes, [{ token: recoveryToken, password: "new correct horse battery" }]);
   await page.getByRole("button", { name: "Create a free account", exact: true }).click();
   await page.getByRole("heading", { name: "Create your free account", exact: true }).waitFor();
   assert.equal(await page.getByText(/Email verification is not configured/).count(), 1);

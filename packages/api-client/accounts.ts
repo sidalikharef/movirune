@@ -202,6 +202,12 @@ export class Accounts {
       this.tokens = undefined;
     }
   }
+  requestPasswordRecovery(email: string) {
+    return this.request<{ ok: boolean; deliveryAvailable: boolean }>("recovery/start", { email });
+  }
+  completePasswordRecovery(token: string, password: string) {
+    return this.request<{ ok: boolean }>("recovery/complete", { token, password });
+  }
   me() {
     return this.request<{
       account: string;

@@ -44,6 +44,36 @@ paths:
           application/json:
             schema: {type: object, required: [refresh], properties: {refresh: {type: string}}}
       responses: {200: {$ref: '#/components/responses/Tokens'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/recovery/start:
+    post:
+      security: []
+      description: Request a single-use expiring password recovery code. Returns the same generic response for existing and unknown accounts; deliveryAvailable is a server configuration flag, never an account existence signal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [email], additionalProperties: false, properties: {email: {type: string, format: email, maxLength: 254}}}
+      responses:
+        200:
+          description: Generic recovery response
+          content:
+            application/json:
+              schema: {type: object, required: [ok, deliveryAvailable], properties: {ok: {type: boolean}, deliveryAvailable: {type: boolean}}}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/recovery/complete:
+    post:
+      security: []
+      description: Consume a single-use recovery code and set a new password; revokes every existing account session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [token, password], additionalProperties: false, properties: {token: {type: string, minLength: 43, maxLength: 43}, password: {type: string, minLength: 12, maxLength: 256}}}
+      responses:
+        200: {$ref: '#/components/responses/OK'}
+        400: {$ref: '#/components/responses/Error'}
+        401: {$ref: '#/components/responses/Error'}
+        429: {$ref: '#/components/responses/Error'}
   /v1/device/start:
     post:
       security: []

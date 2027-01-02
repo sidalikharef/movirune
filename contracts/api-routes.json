@@ -469,6 +469,18 @@
   },
   {
     "method": "POST",
+    "path": "/v1/recovery/complete",
+    "native": true,
+    "nativeExample": "recovery/complete"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/recovery/start",
+    "native": true,
+    "nativeExample": "recovery/start"
+  },
+  {
+    "method": "POST",
     "path": "/v1/refresh",
     "native": false,
     "nativeExample": "refresh"
