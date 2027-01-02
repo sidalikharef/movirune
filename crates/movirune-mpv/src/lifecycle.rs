@@ -50,10 +50,11 @@ pub fn next(state: PlaybackState, event: Event) -> PlaybackState {
     match (state, event) {
         (Disposed, _) => Disposed,
         (_, Event::Disposed) => Disposed,
+        (Cancelled, _) => Cancelled,
         (Ended, _) => Ended,
         (_, Event::Cancelled) => Cancelled,
         (_, Event::Failed) => Failed,
-        (Failed | Cancelled, _) => state,
+        (Failed, _) => Failed,
         (Idle, Event::ResolveStarted) => Resolving,
         (Idle | Resolving, Event::ConnectStarted) => Connecting,
         (Idle | Resolving | Connecting, Event::Initialized) => Initializing,
@@ -268,6 +269,94 @@ mod tests {
         assert_eq!(next(S::Cancelled, E::PlayRequested), S::Cancelled);
         assert_eq!(next(S::Ended, E::PlayRequested), S::Ended);
         assert_eq!(next(S::Disposed, E::Failed), S::Disposed);
+    }
+
+    #[test]
+    fn cancellation_is_terminal_from_every_startup_and_active_stage() {
+        use super::{Event as E, PlaybackState as S, next};
+        let stages: [S; 11] = [
+            S::Idle,
+            S::Resolving,
+            S::Connecting,
+            S::Buffering,
+            S::Initializing,
+            S::Ready,
+            S::Playing,
+            S::Paused,
+            S::Seeking,
+            S::Stalled,
+            S::Reconnecting,
+        ];
+        for stage in stages {
+            assert_eq!(next(stage, E::Cancelled), S::Cancelled, "cancel from {stage:?}");
+            assert_eq!(next(S::Cancelled, E::Disposed), S::Disposed);
+            for event in [
+                E::ResolveStarted,
+                E::ConnectStarted,
+                E::Initialized,
+                E::MediaReady,
+                E::PlayRequested,
+                E::PauseRequested,
+                E::SeekRequested,
+                E::Buffering,
+                E::Stalled,
+                E::Reconnecting,
+                E::Ended,
+                E::Failed,
+                E::Observed { paused: false, buffering: false, ready: true },
+            ] {
+                assert_eq!(next(S::Cancelled, event), S::Cancelled, "late {event:?} after cancel");
+                assert_eq!(next(S::Disposed, event), S::Disposed, "late {event:?} after dispose");
+            }
+        }
+        for stage in stages {
+            assert_eq!(next(stage, E::Disposed), S::Disposed, "dispose from {stage:?}");
+        }
+        assert_eq!(next(S::Ended, E::PlayRequested), S::Ended);
+        assert_eq!(next(S::Failed, E::Observed { paused: false, buffering: false, ready: true }), S::Failed);
+        assert_eq!(next(S::Failed, E::Cancelled), S::Cancelled);
+    }
+
+    #[test]
+    fn rapid_source_switches_never_resurrect_old_failures_or_cancellations() {
+        use super::{Event as E, PlaybackState as S, next};
+        let ready = E::Observed { paused: false, buffering: false, ready: true };
+        let buffering = E::Observed { paused: false, buffering: true, ready: true };
+        let mut state = S::Idle;
+        for _ in 0..8 {
+            state = next(state, E::ResolveStarted);
+            state = next(state, E::ConnectStarted);
+            state = next(state, E::Initialized);
+            state = next(state, E::MediaReady);
+            state = next(state, ready);
+            assert_eq!(state, S::Playing);
+            state = next(state, E::Buffering);
+            state = next(state, buffering);
+            assert_eq!(state, S::Buffering);
+            state = next(state, E::Cancelled);
+            assert_eq!(state, S::Cancelled);
+            assert_eq!(next(state, E::ResolveStarted), S::Cancelled);
+            state = S::Idle;
+        }
+        let failed = next(next(S::Connecting, E::Failed), E::Observed { paused: false, buffering: false, ready: true });
+        assert_eq!(failed, S::Failed);
+        assert_eq!(next(failed, E::Cancelled), S::Cancelled);
+    }
+
+    #[test]
+    fn seek_and_pause_are_bounded_while_buffering_or_reconnecting() {
+        use super::{Event as E, PlaybackState as S, next};
+        for state in [S::Buffering, S::Stalled, S::Reconnecting] {
+            assert_eq!(next(state, E::SeekRequested), S::Seeking);
+            assert_eq!(next(state, E::PauseRequested), S::Paused);
+            assert_eq!(next(next(state, E::Ended), E::SeekRequested), S::Ended);
+        }
+        assert_eq!(next(S::Seeking, E::PauseRequested), S::Seeking);
+        assert_eq!(next(S::Seeking, E::PlayRequested), S::Seeking);
+        assert_eq!(
+            next(S::Seeking, E::Observed { paused: false, buffering: false, ready: true }),
+            S::Playing
+        );
     }
 
     #[test]
