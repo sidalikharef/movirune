@@ -547,7 +547,7 @@ pub fn register_local(
     .map_err(|_| ())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn local_path(app: &tauri::AppHandle, id: &str) -> Result<String, ()> {
     let conn = db(app)?;
     conn.query_row(
@@ -911,4 +911,16 @@ fn guest_state_and_continue_watching_lifecycle_survives_restart() {
         assert_eq!(count, 0);
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(windows)]
+pub fn register_adhoc(app: &tauri::AppHandle, path: &std::path::Path) -> Result<LocalEntry, ()> {
+    let canonical = path.canonicalize().map_err(|_| ())?;
+    let name = canonical
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("Local video")
+        .to_string();
+    let id = hash_id(&canonical.to_string_lossy());
+    register_local(app, &id, &canonical.to_string_lossy(), &name)
 }

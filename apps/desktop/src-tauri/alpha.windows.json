@@ -1,8 +1,15 @@
 {
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "icon": ["icons/icon.ico"],
-    "licenseFile": "../../../LICENSE"
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "licenseFile": "../../../LICENSE",
+    "resources": [
+      "mpv/*"
+    ]
   }
 }
