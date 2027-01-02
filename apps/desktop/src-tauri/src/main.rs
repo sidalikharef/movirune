@@ -115,6 +115,7 @@ mod p2p {
         pub start: Option<u32>,
         pub external: Option<bool>,
         pub hwdec: Option<String>,
+        pub launch_id: Option<u64>,
     }
     #[tauri::command]
     pub async fn p2p_play(
@@ -417,6 +418,7 @@ async fn play_local(
     start: Option<u32>,
     external: Option<bool>,
     hwdec: Option<String>,
+    launch_id: Option<u64>,
 ) -> Result<u64, String> {
     let path =
         guest::local_path(&app, &id).map_err(|_| "Local media is unavailable.".to_string())?;
@@ -435,7 +437,13 @@ async fn play_local(
         .map_err(|_| "The external player task failed.".to_string())?
     } else {
         tauri::async_runtime::spawn_blocking(move || {
-            player::play_on(window, std::path::Path::new(&path), start, hwdec.as_deref())
+            player::play_on_with_launch(
+                window,
+                std::path::Path::new(&path),
+                start,
+                hwdec.as_deref(),
+                launch_id,
+            )
         })
         .await
         .map_err(|_| "The native player task failed.".to_string())?
@@ -448,6 +456,8 @@ fn play_local(
     _id: String,
     _start: Option<u32>,
     _external: Option<bool>,
+    _hwdec: Option<String>,
+    _launch_id: Option<u64>,
 ) -> Result<u64, String> {
     Err("Integrated playback is currently available in the Linux desktop build.".into())
 }
@@ -512,6 +522,7 @@ async fn play_stream(
     start: Option<u32>,
     external: Option<bool>,
     hwdec: Option<String>,
+    launch_id: Option<u64>,
 ) -> Result<u64, String> {
     let start = start.unwrap_or(0);
     if external.unwrap_or(false) {
@@ -524,7 +535,7 @@ async fn play_stream(
         .map_err(|_| "The external player task failed.".to_string())?
     } else {
         tauri::async_runtime::spawn_blocking(move || {
-            player::play_url(window, &url, start, hwdec.as_deref())
+            player::play_url_with_launch(window, &url, start, hwdec.as_deref(), launch_id)
         })
         .await
         .map_err(|_| "The native player task failed.".to_string())?
@@ -537,6 +548,7 @@ fn play_stream(
     _start: Option<u32>,
     _external: Option<bool>,
     _hwdec: Option<String>,
+    _launch_id: Option<u64>,
 ) -> Result<u64, String> {
     Err("Integrated playback is currently available in the Linux desktop build.".into())
 }
@@ -659,7 +671,7 @@ fn playback_probe(window: tauri::WebviewWindow) {
                 if snapshot.first_frame && !first_frame_logged {
                     first_frame_logged = true;
                     eprintln!(
-                        "MVPROBE stage=first_frame elapsed_ms={} transport={} codec={} hw={} width={:?} height={:?} uosc={}",
+                        "MVPROBE stage=first_frame elapsed_ms={} transport={} codec={} hw={} width={:?} height={:?} uosc={} startup_ms={:?} prepare_ms={:?} engine_init_ms={:?} surface_attach_ms={:?} loadfile_ms={:?} first_frame_ms={:?}",
                         started.elapsed().as_millis(),
                         snapshot.transport,
                         snapshot.video_codec,
@@ -671,6 +683,12 @@ fn playback_probe(window: tauri::WebviewWindow) {
                         } else {
                             "enabled"
                         },
+                        snapshot.startup_ms,
+                        snapshot.prepare_ms,
+                        snapshot.engine_init_ms,
+                        snapshot.surface_attach_ms,
+                        snapshot.loadfile_ms,
+                        snapshot.first_frame_ms,
                     );
                     exit_code = 0;
                 }

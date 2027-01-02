@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 
 export type StorageFailureDetails = {
   reason: string;
@@ -23,6 +23,7 @@ export type LoadingPhase =
   | "resolving"
   | "connecting"
   | "initializing"
+  | "first_frame"
   | "buffering"
   | "reconnecting"
   | "ready"
@@ -31,13 +32,14 @@ export type LoadingPhase =
   | "cancelled";
 
 const labels: Record<LoadingPhase, string> = {
-  resolving: "Preparing playback…",
-  connecting: "Connecting…",
-  initializing: "Preparing playback…",
+  resolving: "Checking source…",
+  connecting: "Establishing connection…",
+  initializing: "Initializing player…",
+  first_frame: "Waiting for first frame…",
   buffering: "Buffering…",
   reconnecting: "Reconnecting…",
-  ready: "Preparing playback…",
-  playing: "Preparing playback…",
+  ready: "Waiting for first frame…",
+  playing: "Waiting for first frame…",
   failed: "Playback failed",
   cancelled: "Playback stopped",
 };
@@ -51,6 +53,7 @@ export function PlaybackLoading({
   detail,
   progress,
   diagnostics,
+  startedAt,
   onCancel,
   onRetry,
   onChangeSource,
@@ -68,6 +71,7 @@ export function PlaybackLoading({
   detail?: string;
   progress?: number;
   diagnostics?: string;
+  startedAt?: number;
   onCancel?: () => void;
   onRetry?: () => void;
   onChangeSource?: () => void;
@@ -76,6 +80,14 @@ export function PlaybackLoading({
   onManageStorage?: () => void;
 }) {
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!startedAt || phase === "failed" || phase === "cancelled") return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [startedAt, phase]);
+  const elapsedLabel = startedAt ? ((Math.max(0, now - startedAt) / 1000).toFixed(1) + "s") : undefined;
   const failed = phase === "failed";
   const status = labels[phase];
   const validProgress =
@@ -121,7 +133,8 @@ export function PlaybackLoading({
           )}
           <div>
             <strong>{status}</strong>
-            {failed && detail ? <p role="alert">{detail}</p> : null}
+            {detail ? <p role={failed ? "alert" : undefined} className={failed ? undefined : "loading-detail"}>{detail}{elapsedLabel && !failed ? " · " + elapsedLabel : ""}</p> : null}
+            {!detail && elapsedLabel && !failed ? <p className="loading-detail">Elapsed {elapsedLabel}</p> : null}
             {!failed && validProgress !== undefined ? (
               <div
                 className="loading-progress"

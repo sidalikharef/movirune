@@ -25,6 +25,8 @@ test("loading overlay stays until first native video frame", () => {
   assert.equal(loadingPhase({ failed: false, hasSnapshot: false, launchStage: "resolving" }), "resolving");
   assert.equal(loadingPhase({ failed: false, hasSnapshot: true, nativeState: "connecting", launchStage: "connecting" }), "connecting");
   assert.equal(loadingPhase({ failed: false, hasSnapshot: true, nativeState: "initializing", launchStage: "connecting" }), "initializing");
+  assert.equal(loadingPhase({ failed: false, hasSnapshot: true, nativeState: "ready", launchStage: "connecting" }), "first_frame");
+  assert.equal(loadingPhase({ failed: false, hasSnapshot: true, nativeState: "playing", launchStage: "connecting" }), "first_frame");
   assert.equal(loadingPhase({ failed: true, hasSnapshot: true, nativeState: "playing", launchStage: "connecting" }), "failed");
 });
 

@@ -565,3 +565,5 @@
     animation: none;
   }
 }
+
+.loading-state .loading-detail { margin: 6px 0 0; color: #c8c2db; font-size: .78rem; line-height: 1.4; }

@@ -147,6 +147,24 @@ const STALL_TIMEOUT: Duration = Duration::from_secs(20);
 const DIAGNOSTIC_LIMIT: usize = 80;
 pub const PLAYBACK_ERROR_PREFIX: &str = "PLAYER_ERROR|";
 static STARTUP_DIAGNOSTICS: Mutex<VecDeque<serde_json::Value>> = Mutex::new(VecDeque::new());
+fn emit_stage(
+    window: &tauri::WebviewWindow,
+    stage: &str,
+    started: Instant,
+    detail: &str,
+    launch_id: Option<u64>,
+) {
+    use tauri::Emitter as _;
+    let _ = window.emit(
+        "movirune-player-stage",
+        serde_json::json!({
+            "stage": stage,
+            "elapsedMs": started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+            "detail": detail,
+            "launchId": launch_id,
+        }),
+    );
+}
 
 fn diagnostic_timestamp_ms() -> u64 {
     SystemTime::now()
@@ -300,6 +318,10 @@ struct Shared {
     last_cache: Option<f64>,
     last_error: Option<String>,
     started_at: Instant,
+    prepare_ms: u64,
+    engine_init_ms: u64,
+    surface_attach_ms: u64,
+    loadfile_ms: Option<u64>,
     diagnostics: VecDeque<String>,
 }
 
@@ -386,6 +408,10 @@ pub struct Snapshot {
     pub cache_speed: Option<f64>,
     pub startup_ms: Option<u64>,
     pub first_frame_ms: Option<u64>,
+    pub prepare_ms: Option<u64>,
+    pub engine_init_ms: Option<u64>,
+    pub surface_attach_ms: Option<u64>,
+    pub loadfile_ms: Option<u64>,
     pub error: Option<String>,
     pub diagnostics: Vec<String>,
 }
@@ -939,7 +965,13 @@ fn audio_devices(handle: Handle) -> Vec<AudioDevice> {
 }
 
 impl Engine {
-    fn new(prepared: PreparedStream, transport: String) -> Result<Self, String> {
+    fn new(
+        prepared: PreparedStream,
+        transport: String,
+        started_at: Instant,
+        prepare_ms: u64,
+    ) -> Result<Self, String> {
+        let engine_started = Instant::now();
         unsafe { libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr()) };
         let raw = unsafe { ffi::mpv_create() };
         if raw.is_null() {
@@ -965,6 +997,7 @@ impl Engine {
         let init_started = Instant::now();
         let init_code = unsafe { ffi::mpv_initialize(handle.0) };
         let decoder_init_ms = init_started.elapsed().as_millis();
+        let engine_init_ms = engine_started.elapsed().as_millis() as u64;
         if init_code < 0 {
             unsafe { ffi::mpv_terminate_destroy(handle.0) };
             return Err("Native player could not be initialized.".into());
@@ -1004,7 +1037,11 @@ impl Engine {
             last_position: None,
             last_cache: None,
             last_error: None,
-            started_at: now,
+            started_at,
+            prepare_ms,
+            engine_init_ms,
+            surface_attach_ms: 0,
+            loadfile_ms: None,
             diagnostics: VecDeque::new(),
         };
         log_event(
@@ -1338,6 +1375,10 @@ impl Engine {
         let first_frame_ms = shared
             .first_frame_at
             .map(|value| value.duration_since(shared.started_at).as_millis() as u64);
+        let prepare_ms = Some(shared.prepare_ms);
+        let engine_init_ms = Some(shared.engine_init_ms);
+        let surface_attach_ms = Some(shared.surface_attach_ms);
+        let loadfile_ms = shared.loadfile_ms;
         drop(shared);
         Outcome::State(Box::new(Snapshot {
             embedded: true,
@@ -1395,6 +1436,10 @@ impl Engine {
             cache_speed: unsafe { get_double(handle, "cache-speed") },
             startup_ms,
             first_frame_ms,
+            prepare_ms,
+            engine_init_ms,
+            surface_attach_ms,
+            loadfile_ms,
             error,
             diagnostics,
         }))
@@ -1597,11 +1642,16 @@ fn sanitize_hwdec(value: Option<&str>) -> &'static str {
         _ => "auto-safe",
     }
 }
+#[allow(clippy::too_many_arguments)]
 fn start_playback_locked(
     window: tauri::WebviewWindow,
     mut prepared: PreparedStream,
     transport: &str,
     hwdec: Option<&str>,
+    started: Instant,
+    prepare_ms: u64,
+    token: u64,
+    launch_id: Option<u64>,
 ) -> Result<u64, String> {
     if active() {
         return Err(record_window_failure(
@@ -1622,7 +1672,14 @@ fn start_playback_locked(
             .options
             .push(("hwdec".to_string(), hwdec_value.to_string()));
     }
-    let engine = match Engine::new(prepared, transport.to_string()) {
+    emit_stage(
+        &window,
+        "engine_init",
+        started,
+        "Initializing the native libmpv decoder",
+        launch_id,
+    );
+    let engine = match Engine::new(prepared, transport.to_string(), started, prepare_ms) {
         Ok(engine) => engine,
         Err(error) => {
             return Err(record_window_failure(
@@ -1636,8 +1693,28 @@ fn start_playback_locked(
             ));
         }
     };
+    if token != START_GENERATION.load(Ordering::Acquire) {
+        drop(engine);
+        return Err(record_window_failure(
+            &window,
+            "cancelled",
+            "playback_cancelled_before_start",
+            "Playback was cancelled before it started.",
+            false,
+            Some(transport),
+            None,
+        ));
+    }
     let session = engine.session;
     let handle = engine.handle.0 as *mut c_void;
+    emit_stage(
+        &window,
+        "surface_attach",
+        started,
+        "Attaching the native video surface",
+        launch_id,
+    );
+    let surface_started = Instant::now();
     if let Err(error) = crate::surface::attach_embedded(window.clone(), handle as usize, session) {
         let _ = crate::surface::release_embedded(&window);
         let message = if error.trim().is_empty() {
@@ -1650,6 +1727,27 @@ fn start_playback_locked(
             "glarea_attach",
             "glarea_attach_failed",
             &message,
+            false,
+            Some(transport),
+            Some(session),
+        ));
+    }
+    let surface_attach_ms = surface_started.elapsed().as_millis() as u64;
+    if let Ok(mut state) = engine.shared.lock() {
+        state.surface_attach_ms = surface_attach_ms;
+        log_event(
+            &mut state,
+            format!("startup surface_attach_ms={surface_attach_ms}"),
+        );
+    }
+    if token != START_GENERATION.load(Ordering::Acquire) {
+        let _ = crate::surface::release_embedded(&window);
+        drop(engine);
+        return Err(record_window_failure(
+            &window,
+            "cancelled",
+            "playback_cancelled_before_start",
+            "Playback was cancelled before it started.",
             false,
             Some(transport),
             Some(session),
@@ -1689,6 +1787,14 @@ fn start_playback_locked(
         }
         *slot = Some(live.clone());
     }
+    emit_stage(
+        &window,
+        "loadfile",
+        started,
+        "Loading media into the native player",
+        launch_id,
+    );
+    let loadfile_started = Instant::now();
     if let Err(error) = live.engine.start_loading() {
         if let Ok(mut slot) = ACTIVE.lock() {
             let _ = slot.take();
@@ -1699,6 +1805,40 @@ fn start_playback_locked(
             "loadfile",
             "loadfile_failed",
             &error,
+            false,
+            Some(transport),
+            Some(session),
+        ));
+    }
+    let loadfile_ms = loadfile_started.elapsed().as_millis() as u64;
+    if let Ok(mut state) = live.engine.shared.lock() {
+        state.loadfile_ms = Some(loadfile_ms);
+        let engine_init_ms = state.engine_init_ms;
+        log_event(
+            &mut state,
+            format!(
+                "startup prepare_ms={prepare_ms} engine_init_ms={engine_init_ms} loadfile_ms={loadfile_ms}"
+            ),
+        );
+    }
+    emit_stage(
+        &window,
+        "waiting_first_frame",
+        started,
+        "Waiting for the first decoded video frame",
+        launch_id,
+    );
+    if token != START_GENERATION.load(Ordering::Acquire) {
+        if let Ok(mut slot) = ACTIVE.lock() {
+            let _ = slot.take();
+        }
+        let _ = crate::surface::release_embedded(&window);
+        drop(live);
+        return Err(record_window_failure(
+            &window,
+            "cancelled",
+            "playback_cancelled_before_start",
+            "Playback was cancelled before it started.",
             false,
             Some(transport),
             Some(session),
@@ -1725,6 +1865,7 @@ fn with_start_lock<T>(
     let token = START_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     let result = f(token)?;
     if token != START_GENERATION.load(Ordering::Acquire) {
+        shutdown(window);
         return Err(record_window_failure(
             window,
             "cancelled",
@@ -1784,7 +1925,24 @@ pub fn play_on(
     start: u32,
     hwdec: Option<&str>,
 ) -> Result<u64, String> {
+    play_on_with_launch(window, path, start, hwdec, None)
+}
+pub fn play_on_with_launch(
+    window: tauri::WebviewWindow,
+    path: &Path,
+    start: u32,
+    hwdec: Option<&str>,
+    launch_id: Option<u64>,
+) -> Result<u64, String> {
     let transport = "local-file";
+    let started = Instant::now();
+    emit_stage(
+        &window,
+        "source_validation",
+        started,
+        "Validating local media and opening the player",
+        launch_id,
+    );
     with_start_lock(&window, transport, |token| {
         let prepared = movirune_mpv::prepare_local(path, start).map_err(|error| {
             prepare_failure(
@@ -1807,7 +1965,24 @@ pub fn play_on(
                 None,
             ));
         }
-        start_playback_locked(window.clone(), prepared, transport, hwdec)
+        let prepare_ms = started.elapsed().as_millis() as u64;
+        emit_stage(
+            &window,
+            "source_ready",
+            started,
+            "Local media validated; initializing the native player",
+            launch_id,
+        );
+        start_playback_locked(
+            window.clone(),
+            prepared,
+            transport,
+            hwdec,
+            started,
+            prepare_ms,
+            token,
+            launch_id,
+        )
     })
 }
 pub fn play_url(
@@ -1815,6 +1990,15 @@ pub fn play_url(
     url: &str,
     start: u32,
     hwdec: Option<&str>,
+) -> Result<u64, String> {
+    play_url_with_launch(window, url, start, hwdec, None)
+}
+pub fn play_url_with_launch(
+    window: tauri::WebviewWindow,
+    url: &str,
+    start: u32,
+    hwdec: Option<&str>,
+    launch_id: Option<u64>,
 ) -> Result<u64, String> {
     let lower_path = url
         .split(['?', '#'])
@@ -1834,6 +2018,14 @@ pub fn play_url(
     } else {
         "https-loopback"
     };
+    let started = Instant::now();
+    emit_stage(
+        &window,
+        "source_validation",
+        started,
+        "Validating source URL and secure transport",
+        launch_id,
+    );
     with_start_lock(&window, transport, |token| {
         let prepared = movirune_mpv::prepare_url(url, start).map_err(|error| {
             prepare_failure(
@@ -1856,17 +2048,43 @@ pub fn play_url(
                 None,
             ));
         }
-        start_playback_locked(window.clone(), prepared, transport, hwdec)
+        let prepare_ms = started.elapsed().as_millis() as u64;
+        emit_stage(
+            &window,
+            "source_ready",
+            started,
+            "Source validated; initializing the native player",
+            launch_id,
+        );
+        start_playback_locked(
+            window.clone(),
+            prepared,
+            transport,
+            hwdec,
+            started,
+            prepare_ms,
+            token,
+            launch_id,
+        )
     })
 }
-pub fn play_local_url(
+pub fn play_local_url_with_launch(
     window: tauri::WebviewWindow,
     url: &str,
     ext: &str,
     start: u32,
     hwdec: Option<&str>,
+    launch_id: Option<u64>,
 ) -> Result<u64, String> {
     let transport = "p2p-loopback";
+    let started = Instant::now();
+    emit_stage(
+        &window,
+        "source_validation",
+        started,
+        "Validating local P2P capability stream",
+        launch_id,
+    );
     with_start_lock(&window, transport, |token| {
         let prepared = movirune_mpv::prepare_local_url(url, ext, start).map_err(|error| {
             prepare_failure(
@@ -1889,7 +2107,24 @@ pub fn play_local_url(
                 None,
             ));
         }
-        start_playback_locked(window.clone(), prepared, transport, hwdec)
+        let prepare_ms = started.elapsed().as_millis() as u64;
+        emit_stage(
+            &window,
+            "source_ready",
+            started,
+            "P2P stream validated; initializing the native player",
+            launch_id,
+        );
+        start_playback_locked(
+            window.clone(),
+            prepared,
+            transport,
+            hwdec,
+            started,
+            prepare_ms,
+            token,
+            launch_id,
+        )
     })
 }
 pub fn session_video_ready(session: u64) -> bool {

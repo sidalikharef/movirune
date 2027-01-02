@@ -1674,6 +1674,8 @@ pub struct P2pPlayRequest {
     pub start: Option<u32>,
     pub external: Option<bool>,
     pub hwdec: Option<String>,
+    #[serde(default)]
+    pub launch_id: Option<u64>,
 }
 #[tauri::command]
 pub async fn p2p_play(
@@ -1809,12 +1811,13 @@ pub async fn p2p_play(
             )
         })
     } else {
-        crate::player::play_local_url(
+        crate::player::play_local_url_with_launch(
             window,
             &local_url,
             &media_ext,
             request.start.unwrap_or(0),
             request.hwdec.as_deref(),
+            request.launch_id,
         )
     };
     let player_session = match played {
