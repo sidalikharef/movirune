@@ -13,7 +13,7 @@ const links=[
  {label:"GitHub project",url:"https://github.com/sidalikharef/movirune"},
  {label:"Developer portfolio",url:"https://sidalikharef.cc/"}
 ] as const;
-export function TVProfile({profile,back,change,signOut,about,devices,remoteEnabled,remoteBusy,remoteError,remoteAvailable,remoteControllers,toggleRemote}:{profile:Profile;back:()=>void;change:()=>void;signOut:()=>void;about:()=>void;devices:()=>void;remoteEnabled:boolean;remoteBusy:boolean;remoteError:string;remoteAvailable:boolean;remoteControllers:{id:string;device:string}[];toggleRemote:(enabled:boolean)=>void}){
+export function TVProfile({profile,back,change,signOut,about,devices,handoff,remoteEnabled,remoteBusy,remoteError,remoteAvailable,remoteControllers,toggleRemote}:{profile:Profile;back:()=>void;change:()=>void;signOut:()=>void;about:()=>void;devices:()=>void;handoff:()=>void;remoteEnabled:boolean;remoteBusy:boolean;remoteError:string;remoteAvailable:boolean;remoteControllers:{id:string;device:string}[];toggleRemote:(enabled:boolean)=>void}){
  const l=useTVLayout(),px=usePx();
  return <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{flexGrow:1,paddingHorizontal:l.gutter,paddingVertical:px(16),gap:px(18),justifyContent:"center"}}>
   <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between"}}><Logo compact/><Text style={{fontSize:px(12),letterSpacing:2,color:color.soft,fontWeight:"800"}}>YOUR CINEMA</Text></View>
@@ -28,6 +28,7 @@ export function TVProfile({profile,back,change,signOut,about,devices,remoteEnabl
     <FocusButton label="Back to catalogue" preferred onPress={back} style={{backgroundColor:color.purple}}/>
     <FocusButton label="Switch profile" onPress={change}/>
     <FocusButton label="Devices & sessions" onPress={devices}/>
+    <FocusButton label="Continue on TV · from another device" onPress={handoff}/>
     <FocusButton label="About Movirune" onPress={about}/>
     <FocusButton label="Disconnect / Sign out" onPress={signOut} style={{backgroundColor:"#211923"}}/>
     <Text style={{fontSize:px(12),color:color.muted}}>Manage profile settings and add-ons on desktop.</Text>

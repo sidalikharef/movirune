@@ -86,7 +86,7 @@ export function playbackForServer(raw: ConnectPlayback | null): ConnectPlayback 
 export function capabilitiesFor(bridge: ConnectBridge, profileRestricted: boolean): ConnectCapabilities {
   const off: ConnectCapabilities = {
     play: false, pause: false, resume: false, stop: false, seek: false, volume: false, mute: false,
-    nextEpisode: false, previousEpisode: false, audioTracks: false, subtitleTracks: false,
+    nextEpisode: false, previousEpisode: false, audioTracks: false, subtitleTracks: false, handoff: false,
   };
   if (profileRestricted || !bridge.handler) return off;
   const snapshot = bridge.snapshot;
@@ -104,6 +104,7 @@ export function capabilitiesFor(bridge: ConnectBridge, profileRestricted: boolea
     previousEpisode: bridge.previousEpisode,
     audioTracks: Boolean(snapshot?.audioTracks?.length),
     subtitleTracks: Boolean(snapshot?.subtitleTracks?.length),
+    handoff: false,
   };
 }
 
@@ -227,6 +228,42 @@ export function useDesktopConnect({
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (!active || !api) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    let inFlight = false;
+    const seen = new Set<string>();
+    const poll = async () => {
+      if (cancelled) return;
+      if (!inFlight) {
+        inFlight = true;
+        try {
+          const result = await api.connectHandoffPoll();
+          if (cancelled) return;
+          for (const handoff of Array.isArray(result.outgoing) ? result.outgoing : []) {
+            if (handoff.status !== "started" || seen.has(handoff.id)) continue;
+            seen.add(handoff.id);
+            const bridge = bridgeRef.current;
+            if (bridge.handler && bridge.snapshot?.item === handoff.intent.item && bridge.snapshot.state === "playing") {
+              await bridge.handler({ id: handoff.id, sequence: 1, type: "pause" }).catch(() => undefined);
+            }
+          }
+        } catch {
+          // Transient network failure; the next bounded poll retries.
+        } finally {
+          inFlight = false;
+        }
+      }
+      if (!cancelled) timer = window.setTimeout(() => void poll(), 3000);
+    };
+    timer = window.setTimeout(() => void poll(), 1500);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [active, api, bridgeRef]);
 
   return { enabled, controllers, busy, error, available: active, toggle };
 }

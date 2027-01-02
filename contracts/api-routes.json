@@ -67,6 +67,54 @@
   },
   {
     "method": "POST",
+    "path": "/v1/connect/handoffs",
+    "native": true,
+    "nativeExample": "connect/handoffs"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/connect/handoffs/poll",
+    "native": true,
+    "nativeExample": "connect/handoffs/poll"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/connect/handoffs/{id}",
+    "native": true,
+    "nativeExample": "connect/handoffs/aaaaaaaa-bbbb-4ccc-8ddd-123456789abc"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/connect/handoffs/{id}/accept",
+    "native": true,
+    "nativeExample": "connect/handoffs/aaaaaaaa-bbbb-4ccc-8ddd-123456789abc/accept"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/connect/handoffs/{id}/cancel",
+    "native": true,
+    "nativeExample": "connect/handoffs/aaaaaaaa-bbbb-4ccc-8ddd-123456789abc/cancel"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/connect/handoffs/{id}/failed",
+    "native": true,
+    "nativeExample": "connect/handoffs/aaaaaaaa-bbbb-4ccc-8ddd-123456789abc/failed"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/connect/handoffs/{id}/reject",
+    "native": true,
+    "nativeExample": "connect/handoffs/aaaaaaaa-bbbb-4ccc-8ddd-123456789abc/reject"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/connect/handoffs/{id}/started",
+    "native": true,
+    "nativeExample": "connect/handoffs/aaaaaaaa-bbbb-4ccc-8ddd-123456789abc/started"
+  },
+  {
+    "method": "POST",
     "path": "/v1/connect/poll",
     "native": true,
     "nativeExample": "connect/poll"

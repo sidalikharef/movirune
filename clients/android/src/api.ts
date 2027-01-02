@@ -1,4 +1,4 @@
-import {safeOrigin,type Browse,type Results,type Profile,type Page,type Progress,type HomeResponse,type ShelfResponse,type CollectionsResponse,type PersonSearchResult,type CalendarPayload,type NotificationsPayload,type NotificationPreferences,type DeviceSession,type ConnectCapabilities,type ConnectPlayback,type ConnectController,type ConnectDevice,type ConnectCommand,type ConnectCommandRequest} from "./contracts.ts";
+import {safeOrigin,type Browse,type Results,type Profile,type Page,type Progress,type HomeResponse,type ShelfResponse,type CollectionsResponse,type PersonSearchResult,type CalendarPayload,type NotificationsPayload,type NotificationPreferences,type DeviceSession,type ConnectCapabilities,type ConnectPlayback,type ConnectController,type ConnectDevice,type ConnectCommand,type ConnectCommandRequest,type HandoffView,type HandoffIntent} from "./contracts.ts";
 export interface TokenStore {get():Promise<string|null>;set(value:string):Promise<void>;remove():Promise<void>;}
 type Tokens={access:string;refresh:string};
 export class ApiError extends Error{constructor(readonly status:number,readonly code:string){super(code);}}
@@ -53,6 +53,14 @@ export class Client {
  connectDetach(id:string){return this.request<{ok:boolean}>("/v1/connect/devices/"+encodeURIComponent(id)+"/attach","DELETE");}
  connectCommand(id:string,command:ConnectCommandRequest){return this.request<ConnectCommand>("/v1/connect/devices/"+encodeURIComponent(id)+"/commands","POST",command);}
  connectCommandStatus(id:string,commandId:string){return this.request<ConnectCommand>("/v1/connect/devices/"+encodeURIComponent(id)+"/commands/"+encodeURIComponent(commandId));}
+ connectCreateHandoff(body:{id:string;targetSessionId:string;sourceSessionId:string;profileId:string;intent:HandoffIntent}){return this.request<HandoffView>("/v1/connect/handoffs","POST",body);}
+ connectHandoffPoll(){return this.request<{incoming:HandoffView[];outgoing:HandoffView[]}>("/v1/connect/handoffs/poll","POST",{});}
+ connectHandoff(id:string){return this.request<HandoffView>("/v1/connect/handoffs/"+encodeURIComponent(id));}
+ connectAcceptHandoff(id:string){return this.request<HandoffView>("/v1/connect/handoffs/"+encodeURIComponent(id)+"/accept","POST",{});}
+ connectRejectHandoff(id:string,reason="rejected"){return this.request<HandoffView>("/v1/connect/handoffs/"+encodeURIComponent(id)+"/reject","POST",{reason});}
+ connectHandoffStarted(id:string,checkpointRevision?:number){return this.request<HandoffView>("/v1/connect/handoffs/"+encodeURIComponent(id)+"/started","POST",checkpointRevision===undefined?{}:{checkpointRevision});}
+ connectHandoffFailed(id:string,reason:string){return this.request<HandoffView>("/v1/connect/handoffs/"+encodeURIComponent(id)+"/failed","POST",{reason});}
+ connectCancelHandoff(id:string){return this.request<HandoffView>("/v1/connect/handoffs/"+encodeURIComponent(id)+"/cancel","POST",{});}
  async changePassword(current:string,password:string){await this.request<{ok:boolean}>("/v1/password","PUT",{current,password});await this.clear();}
  async deleteAccount(password:string,confirm="DELETE"){await this.request<{ok:boolean}>("/v1/account","DELETE",{password,confirm});await this.clear();}
  profiles(){return this.request<Profile[]>("/v1/profiles");}

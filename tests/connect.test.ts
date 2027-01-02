@@ -39,7 +39,7 @@ test("connect capabilities reflect active playback and profile restrictions", ()
   const handler = async () => ({ status: "completed" as const });
   assert.deepEqual(capabilitiesFor(bridge, false), {
     play: false, pause: false, resume: false, stop: false, seek: false, volume: false, mute: false,
-    nextEpisode: false, previousEpisode: false, audioTracks: false, subtitleTracks: false,
+    nextEpisode: false, previousEpisode: false, audioTracks: false, subtitleTracks: false, handoff: false,
   });
   bridge.handler = handler;
   bridge.snapshot = { ...idlePlayback(), state: "playing", duration: 120, audioTracks: [{ id: 1, label: "English" }] };

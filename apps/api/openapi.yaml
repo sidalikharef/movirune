@@ -464,6 +464,59 @@ paths:
           application/json:
             schema: {type: object, required: [remoteEnabled], additionalProperties: false, properties: {remoteEnabled: {type: boolean}}}
       responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/connect/handoffs:
+    post:
+      description: Create a bounded 60-second playback handoff intent from an online source session to an online compatible target session on the same account. Only content identifiers, episode, confirmed position, profile and bounded preferences are stored; source URLs and credentials are rejected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [id, targetSessionId, sourceSessionId, profileId, intent], additionalProperties: false, properties: {id: {type: string, format: uuid}, targetSessionId: {type: string, format: uuid}, sourceSessionId: {type: string, format: uuid}, profileId: {type: string, format: uuid}, intent: {type: object, required: [item, mediaType, position, confirmed], additionalProperties: false, properties: {item: {type: string, maxLength: 128}, mediaType: {type: string, enum: [movie, series, episode]}, season: {type: integer, minimum: 0, maximum: 10000}, episode: {type: integer, minimum: 0, maximum: 10000}, position: {type: number, minimum: 0, maximum: 31536000}, duration: {type: number, minimum: 0, maximum: 31536000}, confirmed: {type: boolean, const: true}, preferences: {type: object, additionalProperties: false, properties: {audioLanguage: {type: string}, subtitleLanguage: {type: string}, audioTrack: {type: integer, minimum: 0, maximum: 9999}, subtitleTrack: {type: integer, minimum: 0, maximum: 9999}, playbackRate: {type: number, minimum: 0.25, maximum: 4}}}}}}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/connect/handoffs/poll:
+    post:
+      description: Poll pending incoming target handoffs and recent outgoing source statuses for the current session.
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/connect/handoffs/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    get:
+      description: Read handoff status as its initiator, source or target session.
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/connect/handoffs/{id}/accept:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      description: Target accepts a pending handoff after profile PIN/Kids checks and begins a fresh 60-second start window.
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/connect/handoffs/{id}/reject:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      description: Target explicitly rejects a pending or accepted handoff with a bounded reason code.
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/connect/handoffs/{id}/started:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      description: Target acknowledges that playback actually started at the confirmed position. Only after this signal may the source pause.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, properties: {checkpointRevision: {type: integer, minimum: 0}}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/connect/handoffs/{id}/failed:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      description: Target reports that playback could not start, leaving the source untouched.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [reason], additionalProperties: false, properties: {reason: {type: string, pattern: '^[a-z][a-z0-9_]{1,39}$'}}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+  /v1/connect/handoffs/{id}/cancel:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      description: Initiator or source cancels a pending or accepted handoff.
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
   /v1/connect/presence:
     put:
       description: Device heartbeat with bounded sanitized playback state and capability declaration. Expires after 20 seconds without a heartbeat.
@@ -492,6 +545,7 @@ paths:
                     previousEpisode: {type: boolean}
                     audioTracks: {type: boolean}
                     subtitleTracks: {type: boolean}
+                    handoff: {type: boolean}
                 playback:
                   type: object
                   additionalProperties: false

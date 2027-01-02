@@ -11,7 +11,7 @@ import type {PlaybackPhase} from "./playback-display";
 import {tvPlayback,usePlayerConnect,type TVConnectBridge} from "./connectBridge";
 type Event={error?:string;loading:boolean;state?:"ready"|"ended"|"buffering";position:number;duration:number;buffered?:number;ended:boolean;firstFrame?:boolean;playing?:boolean;seekable?:boolean;audioTracks?:boolean;textTracks?:boolean};
 const NativeView=playbackAvailable?requireNativeViewManager<{style:ViewStyle;source:string;resumeAt:number;paused:boolean;customControls:boolean;command:string;onPlayback:(e:{nativeEvent:Event})=>void}>("MoviruneTransport"):null;
-type Props={target:PlaybackTarget;play:Transport|"diagnostic";close:()=>void;save?:(p:Progress,key:string,base:number)=>Promise<unknown>;connectBridge?:MutableRefObject<TVConnectBridge>;remoteLabel?:string};
+type Props={target:PlaybackTarget;play:Transport|"diagnostic";close:()=>void;save?:(p:Progress,key:string,base:number)=>Promise<unknown>;connectBridge?:MutableRefObject<TVConnectBridge>;remoteLabel?:string;onFirstFrame?:()=>void};
 function nativeFailure(code:string){
  if(/DECOD|FORMAT_UNSUPPORTED/.test(code))return "The TV video decoder cannot play this format.";
  if(/PARSING|CONTENT_TYPE/.test(code))return "The media container or format is unsupported.";
@@ -19,7 +19,7 @@ function nativeFailure(code:string){
  if(code==="policy")return "The secure media location could not be verified.";
  return "The player could not read or decode this media.";
 }
-export function PeerTVPlayer({target,play,close,save,connectBridge,remoteLabel}:Props){
+export function PeerTVPlayer({target,play,close,save,connectBridge,remoteLabel,onFirstFrame}:Props){
  const [uri,setUri]=useState(""),[err,setErr]=useState(""),[phase,setPhase]=useState<PlaybackPhase>("opening"),[attempt,setAttempt]=useState(0),[busy,setBusy]=useState(false);
  const [progress,setProgress]=useState<Progress>(),[buffered,setBuffered]=useState(0),[firstFrame,setFirstFrame]=useState(false),[playing,setPlaying]=useState(false),[paused,setPaused]=useState(false);
  const [seekable,setSeekable]=useState(false),[audio,setAudio]=useState(false),[subtitles,setSubtitles]=useState(false),[command,setCommand]=useState("");
@@ -60,6 +60,7 @@ export function PeerTVPlayer({target,play,close,save,connectBridge,remoteLabel}:
   finally{lock.current=false;setBusy(false);}
  }
  function leave(){if(!lock.current)close();}
+ useEffect(()=>{if(firstFrame)onFirstFrame?.();},[firstFrame]);
  const ticket=generation.current;
  const snapshot=tvPlayback({item:target.item,title:target.title,mediaType:target.series?"series":"movie",state:err?"error":phase==="ended"?"ended":phase==="ready"&&firstFrame?(paused?"paused":"playing"):"loading",position:progress?.position??0,duration:progress?.duration??0,volume:0,muted:false});
  usePlayerConnect(connectBridge,snapshot,{

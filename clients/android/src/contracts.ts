@@ -1,7 +1,18 @@
 export type Profile={id:string;name:string;avatar:string;locked:boolean;max_age:number;system_kind?:""|"kids"};
 export type DeviceSession={id:string;device:string;expires_at:string;last_active_at?:string};
+export type HandoffPreferences = { audioLanguage?: string; subtitleLanguage?: string; audioTrack?: number; subtitleTrack?: number; playbackRate?: number };
+export type HandoffIntent = {
+  item: string; mediaType: "movie" | "series" | "episode"; season?: number; episode?: number;
+  position: number; duration?: number; confirmed: true; preferences?: HandoffPreferences;
+};
+export type HandoffView = {
+  id: string; status: "pending" | "accepted" | "rejected" | "failed" | "started" | "expired" | "cancelled";
+  error?: string; initiatorSessionId: string; sourceSessionId: string; sourceDevice: string;
+  targetSessionId: string; targetDevice: string; profileId: string; intent: HandoffIntent;
+  checkpointRevision?: number; createdAt: string; updatedAt: string; respondedAt?: string; startedAt?: string; expiresAt: string;
+};
 export type ConnectTrack={id:number;label:string;selected?:boolean};
-export type ConnectCapabilities={play:boolean;pause:boolean;resume:boolean;stop:boolean;seek:boolean;volume:boolean;mute:boolean;nextEpisode:boolean;previousEpisode:boolean;audioTracks:boolean;subtitleTracks:boolean};
+export type ConnectCapabilities={play:boolean;pause:boolean;resume:boolean;stop:boolean;seek:boolean;volume:boolean;mute:boolean;nextEpisode:boolean;previousEpisode:boolean;audioTracks:boolean;subtitleTracks:boolean;handoff:boolean};
 export type ConnectPlayback={item?:string;mediaType?:"movie"|"series"|"episode"|"live";title?:string;subtitle?:string;season?:number;episode?:number;episodeTitle?:string;poster?:string;backdrop?:string;state:"idle"|"loading"|"playing"|"paused"|"buffering"|"ended"|"error";position:number;duration:number;volume:number;muted:boolean;audioTracks?:ConnectTrack[];subtitleTracks?:ConnectTrack[]};
 export type ConnectController={id:string;device:string;attachedAt:string;expiresAt:string};
 export type ConnectDevice={id:string;device:string;isCurrent:boolean;remoteEnabled:boolean;online:boolean;profileId?:string;capabilities:ConnectCapabilities;playback?:ConnectPlayback;activeControllers:number;lastSeenAt?:string;presenceExpiresAt?:string;expiresAt:string};

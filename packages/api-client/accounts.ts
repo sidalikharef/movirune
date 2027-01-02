@@ -48,7 +48,7 @@ export type ConnectTrack = { id: number; label: string; selected?: boolean };
 export type ConnectCapabilities = {
   play: boolean; pause: boolean; resume: boolean; stop: boolean; seek: boolean;
   volume: boolean; mute: boolean; nextEpisode: boolean; previousEpisode: boolean;
-  audioTracks: boolean; subtitleTracks: boolean;
+  audioTracks: boolean; subtitleTracks: boolean; handoff: boolean;
 };
 export type ConnectPlayback = {
   item?: string; mediaType?: "movie" | "series" | "episode" | "live";
@@ -65,6 +65,17 @@ export type ConnectDevice = {
   activeControllers: number; lastSeenAt?: string; presenceExpiresAt?: string; expiresAt: string;
 };
 export type ConnectCommandType = "play" | "pause" | "resume" | "stop" | "seek" | "volume" | "mute" | "next_episode" | "previous_episode" | "audio_track" | "subtitle_track";
+export type HandoffPreferences = { audioLanguage?: string; subtitleLanguage?: string; audioTrack?: number; subtitleTrack?: number; playbackRate?: number };
+export type HandoffIntent = {
+  item: string; mediaType: "movie" | "series" | "episode"; season?: number; episode?: number;
+  position: number; duration?: number; confirmed: true; preferences?: HandoffPreferences;
+};
+export type HandoffView = {
+  id: string; status: "pending" | "accepted" | "rejected" | "failed" | "started" | "expired" | "cancelled";
+  error?: string; initiatorSessionId: string; sourceSessionId: string; sourceDevice: string;
+  targetSessionId: string; targetDevice: string; profileId: string; intent: HandoffIntent;
+  checkpointRevision?: number; createdAt: string; updatedAt: string; respondedAt?: string; startedAt?: string; expiresAt: string;
+};
 export type ConnectCommandRequest = {
   id: string; sequence: number; type: ConnectCommandType;
   position?: number; volume?: number; muted?: boolean; track?: number;
@@ -365,6 +376,30 @@ export class Accounts {
   }
   householdMovieNight(id: string, collectionIds?: string[], limit = 4) {
     return this.request<{ suggestions: HouseholdNightSuggestion[]; source: string; generatedAt: string }>("households/" + encodeURIComponent(id) + "/movie-night", { ...(collectionIds ? { collectionIds } : {}), limit }, "POST");
+  }
+  connectCreateHandoff(body: { id: string; targetSessionId: string; sourceSessionId: string; profileId: string; intent: HandoffIntent }) {
+    return this.request<HandoffView>("connect/handoffs", body);
+  }
+  connectHandoffPoll() {
+    return this.request<{ incoming: HandoffView[]; outgoing: HandoffView[] }>("connect/handoffs/poll", {}, "POST");
+  }
+  connectHandoff(id: string) {
+    return this.request<HandoffView>("connect/handoffs/" + encodeURIComponent(id));
+  }
+  connectAcceptHandoff(id: string) {
+    return this.request<HandoffView>("connect/handoffs/" + encodeURIComponent(id) + "/accept", {}, "POST");
+  }
+  connectRejectHandoff(id: string, reason = "rejected") {
+    return this.request<HandoffView>("connect/handoffs/" + encodeURIComponent(id) + "/reject", { reason }, "POST");
+  }
+  connectHandoffStarted(id: string, checkpointRevision?: number) {
+    return this.request<HandoffView>("connect/handoffs/" + encodeURIComponent(id) + "/started", checkpointRevision === undefined ? {} : { checkpointRevision }, "POST");
+  }
+  connectHandoffFailed(id: string, reason: string) {
+    return this.request<HandoffView>("connect/handoffs/" + encodeURIComponent(id) + "/failed", { reason }, "POST");
+  }
+  connectCancelHandoff(id: string) {
+    return this.request<HandoffView>("connect/handoffs/" + encodeURIComponent(id) + "/cancel", {}, "POST");
   }
   community<T>(
     id: string,
