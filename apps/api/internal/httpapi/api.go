@@ -185,6 +185,7 @@ func newHandler(pool *pgxpool.Pool, origins []string, client *community) http.Ha
 		return db.New(pool).Sessions(r.Context(), u.Account)
 	})
 	route("DELETE /v1/sessions/{id}", true, a.revoke)
+	route("PUT /v1/sessions/{id}", true, a.renameSession)
 	route("GET /v1/profiles", true, func(r *http.Request, u db.AuthenticateRow) (any, error) {
 		return db.New(pool).Profiles(r.Context(), u.Account)
 	})

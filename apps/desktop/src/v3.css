@@ -2428,6 +2428,11 @@ button.mv-person:not(:disabled):focus-visible,
 @media (prefers-reduced-motion: reduce) { .mv-stats-finished-row { transition: none; } }
 
 
+.mv-device-card { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.mv-device-copy { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.mv-device-copy small { color: #a9a4bd; font-size: .76rem; line-height: 1.4; overflow-wrap: anywhere; }
+.mv-input.compact { min-height: 38px; padding: 7px 10px; }
+
 .mv-stats-verified { border-color: #34d39933; background: linear-gradient(145deg, #0f1a19, #0f1019 70%); }
 .mv-stats-verified .mv-stats-metrics div { background: #101a1a; }
 
@@ -2453,3 +2458,4 @@ button.mv-person:not(:disabled):focus-visible,
 @media (max-width: 980px) { .mv-wrapped-v2-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .mv-wrapped-v2 { padding: 16px; } .mv-wrapped-v2-grid { grid-template-columns: 1fr; } .mv-wrapped-stat-wide { grid-column: auto; } }
 @media (prefers-reduced-motion: reduce) { .mv-wrapped-title-row { transition: none; } }
+

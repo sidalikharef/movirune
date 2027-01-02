@@ -190,6 +190,15 @@ paths:
     delete:
       parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
       responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+    put:
+      description: Rename the reported device label for one active session owned by the authenticated account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [device], additionalProperties: false, properties: {device: {type: string, minLength: 1, maxLength: 80}}}
+      responses: {200: {$ref: '#/components/responses/OK'}, default: {$ref: '#/components/responses/Error'}}
+
   /v1/profiles:
     get:
       responses:
