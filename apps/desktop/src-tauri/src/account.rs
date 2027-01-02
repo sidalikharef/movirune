@@ -470,6 +470,24 @@ fn failure_serialization_preserves_provider_error_codes() {
 }
 
 #[test]
+fn contract_manifest_routes_match_native_allowlist() {
+    let routes: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../../../contracts/api-routes.json")).unwrap();
+    assert!(!routes.is_empty());
+    for route in routes {
+        let method = route["method"].as_str().unwrap();
+        let path = route["nativeExample"].as_str().unwrap();
+        let expected = route["native"].as_bool().unwrap();
+        assert_eq!(
+            valid_route(method, path),
+            expected,
+            "native allowlist mismatch for {method} {path}"
+        );
+    }
+    assert!(valid_route("POST", "restore"));
+}
+
+#[test]
 fn boundaries() {
     for value in [
         "http://example.org",
