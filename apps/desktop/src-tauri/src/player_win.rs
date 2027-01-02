@@ -189,6 +189,7 @@ pub fn error_recoverable(raw: &str) -> bool {
         .unwrap_or(false)
 }
 pub fn prepare_transition() {}
+#[tauri::command]
 pub fn player_ui_info(_info: serde_json::Value) -> Result<(), String> {
     Ok(())
 }
