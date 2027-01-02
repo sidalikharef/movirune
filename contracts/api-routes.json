@@ -340,5 +340,11 @@
     "path": "/v1/sessions/{id}",
     "native": true,
     "nativeExample": "sessions/12345678-1234-1234-1234-123456789abc"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/sessions/{id}",
+    "native": true,
+    "nativeExample": "sessions/12345678-1234-1234-1234-123456789abc"
   }
 ]

@@ -144,7 +144,7 @@ fn valid_route(method: &str, path: &str) -> bool {
         | ("PUT", ["password"]) => query.is_none(),
         ("DELETE", ["account"]) => query.is_none(),
         ("DELETE", ["sessions" | "profiles", id])
-        | ("PUT", ["profiles", id])
+        | ("PUT", ["sessions" | "profiles", id])
         | (
             "POST",
             [
