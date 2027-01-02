@@ -70,9 +70,11 @@ pub struct P2pStartupTiming {
 static LAST_STARTUP: Mutex<Option<P2pStartupTiming>> = Mutex::new(None);
 static LAST_STATUS: Mutex<Option<P2pStatus>> = Mutex::new(None);
 
+#[allow(dead_code)]
 pub fn last_startup_timing() -> Option<P2pStartupTiming> {
     LAST_STARTUP.lock().ok().and_then(|v| v.clone())
 }
+#[allow(dead_code)]
 pub fn last_status_snapshot() -> Option<P2pStatus> {
     LAST_STATUS.lock().ok().and_then(|v| v.clone())
 }

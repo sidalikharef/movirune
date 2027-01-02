@@ -68,7 +68,7 @@ fn check_answers(a: &[SocketAddr]) -> io::Result<()> {
     }
     Ok(())
 }
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub fn validate_destination(raw: &str) -> io::Result<()> {
     pinned(raw).map(drop)
 }

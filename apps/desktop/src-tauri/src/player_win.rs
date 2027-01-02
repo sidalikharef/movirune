@@ -188,6 +188,7 @@ pub fn error_recoverable(raw: &str) -> bool {
         .and_then(|v| v["recoverable"].as_bool())
         .unwrap_or(false)
 }
+#[allow(dead_code)]
 pub fn prepare_transition() {}
 #[tauri::command]
 pub fn player_ui_info(_info: serde_json::Value) -> Result<(), String> {
@@ -196,6 +197,7 @@ pub fn player_ui_info(_info: serde_json::Value) -> Result<(), String> {
 pub fn active() -> bool {
     ACTIVE.lock().map(|slot| slot.is_some()).unwrap_or(false)
 }
+#[allow(dead_code)]
 pub fn cancel_pending() {
     START_GENERATION.fetch_add(1, Ordering::AcqRel);
 }
@@ -527,6 +529,7 @@ pub fn play_url_with_launch(
         started,
     )
 }
+#[allow(dead_code)]
 pub fn play_url(
     window: tauri::WebviewWindow,
     url: &str,
