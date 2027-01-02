@@ -4,7 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import { Details } from "@movirune/ui";
 import { formatClock } from "./cinematic";
 import { ViewingActivityRecorder } from "./activity";
-import type { ActivityUpdate } from "@movirune/api-client";
+import type { ActivityUpdate, ConnectCommand, ConnectPlayback } from "@movirune/api-client";
+import type { ConnectBridge } from "./connect";
 import { PlaybackLoading, type StorageFailureDetails } from "./PlaybackLoading";
 import {
   bufferingIndicatorVisible,
@@ -253,9 +254,13 @@ export function Library({
   preferredSubtitles,
   autoplay,
   onManageStorage,
+  connectBridge,
+  remoteControllers,
 }: {
   stream?: PlayerStream;
   onManageStorage?: () => void;
+  connectBridge?: { current: ConnectBridge };
+  remoteControllers?: Array<{ id: string; device: string }>;
   profile?: string;
   preferredAudio?: string;
   preferredSubtitles?: string;
@@ -385,6 +390,14 @@ export function Library({
   }, [autoNext]);
   const stateRef = useRef<Playback | null>(null);
   const visibilityRef = useRef(visibility);
+  const commandRef = useRef(command);
+  commandRef.current = command;
+  const requestSeekRef = useRef(requestSeek);
+  requestSeekRef.current = requestSeek;
+  const leaveToRef = useRef(leaveTo);
+  leaveToRef.current = leaveTo;
+  const streamRef = useRef(stream);
+  streamRef.current = stream;
   const timerRef = useRef<number>();
   const rootRef = useRef<HTMLElement>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
@@ -468,6 +481,139 @@ export function Library({
         ? "loading"
         : "idle"
       : derivedVisibilityPhase(state);
+
+  useEffect(() => {
+    const bridge = connectBridge?.current;
+    if (!bridge) return;
+    if (!stream) {
+      bridge.snapshot = null;
+      bridge.seekable = false;
+      bridge.nextEpisode = false;
+      bridge.previousEpisode = false;
+      return;
+    }
+    const cleanText = (value: string | undefined, max: number) => (value ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, max);
+    const finite = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0;
+    const duration = finite(state?.duration);
+    const position = Math.min(duration > 0 ? duration : 31536000, finite(state?.position ?? lastKnownPosition.current));
+    const volume = Math.max(0, Math.min(1, (finite(state?.volume)) / 100));
+    const tracks: Array<{ kind: "audio" | "sub"; id: number; label: string; selected: boolean }> = [];
+    for (const track of state?.tracks ?? []) {
+      if (track.kind !== "audio" && track.kind !== "sub") continue;
+      if (!Number.isInteger(track.id) || track.id < 0 || track.id > 9999) continue;
+      const label = cleanText([track.language, track.title].filter(Boolean).join(" · ") || (track.kind + " " + track.id), 80);
+      if (!label) continue;
+      tracks.push({ kind: track.kind, id: track.id, label, selected: Boolean(track.selected) });
+    }
+    const artwork = (value: string | undefined) => {
+      const url = typeof value === "string" ? value.trim() : "";
+      return url.length <= 240 && !url.includes("..") && /^https:\/\/image\.tmdb\.org\/t\/p\/[A-Za-z0-9/_.-]{1,180}$/.test(url) ? url : undefined;
+    };
+    const episodeMatch = /^S(\d{1,4})\s+E(\d{1,4})/.exec(stream.episode ?? "");
+    const playbackState: ConnectPlayback["state"] = failed
+      ? "error"
+      : !state || !videoReady
+        ? "loading"
+        : state.state === "ended"
+          ? "ended"
+          : state.paused || state.state === "paused"
+            ? "paused"
+            : state.buffering || state.state === "buffering"
+              ? "buffering"
+              : "playing";
+    const title = cleanText(stream.live ? stream.live.channelName : (stream.title ?? stream.name ?? (current ? items.find((item) => item.id === current)?.name : undefined) ?? "Playback"), 200);
+    const subtitle = cleanText(stream.live ? [stream.live.programNow, stream.live.sourceName].filter(Boolean).join(" · ") : stream.episode, 160);
+    const backdrop = artwork(stream.backdrop);
+    const mediaType = stream.live ? "live" : stream.id.startsWith("tmdb:tv:") ? (stream.episode ? "episode" : "series") : "movie";
+    bridge.snapshot = {
+      item: cleanText(stream.id, 128) || "playback",
+      mediaType,
+      title: title || "Playback",
+      ...(subtitle ? { subtitle } : {}),
+      ...(episodeMatch ? { season: Math.min(10000, Number(episodeMatch[1])), episode: Math.min(10000, Number(episodeMatch[2])) } : {}),
+      ...(backdrop ? { backdrop } : {}),
+      state: playbackState,
+      position: duration > 0 ? Math.min(position, duration) : position,
+      duration: Math.min(duration, 31536000),
+      volume,
+      muted: Boolean(state?.muted),
+      ...(tracks.some((track) => track.kind === "audio") ? { audioTracks: tracks.filter((track) => track.kind === "audio").map((track) => ({ id: track.id, label: track.label, ...(track.selected ? { selected: true } : {}) })) } : {}),
+      ...(tracks.some((track) => track.kind === "sub") ? { subtitleTracks: tracks.filter((track) => track.kind === "sub").map((track) => ({ id: track.id, label: track.label, ...(track.selected ? { selected: true } : {}) })) } : {}),
+    };
+    bridge.seekable = Boolean(state && state.seekable !== false && duration > 0);
+    bridge.nextEpisode = Boolean(stream.nextEpisode);
+    bridge.previousEpisode = Boolean(stream.previousEpisode);
+  }, [connectBridge, stream, state, current, items, failed, videoReady]);
+
+  useEffect(() => {
+    const bridge = connectBridge?.current;
+    if (!bridge) return;
+    const handler = async (command: ConnectCommand): Promise<{ status: "completed" | "failed"; error?: string }> => {
+      const sample = stateRef.current;
+      if (command.type !== "stop" && !sample) return { status: "failed", error: "no_player" };
+      const streamValue = streamRef.current;
+      try {
+        switch (command.type) {
+          case "pause":
+            if (sample && !sample.paused) await commandRef.current("pause");
+            break;
+          case "resume":
+          case "play":
+            if (sample && sample.paused) await commandRef.current("pause");
+            break;
+          case "stop":
+            await commandRef.current("stop");
+            break;
+          case "seek": {
+            if (!sample || sample.seekable === false || !(typeof sample.duration === "number" && sample.duration > 0)) return { status: "failed", error: "not_seekable" };
+            if (typeof command.position !== "number" || !Number.isFinite(command.position)) return { status: "failed", error: "invalid_position" };
+            requestSeekRef.current(Math.max(0, Math.min(sample.duration, command.position)));
+            break;
+          }
+          case "volume": {
+            if (typeof command.volume !== "number" || !Number.isFinite(command.volume)) return { status: "failed", error: "invalid_volume" };
+            await commandRef.current({ volume: Math.round(Math.max(0, Math.min(1, command.volume)) * 100) });
+            break;
+          }
+          case "mute": {
+            const target = Boolean(command.muted);
+            if (Boolean(sample?.muted) !== target) await commandRef.current("mute");
+            break;
+          }
+          case "next_episode":
+            if (!streamValue?.nextEpisode) return { status: "failed", error: "no_next_episode" };
+            leaveToRef.current(streamValue.nextEpisode, true);
+            break;
+          case "previous_episode":
+            if (!streamValue?.previousEpisode) return { status: "failed", error: "no_previous_episode" };
+            leaveToRef.current(streamValue.previousEpisode, true);
+            break;
+          case "audio_track": {
+            if (typeof command.track !== "number" || !(sample?.tracks ?? []).some((track) => track.kind === "audio" && track.id === command.track)) return { status: "failed", error: "no_track" };
+            saveOverride(streamValue?.id ?? current, { audio: command.track });
+            await commandRef.current({ audioTrack: command.track });
+            break;
+          }
+          case "subtitle_track": {
+            if (typeof command.track !== "number") return { status: "failed", error: "no_track" };
+            if (command.track !== 0 && !(sample?.tracks ?? []).some((track) => track.kind === "sub" && track.id === command.track)) return { status: "failed", error: "no_track" };
+            saveOverride(streamValue?.id ?? current, { subtitle: command.track });
+            await commandRef.current({ subtitleTrack: command.track });
+            break;
+          }
+          default:
+            return { status: "failed", error: "unsupported_command" };
+        }
+      } catch {
+        return { status: "failed", error: "command_failed" };
+      }
+      return { status: "completed" };
+    };
+    bridge.handler = handler;
+    return () => {
+      if (bridge.handler === handler) bridge.handler = null;
+    };
+  }, [connectBridge, stream, current]);
 
   useEffect(() => {
     if (isTauri())
@@ -2136,6 +2282,11 @@ export function Library({
                 </div>
               </div>
               <div className="player-top-right">
+                {remoteControllers && remoteControllers.length > 0 ? (
+                  <span className="player-remote-chip" role="status" aria-live="polite" title="An authorized remote controller is connected to this playback">
+                    Remote · {remoteControllers.map((controller) => controller.device).join(", ")}
+                  </span>
+                ) : null}
                 <span className="player-state-chip">
                   {fullscreen ? "Fullscreen" : "Windowed"} · {nativeStateLabel}
                 </span>

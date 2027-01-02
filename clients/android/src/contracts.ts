@@ -1,5 +1,13 @@
 export type Profile={id:string;name:string;avatar:string;locked:boolean;max_age:number;system_kind?:""|"kids"};
 export type DeviceSession={id:string;device:string;expires_at:string;last_active_at?:string};
+export type ConnectTrack={id:number;label:string;selected?:boolean};
+export type ConnectCapabilities={play:boolean;pause:boolean;resume:boolean;stop:boolean;seek:boolean;volume:boolean;mute:boolean;nextEpisode:boolean;previousEpisode:boolean;audioTracks:boolean;subtitleTracks:boolean};
+export type ConnectPlayback={item?:string;mediaType?:"movie"|"series"|"episode"|"live";title?:string;subtitle?:string;season?:number;episode?:number;episodeTitle?:string;poster?:string;backdrop?:string;state:"idle"|"loading"|"playing"|"paused"|"buffering"|"ended"|"error";position:number;duration:number;volume:number;muted:boolean;audioTracks?:ConnectTrack[];subtitleTracks?:ConnectTrack[]};
+export type ConnectController={id:string;device:string;attachedAt:string;expiresAt:string};
+export type ConnectDevice={id:string;device:string;isCurrent:boolean;remoteEnabled:boolean;online:boolean;profileId?:string;capabilities:ConnectCapabilities;playback?:ConnectPlayback;activeControllers:number;lastSeenAt?:string;presenceExpiresAt?:string;expiresAt:string};
+export type ConnectCommandType="play"|"pause"|"resume"|"stop"|"seek"|"volume"|"mute"|"next_episode"|"previous_episode"|"audio_track"|"subtitle_track";
+export type ConnectCommandRequest={id:string;sequence:number;type:ConnectCommandType;position?:number;volume?:number;muted?:boolean;track?:number};
+export type ConnectCommand=ConnectCommandRequest&{status?:"pending"|"delivered"|"completed"|"failed"|"expired"|"cancelled";error?:string;controller?:{id:string;device:string};createdAt?:string;deliveredAt?:string;ackedAt?:string;expiresAt?:string;idempotent?:boolean};
 export type Chapter={Name:string;Overview:string;Season:number;Number:number;ID:number;Runtime:number;Still?:string;Poster?:string;Date?:string;EpisodeCount?:number;Rating?:number};
 export type Media={id:string;Name:string;OriginalTitle?:string|null;Anime?:boolean;IMDB?:string;Logo?:string;Date:string;Language:string;Overview:string;Rating:number|null;Runtime:number;Poster:string;Backdrop:string;Genres:string[]|null;Popularity?:number;Votes?:number;Status?:string;NextEpisode?:Chapter|null;LastEpisode?:Chapter|null;Cast?:{Name:string;Role:string;Profile?:string}[]|null;Seasons:Chapter[]|null;Episodes:Chapter[]|null};
 export type Results={Items:Media[];More:boolean};

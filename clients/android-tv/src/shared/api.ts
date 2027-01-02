@@ -1,4 +1,4 @@
-import {safeOrigin,type Browse,type Results,type Profile,type Page,type Progress,type HomeResponse,type ShelfResponse,type CollectionsResponse,type PersonSearchResult,type CalendarPayload,type NotificationsPayload,type NotificationPreferences,type DeviceSession} from "./contracts.ts";
+import {safeOrigin,type Browse,type Results,type Profile,type Page,type Progress,type HomeResponse,type ShelfResponse,type CollectionsResponse,type PersonSearchResult,type CalendarPayload,type NotificationsPayload,type NotificationPreferences,type DeviceSession,type ConnectCapabilities,type ConnectPlayback,type ConnectController,type ConnectDevice,type ConnectCommand,type ConnectCommandRequest} from "./contracts.ts";
 export interface TokenStore {get():Promise<string|null>;set(value:string):Promise<void>;remove():Promise<void>;}
 type Tokens={access:string;refresh:string};
 export class ApiError extends Error{constructor(readonly status:number,readonly code:string){super(code);}}
@@ -51,6 +51,15 @@ export class Client {
  me(){return this.request<{account:string;session:string;email:string;verified:boolean}>("/v1/me");}
  sessions(){return this.request<DeviceSession[]>("/v1/sessions");}
  revokeSession(id:string){return this.request<{ok:boolean}>("/v1/sessions/"+encodeURIComponent(id),"DELETE");}
+ connectDevices(){return this.request<{devices:ConnectDevice[];serverTime:string}>("/v1/connect/devices");}
+ connectSettings(remoteEnabled:boolean){return this.request<{remoteEnabled:boolean;updatedAt:string}>("/v1/connect/settings","PUT",{remoteEnabled});}
+ connectPresence(body:{profileId?:string;capabilities:ConnectCapabilities;playback:ConnectPlayback}){return this.request<{remoteEnabled:boolean;heartbeatIntervalSeconds:number;presenceTimeoutSeconds:number;controllers:ConnectController[]}>("/v1/connect/presence","PUT",body);}
+ connectPoll(){return this.request<{commands:ConnectCommand[];controllers:ConnectController[]}>("/v1/connect/poll","POST",{});}
+ connectAck(id:string,status:"completed"|"failed",error?:string){return this.request<{id:string;status:string;error?:string;ackedAt?:string}>("/v1/connect/commands/"+encodeURIComponent(id)+"/ack","POST",{status,...(error?{error}:{})});}
+ connectAttach(id:string){return this.request<{attached:boolean;device:ConnectDevice;nextSequence:number}>("/v1/connect/devices/"+encodeURIComponent(id)+"/attach","POST",{});}
+ connectDetach(id:string){return this.request<{ok:boolean}>("/v1/connect/devices/"+encodeURIComponent(id)+"/attach","DELETE");}
+ connectCommand(id:string,command:ConnectCommandRequest){return this.request<ConnectCommand>("/v1/connect/devices/"+encodeURIComponent(id)+"/commands","POST",command);}
+ connectCommandStatus(id:string,commandId:string){return this.request<ConnectCommand>("/v1/connect/devices/"+encodeURIComponent(id)+"/commands/"+encodeURIComponent(commandId));}
  profiles(){return this.request<Profile[]>("/v1/profiles");}
  unlock(id:string,pin:string){return this.request("/v1/profiles/"+encodeURIComponent(id)+"/unlock","POST",{pin},true,false);}
  discovery(profile:string|null,query:Browse,signal?:AbortSignal){return this.request<Results>(profile?"/v1/profiles/"+encodeURIComponent(profile)+"/discovery":"/v1/public/discovery","POST",query,!!profile,true,signal);}

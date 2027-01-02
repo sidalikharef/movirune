@@ -24,6 +24,7 @@ import { nativeAccount } from "./nativeAccount";
 import { loadGuest, persistGuest, ProfileStore, defaults, purgeAccount, type Guest, type LocalAddon, type LocalCollection, type LocalProgress } from "./local";
 import { addonPlaybackSummary, addonSourceId, addonSupports, deleteAddonSecret, fetchAddonCatalog, fetchAddonMeta, fetchManifestNative, loadAddonConfig, normalizeManifestInput, saveAddonConfig, saveAddonSecret, testAddon, validateAddonConfig, type AddonCatalogResult, type AddonConfigValues, type AddonDiagnostic, type AddonMeta, type AddonVideo } from "./addonTransport";
 import { Library } from "./Library";
+import { createConnectBridge, useDesktopConnect } from "./connect";
 import { HouseholdSection } from "./Household";
 import { LibraryStats } from "./LibraryStats";
 import { WatchPage, type WatchEpisode, type WatchTarget } from "./WatchPage";
@@ -3601,13 +3602,15 @@ function AddonsView({ api, profile, guest, onGuestChange, account, onToast, onCh
   );
 }
 
-function SettingsView({ api, session, profile, store, environment, endpoint, onProfileSwitch, onSignOut, onAccountDeleted, onGuest, onToast, updatePrefs, interfaceLanguage, onLanguageChange, onPasswordChanged, initialSection, recControls, onToggleRecommendations, onResetRecommendations }: {
+function SettingsView({ api, session, profile, store, environment, endpoint, onProfileSwitch, onSignOut, onAccountDeleted, onGuest, onToast, updatePrefs, interfaceLanguage, onLanguageChange, onPasswordChanged, initialSection, recControls, onToggleRecommendations, onResetRecommendations, connectEnabled, connectControllers, connectBusy, connectError, connectAvailable, onToggleConnect }: {
   api?: Accounts; session?: SessionState; profile?: Profile; store: ProfileStore | null; environment: string; endpoint: string;
   onProfileSwitch: () => void; onSignOut: () => void; onAccountDeleted: () => Promise<void> | void; onGuest: () => void;
   onToast: (m: string) => void; updatePrefs: (next: Partial<typeof defaults>) => Promise<void> | void;
   interfaceLanguage: string; onLanguageChange: (language: string) => void; onPasswordChanged: () => void;
   initialSection?: string;
   recControls: RecommendationControls; onToggleRecommendations: (enabled: boolean) => void; onResetRecommendations: () => void;
+  connectEnabled: boolean; connectControllers: Array<{ id: string; device: string; attachedAt?: string; expiresAt?: string }>;
+  connectBusy: boolean; connectError: string; connectAvailable: boolean; onToggleConnect: (enabled: boolean) => void | Promise<void>;
 }) {
   const [section, setSection] = useState(initialSection || "General");
   const [sessions, setSessions] = useState<DeviceSession[]>([]);
@@ -4008,7 +4011,8 @@ function SettingsView({ api, session, profile, store, environment, endpoint, onP
           </section>
         )}
         {section === "Devices" && (
-          <section className="mv-settings-section"><h2>Connected devices</h2>{session ? <><p className="mv-muted">Devices with active Movirune sessions. Last active and platform labels are reported by the session; online presence is not inferred. Remote-control features remain future work.</p>{sessionsLoading && <p className="mv-muted">Loading sessions…</p>}{sessions.length === 0 && !sessionsLoading ? <p className="mv-muted">No active sessions were returned.</p> : null}{sessions.map((d) => <article className="mv-card mv-device-card" key={d.id}><div className="mv-device-copy"><b>{d.device}</b><small>{session.current === d.id ? "This device" : d.id}{d.last_active_at && Number.isFinite(Date.parse(d.last_active_at)) ? " · last active " + new Date(d.last_active_at).toLocaleString() : " · last active unavailable"} · expires {new Date(d.expires_at).toLocaleString()}</small><small>{devicePlatform(d.device)} · capabilities not remotely verified</small></div><div className="mv-actions">{renamingSession === d.id ? <><input className="mv-input compact" aria-label="Device name" value={renameValue} maxLength={80} onChange={(event) => setRenameValue(event.currentTarget.value)} /><button type="button" className="mv-btn compact primary" disabled={sessionBusy || !renameValue.trim()} onClick={() => void renameSession(d.id)}>Save name</button><button type="button" className="mv-btn compact ghost" onClick={() => { setRenamingSession(null); setRenameValue(""); }}>Cancel</button></> : <button type="button" className="mv-btn compact" onClick={() => { setRenamingSession(d.id); setRenameValue(d.device); }}>Rename</button>}{session.current !== d.id && <button className="mv-btn compact" onClick={() => void api?.revoke(d.id).then(() => { setSessions(sessions.filter((x) => x.id !== d.id)); onToast("Session revoked."); }, () => setMessage("Unable to revoke that session."))}>Disconnect</button>}</div></article>)}<p role="status">{message}</p><div className="mv-actions"><button className="mv-btn" onClick={() => { setSessionsLoading(true); api?.sessions().then(setSessions, () => setMessage("Unable to load sessions.")).finally(() => setSessionsLoading(false)); }}>Refresh sessions</button><button className="mv-btn ghost" disabled={sessionsLoading || sessions.filter((entry) => entry.id !== session.current).length === 0} onClick={() => void revokeOtherSessions()}>{t(interfaceLanguage, "account.revokeOthers")}</button></div></> : <p>Sign in to manage device sessions.</p>}</section>
+          <section className="mv-settings-section"><h2>Connected devices</h2>{session ? <><p className="mv-muted">Devices with active Movirune sessions. Last active and platform labels are reported by the session; online presence is not inferred. Enable remote control below to allow an authorized phone on this account to control playback here.</p>
+<div className="mv-p2p-consent-card"><h3>Remote control</h3><p className="mv-muted">Allow an authorized signed-in phone on this account to control playback on this device. Movirune relays only validated playback commands (play, pause, seek, volume, tracks and episodes) through short-lived expiring credentials. It never exposes shell, files, source URLs or provider credentials. Kids and PIN-locked profiles are not remotely controllable.</p>{connectAvailable ? <><label className="mv-switch-row"><span>Allow remote control on this device</span><input type="checkbox" disabled={connectBusy} checked={connectEnabled} onChange={(e) => void onToggleConnect(e.currentTarget.checked)} /></label><p className="mv-muted" role="status">{connectControllers.length > 0 ? "Remote connected: " + connectControllers.map((controller) => controller.device).join(", ") : connectEnabled ? "Remote control is enabled. No phone is currently connected." : "Remote control is disabled."}</p></> : <p className="mv-muted">Select an adult profile and sign in to enable remote control.</p>}{connectError && <div className="mv-inline-error" role="alert">{connectError}</div>}</div>{sessionsLoading && <p className="mv-muted">Loading sessions…</p>}{sessions.length === 0 && !sessionsLoading ? <p className="mv-muted">No active sessions were returned.</p> : null}{sessions.map((d) => <article className="mv-card mv-device-card" key={d.id}><div className="mv-device-copy"><b>{d.device}</b><small>{session.current === d.id ? "This device" : d.id}{d.last_active_at && Number.isFinite(Date.parse(d.last_active_at)) ? " · last active " + new Date(d.last_active_at).toLocaleString() : " · last active unavailable"} · expires {new Date(d.expires_at).toLocaleString()}</small><small>{devicePlatform(d.device)} · capabilities not remotely verified</small></div><div className="mv-actions">{renamingSession === d.id ? <><input className="mv-input compact" aria-label="Device name" value={renameValue} maxLength={80} onChange={(event) => setRenameValue(event.currentTarget.value)} /><button type="button" className="mv-btn compact primary" disabled={sessionBusy || !renameValue.trim()} onClick={() => void renameSession(d.id)}>Save name</button><button type="button" className="mv-btn compact ghost" onClick={() => { setRenamingSession(null); setRenameValue(""); }}>Cancel</button></> : <button type="button" className="mv-btn compact" onClick={() => { setRenamingSession(d.id); setRenameValue(d.device); }}>Rename</button>}{session.current !== d.id && <button className="mv-btn compact" onClick={() => void api?.revoke(d.id).then(() => { setSessions(sessions.filter((x) => x.id !== d.id)); onToast("Session revoked."); }, () => setMessage("Unable to revoke that session."))}>Disconnect</button>}</div></article>)}<p role="status">{message}</p><div className="mv-actions"><button className="mv-btn" onClick={() => { setSessionsLoading(true); api?.sessions().then(setSessions, () => setMessage("Unable to load sessions.")).finally(() => setSessionsLoading(false)); }}>Refresh sessions</button><button className="mv-btn ghost" disabled={sessionsLoading || sessions.filter((entry) => entry.id !== session.current).length === 0} onClick={() => void revokeOtherSessions()}>{t(interfaceLanguage, "account.revokeOthers")}</button></div></> : <p>Sign in to manage device sessions.</p>}</section>
         )}
         {section === "Advanced" && (
           <section className="mv-settings-section"><h2>Advanced</h2><dl className="mv-details"><div><dt>Account environment</dt><dd>{environment}</dd></div><div><dt>Account service</dt><dd>{endpoint || "Not configured"}</dd></div>{Object.entries(diagnostics).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
@@ -4326,6 +4330,7 @@ export default function AppV3() {
   const saved = store ? store.view.saved : guest.saved;
   const api = session?.api;
   const profileId = profile?.id;
+  const connectBridge = useRef(createConnectBridge());
   useEffect(() => { setNotificationUnread(0); }, [profileId]);
   const publicApi = useMemo(() => {
     if (!endpoint) return undefined;
@@ -5061,6 +5066,7 @@ export default function AppV3() {
   const openById = useCallback((id: string) => { pushView(); setAddonDetail(undefined); setAddonCatalogueView(undefined); setDetailSummary(undefined); setDetailId(id); setPersonId(undefined); }, [pushView]);
   const featured = trending.data?.Items?.[0];
   const kidsMode = profile?.system_kind === "kids";
+  const desktopConnect = useDesktopConnect({ api, sessionId: session?.current, profileId, profileRestricted: kidsMode, bridge: connectBridge });
   const navItems: Page[] = kidsMode ? ["Home", "Discover", "Movies", "Series", "Anime"] : ["Home", "Discover", "Search", "Movies", "Series", "Anime", "Calendar", "Live TV", "My Library", "Add-ons"];
   const pageLabel = (item: Page) => item === "Calendar" ? t(interfaceLanguage, "calendar.title") : item === "Notifications" ? t(interfaceLanguage, "notifications.title") : item;
   const episodeIndex = watchTarget?.episodes && watchTarget.episode
@@ -5644,7 +5650,7 @@ export default function AppV3() {
         ) : page === "Add-ons" ? (
           <AddonsView api={api} profile={profileId} guest={guest} onGuestChange={saveGuest} account={session?.account} onToast={setToast} onChanged={refreshAddons} />
         ) : page === "Settings" ? (
-          <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onAccountDeleted={async () => { if (session) { await purgeAccount(session.api, session.account).catch(() => undefined); } await logout(); }} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} initialSection={settingsStartSection} recControls={recControls} onToggleRecommendations={toggleRecommendations} onResetRecommendations={resetRecommendations} />
+          <SettingsView api={api} session={session} profile={profile} store={store} environment={environment} endpoint={endpoint} onProfileSwitch={() => setStage("profiles")} onSignOut={() => void logout()} onAccountDeleted={async () => { if (session) { await purgeAccount(session.api, session.account).catch(() => undefined); } await logout(); }} onGuest={() => { setStage("auth"); setGuestMode(false); }} onToast={setToast} updatePrefs={updatePrefs} interfaceLanguage={interfaceLanguage} onLanguageChange={chooseInterfaceLanguage} onPasswordChanged={passwordChanged} initialSection={settingsStartSection} recControls={recControls} onToggleRecommendations={toggleRecommendations} onResetRecommendations={resetRecommendations} connectEnabled={desktopConnect.enabled} connectControllers={desktopConnect.controllers} connectBusy={desktopConnect.busy} connectError={desktopConnect.error} connectAvailable={desktopConnect.available} onToggleConnect={desktopConnect.toggle} />
         ) : null}
       </main>
       </ShelfViewContext.Provider>
@@ -5733,6 +5739,8 @@ export default function AppV3() {
             })() : undefined,
           }}
           profile={profileId}
+          connectBridge={connectBridge}
+          remoteControllers={desktopConnect.controllers}
           preferredAudio={currentPrefs.audio}
           preferredSubtitles={currentPrefs.subtitles}
           autoplay={currentPrefs.autoplay}

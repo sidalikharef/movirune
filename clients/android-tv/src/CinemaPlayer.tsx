@@ -4,7 +4,7 @@ import {ActivityIndicator,BackHandler,Pressable,StatusBar,StyleSheet,Text,View,u
 import {color,FocusButton,usePx,useTVLayout} from "./TVUI";
 import {fractions,loadingLabel,timeLabel,type PlaybackPhase} from "./playback-display";
 type Props={
- title:string; children:ReactNode;phase:PlaybackPhase;firstFrame:boolean;
+ title:string; children:ReactNode;phase:PlaybackPhase;firstFrame:boolean;remoteLabel?:string;
  playing:boolean;playIntent?:boolean;position:number;duration:number;buffered:number;
  error?:string;busy?:boolean;canSeek?:boolean;audio?:boolean;subtitles?:boolean;
  onPlayPause:()=>void;onSeek:(seconds:number)=>void;onRetry?:()=>void;
@@ -46,6 +46,7 @@ export function CinemaPlayer(p:Props){
   <FocusButton key={label} label={label} preferred={preferred} disabled={disabled} onFocus={reveal} onPress={()=>{reveal();action();}}
    style={{backgroundColor:preferred?"#6852c7":"#222430",minHeight:px(46),paddingHorizontal:px(16),borderRadius:px(24)}}><Text style={{fontSize:px(15),fontWeight:"800",color:"#fff"}}>{label}</Text></FocusButton>;
  return <View style={styles.root}><StatusBar hidden/>{p.children}
+  {p.remoteLabel?<View pointerEvents="none" style={[styles.remote,{top:px(18),right:px(24),paddingHorizontal:px(12),paddingVertical:px(6),borderRadius:px(20)}]}><Text style={{color:color.soft,fontSize:px(13),fontWeight:"800"}}>{p.remoteLabel}</Text></View>:null}
   {!controlsVisible?<Pressable accessibilityRole="button" accessibilityLabel="Show playback controls" focusable hasTVPreferredFocus onPress={reveal} style={StyleSheet.absoluteFill}/>:null}
   {status&&!p.error?<View pointerEvents="none" style={[styles.status,{padding:px(15),borderRadius:px(14),maxWidth:layout.inner*.68}]}>
    {stalled?<Text style={{color:"#f0c77f",fontSize:px(25),fontWeight:"900"}}>!</Text>:<ActivityIndicator color={color.soft} size="large"/>}<Text style={{color:"#fff",fontSize:px(20),fontWeight:"800",textAlign:"center"}}>{status}</Text>
@@ -89,5 +90,6 @@ const styles=StyleSheet.create({
  bottom:{width:"100%",backgroundColor:"#08090ee8",paddingTop:18},
  status:{position:"absolute",alignSelf:"center",alignItems:"center",gap:8,backgroundColor:"#11131be8",borderColor:"#39364a",borderWidth:1},
  error:{backgroundColor:"#612f34eb",alignSelf:"stretch"},
- exit:{position:"absolute",top:"18%",alignSelf:"center",backgroundColor:"#151722f5",borderWidth:1,borderColor:"#3d3c53",alignItems:"stretch"}
+ exit:{position:"absolute",top:"18%",alignSelf:"center",backgroundColor:"#151722f5",borderWidth:1,borderColor:"#3d3c53",alignItems:"stretch"},
+ remote:{position:"absolute",backgroundColor:"#2a1f4be6",borderWidth:1,borderColor:"#b8a4ff66"}
 });

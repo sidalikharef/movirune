@@ -191,6 +191,14 @@ fn valid_route(method: &str, path: &str) -> bool {
             uuid(id) && digits(collection) && valid_query(query)
         }
         ("GET", ["public", "franchise", collection]) => digits(collection) && valid_query(query),
+        ("GET", ["connect", "devices"]) | ("POST", ["connect", "poll"]) => query.is_none(),
+        ("PUT", ["connect", "settings" | "presence"]) => query.is_none(),
+        ("POST", ["connect", "commands", id, "ack"]) => uuid(id) && query.is_none(),
+        ("POST" | "DELETE", ["connect", "devices", id, "attach"]) => uuid(id) && query.is_none(),
+        ("POST", ["connect", "devices", id, "commands"]) => uuid(id) && query.is_none(),
+        ("GET", ["connect", "devices", id, "commands", command]) => {
+            uuid(id) && uuid(command) && query.is_none()
+        }
         ("POST", ["public", "discovery" | "person-search"]) => query.is_none(),
         ("POST", ["recovery", "start" | "complete"]) => query.is_none(),
         ("GET", ["public", "person", person]) => digits(person) && query.is_none(),

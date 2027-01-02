@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-import React,{useEffect,useRef,useState} from "react";
+import React,{useEffect,useRef,useState,type MutableRefObject} from "react";
 import {AppState,StyleSheet,type ViewStyle} from "react-native";
 import {requireNativeViewManager} from "expo-modules-core";
 import * as Crypto from "expo-crypto";
@@ -8,9 +8,10 @@ import type {Transport} from "./shared/sources";
 import {openPlayback,stopPlayback,playbackAvailable,openPeerDiagnostic} from "./nativePeer";
 import {CinemaPlayer} from "./CinemaPlayer";
 import type {PlaybackPhase} from "./playback-display";
+import {tvPlayback,usePlayerConnect,type TVConnectBridge} from "./connectBridge";
 type Event={error?:string;loading:boolean;state?:"ready"|"ended"|"buffering";position:number;duration:number;buffered?:number;ended:boolean;firstFrame?:boolean;playing?:boolean;seekable?:boolean;audioTracks?:boolean;textTracks?:boolean};
 const NativeView=playbackAvailable?requireNativeViewManager<{style:ViewStyle;source:string;resumeAt:number;paused:boolean;customControls:boolean;command:string;onPlayback:(e:{nativeEvent:Event})=>void}>("MoviruneTransport"):null;
-type Props={target:PlaybackTarget;play:Transport|"diagnostic";close:()=>void;save?:(p:Progress,key:string,base:number)=>Promise<unknown>};
+type Props={target:PlaybackTarget;play:Transport|"diagnostic";close:()=>void;save?:(p:Progress,key:string,base:number)=>Promise<unknown>;connectBridge?:MutableRefObject<TVConnectBridge>;remoteLabel?:string};
 function nativeFailure(code:string){
  if(/DECOD|FORMAT_UNSUPPORTED/.test(code))return "The TV video decoder cannot play this format.";
  if(/PARSING|CONTENT_TYPE/.test(code))return "The media container or format is unsupported.";
@@ -18,7 +19,7 @@ function nativeFailure(code:string){
  if(code==="policy")return "The secure media location could not be verified.";
  return "The player could not read or decode this media.";
 }
-export function PeerTVPlayer({target,play,close,save}:Props){
+export function PeerTVPlayer({target,play,close,save,connectBridge,remoteLabel}:Props){
  const [uri,setUri]=useState(""),[err,setErr]=useState(""),[phase,setPhase]=useState<PlaybackPhase>("opening"),[attempt,setAttempt]=useState(0),[busy,setBusy]=useState(false);
  const [progress,setProgress]=useState<Progress>(),[buffered,setBuffered]=useState(0),[firstFrame,setFirstFrame]=useState(false),[playing,setPlaying]=useState(false),[paused,setPaused]=useState(false);
  const [seekable,setSeekable]=useState(false),[audio,setAudio]=useState(false),[subtitles,setSubtitles]=useState(false),[command,setCommand]=useState("");
@@ -60,7 +61,14 @@ export function PeerTVPlayer({target,play,close,save}:Props){
  }
  function leave(){if(!lock.current)close();}
  const ticket=generation.current;
- return <CinemaPlayer title={target.title} phase={phase} firstFrame={firstFrame} playing={playing} playIntent={!paused&&!busy&&!pending.current} position={progress?.position??0} duration={progress?.duration??0} buffered={buffered}
+ const snapshot=tvPlayback({item:target.item,title:target.title,mediaType:target.series?"series":"movie",state:err?"error":phase==="ended"?"ended":phase==="ready"&&firstFrame?(paused?"paused":"playing"):"loading",position:progress?.position??0,duration:progress?.duration??0,volume:0,muted:false});
+ usePlayerConnect(connectBridge,snapshot,{
+  play:()=>{if(phase==="ended")issue("restart");setPaused(false);},
+  resume:()=>{if(phase==="ended")issue("restart");setPaused(false);},
+  pause:()=>setPaused(true),
+  stop:()=>{stopPlayback();setPaused(true);close();},
+ });
+ return <CinemaPlayer remoteLabel={remoteLabel} title={target.title} phase={phase} firstFrame={firstFrame} playing={playing} playIntent={!paused&&!busy&&!pending.current} position={progress?.position??0} duration={progress?.duration??0} buffered={buffered}
   error={err} busy={busy} canSeek={seekable&&!pending.current} audio={audio&&!pending.current} subtitles={subtitles&&!pending.current}
   onPlayPause={()=>{if(pending.current)return;if(phase==="ended"){issue("restart");setPaused(false);}else setPaused(v=>!v);}}
   onSeek={delta=>{if(seekable&&!pending.current)issue(delta<0?"back":"forward");}}

@@ -13,7 +13,7 @@ const links=[
  {label:"GitHub project",url:"https://github.com/sidalikharef/movirune"},
  {label:"Developer portfolio",url:"https://sidalikharef.cc/"}
 ] as const;
-export function TVProfile({profile,back,change,signOut,about,devices}:{profile:Profile;back:()=>void;change:()=>void;signOut:()=>void;about:()=>void;devices:()=>void}){
+export function TVProfile({profile,back,change,signOut,about,devices,remoteEnabled,remoteBusy,remoteError,remoteAvailable,remoteControllers,toggleRemote}:{profile:Profile;back:()=>void;change:()=>void;signOut:()=>void;about:()=>void;devices:()=>void;remoteEnabled:boolean;remoteBusy:boolean;remoteError:string;remoteAvailable:boolean;remoteControllers:{id:string;device:string}[];toggleRemote:(enabled:boolean)=>void}){
  const l=useTVLayout(),px=usePx();
  return <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{flexGrow:1,paddingHorizontal:l.gutter,paddingVertical:px(16),gap:px(18),justifyContent:"center"}}>
   <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between"}}><Logo compact/><Text style={{fontSize:px(12),letterSpacing:2,color:color.soft,fontWeight:"800"}}>YOUR CINEMA</Text></View>
@@ -32,6 +32,12 @@ export function TVProfile({profile,back,change,signOut,about,devices}:{profile:P
     <FocusButton label="Disconnect / Sign out" onPress={signOut} style={{backgroundColor:"#211923"}}/>
     <Text style={{fontSize:px(12),color:color.muted}}>Manage profile settings and add-ons on desktop.</Text>
    </View>
+  </View>
+  <View style={{backgroundColor:color.panel,padding:px(14),borderRadius:px(14),gap:px(8),borderWidth:1,borderColor:color.line}}>
+   <Text style={{fontSize:px(19),color:color.ink,fontWeight:"800"}}>Remote control</Text>
+   <Text style={{fontSize:px(13),lineHeight:px(18),color:color.muted}}>Allow an authorized signed-in phone on this account to control playback on this TV. Only validated playback commands are accepted; Kids, restricted and PIN-locked profiles are never remotely controllable.</Text>
+   {remoteAvailable?<><FocusButton label={remoteBusy?"Updating…":remoteEnabled?"Disable remote control":"Enable remote control"} disabled={remoteBusy} onPress={()=>toggleRemote(!remoteEnabled)} style={{alignSelf:"flex-start"}}/><Text accessibilityLiveRegion="polite" style={{fontSize:px(13),color:color.muted}}>{remoteControllers.length?"Remote connected: "+remoteControllers.map(controller=>controller.device).join(", "):remoteEnabled?"Remote control is enabled. No phone is connected.":"Remote control is disabled."}</Text></>:<Text style={{fontSize:px(13),color:color.muted}}>Select an adult profile to enable remote control.</Text>}
+   {remoteError?<Text accessibilityRole="alert" style={{fontSize:px(13),color:"#ffc7ba"}}>{remoteError}</Text>:null}
   </View>
  </ScrollView>;
 }
