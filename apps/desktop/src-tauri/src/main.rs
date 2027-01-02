@@ -871,9 +871,9 @@ fn main() {
         .and_then(|listener| listener.local_addr().ok())
         .map(|address| address.port())
         .unwrap_or(1430);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     let p2p_manager = p2p::P2pManager::default();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     let p2p_manager = p2p::P2pManager;
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {

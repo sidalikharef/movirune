@@ -482,7 +482,7 @@ pub async fn local_media_list(
     }).await.map_err(|_| ())?
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn register_local(
     app: &tauri::AppHandle,
     id: &str,
