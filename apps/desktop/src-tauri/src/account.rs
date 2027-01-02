@@ -125,6 +125,16 @@ fn digits(value: &str) -> bool {
     !value.is_empty() && value.len() < 12 && value.bytes().all(|b| b.is_ascii_digit())
 }
 
+fn collection_item(value: &str) -> bool {
+    let mut bytes = value.bytes();
+    match bytes.next() {
+        Some(first) if first.is_ascii_alphanumeric() => {}
+        _ => return false,
+    }
+    value.len() <= 90
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'.' | b'_' | b'-'))
+}
+
 fn valid_route(method: &str, path: &str) -> bool {
     let uuid = |s: &str| s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
     if path.len() > 220 {
@@ -194,6 +204,39 @@ fn valid_route(method: &str, path: &str) -> bool {
                 "sync" | "continue" | "history" | "watchlist" | "preferences",
             ],
         ) => uuid(id) && collection_query(query),
+        ("GET", ["households" | "invitations"]) | ("POST", ["households"]) => query.is_none(),
+        ("POST", ["households", "join"]) => query.is_none(),
+        ("GET" | "PUT" | "DELETE", ["households", id]) if uuid(id) => query.is_none(),
+        ("POST", ["households", id, "leave" | "invites" | "movie-night"]) => {
+            uuid(id) && query.is_none()
+        }
+        ("PUT" | "DELETE", ["households", id, "members", member]) => {
+            uuid(id) && uuid(member) && query.is_none()
+        }
+        ("DELETE", ["households", id, "invites", invite]) => {
+            uuid(id) && uuid(invite) && query.is_none()
+        }
+        ("POST", ["invitations", invite, "accept" | "decline"]) => uuid(invite) && query.is_none(),
+        ("GET" | "POST", ["households", id, "collections"]) => uuid(id) && query.is_none(),
+        ("GET" | "PUT" | "DELETE", ["households", id, "collections", collection]) => {
+            uuid(id) && uuid(collection) && query.is_none()
+        }
+        (
+            "POST",
+            [
+                "households",
+                id,
+                "collections",
+                collection,
+                "items" | "copy",
+            ],
+        ) => uuid(id) && uuid(collection) && query.is_none(),
+        ("PUT", ["households", id, "collections", collection, "order"]) => {
+            uuid(id) && uuid(collection) && query.is_none()
+        }
+        ("PUT" | "DELETE", ["households", id, "collections", collection, "items", item]) => {
+            uuid(id) && uuid(collection) && collection_item(item) && query.is_none()
+        }
         _ => false,
     }
 }
