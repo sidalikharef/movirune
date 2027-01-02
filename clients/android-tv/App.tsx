@@ -4,7 +4,7 @@ import {Alert,BackHandler,Image,ScrollView,StyleSheet,Text,View,Platform} from "
 import {SafeAreaProvider,SafeAreaView} from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
 import {Client} from "./src/shared/api";
-import {safeOrigin,isProgress,type Profile,type Media,type PlaybackTarget,type Progress} from "./src/shared/contracts";
+import {safeOrigin,isProgress,mediaIdentity,type Profile,type Media,type PlaybackTarget,type Progress,type HandoffView,type ConnectDevice} from "./src/shared/contracts";
 import type {Category} from "./src/shared/browse";
 import {adultPlayback,profileList,canPlayTVSource,targetQuery,tvMediaOrigin,tvFocus} from "./src/tv-policy";
 import {FocusButton,Field,Logo,Avatar,Heading,Loading,Message,color,s,useTVLayout,usePx} from "./src/TVUI";
@@ -18,11 +18,12 @@ import type {Transport} from "./src/shared/sources";
 import {Pairing} from "./src/Pairing";
 import {TVProfile,TVAbout,TVDevices} from "./src/TVAccount";
 import {createTVConnectBridge,useTVConnectHost} from "./src/connectBridge";
+import {TVHandoff} from "./src/TVHandoff";
 const originValue=process.env.EXPO_PUBLIC_MOVIRUNE_API_ORIGIN??"https://movirune-server.sidalikharef.cc";
 const mediaValue=process.env.EXPO_PUBLIC_MOVIRUNE_MEDIA_ORIGIN??"";
 const allowDev=__DEV__&&process.env.EXPO_PUBLIC_MOVIRUNE_DEV_HTTP==="1";
 const tokenKey="movirune.android-tv.session.v1";
-type Page="login"|"profiles"|"browse"|"detail"|"sources"|"player"|"account"|"about"|"devices";
+type Page="login"|"profiles"|"browse"|"detail"|"sources"|"player"|"account"|"about"|"devices"|"handoff";
 type Tab="home"|"discover"|"movies"|"series"|"anime"|"search"|"library";
 const tabs:{id:Tab;label:string}[]=[{id:"home",label:"Home"},{id:"discover",label:"Discover"},{id:"movies",label:"Movies"},{id:"series",label:"Series"},{id:"anime",label:"Anime"},{id:"search",label:"Search"},{id:"library",label:"Library"}];
 function connection(){
@@ -39,6 +40,10 @@ function TVApp(){
  const [page,setPage]=useState<Page>("login"),[tab,setTab]=useState<Tab>("home"),[profile,setProfile]=useState<Profile|null>(null),[profiles,setProfiles]=useState<Profile[]>([]);
  const connectBridge=useRef(createTVConnectBridge());
  const tvConnect=useTVConnectHost({client,profile,restricted:!profile||!adultPlayback(profile),bridge:connectBridge});
+ const handoffRef=useRef<{id:string;base?:number}|null>(null);
+ const promptedHandoffs=useRef(new Set<string>());
+ const watchRef=useRef<((t:PlaybackTarget,handoff?:{id:string;position:number;duration?:number})=>Promise<void>)|null>(null);
+ const resolveHandoffRef=useRef<((handoff:HandoffView,fallbackTitle?:string)=>Promise<PlaybackTarget>)|null>(null);
  const [passwordMode,setPasswordMode]=useState(false);
  const [pairingMode,setPairingMode]=useState<"choose"|"signin"|"register">("choose");
  const [loading,setLoading]=useState(!!client),[busy,setBusy]=useState(false),[error,setError]=useState(""),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[remember,setRemember]=useState(false),[pinFor,setPinFor]=useState<Profile|null>(null),[pin,setPin]=useState("");
@@ -66,12 +71,61 @@ function TVApp(){
    if(!alive(gen))return;clearView();profileRef.current=p;setProfile(p);setTab("home");setPage("browse");
   }catch{if(alive(gen))setError("Profile could not be unlocked. Check the PIN and account.");}finally{lock.current=false;setPin("");if(active.current)setBusy(false);}
  }
- async function watch(t:PlaybackTarget){if(!client||!adultPlayback(profileRef.current)||busy||!targetQuery(t))return;const p=profileRef.current!;checkpoint.current?.abort();const c=new AbortController();checkpoint.current=c;const gen=scope.current;setBusy(true);setError("");
-  const parent=pageRef.current==="detail"?"detail":"browse";const next:PlaybackTarget={...t,progress:undefined,base:undefined};
+ async function resolveHandoffTarget(handoff:HandoffView,fallbackTitle?:string):Promise<PlaybackTarget>{
+  const intent=handoff.intent,identity=mediaIdentity(intent.item);let title=fallbackTitle||intent.item;
+  if(client&&profileRef.current&&identity){
+   try{const result=await client.discovery(profileRef.current.id,{kind:identity.kind,feed:"details",id:identity.id,page:1,language:"en"});const media=result.Items.find(item=>item.id===identity.parent)||result.Items[0];if(media?.Name)title=media.Name;}catch{/* Target resolves metadata best-effort; playback still resolves its own source. */}
+  }
+  const season=intent.season??identity?.season,episode=intent.episode??identity?.episode;
+  return {item:intent.item,title:identity?.kind==="tv"&&season!=null&&episode!=null?title+" · S"+season+" E"+episode:title,series:identity?.kind==="tv"?identity.parent:undefined};
+ }
+ resolveHandoffRef.current=resolveHandoffTarget;
+ async function watch(t:PlaybackTarget,handoff?:{id:string;position:number;duration?:number}){if(!client||!adultPlayback(profileRef.current)||busy||!targetQuery(t))return;const p=profileRef.current!;checkpoint.current?.abort();const c=new AbortController();checkpoint.current=c;const gen=scope.current;setBusy(true);setError("");
+  const parent=pageRef.current==="detail"?"detail":pageRef.current==="account"||pageRef.current==="handoff"?"browse":"browse";const next:PlaybackTarget={...t,progress:undefined,base:undefined};
   try{const record=await client.checkpoint(p.id,t.item,c.signal);if(record){next.base=record.revision;if(isProgress(record.value))next.progress=record.value;}else next.base=0;}
   catch{if(!c.signal.aborted&&alive(gen))setError("Saved checkpoint unavailable. Watch history will not be overwritten.");}
-  finally{if(!c.signal.aborted&&alive(gen)&&profileRef.current?.id===p.id){setTarget(next);setSourceBack(parent);setPage("sources");setBusy(false);}}
+  if(handoff&&!c.signal.aborted&&alive(gen)){
+   const position=Math.max(0,Math.floor(handoff.position));
+   const duration=Math.max(1,Math.floor(handoff.duration&&handoff.duration>0?handoff.duration:Math.max(1,handoff.position)));
+   const incoming:Progress={position,duration,completed:false,...(t.series?{series:t.series}:{})};
+   const existing=next.progress;
+   let choice:"handoff"|"local"|"cancel"="handoff";
+   if(existing&&(existing.completed||Math.abs(existing.position-incoming.position)>5)){
+    choice=await new Promise<"handoff"|"local"|"cancel">(resolve=>Alert.alert("Resume from another device?","This TV has a saved position at "+Math.floor(existing.position/60)+" min. The other device is at "+Math.floor(position/60)+" min.",[{text:"Use device position",onPress:()=>resolve("handoff")},{text:"Resume on this TV",onPress:()=>resolve("local")},{text:"Cancel",style:"cancel",onPress:()=>resolve("cancel")}],{cancelable:false}));
+   }
+   if(choice==="cancel"){await client.connectRejectHandoff(handoff.id,"checkpoint_conflict").catch(()=>undefined);setBusy(false);return;}
+   if(choice==="handoff"){next.progress=incoming;handoffRef.current={id:handoff.id,base:next.base};}
+   else handoffRef.current={id:handoff.id,base:next.base};
+  }
+  if(!c.signal.aborted&&alive(gen)&&profileRef.current?.id===p.id){setTarget(next);setSourceBack(parent);setPage("sources");setBusy(false);}
  }
+ watchRef.current=watch;
+ useEffect(()=>{
+  if(!client||!profile||!adultPlayback(profile))return;
+  let cancelled=false;let timer:ReturnType<typeof setTimeout>|undefined;let inFlight=false;
+  const poll=async()=>{
+   if(cancelled)return;
+   if(!inFlight){
+    inFlight=true;
+    try{
+     const result=await client.connectHandoffPoll();
+     if(cancelled)return;
+     for(const handoff of Array.isArray(result.incoming)?result.incoming:[]){
+      if(promptedHandoffs.current.has(handoff.id))continue;
+      promptedHandoffs.current.add(handoff.id);
+      Alert.alert("Continue on TV?",handoff.sourceDevice+" is playing "+handoff.intent.item+". Continue here from "+Math.floor(handoff.intent.position/60)+" min?",[
+       {text:"Decline",style:"cancel",onPress:()=>{void client.connectRejectHandoff(handoff.id,"user_declined").catch(()=>undefined);}},
+       {text:"Continue",onPress:()=>{void (async()=>{try{const accepted=await client.connectAcceptHandoff(handoff.id);const nextTarget=await (resolveHandoffRef.current?resolveHandoffRef.current(accepted):Promise.resolve({item:accepted.intent.item,title:accepted.intent.item} as PlaybackTarget));await watchRef.current?.(nextTarget,{id:accepted.id,position:accepted.intent.position,duration:accepted.intent.duration});}catch(error){Alert.alert("Movirune TV",error instanceof Error?error.message:"Handoff could not start.");}})();}},
+      ],{cancelable:false});
+     }
+    }catch{/* transient; next poll retries */}
+    finally{inFlight=false;}
+   }
+   if(!cancelled)timer=setTimeout(()=>void poll(),3000);
+  };
+  timer=setTimeout(()=>void poll(),1200);
+  return()=>{cancelled=true;if(timer)clearTimeout(timer);};
+ },[client,profile?.id]);
  function openMedia(m:Media){if(busy)return;remembered.current[tab]=m.id;relatedHistory.current=[];setDetail(m);setPage("detail");setError("");}
  function openRelated(m:Media){if(busy||!detail)return;relatedHistory.current=[...relatedHistory.current,detail].slice(-8);setDetail(m);setPage("detail");setError("");}
  function leaveDetail(){const prior=relatedHistory.current.pop();if(prior){setDetail(prior);}else{setDetail(null);setPage("browse");}setError("");}
@@ -85,7 +139,7 @@ function TVApp(){
   if(page==="profiles"&&pinFor){setPinFor(null);setPin("");return true;}
   if(page==="detail"){leaveDetail();return true;}
   if(page==="sources"){setTarget(null);setPage(sourceBack);return true;}
-  if(page==="about"||page==="devices"){setPage("account");return true;}
+  if(page==="about"||page==="devices"||page==="handoff"){setPage("account");return true;}
   if(page==="account"){setPage("browse");return true;}
   if(page==="browse"&&tab!=="home"){chooseTab("home");return true;}
   if(page==="browse"){Alert.alert("Exit Movirune TV?","Your current profile will close.",[{text:"Stay",style:"cancel"},{text:"Exit",onPress:()=>BackHandler.exitApp()}]);return true;}
@@ -134,14 +188,16 @@ function TVApp(){
  if(page==="player"&&target){
   const save=async(progress:Progress,key:string,base:number)=>{if(!adultPlayback(profileRef.current)||profileRef.current?.id!==profile.id)throw Error("Profile changed");const result=await client.sync(profile.id,target.item,base,progress,key);if(!Array.isArray(result.revisions)||result.revisions.length!==1||!Number.isSafeInteger(result.revisions[0])||result.revisions[0]!<=base)throw Error("Progress not verified.");return result;};
   const remoteLabel=tvConnect.controllers.length?"Remote · "+tvConnect.controllers.map(controller=>controller.device).join(", "):undefined;
+  const onFirstFrame=()=>{const handoff=handoffRef.current;if(!handoff)return;handoffRef.current=null;void client?.connectHandoffStarted(handoff.id,handoff.base).catch(()=>undefined);};
   if(demo&&source===null)return <PeerTVPlayer play="diagnostic" target={target} close={finishPlayback} connectBridge={connectBridge} remoteLabel={remoteLabel}/>;
-  if(source&&typeof source==="object")return <PeerTVPlayer play={source} target={target} save={save} close={finishPlayback} connectBridge={connectBridge} remoteLabel={remoteLabel}/>;
-  if(source!==null)return <TVPlayer key={target.item+(demo?"-demo":"-play")} source={source} origin={config.media} target={target} demo={demo} close={finishPlayback} save={save} connectBridge={connectBridge} remoteLabel={remoteLabel}/>;
+  if(source&&typeof source==="object")return <PeerTVPlayer play={source} target={target} save={save} close={finishPlayback} connectBridge={connectBridge} remoteLabel={remoteLabel} onFirstFrame={onFirstFrame}/>;
+  if(source!==null)return <TVPlayer key={target.item+(demo?"-demo":"-play")} source={source} origin={config.media} target={target} demo={demo} close={finishPlayback} save={save} connectBridge={connectBridge} remoteLabel={remoteLabel} onFirstFrame={onFirstFrame}/>;
  }
 
+ if(page==="handoff")return <View style={styles.root}><TVHandoff client={client} profile={profile} back={()=>setPage("account")} onStart={(handoff,device)=>{void (async()=>{const nextTarget=await (resolveHandoffRef.current?resolveHandoffRef.current(handoff,device.playback?.title):Promise.resolve({item:handoff.intent.item,title:handoff.intent.item} as PlaybackTarget));await watch(nextTarget,{id:handoff.id,position:handoff.intent.position,duration:handoff.intent.duration});})();}}/></View>;
  if(page==="detail"&&detail)return <View style={styles.root}><Message text={error}/>{busy?<Loading label="Checking playback checkpoint…"/>:null}<Detail key={detail.id} client={client} profile={profile} media={detail} onRelated={openRelated} onBack={leaveDetail} onWatch={t=>void watch(t)}/></View>;
  if(page==="sources"&&target)return <View style={styles.root}><Message text={error}/><Sources key={profile.id+":"+target.item} client={client} profile={profile} target={target} origin={config.media} onBack={()=>{setTarget(null);setPage(sourceBack);}} onPlay={startPlayback}/></View>;
- if(page==="account")return <TVProfile profile={profile} back={()=>setPage("browse")} change={()=>void switchProfile()} signOut={()=>Alert.alert("Disconnect from Movirune?","Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void signOut()}])} devices={()=>setPage("devices")} about={()=>setPage("about")} remoteEnabled={tvConnect.enabled} remoteBusy={tvConnect.busy} remoteError={tvConnect.error} remoteAvailable={tvConnect.available} remoteControllers={tvConnect.controllers} toggleRemote={(enabled)=>void tvConnect.toggle(enabled)}/>;
+ if(page==="account")return <TVProfile profile={profile} back={()=>setPage("browse")} change={()=>void switchProfile()} signOut={()=>Alert.alert("Disconnect from Movirune?","Your library stays with your account.",[{text:"Cancel",style:"cancel"},{text:"Sign out",style:"destructive",onPress:()=>void signOut()}])} devices={()=>setPage("devices")} about={()=>setPage("about")} handoff={()=>setPage("handoff")} remoteEnabled={tvConnect.enabled} remoteBusy={tvConnect.busy} remoteError={tvConnect.error} remoteAvailable={tvConnect.available} remoteControllers={tvConnect.controllers} toggleRemote={(enabled)=>void tvConnect.toggle(enabled)}/>;
  if(page==="about")return <TVAbout profile={profile} back={()=>setPage("account")} testPlayer={localTest} testPeer={peerTest} nativeAvailable={playbackAvailable}/>;
  if(page==="devices")return <TVDevices client={client} back={()=>setPage("account")} onToast={message=>Alert.alert("Movirune TV",message)}/>;
 

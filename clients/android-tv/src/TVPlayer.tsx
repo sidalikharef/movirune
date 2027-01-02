@@ -6,14 +6,14 @@ import type {PlaybackTarget,Progress} from "./shared/contracts";
 import {CinemaPlayer} from "./CinemaPlayer";
 import {AuthorizedTVPlayer} from "./AuthorizedTVPlayer";
 import {tvPlayback,usePlayerConnect,type TVConnectBridge} from "./connectBridge";
-type Props={source:string|number;origin?:string;target:PlaybackTarget;save?:(p:Progress,key:string,base:number)=>Promise<unknown>;close:()=>void;demo?:boolean;connectBridge?:MutableRefObject<TVConnectBridge>;remoteLabel?:string};
+type Props={source:string|number;origin?:string;target:PlaybackTarget;save?:(p:Progress,key:string,base:number)=>Promise<unknown>;close:()=>void;demo?:boolean;connectBridge?:MutableRefObject<TVConnectBridge>;remoteLabel?:string;onFirstFrame?:()=>void};
 export function TVPlayer(props:Props){
  if(typeof props.source==="number"&&props.demo)return <LocalTVPlayer source={props.source} target={props.target} close={props.close}/>;
  if(typeof props.source==="string"&&!props.demo&&props.origin)return <AuthorizedTVPlayer source={props.source} origin={props.origin} target={props.target} save={props.save} close={props.close}/>;
  return <CinemaPlayer title={props.target.title} phase="error" firstFrame={false} playing={false} position={0} duration={0} buffered={0}
   error="Playback unavailable. Use the original diagnostic or an authorized source." onPlayPause={()=>{}} onSeek={()=>{}} onLeave={props.close}><View/></CinemaPlayer>;
 }
-function LocalTVPlayer({source,target,close,connectBridge,remoteLabel}:{source:number;target:PlaybackTarget;close:()=>void;connectBridge?:MutableRefObject<TVConnectBridge>;remoteLabel?:string}){
+function LocalTVPlayer({source,target,close,connectBridge,remoteLabel,onFirstFrame}:{source:number;target:PlaybackTarget;close:()=>void;connectBridge?:MutableRefObject<TVConnectBridge>;remoteLabel?:string;onFirstFrame?:()=>void}){
  const player=useVideoPlayer(source,p=>{p.loop=false;p.timeUpdateEventInterval=.5;p.play();});
  const [status,setStatus]=useState("loading"),[error,setError]=useState(""),[playing,setPlaying]=useState(false),[position,setPosition]=useState(0),[duration,setDuration]=useState(0),[buffered,setBuffered]=useState(0),[firstFrame,setFirstFrame]=useState(false),[ended,setEnded]=useState(false);
  useEffect(()=>{
@@ -27,6 +27,7 @@ function LocalTVPlayer({source,target,close,connectBridge,remoteLabel}:{source:n
   return()=>{sub.remove();statusSub.remove();progressSub.remove();playingSub.remove();endSub.remove();try{player.pause();}catch{}};
  },[player]);
  function seek(delta:number){if(status!=="readyToPlay"||!Number.isFinite(player.duration)||player.duration<=0)return;player.currentTime=Math.max(0,Math.min(player.duration,player.currentTime+delta));setEnded(false);}
+ useEffect(()=>{if(firstFrame)onFirstFrame?.();},[firstFrame]);
  function toggle(){if(ended){player.currentTime=0;setEnded(false);player.play();}else if(player.playing)player.pause();else player.play();}
  const snapshot=tvPlayback({item:target.item,title:target.title,subtitle:target.series?target.title:undefined,mediaType:target.series?"series":"movie",state:error?"error":ended?"ended":status==="readyToPlay"?(player.playing?"playing":"paused"):"loading",position,duration,volume:Number.isFinite(player.volume)?player.volume:1,muted:Boolean(player.muted)});
  usePlayerConnect(connectBridge,snapshot,{

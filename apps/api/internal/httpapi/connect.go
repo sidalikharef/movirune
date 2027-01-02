@@ -40,6 +40,7 @@ type connectCapabilities struct {
 	PreviousEpisode bool `json:"previousEpisode"`
 	AudioTracks     bool `json:"audioTracks"`
 	SubtitleTracks  bool `json:"subtitleTracks"`
+	Handoff         bool `json:"handoff"`
 }
 
 func (c connectCapabilities) supports(command string) bool {

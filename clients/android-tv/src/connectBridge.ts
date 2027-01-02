@@ -8,7 +8,7 @@ export type TVConnectBridge={
  capabilities:ConnectCapabilities;
  handler:((command:ConnectCommand)=>Promise<{status:"completed"|"failed";error?:string}>)|null;
 };
-const OFF:ConnectCapabilities={play:false,pause:false,resume:false,stop:false,seek:false,volume:false,mute:false,nextEpisode:false,previousEpisode:false,audioTracks:false,subtitleTracks:false};
+const OFF:ConnectCapabilities={play:false,pause:false,resume:false,stop:false,seek:false,volume:false,mute:false,nextEpisode:false,previousEpisode:false,audioTracks:false,subtitleTracks:false,handoff:false};
 export function createTVConnectBridge():TVConnectBridge{return{snapshot:null,capabilities:{...OFF},handler:null};}
 const clean=(value:unknown,max:number)=>typeof value==="string"?value.replace(/[\u0000-\u001f\u007f-\u009f]/g," ").trim().slice(0,max):"";
 const art=(value:unknown)=>{const text=typeof value==="string"?value.trim():"";return text.length<=240&&!text.includes("..")&&/^https:\/\/image\.tmdb\.org\/t\/p\/[A-Za-z0-9/_.-]{1,180}$/.test(text)?text:undefined;};
@@ -42,7 +42,7 @@ export function usePlayerConnect(bridge:MutableRefObject<TVConnectBridge>|undefi
    play:Boolean(actions.play),pause:Boolean(actions.pause),resume:Boolean(actions.resume),stop:Boolean(actions.stop),
    seek:Boolean(actions.seek),volume:Boolean(actions.volume),mute:Boolean(actions.mute),
    nextEpisode:Boolean(actions.nextEpisode),previousEpisode:Boolean(actions.previousEpisode),
-   audioTracks:Boolean(actions.audioTrack),subtitleTracks:Boolean(actions.subtitleTrack),
+   audioTracks:Boolean(actions.audioTrack),subtitleTracks:Boolean(actions.subtitleTrack),handoff:false,
   };
  });
  useEffect(()=>{
@@ -79,7 +79,8 @@ export function useTVConnectHost({client,profile,restricted,bridge}:{client:Clie
   const beat=async()=>{
    if(cancelled)return;
    try{
-    const result=await client.connectPresence({profileId:profile.id,capabilities:tvCapabilities(bridge.current,restricted),playback:bridge.current.snapshot??tvPlayback({state:"idle"})});
+    const caps=tvCapabilities(bridge.current,restricted);caps.handoff=!restricted;
+    const result=await client.connectPresence({profileId:profile.id,capabilities:caps,playback:bridge.current.snapshot??tvPlayback({state:"idle"})});
     if(cancelled)return;setEnabled(Boolean(result.remoteEnabled));setControllers(Array.isArray(result.controllers)?result.controllers:[]);setError("");
    }catch{if(!cancelled)setError("Remote control presence is unavailable.");}
    finally{if(!cancelled)timer=setTimeout(()=>void beat(),5000);}

@@ -15,14 +15,14 @@ const NativeView = nativeAvailable ? requireNativeViewManager<{
   onPlayback:(e:{nativeEvent:PlaybackEvent})=>void;
 }>("MoviruneTVMedia"):null;
 
-type Props={source:string;origin:string;target:PlaybackTarget;save?:(p:Progress,key:string,base:number)=>Promise<unknown>;close:()=>void;connectBridge?:MutableRefObject<TVConnectBridge>;remoteLabel?:string};
+type Props={source:string;origin:string;target:PlaybackTarget;save?:(p:Progress,key:string,base:number)=>Promise<unknown>;close:()=>void;connectBridge?:MutableRefObject<TVConnectBridge>;remoteLabel?:string;onFirstFrame?:()=>void};
 function failure(reason:PlaybackEvent["reason"]){
  if(reason==="decoder")return "This TV could not decode the authorized video.";
  if(reason==="format")return "This source did not provide a supported progressive MP4.";
  if(reason==="policy")return "The TV blocked this media location or its response.";
  return "Unable to read the authorized media file. Check connectivity, TLS and range support.";
 }
-export function AuthorizedTVPlayer({source,origin,target,save,close,connectBridge,remoteLabel}:Props){
+export function AuthorizedTVPlayer({source,origin,target,save,close,connectBridge,remoteLabel,onFirstFrame}:Props){
  const [status,setStatus]=useState<PlaybackEvent["status"]>("loading"),[error,setError]=useState(""),[paused,setPaused]=useState(false),[busy,setBusy]=useState(false),[muted,setMuted]=useState(false);
  const [position,setPosition]=useState(0),[duration,setDuration]=useState(0),[command,setCommand]=useState(""),[attempt,setAttempt]=useState(0);
  const [mounted,setMounted]=useState(true),[firstFrame,setFirstFrame]=useState(false),[playing,setPlaying]=useState(false),[buffered,setBuffered]=useState(0),[seekable,setSeekable]=useState(false);
@@ -59,6 +59,7 @@ export function AuthorizedTVPlayer({source,origin,target,save,close,connectBridg
   resume.current=latest.current&&!latest.current.completed?latest.current.position:0;
   setAttempt(n=>n+1);setStatus("loading");setError("");setCommand("");setMounted(true);setFirstFrame(false);setPlaying(false);setBuffered(0);setSeekable(false);setPaused(false);
  }
+ useEffect(()=>{if(firstFrame)onFirstFrame?.();},[firstFrame]);
  const phase=error?"error":status==="ended"?"ended":status==="ready"&&firstFrame?"ready":"buffering";
  const snapshot=tvPlayback({item:target.item,title:target.title,mediaType:target.series?"series":"movie",state:error?"error":status==="ended"?"ended":status==="ready"&&firstFrame?(paused?"paused":"playing"):"loading",position,duration,volume:muted?0:1,muted});
  usePlayerConnect(connectBridge,snapshot,{
