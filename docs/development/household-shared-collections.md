@@ -1,8 +1,8 @@
 # Household and shared collections
 
-Status: backend, migration, OpenAPI, route contracts, Rust native allowlist and
-TypeScript API client implemented and validated. Dedicated desktop/mobile
-household UI is not yet included; existing screens can call the typed client.
+Status: backend, migration, OpenAPI, route contracts, Rust native allowlist,
+TypeScript API client and desktop Settings → Household UI implemented and
+validated. Dedicated phone/TV household screens are not yet included.
 
 ## Data model (`013_household.sql`)
 
@@ -60,6 +60,15 @@ optimistic base revision, so it remains compatible with Watchlist/Favorites
 and existing clients. `movie-night` returns up to 8 deterministic suggestions
 drawn only from explicitly shared household collections, with collection and
 contributor context and no private member history.
+
+## Desktop UI
+
+Settings → Household (hidden for Kids/restricted profiles) supports creating
+or joining households, accepting/declining direct invitations, renaming and
+deleting, member role changes/removal, leaving, generating single-use
+invitation codes, creating shared collections, adding/removing/reordering
+titles, editing notes, copying a collection into the current adult profile,
+and displaying shared-collection-only movie-night suggestions.
 
 ## Validation
 
